@@ -159,7 +159,7 @@ fun PageDock(
     state: PageDockState,
     visible: Boolean,
     haptics: YapHaptics,
-    onNewNote: () -> Unit,
+    onNewNote: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val away by animateFloatAsState(if (visible) 0f else 1f, spring(dampingRatio = 0.82f, stiffness = 480f), label = "away")
@@ -333,12 +333,12 @@ fun PageDock(
                 }
             }
             AnimatedVisibility(
-                tab == YapTab.Notes,
+                tab == YapTab.Notes && onNewNote != null,
                 enter = expandHorizontally(spring(dampingRatio = 0.8f, stiffness = 500f), clip = false) + scaleIn(spring(dampingRatio = 0.55f, stiffness = 500f)) + fadeIn(),
                 exit = shrinkHorizontally(spring(stiffness = 700f), clip = false) + scaleOut() + fadeOut(tween(90))
             ) {
                 FilledIconButton(
-                    onClick = onNewNote,
+                    onClick = { onNewNote?.invoke() },
                     shapes = IconButtonDefaults.shapes(shape = RoundedCornerShape(20.dp), pressedShape = RoundedCornerShape(12.dp)),
                     modifier = Modifier.padding(start = 8.dp).size(DockHeight).shadow(12.dp, RoundedCornerShape(20.dp))
                 ) { Icon(Icons.Rounded.Add, "New note", Modifier.size(26.dp)) }

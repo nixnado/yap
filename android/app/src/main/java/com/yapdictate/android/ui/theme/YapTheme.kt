@@ -95,11 +95,23 @@ val YapFontFamily = FontFamily(
 
 /** Wide, chunky, fully-rounded cut used for hero numbers and headlines. */
 val YapDisplayFamily = FontFamily(
-    flex(500, width = 112f), flex(700, width = 118f), flex(800, width = 120f), flex(900, width = 125f)
+    flex(500, width = 112f), flex(600, width = 115f), flex(700, width = 118f), flex(800, width = 122f), flex(900, width = 125f)
 )
+
+/**
+ * Pre-allocated variable-font steps for smooth 120Hz voice-reactive typography (Google Sans Flex
+ * expanding width & weight with voice level without allocating FontFamily per frame).
+ */
+val YapLiveFlexRamp: List<FontFamily> = List(9) { step ->
+    val t = step / 8f
+    val w = (740 + (160 * t)).toInt()
+    val wdth = 104f + 30f * t
+    FontFamily(flex(w, width = wdth, roundness = 100f))
+}
 
 private fun TextStyle.yap(family: FontFamily = YapFontFamily) = copy(fontFamily = family)
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 private val YapTypography = Typography().let { t ->
     Typography(
         displayLarge = t.displayLarge.yap(YapDisplayFamily).copy(fontWeight = FontWeight.W800, letterSpacing = (-1).sp),
@@ -117,6 +129,22 @@ private val YapTypography = Typography().let { t ->
         labelLarge = t.labelLarge.yap().copy(fontWeight = FontWeight.W600),
         labelMedium = t.labelMedium.yap().copy(fontWeight = FontWeight.W600),
         labelSmall = t.labelSmall.yap().copy(fontWeight = FontWeight.W600),
+        // M3 Expressive emphasized scale — wide Google Sans Flex cuts so expressive components never fall back to Roboto.
+        displayLargeEmphasized = t.displayLargeEmphasized.yap(YapDisplayFamily).copy(fontWeight = FontWeight.W900, letterSpacing = (-1.2).sp),
+        displayMediumEmphasized = t.displayMediumEmphasized.yap(YapDisplayFamily).copy(fontWeight = FontWeight.W900, letterSpacing = (-0.6).sp),
+        displaySmallEmphasized = t.displaySmallEmphasized.yap(YapDisplayFamily).copy(fontWeight = FontWeight.W800),
+        headlineLargeEmphasized = t.headlineLargeEmphasized.yap(YapDisplayFamily).copy(fontWeight = FontWeight.W800),
+        headlineMediumEmphasized = t.headlineMediumEmphasized.yap(YapDisplayFamily).copy(fontWeight = FontWeight.W800),
+        headlineSmallEmphasized = t.headlineSmallEmphasized.yap(YapDisplayFamily).copy(fontWeight = FontWeight.W800),
+        titleLargeEmphasized = t.titleLargeEmphasized.yap(YapDisplayFamily).copy(fontWeight = FontWeight.W700),
+        titleMediumEmphasized = t.titleMediumEmphasized.yap(YapDisplayFamily).copy(fontWeight = FontWeight.W700),
+        titleSmallEmphasized = t.titleSmallEmphasized.yap(YapDisplayFamily).copy(fontWeight = FontWeight.W700),
+        bodyLargeEmphasized = t.bodyLargeEmphasized.yap().copy(fontWeight = FontWeight.W500),
+        bodyMediumEmphasized = t.bodyMediumEmphasized.yap().copy(fontWeight = FontWeight.W500),
+        bodySmallEmphasized = t.bodySmallEmphasized.yap().copy(fontWeight = FontWeight.W500),
+        labelLargeEmphasized = t.labelLargeEmphasized.yap(YapDisplayFamily).copy(fontWeight = FontWeight.W700),
+        labelMediumEmphasized = t.labelMediumEmphasized.yap(YapDisplayFamily).copy(fontWeight = FontWeight.W700),
+        labelSmallEmphasized = t.labelSmallEmphasized.yap(YapDisplayFamily).copy(fontWeight = FontWeight.W700),
     )
 }
 

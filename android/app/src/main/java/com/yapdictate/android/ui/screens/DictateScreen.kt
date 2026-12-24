@@ -4,11 +4,9 @@ import android.content.Intent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -16,7 +14,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,10 +28,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -44,35 +41,33 @@ import androidx.compose.material.icons.rounded.Laptop
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.toShape
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -80,16 +75,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.graphics.shapes.RoundedPolygon
 import com.yapdictate.android.MainActivity
 import com.yapdictate.android.SetupStatus
 import com.yapdictate.android.ai.NanoStatus
 import com.yapdictate.android.ai.RewriteStyle
 import com.yapdictate.android.ai.YapNano
+import com.yapdictate.android.core.SyncActivity
 import com.yapdictate.android.core.YapDictationItem
 import com.yapdictate.android.core.YapDictationSource
 import com.yapdictate.android.speech.DictationState
+import com.yapdictate.android.ui.components.LocalPageRoom
 import com.yapdictate.android.ui.components.OrbMode
+import com.yapdictate.android.ui.components.YapActionPair
+import com.yapdictate.android.ui.components.YapLiveWordmark
+import com.yapdictate.android.ui.components.YapMorphBadge
 import com.yapdictate.android.ui.components.YapOrb
+import com.yapdictate.android.ui.components.YapPolishSplitButton
+import com.yapdictate.android.ui.components.YapReadAloudIconButton
 import com.yapdictate.android.ui.components.YapWaveform
 import com.yapdictate.android.ui.components.orbMode
 import com.yapdictate.android.ui.components.scrollingPage
@@ -98,7 +101,7 @@ import com.yapdictate.android.yap
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun DictateScreen(
     activity: MainActivity,
@@ -114,10 +117,15 @@ fun DictateScreen(
     val onMac by engine.onMac.collectAsState()
     val history by app.repository.history.collectAsState()
     val sync by app.repository.syncState.collectAsState()
+    val syncActivity by app.syncClient.activity.collectAsState()
     val speaking by app.tts.isSpeaking.collectAsState()
     var latestId by remember { mutableStateOf<String?>(null) }
     var rewriting by remember { mutableStateOf<RewriteStyle?>(null) }
+    var refreshing by remember { mutableStateOf(false) }
     val nano by YapNano.status.collectAsState()
+    val scope = rememberCoroutineScope()
+    val pullState = rememberPullToRefreshState()
+    val room = LocalPageRoom.current
 
     LaunchedEffect(state) {
         when (val s = state) {
@@ -141,168 +149,201 @@ fun DictateScreen(
         is DictationState.Finishing -> s.text
         else -> ""
     }
+    val wordmarkEnergy = when (state) {
+        is DictationState.Listening -> (0.25f + level * 0.75f).coerceIn(0f, 1f)
+        is DictationState.Finishing -> 0.5f
+        is DictationState.Done -> 0.85f
+        else -> 0f
+    }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .scrollingPage()
-            .padding(horizontal = 20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("yap", style = MaterialTheme.typography.displayMedium, color = colors.primary)
-            Spacer(Modifier.weight(1f))
-            if (sync.isPaired) {
-                StatusPill(Icons.Rounded.Laptop, sync.macName ?: "Mac", colors.tertiaryContainer, colors.onTertiaryContainer)
-                Spacer(Modifier.size(6.dp))
+    PullToRefreshBox(
+        isRefreshing = refreshing || syncActivity == SyncActivity.Syncing,
+        onRefresh = {
+            app.haptics.lightClick()
+            refreshing = true
+            scope.launch {
+                try {
+                    if (sync.isPaired && activity.ensureLocalNetwork()) {
+                        app.syncClient.syncNow()
+                    } else {
+                        delay(350)
+                    }
+                } finally {
+                    refreshing = false
+                }
             }
-            StatusPill(
-                if (onMac) Icons.Rounded.Laptop else Icons.Rounded.Memory,
-                if (onMac) "On your Mac" else if (onDevice || state == DictationState.Idle) "On-device" else "Cloud",
-                colors.secondaryContainer, colors.onSecondaryContainer
+        },
+        state = pullState,
+        indicator = {
+            PullToRefreshDefaults.LoadingIndicator(
+                state = pullState,
+                isRefreshing = refreshing || syncActivity == SyncActivity.Syncing,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = room.calculateTopPadding() + 4.dp),
             )
-        }
-
-        AnimatedVisibility(
-            visible = !setup.complete,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
+        },
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .scrollingPage()
+                .padding(horizontal = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            SetupCard(activity, setup, Modifier.padding(top = 16.dp))
-        }
-
-        Spacer(Modifier.height(18.dp))
-        YapOrb(
-            mode = state.orbMode(),
-            level = level,
-            size = 186.dp,
-            onClick = {
-                if (!setup.micGranted) {
-                    activity.requestMic()
-                    return@YapOrb
-                }
-                when (state.orbMode()) {
-                    OrbMode.Listening -> engine.stop()
-                    OrbMode.Thinking -> Unit
-                    else -> {
-                        app.haptics.startListening()
-                        engine.reset()
-                        engine.start()
-                    }
-                }
-            }
-        )
-        YapWaveform(
-            level = level,
-            active = state is DictationState.Listening,
-            color = colors.primary,
-            modifier = Modifier.fillMaxWidth(0.58f).height(28.dp)
-        )
-        Spacer(Modifier.height(10.dp))
-
-        // Smooth switch between centered prompt and left-aligned live transcript card with blinking caret.
-        AnimatedContent(
-            targetState = streamingWords.isNotBlank(),
-            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
-            label = "liveTranscript"
-        ) { hasLiveWords ->
-            if (hasLiveWords) {
-                LiveTranscriptBox(
-                    text = streamingWords,
-                    listening = state is DictationState.Listening
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                YapLiveWordmark(
+                    text = "yap",
+                    energy = wordmarkEnergy,
+                    color = colors.primary,
+                    style = MaterialTheme.typography.displayMediumEmphasized,
                 )
-            } else {
-                Text(
-                    headline(state),
-                    style = if ((state as? DictationState.Error)?.local != null) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.headlineSmall,
-                    color = if (state is DictationState.Error) colors.error else colors.onSurface,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)
+                Spacer(Modifier.weight(1f))
+                if (sync.isPaired) {
+                    StatusPill(Icons.Rounded.Laptop, sync.macName ?: "Mac", colors.tertiaryContainer, colors.onTertiaryContainer)
+                    Spacer(Modifier.size(6.dp))
+                }
+                StatusPill(
+                    if (onMac) Icons.Rounded.Laptop else Icons.Rounded.Memory,
+                    if (onMac) "On your Mac" else if (onDevice || state == DictationState.Idle) "On-device" else "Cloud",
+                    colors.secondaryContainer, colors.onSecondaryContainer,
                 )
             }
-        }
 
-        // Fixed-height action slot so starting/stopping never causes a jarring layout jump.
-        Box(
-            Modifier.fillMaxWidth().height(54.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            androidx.compose.animation.AnimatedVisibility(
-                visible = engine.isActive,
-                enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)),
-                exit = fadeOut(tween(140))
+            AnimatedVisibility(
+                visible = !setup.complete,
+                enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                exit = shrinkVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FilledTonalButton(
-                        onClick = { engine.cancel(); app.haptics.lightClick() },
-                        shapes = ButtonDefaults.shapes()
-                    ) {
-                        Icon(Icons.Rounded.Close, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Cancel")
-                    }
-                    Button(
-                        onClick = { engine.stop() },
-                        shapes = ButtonDefaults.shapes()
-                    ) {
-                        Icon(Icons.Rounded.Check, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Done")
-                    }
-                }
+                SetupCard(activity, setup, Modifier.padding(top = 16.dp))
             }
-        }
 
-        Spacer(Modifier.height(6.dp))
-        StatsRow(
-            wordsToday = YapWidgets.wordsToday(history),
-            saved = history.size,
-            onOpenHistory = onOpenHistory,
-        )
-
-        if (shown != null) {
-            Spacer(Modifier.height(14.dp))
-            LatestCard(
-                item = shown,
-                speaking = speaking,
-                paired = sync.isPaired,
-                onCopy = {
-                    app.copyToClipboard(shown.formattedText)
-                    app.haptics.lightClick()
-                    app.emit("Copied")
-                },
-                onShare = {
-                    activity.startActivity(
-                        Intent.createChooser(
-                            Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, shown.formattedText),
-                            null
-                        )
-                    )
-                },
-                onSpeak = { app.tts.toggleSpeak(shown.formattedText) },
-                onMac = {
-                    app.scope.launch {
-                        app.syncClient.pasteToMac(shown)
-                            .onSuccess { app.emit(if (it.pasted) "Pasted on your Mac" else "Copied on your Mac") }
-                            .onFailure { app.emit(it.message ?: "Couldn't reach your Mac") }
+            Spacer(Modifier.height(18.dp))
+            YapOrb(
+                mode = state.orbMode(),
+                level = level,
+                size = 186.dp,
+                onClick = {
+                    if (!setup.micGranted) {
+                        activity.requestMic()
+                        return@YapOrb
                     }
-                },
-                nanoReady = nano == NanoStatus.Ready,
-                rewriting = rewriting,
-                onRewrite = { style ->
-                    if (rewriting == null) {
-                        rewriting = style
-                        app.scope.launch {
-                            val done = app.rewriteDictation(shown.id, style)
-                            rewriting = null
-                            app.emit(if (done != null) "${style.label} version copied" else "Gemini Nano couldn't rewrite that")
+                    when (state.orbMode()) {
+                        OrbMode.Listening -> engine.stop()
+                        OrbMode.Thinking -> Unit
+                        else -> {
+                            app.haptics.startListening()
+                            engine.reset()
+                            engine.start()
                         }
                     }
-                }
+                },
             )
+            YapWaveform(
+                level = level,
+                active = state is DictationState.Listening,
+                color = colors.primary,
+                modifier = Modifier.fillMaxWidth(0.58f).height(28.dp),
+            )
+            Spacer(Modifier.height(10.dp))
+
+            val liveFade = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+            AnimatedContent(
+                targetState = streamingWords.isNotBlank(),
+                transitionSpec = { fadeIn(liveFade) togetherWith fadeOut(liveFade) },
+                label = "liveTranscript",
+            ) { hasLiveWords ->
+                if (hasLiveWords) {
+                    LiveTranscriptBox(
+                        text = streamingWords,
+                        listening = state is DictationState.Listening,
+                    )
+                } else {
+                    Text(
+                        headline(state),
+                        style = if ((state as? DictationState.Error)?.local != null) MaterialTheme.typography.bodyLarge
+                        else MaterialTheme.typography.headlineSmallEmphasized,
+                        color = if (state is DictationState.Error) colors.error else colors.onSurface,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
+                    )
+                }
+            }
+
+            Box(
+                Modifier.fillMaxWidth().height(54.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = engine.isActive,
+                    enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                    exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+                ) {
+                    YapActionPair(
+                        leadingLabel = "Cancel",
+                        leadingIcon = Icons.Rounded.Close,
+                        onLeading = { engine.cancel(); app.haptics.lightClick() },
+                        trailingLabel = "Done",
+                        trailingIcon = Icons.Rounded.Check,
+                        onTrailing = { engine.stop() },
+                        trailingPrimary = true,
+                        modifier = Modifier.fillMaxWidth(0.78f),
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+            StatsRow(
+                wordsToday = YapWidgets.wordsToday(history),
+                saved = history.size,
+                onOpenHistory = onOpenHistory,
+            )
+
+            if (shown != null) {
+                Spacer(Modifier.height(14.dp))
+                LatestCard(
+                    item = shown,
+                    speaking = speaking,
+                    paired = sync.isPaired,
+                    onCopy = {
+                        app.copyToClipboard(shown.formattedText)
+                        app.haptics.lightClick()
+                        app.emit("Copied")
+                    },
+                    onShare = {
+                        activity.startActivity(
+                            Intent.createChooser(
+                                Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, shown.formattedText),
+                                null,
+                            )
+                        )
+                    },
+                    onSpeak = { app.tts.toggleSpeak(shown.formattedText) },
+                    onMac = {
+                        app.scope.launch {
+                            app.syncClient.pasteToMac(shown)
+                                .onSuccess { app.emit(if (it.pasted) "Pasted on your Mac" else "Copied on your Mac") }
+                                .onFailure { app.emit(it.message ?: "Couldn't reach your Mac") }
+                        }
+                    },
+                    nanoReady = nano == NanoStatus.Ready,
+                    rewriting = rewriting,
+                    onRewrite = { style ->
+                        if (rewriting == null) {
+                            rewriting = style
+                            app.scope.launch {
+                                val done = app.rewriteDictation(shown.id, style)
+                                rewriting = null
+                                app.emit(if (done != null) "${style.label} version copied" else "Gemini Nano couldn't rewrite that")
+                            }
+                        }
+                    },
+                )
+            }
+            Spacer(Modifier.height(28.dp))
         }
-        Spacer(Modifier.height(28.dp))
     }
 }
 
@@ -317,12 +358,12 @@ private fun LiveTranscriptBox(text: String, listening: Boolean) {
         initialValue = 1f,
         targetValue = 0.12f,
         animationSpec = infiniteRepeatable(tween(520), RepeatMode.Reverse),
-        label = "caretAlpha"
+        label = "caretAlpha",
     )
     Surface(
         modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
         shape = RoundedCornerShape(24.dp),
-        color = colors.surfaceContainerHigh
+        color = colors.surfaceContainerHigh,
     ) {
         Text(
             text = buildAnnotatedString {
@@ -335,7 +376,7 @@ private fun LiveTranscriptBox(text: String, listening: Boolean) {
             },
             style = MaterialTheme.typography.titleMedium,
             color = colors.onSurface,
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
         )
     }
 }
@@ -355,7 +396,7 @@ private fun StatusPill(icon: ImageVector, label: String, bg: Color, fg: Color) {
             .clip(RoundedCornerShape(50))
             .background(bg)
             .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, Modifier.size(14.dp), tint = fg)
         Spacer(Modifier.size(4.dp))
@@ -373,30 +414,32 @@ private fun SetupCard(activity: MainActivity, setup: SetupStatus, modifier: Modi
         color = colors.primaryContainer,
     ) {
         Column(Modifier.padding(20.dp)) {
-            Text("Let's get you yapping", style = MaterialTheme.typography.titleLarge, color = colors.onPrimaryContainer)
+            Text("Let's get you yapping", style = MaterialTheme.typography.titleLargeEmphasized, color = colors.onPrimaryContainer)
             Spacer(Modifier.height(4.dp))
             Text(
                 "Two quick steps and Yap works everywhere you type.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = colors.onPrimaryContainer.copy(alpha = 0.8f)
+                color = colors.onPrimaryContainer.copy(alpha = 0.8f),
             )
             Spacer(Modifier.height(16.dp))
             SetupStep(
                 number = 1,
-                shape = MaterialShapes.Cookie4Sided.toShape(),
+                from = MaterialShapes.Cookie4Sided,
+                to = MaterialShapes.Sunny,
                 title = "Allow the microphone",
                 done = setup.micGranted,
                 action = "Allow",
-                onAction = activity::requestMic
+                onAction = activity::requestMic,
             )
             Spacer(Modifier.height(10.dp))
             SetupStep(
                 number = 2,
-                shape = MaterialShapes.Clover4Leaf.toShape(),
+                from = MaterialShapes.Clover4Leaf,
+                to = MaterialShapes.Sunny,
                 title = "Turn on Yap Keyboard",
                 done = setup.keyboardEnabled,
                 action = "Open",
-                onAction = activity::openKeyboardSettings
+                onAction = activity::openKeyboardSettings,
             )
         }
     }
@@ -404,17 +447,29 @@ private fun SetupCard(activity: MainActivity, setup: SetupStatus, modifier: Modi
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun SetupStep(number: Int, shape: Shape, title: String, done: Boolean, action: String, onAction: () -> Unit) {
+private fun SetupStep(
+    number: Int,
+    from: RoundedPolygon,
+    to: RoundedPolygon,
+    title: String,
+    done: Boolean,
+    action: String,
+    onAction: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier.size(40.dp).clip(shape).background(if (done) colors.primary else colors.surface),
-            contentAlignment = Alignment.Center
+        YapMorphBadge(
+            from = from,
+            to = to,
+            morphed = done,
+            containerColor = if (done) colors.primary else colors.surface,
+            size = 42.dp,
+            rotateDegrees = 36f,
         ) {
             Text(
                 if (done) "✓" else "$number",
-                style = MaterialTheme.typography.titleMedium,
-                color = if (done) colors.onPrimary else colors.onSurface
+                style = MaterialTheme.typography.titleMediumEmphasized,
+                color = if (done) colors.onPrimary else colors.onSurface,
             )
         }
         Spacer(Modifier.size(12.dp))
@@ -434,47 +489,63 @@ private fun StatsRow(wordsToday: Int, saved: Int, onOpenHistory: () -> Unit) {
             value = "$wordsToday",
             label = "words today",
             icon = Icons.Rounded.GraphicEq,
-            shape = MaterialShapes.Sunny.toShape(),
+            from = MaterialShapes.Sunny,
+            to = MaterialShapes.SoftBurst,
             bg = colors.secondaryContainer,
             fg = colors.onSecondaryContainer,
             onClick = onOpenHistory,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f),
         )
         StatTile(
             value = "$saved",
             label = "saved",
             icon = Icons.Rounded.History,
-            shape = MaterialShapes.Cookie9Sided.toShape(),
+            from = MaterialShapes.Cookie9Sided,
+            to = MaterialShapes.Clover8Leaf,
             bg = colors.tertiaryContainer,
             fg = colors.onTertiaryContainer,
             onClick = onOpenHistory,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f),
         )
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun StatTile(
     value: String,
     label: String,
     icon: ImageVector,
-    shape: Shape,
+    from: RoundedPolygon,
+    to: RoundedPolygon,
     bg: Color,
     fg: Color,
     onClick: () -> Unit,
     modifier: Modifier,
 ) {
-    Surface(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(28.dp), color = bg) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Surface(
+        onClick = onClick,
+        interactionSource = interaction,
+        modifier = modifier,
+        shape = RoundedCornerShape(28.dp),
+        color = bg,
+    ) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(40.dp).clip(shape).background(fg.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
+            YapMorphBadge(
+                from = from,
+                to = to,
+                morphed = pressed,
+                containerColor = fg.copy(alpha = 0.16f),
+                size = 42.dp,
+                rotateDegrees = 24f,
             ) {
                 Icon(icon, null, Modifier.size(19.dp), tint = fg)
             }
             Spacer(Modifier.size(12.dp))
             Column {
-                Text(value, style = MaterialTheme.typography.headlineMedium, color = fg)
+                Text(value, style = MaterialTheme.typography.headlineMediumEmphasized, color = fg)
                 Text(label, style = MaterialTheme.typography.labelMedium, color = fg.copy(alpha = 0.8f))
             }
         }
@@ -507,7 +578,7 @@ private fun LatestCard(
                     icon = if (item.source == YapDictationSource.KEYBOARD) Icons.Rounded.Keyboard else Icons.Rounded.Mic,
                     label = item.source.displayLabel,
                     bg = colors.surfaceContainerHighest,
-                    fg = colors.onSurfaceVariant
+                    fg = colors.onSurfaceVariant,
                 )
                 if (item.polished) {
                     Spacer(Modifier.size(6.dp))
@@ -515,17 +586,18 @@ private fun LatestCard(
                         icon = Icons.Rounded.AutoAwesome,
                         label = "Gemini Nano",
                         bg = colors.tertiaryContainer,
-                        fg = colors.onTertiaryContainer
+                        fg = colors.onTertiaryContainer,
                     )
                 }
                 Spacer(Modifier.weight(1f))
                 Text(relativeTime(item.createdAtMillis), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
             }
             Spacer(Modifier.height(12.dp))
+            val latestFade = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
             AnimatedContent(
                 targetState = item.formattedText,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
-                label = "latestText"
+                transitionSpec = { fadeIn(latestFade) togetherWith fadeOut(latestFade) },
+                label = "latestText",
             ) { text ->
                 Text(text, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
             }
@@ -539,9 +611,7 @@ private fun LatestCard(
                 FilledTonalIconButton(onClick = onShare, shapes = IconButtonDefaults.shapes()) {
                     Icon(Icons.Rounded.Share, "Share")
                 }
-                FilledTonalIconButton(onClick = onSpeak, shapes = IconButtonDefaults.shapes()) {
-                    Icon(if (speaking) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp, "Read aloud")
-                }
+                YapReadAloudIconButton(speaking = speaking, onClick = onSpeak)
                 if (paired) {
                     FilledTonalIconButton(onClick = onMac, shapes = IconButtonDefaults.shapes()) {
                         Icon(Icons.Rounded.Laptop, "Paste on Mac")
@@ -550,25 +620,10 @@ private fun LatestCard(
             }
             if (nanoReady) {
                 Spacer(Modifier.height(10.dp))
-                Row(
-                    Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    RewriteStyle.entries.forEach { style ->
-                        AssistChip(
-                            onClick = { onRewrite(style) },
-                            enabled = rewriting == null || rewriting == style,
-                            label = { Text(style.label) },
-                            leadingIcon = {
-                                if (rewriting == style) {
-                                    LoadingIndicator(Modifier.size(AssistChipDefaults.IconSize))
-                                } else {
-                                    Icon(Icons.Rounded.AutoAwesome, null, Modifier.size(AssistChipDefaults.IconSize))
-                                }
-                            }
-                        )
-                    }
-                }
+                YapPolishSplitButton(
+                    rewriting = rewriting,
+                    onRewrite = onRewrite,
+                )
             }
         }
     }

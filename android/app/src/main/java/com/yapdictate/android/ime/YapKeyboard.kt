@@ -75,6 +75,8 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -296,19 +298,16 @@ private fun KeyboardToolbar(ime: YapInputMethodService, deckMode: KeyboardDeckMo
 
     // What you just copied gets a moment on top, then clears to show the controls. It comes back
     // each time the keyboard opens while it's fresh, and gives way as soon as you type.
-    var clipShowing by remember { mutableStateOf(false) }
-    var clipSeen by remember { mutableStateOf<Pair<Long, Int>?>(null) }
+    var clipDismissedKey by remember { mutableStateOf<Pair<Long, Int>?>(null) }
     val clipKey = freshClip?.takeIf { settings.keyboardClipboardStrip }?.let { it.capturedAtMillis to ime.timesShown }
     val typing = ime.strip.let { it != null && it.kind != StripKind.Prediction }
     val emojiQuery = ime.emojiQuery
     val clipHasRoom = !typing && emojiQuery == null && deckMode == KeyboardDeckMode.Keys && !ime.field.isPassword
+    val clipShowing = clipKey != null && clipHasRoom && clipDismissedKey != clipKey
     LaunchedEffect(clipKey, clipHasRoom) {
-        clipShowing = false
-        if (clipKey == null || !clipHasRoom || clipSeen == clipKey) return@LaunchedEffect
-        clipSeen = clipKey
-        clipShowing = true
+        if (clipKey == null || !clipHasRoom || clipDismissedKey == clipKey) return@LaunchedEffect
         delay(if (freshClip?.otpCode != null) CODE_SHOWN_MS else CLIP_SHOWN_MS)
-        clipShowing = false
+        clipDismissedKey = clipKey
     }
 
     val strip = ime.strip
@@ -416,16 +415,20 @@ private fun VoiceStatus(ime: YapInputMethodService) {
         else -> ""
     }
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 4.dp)) {
-        Box(
-            Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(if (isListening) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.4f))
-        )
+        if (speechState is DictationState.Finishing) {
+            LoadingIndicator(Modifier.size(16.dp), color = colors.primary)
+        } else {
+            Box(
+                Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(if (isListening) colors.primary else colors.onSurfaceVariant.copy(alpha = 0.4f))
+            )
+        }
         Spacer(Modifier.width(8.dp))
         Text(
-            text = livePreview.ifBlank { if (isListening) "Listening…" else "Voice mode" },
-            style = MaterialTheme.typography.bodyMedium,
+            text = livePreview.ifBlank { if (isListening) "Listening…" else if (speechState is DictationState.Finishing) "Polishing…" else "Voice mode" },
+            style = MaterialTheme.typography.bodyMediumEmphasized,
             color = if (livePreview.isBlank()) colors.onSurfaceVariant else colors.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -435,8 +438,8 @@ private fun VoiceStatus(ime: YapInputMethodService) {
             Spacer(Modifier.width(8.dp))
             Text(
                 "%d:%02d".format(listenSeconds / 60, listenSeconds % 60),
-                style = MaterialTheme.typography.labelMedium,
-                color = colors.onSurfaceVariant
+                style = MaterialTheme.typography.labelMediumEmphasized,
+                color = colors.primary
             )
         }
         Spacer(Modifier.width(6.dp))
@@ -590,6 +593,7 @@ private fun LocalOnlyPanel(ime: YapInputMethodService, message: String) {
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun VoicePanel(ime: YapInputMethodService) {
     val colors = MaterialTheme.colorScheme
@@ -601,12 +605,22 @@ private fun VoicePanel(ime: YapInputMethodService) {
 
     (state as? DictationState.Error)?.takeIf { it.local != null }?.let { return LocalOnlyPanel(ime, it.message) }
 
+    val waveAmp by animateFloatAsState(
+        targetValue = if (mode == OrbMode.Listening) (0.35f + level * 0.65f).coerceIn(0f, 1f) else 0f,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "imeVoiceWave",
+    )
+
     Row(
         Modifier.fillMaxSize().padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-            FilledTonalIconButton(onClick = { ime.cancelVoice() }, modifier = Modifier.size(54.dp)) {
+            FilledTonalIconButton(
+                onClick = { ime.cancelVoice() },
+                shapes = IconButtonDefaults.shapes(),
+                modifier = Modifier.size(54.dp),
+            ) {
                 Icon(Icons.Rounded.Close, "Cancel")
             }
             Spacer(Modifier.size(6.dp))
@@ -616,7 +630,7 @@ private fun VoicePanel(ime: YapInputMethodService) {
             YapOrb(
                 mode = mode,
                 level = level,
-                size = 110.dp,
+                size = 108.dp,
                 onClick = {
                     when (mode) {
                         OrbMode.Listening -> ime.stopVoice()
@@ -625,13 +639,25 @@ private fun VoicePanel(ime: YapInputMethodService) {
                     }
                 }
             )
-            YapWaveform(
-                level = level,
-                active = mode == OrbMode.Listening,
-                color = colors.primary,
-                modifier = Modifier.fillMaxWidth().height(20.dp)
-            )
-            Spacer(Modifier.size(4.dp))
+            if (mode == OrbMode.Thinking) {
+                LinearWavyProgressIndicator(
+                    color = colors.primary,
+                    trackColor = colors.primaryContainer.copy(alpha = 0.5f),
+                    wavelength = 18.dp,
+                    modifier = Modifier.fillMaxWidth(0.86f).height(12.dp),
+                )
+            } else {
+                LinearWavyProgressIndicator(
+                    progress = { 1f },
+                    color = if (mode == OrbMode.Listening) colors.primary else colors.outlineVariant,
+                    trackColor = colors.primaryContainer.copy(alpha = 0.35f),
+                    amplitude = { waveAmp },
+                    wavelength = 20.dp,
+                    stopSize = 0.dp,
+                    modifier = Modifier.fillMaxWidth(0.86f).height(12.dp),
+                )
+            }
+            Spacer(Modifier.size(6.dp))
             Text(
                 text = when (val s = state) {
                     is DictationState.Listening -> when {
@@ -644,7 +670,7 @@ private fun VoicePanel(ime: YapInputMethodService) {
                     is DictationState.Error -> s.message
                     DictationState.Idle -> "Tap to talk"
                 },
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelLargeEmphasized,
                 color = if (state is DictationState.Error) colors.error else colors.onSurfaceVariant,
                 textAlign = TextAlign.Center,
                 maxLines = 1
@@ -654,7 +680,8 @@ private fun VoicePanel(ime: YapInputMethodService) {
             FilledIconButton(
                 onClick = { ime.stopVoice() },
                 enabled = mode == OrbMode.Listening,
-                modifier = Modifier.size(54.dp)
+                shapes = IconButtonDefaults.shapes(),
+                modifier = Modifier.size(54.dp),
             ) {
                 Icon(Icons.Rounded.Check, "Insert")
             }

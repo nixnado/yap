@@ -2,6 +2,8 @@ package com.yapdictate.android.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -15,51 +17,62 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Hearing
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Science
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.material3.DropdownMenuGroup
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.ListItem
+import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.SplitButtonDefaults
+import androidx.compose.material3.SplitButtonLayout
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -72,6 +85,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -88,14 +104,18 @@ import com.yapdictate.android.core.YapTurnSource
 import com.yapdictate.android.service.YapAmbientService
 import com.yapdictate.android.service.YapHaptic
 import com.yapdictate.android.speech.YapSpeakers
-import com.yapdictate.android.ui.components.YapWaveform
-import com.yapdictate.android.ui.components.scrollingPage
+import com.yapdictate.android.ui.components.LocalPageRoom
+import com.yapdictate.android.ui.components.YapActionPair
+import com.yapdictate.android.ui.components.YapConnectedButtonGroup
+import com.yapdictate.android.ui.components.YapMorphBadge
+import com.yapdictate.android.ui.components.YapReadAloudIconButton
+import com.yapdictate.android.ui.components.yapSegmentedItemColors
 import com.yapdictate.android.yap
 import kotlinx.coroutines.delay
 import java.text.DateFormat
 import java.util.Date
 
-private enum class CatchUpMode { Summary, Transcript }
+private enum class CatchUpMode(val label: String) { Summary("Summary"), Transcript("Transcript") }
 
 private sealed interface TimelineItem {
     val timeMillis: Long
@@ -148,9 +168,14 @@ fun CatchUpScreen(activity: MainActivity) {
     val liveLevel by repo.ambientAudioLevel.collectAsState()
     val speaking by app.tts.isSpeaking.collectAsState()
     val window = settings.defaultCatchUpWindow
+    val room = LocalPageRoom.current
+    val dir = LocalLayoutDirection.current
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     var viewMode by rememberSaveable { mutableStateOf(CatchUpMode.Summary) }
     var showAllSpeakers by remember { mutableStateOf(false) }
+    var startMenuExpanded by remember { mutableStateOf(false) }
+    var sharedSheetOpen by remember { mutableStateOf(false) }
 
     val extractive = remember(turns, window, settings.privacyLockEnabled) {
         YapQuickRecapEngine.summarize(turns, window, privacyLockEnabled = settings.privacyLockEnabled)
@@ -173,7 +198,6 @@ fun CatchUpScreen(activity: MainActivity) {
     }
     val summary = aiSummary ?: extractive
 
-    // Rank speakers in this window: named people first, then most active speakers.
     val speakerStats = remember(turns, window, summary.speakers) {
         val cutoff = System.currentTimeMillis() - window.millis
         val windowTurns = turns.filter { it.timestampMillis >= cutoff }
@@ -183,7 +207,7 @@ fun CatchUpScreen(activity: MainActivity) {
             SpeakerStat(
                 name = name,
                 turnCount = group.size,
-                key = group.lastOrNull { it.speakerKey != null }?.speakerKey
+                key = group.lastOrNull { it.speakerKey != null }?.speakerKey,
             )
         }.sortedWith(
             compareBy<SpeakerStat> { it.name.startsWith("Speaker ") }
@@ -203,8 +227,12 @@ fun CatchUpScreen(activity: MainActivity) {
                 app.haptics.play(YapHaptic.LANDED)
                 app.emit(if (key != null) "Got it — Yap will recognise $name's voice" else "Renamed to $name")
                 renaming = null
-            }
+            },
         )
+    }
+
+    if (sharedSheetOpen) {
+        SharedMeetingSheet(activity) { sharedSheetOpen = false }
     }
 
     if (showAllSpeakers) {
@@ -217,44 +245,47 @@ fun CatchUpScreen(activity: MainActivity) {
             Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
                 Text(
                     "Voices in this window (${speakerStats.size})",
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleLargeEmphasized,
                     color = colors.onSurface,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
                 )
                 Text(
                     "Tap any voice to name it — Yap remembers named voices locally.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
                 )
-                Spacer(Modifier.height(8.dp))
-                LazyColumn(Modifier.fillMaxWidth().height(340.dp)) {
-                    items(speakerStats, key = { it.name }) { stat ->
+                Spacer(Modifier.height(10.dp))
+                LazyColumn(
+                    Modifier.fillMaxWidth().height(340.dp).padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+                ) {
+                    itemsIndexed(speakerStats, key = { _, it -> it.name }) { idx, stat ->
                         val (chipBg, chipFg) = speakerChipColors(stat.name)
-                        ListItem(
+                        SegmentedListItem(
+                            onClick = {
+                                showAllSpeakers = false
+                                renaming = stat.key to stat.name
+                            },
+                            shapes = ListItemDefaults.segmentedShapes(idx, speakerStats.size),
+                            colors = yapSegmentedItemColors(containerColor = colors.surfaceContainerLow),
                             leadingContent = {
                                 Box(
                                     Modifier.size(36.dp).clip(CircleShape).background(chipBg),
-                                    contentAlignment = Alignment.Center
+                                    contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
                                         stat.name.firstOrNull()?.uppercaseChar()?.toString() ?: "?",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = chipFg
+                                        style = MaterialTheme.typography.titleSmallEmphasized,
+                                        color = chipFg,
                                     )
                                 }
                             },
-                            headlineContent = { Text(stat.name) },
                             supportingContent = { Text("${stat.turnCount} turn${if (stat.turnCount == 1) "" else "s"}") },
                             trailingContent = {
                                 Icon(Icons.Rounded.Edit, "Rename", Modifier.size(18.dp), tint = colors.onSurfaceVariant)
                             },
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                            modifier = Modifier.clickable {
-                                showAllSpeakers = false
-                                renaming = stat.key to stat.name
-                            }
-                        )
+                        ) { Text(stat.name, style = MaterialTheme.typography.titleSmallEmphasized) }
                     }
                 }
             }
@@ -266,370 +297,428 @@ fun CatchUpScreen(activity: MainActivity) {
             .sortedByDescending { it.timeMillis }
     }
 
+    fun startCapture(meeting: Boolean) {
+        if (settings.privacyLockEnabled) {
+            app.emit("Turn off Privacy Lock in Settings first")
+        } else {
+            activity.requestNotifications()
+            YapAmbientService.start(activity, meeting = meeting)
+        }
+    }
+
     Column(
         Modifier
             .fillMaxSize()
-            .scrollingPage()
-            .padding(horizontal = 18.dp, vertical = 12.dp)
+            .nestedScroll(scrollBehavior.nestedScrollConnection)
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-            Column(Modifier.weight(1f)) {
-                Text("Catch-Up", style = MaterialTheme.typography.displaySmall, color = colors.onSurface)
-                Text(
-                    "Ambient & meeting notes, on-device.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurfaceVariant
-                )
-            }
-            if (listening) {
-                Row(
-                    Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(colors.primaryContainer)
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(Modifier.size(7.dp).clip(CircleShape).background(colors.primary))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        if (capturePaused) "Paused · face down" else if (meetingStart != null) "Meeting live" else "Listening",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.onPrimaryContainer
-                    )
+        LargeFlexibleTopAppBar(
+            title = { Text("Catch-Up") },
+            subtitle = { Text("Ambient & meeting notes, on-device.") },
+            actions = {
+                if (listening) {
+                    Row(
+                        Modifier
+                            .padding(end = 12.dp)
+                            .clip(CircleShape)
+                            .background(colors.primaryContainer)
+                            .padding(horizontal = 11.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(colors.primary))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (capturePaused) "Paused · face down" else if (meetingStart != null) "Meeting live" else "Listening",
+                            style = MaterialTheme.typography.labelMediumEmphasized,
+                            color = colors.onPrimaryContainer,
+                        )
+                    }
                 }
-            }
-        }
+            },
+            windowInsets = WindowInsets(top = room.calculateTopPadding()),
+            colors = TopAppBarDefaults.topAppBarColors(
+                containerColor = colors.surface,
+                scrolledContainerColor = colors.surfaceContainer,
+            ),
+            scrollBehavior = scrollBehavior,
+        )
 
-        Spacer(Modifier.height(14.dp))
-
-        // Capture controls right at the top.
-        Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = if (listening) colors.primaryContainer else colors.surfaceContainerHigh,
-            modifier = Modifier.fillMaxWidth()
+        Column(
+            Modifier
+                .fillMaxSize()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(
+                    start = room.calculateStartPadding(dir) + 18.dp,
+                    end = room.calculateEndPadding(dir) + 18.dp,
+                    top = 6.dp,
+                    bottom = room.calculateBottomPadding() + 24.dp,
+                )
         ) {
-            Column(Modifier.padding(16.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            val cardBg by animateColorAsState(
+                targetValue = if (listening) colors.primaryContainer else colors.surfaceContainerHigh,
+                animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+                label = "captureCardBg",
+            )
+            Surface(
+                shape = RoundedCornerShape(30.dp),
+                color = cardBg,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(16.dp)) {
                     if (listening) {
-                        Button(
-                            onClick = { YapAmbientService.stop(activity) },
-                            shapes = ButtonDefaults.shapes(),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.Stop, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Stop capture")
-                        }
-                        FilledTonalButton(
-                            onClick = {
+                        YapActionPair(
+                            leadingLabel = "Stop capture",
+                            leadingIcon = Icons.Rounded.Stop,
+                            onLeading = { YapAmbientService.stop(activity) },
+                            trailingLabel = "Mark",
+                            trailingIcon = Icons.Rounded.BookmarkAdd,
+                            onTrailing = {
                                 repo.addBookmark()
                                 app.haptics.lightClick()
                                 app.emit("Moment bookmarked")
                             },
-                            shapes = ButtonDefaults.shapes()
-                        ) {
-                            Icon(Icons.Rounded.BookmarkAdd, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Mark")
-                        }
-                    } else {
-                        Button(
-                            onClick = {
-                                if (settings.privacyLockEnabled) {
-                                    app.emit("Turn off Privacy Lock in Settings first")
-                                } else {
-                                    activity.requestNotifications()
-                                    YapAmbientService.start(activity, meeting = false)
-                                }
-                            },
-                            shapes = ButtonDefaults.shapes(),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.Hearing, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Start listening")
-                        }
-                        FilledTonalButton(
-                            onClick = {
-                                if (settings.privacyLockEnabled) {
-                                    app.emit("Turn off Privacy Lock in Settings first")
-                                } else {
-                                    activity.requestNotifications()
-                                    YapAmbientService.start(activity, meeting = true)
-                                }
-                            },
-                            shapes = ButtonDefaults.shapes()
-                        ) {
-                            Icon(Icons.Rounded.Groups, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Meeting")
-                        }
-                    }
-                }
-                SharedMeetingRow(activity)
-                AnimatedVisibility(listening && !capturePaused, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                    Column {
-                        Spacer(Modifier.height(10.dp))
-                        YapWaveform(
-                            level = liveLevel,
-                            active = true,
-                            color = colors.primary,
-                            modifier = Modifier.fillMaxWidth().height(30.dp)
+                            trailingPrimary = false,
+                            leadingWeight = 1.45f,
+                            trailingWeight = 1f,
+                            modifier = Modifier.fillMaxWidth(),
                         )
-                        if (liveText.isNotBlank()) {
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                "…$liveText",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.onPrimaryContainer,
-                                maxLines = 2
+                    } else {
+                        val chevronRot by animateFloatAsState(
+                            targetValue = if (startMenuExpanded) 180f else 0f,
+                            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                            label = "startMenuChevron",
+                        )
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                            SplitButtonLayout(
+                                leadingButton = {
+                                    SplitButtonDefaults.LeadingButton(
+                                        onClick = { startCapture(meeting = false) },
+                                    ) {
+                                        Icon(Icons.Rounded.Hearing, null, Modifier.size(SplitButtonDefaults.LeadingIconSize))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Start listening", style = MaterialTheme.typography.labelLargeEmphasized)
+                                    }
+                                },
+                                trailingButton = {
+                                    SplitButtonDefaults.TrailingButton(
+                                        checked = startMenuExpanded,
+                                        onCheckedChange = { startMenuExpanded = it },
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.KeyboardArrowDown,
+                                            contentDescription = "Capture modes",
+                                            modifier = Modifier
+                                                .size(SplitButtonDefaults.TrailingIconSize)
+                                                .graphicsLayer { rotationZ = chevronRot },
+                                        )
+                                    }
+                                },
                             )
-                        }
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(14.dp))
-
-        // Summary | Transcript switch
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
-        ) {
-            ToggleButton(
-                checked = viewMode == CatchUpMode.Summary,
-                onCheckedChange = {
-                    app.haptics.keyTick()
-                    viewMode = CatchUpMode.Summary
-                },
-                shapes = ButtonGroupDefaults.connectedLeadingButtonShapes(),
-                modifier = Modifier.weight(1f).height(46.dp)
-            ) {
-                Text("Summary", style = MaterialTheme.typography.titleSmall)
-            }
-            ToggleButton(
-                checked = viewMode == CatchUpMode.Transcript,
-                onCheckedChange = {
-                    app.haptics.keyTick()
-                    viewMode = CatchUpMode.Transcript
-                },
-                shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
-                modifier = Modifier.weight(1f).height(46.dp)
-            ) {
-                Text(
-                    if (turns.isEmpty()) "Transcript" else "Transcript (${turns.size})",
-                    style = MaterialTheme.typography.titleSmall
-                )
-            }
-        }
-
-        Spacer(Modifier.height(14.dp))
-
-        AnimatedContent(
-            targetState = viewMode,
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
-            label = "catchUpMode"
-        ) { mode ->
-            if (mode == CatchUpMode.Summary) {
-                Column {
-                    // 5 / 10 / 15 minute window selector
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
-                    ) {
-                        YapCatchUpWindow.entries.forEachIndexed { i, w ->
-                            ToggleButton(
-                                checked = w == window,
-                                onCheckedChange = {
-                                    app.haptics.lightClick()
-                                    repo.updateSettings { it.copy(defaultCatchUpWindow = w) }
-                                },
-                                shapes = when (i) {
-                                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                                    YapCatchUpWindow.entries.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                                },
-                                modifier = Modifier.weight(1f).height(44.dp)
+                            DropdownMenuPopup(
+                                expanded = startMenuExpanded,
+                                onDismissRequest = { startMenuExpanded = false },
                             ) {
-                                Text(w.displayTitle, style = MaterialTheme.typography.labelLarge)
+                                DropdownMenuGroup(
+                                    shapes = MenuDefaults.groupShape(0, 1),
+                                    containerColor = MenuDefaults.groupVibrantContainerColor,
+                                ) {
+                                    DropdownMenuItem(
+                                        onClick = {
+                                            startMenuExpanded = false
+                                            startCapture(meeting = true)
+                                        },
+                                        text = { Text("Start meeting", style = MaterialTheme.typography.labelLargeEmphasized) },
+                                        leadingIcon = { Icon(Icons.Rounded.Groups, null, Modifier.size(18.dp)) },
+                                        shape = MenuDefaults.itemShape(0, 3).shape,
+                                        colors = MenuDefaults.itemVibrantColors(),
+                                    )
+                                    DropdownMenuItem(
+                                        onClick = {
+                                            startMenuExpanded = false
+                                            sharedSheetOpen = true
+                                        },
+                                        text = { Text("Share with another phone", style = MaterialTheme.typography.labelLarge) },
+                                        leadingIcon = { Icon(Icons.Rounded.Smartphone, null, Modifier.size(18.dp)) },
+                                        shape = MenuDefaults.itemShape(1, 3).shape,
+                                        colors = MenuDefaults.itemVibrantColors(),
+                                    )
+                                    if (turns.isEmpty()) {
+                                        DropdownMenuItem(
+                                            onClick = {
+                                                startMenuExpanded = false
+                                                repo.seedSampleConversation()
+                                            },
+                                            text = { Text("Load sample conversation", style = MaterialTheme.typography.labelLarge) },
+                                            leadingIcon = { Icon(Icons.Rounded.Science, null, Modifier.size(18.dp)) },
+                                            shape = MenuDefaults.itemShape(2, 3).shape,
+                                            colors = MenuDefaults.itemVibrantColors(),
+                                        )
+                                    } else {
+                                        DropdownMenuItem(
+                                            onClick = {
+                                                startMenuExpanded = false
+                                                repo.clearTimeline()
+                                            },
+                                            text = { Text("Clear timeline (${turns.size})", style = MaterialTheme.typography.labelLarge) },
+                                            leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null, Modifier.size(18.dp)) },
+                                            shape = MenuDefaults.itemShape(2, 3).shape,
+                                            colors = MenuDefaults.itemVibrantColors(),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
 
-                    Spacer(Modifier.height(14.dp))
+                    SharedMeetingRow(activity)
 
-                    Surface(shape = RoundedCornerShape(30.dp), color = colors.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(20.dp)) {
-                            // Calm, structured header
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    Modifier.size(42.dp).clip(MaterialShapes.SoftBurst.toShape()).background(colors.primaryContainer),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        if (summary.isPrivacyLocked) Icons.Rounded.Lock else Icons.Rounded.Groups,
-                                        null,
-                                        Modifier.size(20.dp),
-                                        tint = colors.onPrimaryContainer
-                                    )
-                                }
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        text = when {
-                                            summary.isPrivacyLocked -> "Privacy Lock active"
-                                            summary.isEmpty -> "Quiet last ${window.displayTitle}"
-                                            else -> "${summary.turnCount} turns · ${summary.speakerCount} voice${if (summary.speakerCount == 1) "" else "s"}"
-                                        },
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = colors.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    AnimatedVisibility(
+                        visible = listening,
+                        enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                        exit = shrinkVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+                    ) {
+                        val liveAmp by animateFloatAsState(
+                            targetValue = if (capturePaused) 0f else (0.35f + liveLevel * 0.65f).coerceIn(0f, 1f),
+                            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                            label = "ambientWaveAmp",
+                        )
+                        Column {
+                            Spacer(Modifier.height(12.dp))
+                            LinearWavyProgressIndicator(
+                                progress = { 1f },
+                                color = colors.primary,
+                                trackColor = colors.onPrimaryContainer.copy(alpha = 0.14f),
+                                amplitude = { liveAmp },
+                                wavelength = 24.dp,
+                                stopSize = 0.dp,
+                                modifier = Modifier.fillMaxWidth().height(12.dp),
+                            )
+                            if (liveText.isNotBlank() && !capturePaused) {
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    "…$liveText",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.onPrimaryContainer,
+                                    maxLines = 2,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            // Real ButtonGroup Summary | Transcript switch with squish physics
+            YapConnectedButtonGroup(
+                items = CatchUpMode.entries,
+                selected = viewMode,
+                onSelect = { m ->
+                    app.haptics.keyTick()
+                    viewMode = m
+                },
+            ) { mode ->
+                Text(
+                    if (mode == CatchUpMode.Transcript && turns.isNotEmpty()) "Transcript (${turns.size})" else mode.label,
+                    style = MaterialTheme.typography.titleSmallEmphasized,
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            val modeFade = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+            AnimatedContent(
+                targetState = viewMode,
+                transitionSpec = { fadeIn(modeFade) togetherWith fadeOut(modeFade) },
+                label = "catchUpMode",
+            ) { mode ->
+                if (mode == CatchUpMode.Summary) {
+                    Column {
+                        // Real ButtonGroup 5 / 10 / 15 minute window selector
+                        YapConnectedButtonGroup(
+                            items = YapCatchUpWindow.entries,
+                            selected = window,
+                            onSelect = { w ->
+                                app.haptics.lightClick()
+                                repo.updateSettings { it.copy(defaultCatchUpWindow = w) }
+                            },
+                            itemHeight = 44.dp,
+                        ) { w ->
+                            Text(w.displayTitle, style = MaterialTheme.typography.labelLargeEmphasized)
+                        }
+
+                        Spacer(Modifier.height(14.dp))
+
+                        Surface(shape = RoundedCornerShape(30.dp), color = colors.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(20.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (aiBusy) {
+                                        ContainedLoadingIndicator(Modifier.size(44.dp))
+                                    } else {
+                                        YapMorphBadge(
+                                            from = MaterialShapes.SoftBurst,
+                                            to = MaterialShapes.Sunny,
+                                            morphed = listening,
+                                            containerColor = colors.primaryContainer,
+                                            size = 44.dp,
+                                            rotateDegrees = 32f,
+                                        ) {
+                                            Icon(
+                                                if (summary.isPrivacyLocked) Icons.Rounded.Lock else Icons.Rounded.Groups,
+                                                null,
+                                                Modifier.size(20.dp),
+                                                tint = colors.onPrimaryContainer,
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
                                         Text(
-                                            summary.timeSpanDescription,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = colors.onSurfaceVariant
+                                            text = when {
+                                                summary.isPrivacyLocked -> "Privacy Lock active"
+                                                summary.isEmpty -> "Quiet last ${window.displayTitle}"
+                                                else -> "${summary.turnCount} turns · ${summary.speakerCount} voice${if (summary.speakerCount == 1) "" else "s"}"
+                                            },
+                                            style = MaterialTheme.typography.titleMediumEmphasized,
+                                            color = colors.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
-                                        if (!summary.isPrivacyLocked && !summary.isEmpty) {
-                                            Text(" · ", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-                                            if (aiBusy) {
-                                                LoadingIndicator(Modifier.size(13.dp), color = colors.primary)
-                                                Spacer(Modifier.width(4.dp))
-                                                Text("Summarizing…", style = MaterialTheme.typography.labelMedium, color = colors.primary)
-                                            } else {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                summary.timeSpanDescription,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = colors.onSurfaceVariant,
+                                            )
+                                            if (!summary.isPrivacyLocked && !summary.isEmpty) {
+                                                Text(" · ", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
                                                 Text(
-                                                    if (aiSummary != null) "\u2728 Gemini Nano" else "On-device",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = if (aiSummary != null) colors.primary else colors.onSurfaceVariant
+                                                    if (aiBusy) "Summarizing…" else if (aiSummary != null) "\u2728 Gemini Nano" else "On-device",
+                                                    style = MaterialTheme.typography.labelMediumEmphasized,
+                                                    color = if (aiBusy || aiSummary != null) colors.primary else colors.onSurfaceVariant,
                                                 )
                                             }
                                         }
                                     }
                                 }
-                            }
 
-                            // Single-line sleek speaker strip (max 3 chips + "+N" sheet trigger, never a crowded wall!)
-                            if (speakerStats.isNotEmpty()) {
-                                Spacer(Modifier.height(14.dp))
-                                val shownSpeakers = speakerStats.take(3)
-                                val hiddenCount = (speakerStats.size - shownSpeakers.size).coerceAtLeast(0)
-                                Row(
-                                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    shownSpeakers.forEach { stat ->
-                                        CompactSpeakerPill(
-                                            name = stat.name,
-                                            onClick = { renaming = stat.key to stat.name }
-                                        )
-                                    }
-                                    if (hiddenCount > 0) {
-                                        Box(
-                                            Modifier
-                                                .clip(RoundedCornerShape(50))
-                                                .background(colors.secondaryContainer)
-                                                .clickable { showAllSpeakers = true }
-                                                .padding(horizontal = 11.dp, vertical = 6.dp)
-                                        ) {
-                                            Text(
-                                                "+$hiddenCount more",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = colors.onSecondaryContainer
+                                if (speakerStats.isNotEmpty()) {
+                                    Spacer(Modifier.height(14.dp))
+                                    val shownSpeakers = speakerStats.take(3)
+                                    val hiddenCount = (speakerStats.size - shownSpeakers.size).coerceAtLeast(0)
+                                    Row(
+                                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        shownSpeakers.forEach { stat ->
+                                            CompactSpeakerPill(
+                                                name = stat.name,
+                                                onClick = { renaming = stat.key to stat.name },
                                             )
                                         }
-                                    }
-                                }
-                            }
-
-                            Spacer(Modifier.height(16.dp))
-
-                            if (summary.bullets.isEmpty()) {
-                                Text(
-                                    if (summary.isPrivacyLocked) "Turn off Privacy Lock in Settings to see summaries."
-                                    else "Nothing captured in the last ${window.displayTitle}. Tap Start listening above, or sync from your Mac.",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = colors.onSurfaceVariant
-                                )
-                            } else {
-                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    summary.bullets.forEachIndexed { idx, raw ->
-                                        if (idx > 0) {
-                                            HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.35f))
+                                        if (hiddenCount > 0) {
+                                            Box(
+                                                Modifier
+                                                    .clip(RoundedCornerShape(50))
+                                                    .background(colors.secondaryContainer)
+                                                    .clickable { showAllSpeakers = true }
+                                                    .padding(horizontal = 11.dp, vertical = 6.dp)
+                                            ) {
+                                                Text(
+                                                    "+$hiddenCount more",
+                                                    style = MaterialTheme.typography.labelMediumEmphasized,
+                                                    color = colors.onSecondaryContainer,
+                                                )
+                                            }
                                         }
-                                        EditorialBullet(raw)
                                     }
                                 }
-                            }
 
-                            Spacer(Modifier.height(18.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilledTonalButton(
-                                    onClick = { app.tts.toggleSpeak(summary.shareableText) },
-                                    enabled = !summary.isEmpty,
-                                    shapes = ButtonDefaults.shapes()
-                                ) {
-                                    Icon(if (speaking) Icons.Rounded.Stop else Icons.AutoMirrored.Rounded.VolumeUp, null, Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(if (speaking) "Stop" else "Read aloud")
+                                Spacer(Modifier.height(16.dp))
+
+                                if (summary.bullets.isEmpty()) {
+                                    Text(
+                                        if (summary.isPrivacyLocked) "Turn off Privacy Lock in Settings to see summaries."
+                                        else "Nothing captured in the last ${window.displayTitle}. Tap Start listening above, or sync from your Mac.",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = colors.onSurfaceVariant,
+                                    )
+                                } else {
+                                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        summary.bullets.forEachIndexed { idx, raw ->
+                                            if (idx > 0) {
+                                                HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.35f))
+                                            }
+                                            EditorialBullet(raw)
+                                        }
+                                    }
                                 }
-                                FilledTonalIconButton(
-                                    onClick = {
-                                        app.copyToClipboard(summary.shareableText)
-                                        app.emit("Catch-Up copied")
-                                    },
-                                    enabled = !summary.isEmpty,
-                                    shapes = IconButtonDefaults.shapes()
-                                ) { Icon(Icons.Rounded.ContentCopy, "Copy") }
+
+                                Spacer(Modifier.height(18.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    YapReadAloudIconButton(
+                                        speaking = speaking,
+                                        enabled = !summary.isEmpty,
+                                        onClick = { app.tts.toggleSpeak(summary.shareableText) },
+                                    )
+                                    Text(
+                                        if (speaking) "Reading aloud…" else "Read aloud",
+                                        style = MaterialTheme.typography.labelLargeEmphasized,
+                                        color = if (summary.isEmpty) colors.onSurfaceVariant.copy(alpha = 0.5f) else colors.onSurface,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable(enabled = !summary.isEmpty) { app.tts.toggleSpeak(summary.shareableText) }
+                                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    FilledTonalIconButton(
+                                        onClick = {
+                                            app.copyToClipboard(summary.shareableText)
+                                            app.emit("Catch-Up copied")
+                                        },
+                                        enabled = !summary.isEmpty,
+                                        shapes = IconButtonDefaults.shapes(),
+                                    ) { Icon(Icons.Rounded.ContentCopy, "Copy") }
+                                }
                             }
-                        }
-                    }
-                }
-            } else {
-                if (timeline.isEmpty()) {
-                    Surface(shape = RoundedCornerShape(30.dp), color = colors.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
-                        Column(
-                            Modifier.fillMaxWidth().padding(28.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text("No transcript yet", style = MaterialTheme.typography.titleMedium, color = colors.onSurface)
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                "Start listening above to see speaker-labeled turns arrive live.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.onSurfaceVariant
-                            )
                         }
                     }
                 } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        timeline.take(80).forEach { entry ->
-                            when (entry) {
-                                is TimelineItem.Bookmark -> BookmarkRow(entry.bookmark)
-                                is TimelineItem.Turn -> TranscriptTurnRow(
-                                    turn = entry.turn,
-                                    onRenameSpeaker = { renaming = entry.turn.speakerKey to entry.turn.speaker }
+                    if (timeline.isEmpty()) {
+                        Surface(shape = RoundedCornerShape(30.dp), color = colors.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(28.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Text("No transcript yet", style = MaterialTheme.typography.titleMediumEmphasized, color = colors.onSurface)
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    "Start listening above to see speaker-labeled turns arrive live.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.onSurfaceVariant,
                                 )
+                            }
+                        }
+                    } else {
+                        val visibleItems = remember(timeline) { timeline.take(80) }
+                        Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                            visibleItems.forEachIndexed { idx, entry ->
+                                when (entry) {
+                                    is TimelineItem.Bookmark -> BookmarkRow(entry.bookmark, idx, visibleItems.size)
+                                    is TimelineItem.Turn -> TranscriptTurnRow(
+                                        turn = entry.turn,
+                                        index = idx,
+                                        count = visibleItems.size,
+                                        onRenameSpeaker = { renaming = entry.turn.speakerKey to entry.turn.speaker },
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
         }
-
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-            if (turns.isEmpty()) {
-                TextButton(onClick = { repo.seedSampleConversation() }) { Text("Load a sample conversation") }
-            } else {
-                TextButton(onClick = { repo.clearTimeline() }) { Text("Clear timeline (${turns.size} turns)") }
-            }
-        }
-        Spacer(Modifier.height(24.dp))
     }
 }
 
@@ -643,17 +732,17 @@ private fun CompactSpeakerPill(name: String, onClick: () -> Unit) {
             .background(colors.surfaceContainerHighest)
             .clickable(onClick = onClick)
             .padding(start = 6.dp, end = 10.dp, top = 5.dp, bottom = 5.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         val (dotBg, dotFg) = speakerChipColors(name)
         Box(
             Modifier.size(20.dp).clip(CircleShape).background(dotBg),
-            contentAlignment = Alignment.Center
+            contentAlignment = Alignment.Center,
         ) {
             Text(
                 name.firstOrNull()?.uppercaseChar()?.toString() ?: "?",
                 style = MaterialTheme.typography.labelSmall,
-                color = dotFg
+                color = dotFg,
             )
         }
         Spacer(Modifier.width(6.dp))
@@ -661,7 +750,7 @@ private fun CompactSpeakerPill(name: String, onClick: () -> Unit) {
             name,
             style = MaterialTheme.typography.labelMedium,
             color = colors.onSurface,
-            maxLines = 1
+            maxLines = 1,
         )
         if (unnamed) {
             Spacer(Modifier.width(4.dp))
@@ -685,7 +774,7 @@ private fun EditorialBullet(raw: String) {
         if (parsed.tag != null || parsed.speaker != null) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (parsed.tag != null && tagColors != null) {
                     Text(
@@ -696,14 +785,14 @@ private fun EditorialBullet(raw: String) {
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .background(tagColors.first)
-                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
                     )
                 }
                 if (parsed.speaker != null) {
                     Text(
                         parsed.speaker,
                         style = MaterialTheme.typography.labelMedium,
-                        color = colors.onSurfaceVariant
+                        color = colors.onSurfaceVariant,
                     )
                 }
             }
@@ -711,30 +800,30 @@ private fun EditorialBullet(raw: String) {
         Text(
             parsed.body,
             style = MaterialTheme.typography.bodyLarge,
-            color = colors.onSurface
+            color = colors.onSurface,
         )
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun TranscriptTurnRow(turn: YapTranscriptTurn, onRenameSpeaker: () -> Unit) {
+private fun TranscriptTurnRow(turn: YapTranscriptTurn, index: Int, count: Int, onRenameSpeaker: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val time = remember(turn.timestampMillis) {
         DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(turn.timestampMillis))
     }
-    Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = colors.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth()
+    SegmentedListItem(
+        shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+        colors = yapSegmentedItemColors(),
     ) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CompactSpeakerPill(name = turn.speaker, onClick = onRenameSpeaker)
                 Spacer(Modifier.weight(1f))
                 Text(
                     "${if (turn.source == YapTurnSource.MEETING) "Meeting" else "Ambient"} · $time",
                     style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant
+                    color = colors.onSurfaceVariant,
                 )
             }
             Spacer(Modifier.height(8.dp))
@@ -756,7 +845,7 @@ private fun TranscriptTurnRow(turn: YapTranscriptTurn, onRenameSpeaker: () -> Un
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(bg)
-                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
                         )
                     }
                 }
@@ -765,29 +854,28 @@ private fun TranscriptTurnRow(turn: YapTranscriptTurn, onRenameSpeaker: () -> Un
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun BookmarkRow(bookmark: YapMomentBookmark) {
+private fun BookmarkRow(bookmark: YapMomentBookmark, index: Int, count: Int) {
     val colors = MaterialTheme.colorScheme
     val time = remember(bookmark.timestampMillis) {
         DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(bookmark.timestampMillis))
     }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(colors.secondaryContainer.copy(alpha = 0.6f))
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
+    SegmentedListItem(
+        shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
+        colors = yapSegmentedItemColors(containerColor = colors.secondaryContainer.copy(alpha = 0.65f)),
+        leadingContent = {
+            Icon(Icons.Rounded.Bookmark, null, Modifier.size(18.dp), tint = colors.onSecondaryContainer)
+        },
+        trailingContent = {
+            Text(time, style = MaterialTheme.typography.labelSmall, color = colors.onSecondaryContainer.copy(alpha = 0.8f))
+        },
     ) {
-        Icon(Icons.Rounded.Bookmark, null, Modifier.size(16.dp), tint = colors.onSecondaryContainer)
-        Spacer(Modifier.width(8.dp))
         Text(
             "Moment marked · ${bookmark.offsetLabel}",
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelLargeEmphasized,
             color = colors.onSecondaryContainer,
-            modifier = Modifier.weight(1f)
         )
-        Text(time, style = MaterialTheme.typography.labelSmall, color = colors.onSecondaryContainer.copy(alpha = 0.8f))
     }
 }
 
@@ -811,7 +899,7 @@ private fun RenameSpeakerDialog(current: String, onDismiss: () -> Unit, onSave: 
             Column {
                 Text(
                     "Yap learns this voice and labels it automatically from now on.",
-                    style = MaterialTheme.typography.bodyMedium
+                    style = MaterialTheme.typography.bodyMedium,
                 )
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
@@ -822,6 +910,6 @@ private fun RenameSpeakerDialog(current: String, onDismiss: () -> Unit, onSave: 
         },
         dismissButton = {
             TextButton(onClick = { onSave("You") }) { Text("That's me") }
-        }
+        },
     )
 }

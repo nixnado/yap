@@ -164,6 +164,7 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
         notesRemoved = emptyList()
         if (drawer == KeyboardDrawer.Notes) drawer = KeyboardDrawer.None
         desk.clear()
+        noteSized()
     }
 
     fun writeInNote(connection: InputConnection, info: EditorInfo) {
@@ -284,14 +285,17 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
         return ComposeView(this).apply {
             setViewTreeLifecycleOwner(this@YapInputMethodService)
             setViewTreeSavedStateRegistryOwner(this@YapInputMethodService)
-            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+            // Keep the Compose tree warm across IME show/hide cycles so rising never stutters.
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnLifecycleDestroyed(this@YapInputMethodService))
             androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
-                val nav = insets.getInsets(
-                    androidx.core.view.WindowInsetsCompat.Type.navigationBars() or
-                        androidx.core.view.WindowInsetsCompat.Type.tappableElement()
+                val nav = insets.getInsetsIgnoringVisibility(
+                    androidx.core.view.WindowInsetsCompat.Type.navigationBars()
                 ).bottom
-                bottomInsetPx = if (nav > 0) nav else systemSize("navigation_bar_frame_height")
-                android.util.Log.d("YapIME", "bottom inset nav=$nav applied=$bottomInsetPx")
+                val next = if (nav > 0) nav else systemSize("navigation_bar_frame_height")
+                if (next != bottomInsetPx) {
+                    bottomInsetPx = next
+                    android.util.Log.d("YapIME", "bottom inset nav=$nav applied=$bottomInsetPx")
+                }
                 insets
             }
             bottomInsetPx = systemSize("navigation_bar_frame_height")
@@ -342,6 +346,10 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
     override fun onWindowHidden() {
         keepMacFresh?.cancel()
         yap.gestures.detach(gestures)
+        // Settle newly learned reachability weights while off-screen so keys never jitter during rise.
+        if (settings.keyboardAdaptiveMode != com.yapdictate.android.core.AdaptiveKeyMode.OFF) {
+            YapKeyReachability.commitSessionLayout(immediate = false)
+        }
         super.onWindowHidden()
     }
 
@@ -373,10 +381,6 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
             voiceMode = false
             drawer = KeyboardDrawer.None
             yap.clipboard.refreshFromSystem()
-            // Settle any newly learned reachability weights cleanly between sessions (never mid-word).
-            if (settings.keyboardAdaptiveMode != com.yapdictate.android.core.AdaptiveKeyMode.OFF) {
-                YapKeyReachability.commitSessionLayout(immediate = false)
-            }
         }
         enterField(info)
     }
@@ -474,12 +478,13 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
         // float cleanly over the app without clipping or pushing app content up.
         val density = resources.displayMetrics.density
         val room = if (noteOpen) noteSpace.value + NoteHeadroomDp else PopupHeadroomDp
-        val keysTop = (room * density).toInt()
+        val baseTop = outInsets.contentTopInsets.coerceAtLeast(0)
+        val keysTop = baseTop + (room * density).toInt()
         // A note lies over the app, which keeps the room it had and has nothing to lay out again.
         outInsets.contentTopInsets = keysTop
         outInsets.visibleTopInsets = keysTop
         if (noteOpen) {
-            val noteTop = keysTop - ((minOf(noteHeight, noteSpace - NoteGap) + NoteGap).value * density).toInt()
+            val noteTop = (keysTop - ((minOf(noteHeight, noteSpace - NoteGap) + NoteGap).value * density).toInt()).coerceAtLeast(0)
             outInsets.touchableInsets = Insets.TOUCHABLE_INSETS_REGION
             window.window?.decorView?.let { outInsets.touchableRegion.set(0, noteTop, it.width, it.height) }
         } else {

@@ -85,7 +85,6 @@ import com.yapdictate.android.ui.components.DockRoom
 import com.yapdictate.android.ui.components.LocalPageRoom
 import com.yapdictate.android.ui.components.PageDock
 import com.yapdictate.android.ui.components.rememberPageDockState
-import com.yapdictate.android.ui.screens.freshNote
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.lifecycle.repeatOnLifecycle
@@ -307,7 +306,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun YapRoot(
     tab: YapTab,
@@ -335,22 +334,27 @@ private fun YapRoot(
     LaunchedEffect(tab) { dock.folded = false }
 
     val edges = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
+    val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
     val way = LocalLayoutDirection.current
+    // Continuously absorb dock room into the rising IME height so content never dips or snaps.
+    val dockClearance = (edges.calculateBottomPadding() + DockRoom - imeBottom).coerceAtLeast(12.dp)
     val room = PaddingValues(
         start = edges.calculateStartPadding(way), end = edges.calculateEndPadding(way), top = edges.calculateTopPadding(),
-        bottom = if (typing) 12.dp else edges.calculateBottomPadding() + DockRoom
+        bottom = dockClearance
     )
 
     Surface(color = colors.surface, contentColor = colors.onSurface) {
         Box(Modifier.fillMaxSize().nestedScroll(dock.scrolls)) {
             CompositionLocalProvider(LocalPageRoom provides room) {
+                val tabSpatial = MaterialTheme.motionScheme.fastSpatialSpec<androidx.compose.ui.unit.IntOffset>()
+                val tabEffects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
                 AnimatedContent(
                     targetState = tab,
                     transitionSpec = {
                         // The way you went along the dock.
                         val on = if (targetState > initialState) 1 else -1
-                        (fadeIn(tween(170)) + slideInHorizontally(spring(dampingRatio = 0.86f, stiffness = 520f)) { on * it / 9 })
-                            .togetherWith(fadeOut(tween(80)) + slideOutHorizontally(tween(120)) { -on * it / 16 })
+                        (fadeIn(tabEffects) + slideInHorizontally(tabSpatial) { on * it / 9 })
+                            .togetherWith(fadeOut(tabEffects) + slideOutHorizontally(tabSpatial) { -on * it / 16 })
                     },
                     label = "tab"
                 ) { t ->
@@ -386,10 +390,7 @@ private fun YapRoot(
             )
             PageDock(
                 tab, onTab, dock, visible = docked, haptics = activity.yap.haptics,
-                onNewNote = {
-                    activity.yap.haptics.lightClick()
-                    activity.openNote = freshNote(activity.yap.notes)
-                },
+                onNewNote = null,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = edges.calculateBottomPadding() + 6.dp)
             )
         }

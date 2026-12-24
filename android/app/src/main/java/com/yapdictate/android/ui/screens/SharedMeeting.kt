@@ -83,7 +83,7 @@ fun SharedMeetingRow(activity: MainActivity) {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun SharedMeetingSheet(activity: MainActivity, onClose: () -> Unit) {
+internal fun SharedMeetingSheet(activity: MainActivity, onClose: () -> Unit) {
     val app = activity.yap
     val link = app.meetingLink
     val state by link.state.collectAsState()

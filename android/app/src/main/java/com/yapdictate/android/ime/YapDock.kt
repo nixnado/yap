@@ -29,11 +29,14 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Mood
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -63,6 +66,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.yapdictate.android.service.YapHaptic
+import com.yapdictate.android.speech.DictationState
+import com.yapdictate.android.ui.components.YapMorphBadge
 import com.yapdictate.android.yap
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -279,16 +284,27 @@ internal fun overshoot(p: Float): Float {
  * Tap to talk hands-free, or hold and let go to insert. In the middle of the bar when nothing is
  * typed, and out of the words' way at its right when something is.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun MicButton(ime: YapInputMethodService, centred: Boolean, touch: DockTouch, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
+    val speechState by ime.speech.state.collectAsState()
+    val activeVoice = speechState is DictationState.Listening || speechState is DictationState.Finishing
     var pressed by remember { mutableStateOf(false) }
-    val lit = pressed || centred && touch.slot == MIC
-    val scale by animateFloatAsState(if (lit) 1.16f else 1f, spring(dampingRatio = 0.5f, stiffness = 1_600f), label = "mic")
-    val size by animateDpAsState(if (centred) 42.dp else 38.dp, spring(dampingRatio = 0.6f, stiffness = 600f), label = "micSize")
-    val back by animateColorAsState(if (lit) colors.primary else if (centred) colors.primaryContainer else colors.secondaryContainer, tween(140), label = "micBack")
-    val ink by animateColorAsState(if (lit) colors.onPrimary else if (centred) colors.onPrimaryContainer else colors.onSecondaryContainer, tween(140), label = "micInk")
+    val lit = pressed || activeVoice || (centred && touch.slot == MIC)
+    val scale by animateFloatAsState(if (lit) 1.16f else 1f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "mic")
+    val size by animateDpAsState(if (centred) 44.dp else 40.dp, MaterialTheme.motionScheme.fastSpatialSpec(), label = "micSize")
+    val back by animateColorAsState(
+        if (lit) colors.primary else if (centred) colors.primaryContainer else colors.secondaryContainer,
+        MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "micBack",
+    )
+    val ink by animateColorAsState(
+        if (lit) colors.onPrimary else if (centred) colors.onPrimaryContainer else colors.onSecondaryContainer,
+        MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "micInk",
+    )
     Box(
         modifier
             .size(48.dp)
@@ -310,9 +326,14 @@ internal fun MicButton(ime: YapInputMethodService, centred: Boolean, touch: Dock
             },
         contentAlignment = Alignment.Center
     ) {
-        Box(
-            Modifier.graphicsLayer { scaleX = scale; scaleY = scale }.size(size).clip(CircleShape).background(back),
-            contentAlignment = Alignment.Center
+        YapMorphBadge(
+            from = MaterialShapes.Circle,
+            to = MaterialShapes.SoftBurst,
+            morphed = lit,
+            containerColor = back,
+            size = size,
+            rotateDegrees = 32f,
+            modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale },
         ) {
             Icon(Icons.Rounded.Mic, "Dictate (tap or hold)", Modifier.size(if (centred) 22.dp else 20.dp), tint = ink)
         }
