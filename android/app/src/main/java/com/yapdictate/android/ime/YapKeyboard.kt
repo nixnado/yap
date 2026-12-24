@@ -1,5 +1,8 @@
 package com.yapdictate.android.ime
 
+import androidx.compose.ui.unit.toSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -158,6 +161,10 @@ private val KeyHeight = 52.dp
 /** Sideways there's little screen to share with the app you're typing in. */
 private val KeyHeightShort = 37.dp
 private val LocalKeyHeight = staticCompositionLocalOf { KeyHeight }
+/** A key that shares its place with the camera has room for its letter and nothing else. */
+private val LocalTight = compositionLocalOf { false }
+/** What the camera covers, on the screen. */
+private val LocalCutouts = compositionLocalOf<List<Rect>> { emptyList() }
 /** What the space bar says: whom your words are going to. */
 private val LocalWhose = compositionLocalOf<String?> { null }
 private const val SHORT_SCREEN_DP = 480
@@ -241,6 +248,8 @@ internal fun YapKeyboard(ime: YapInputMethodService, splash: Splash) {
                 .then(splash.modifier)
                 .padding(bottom = with(LocalDensity.current) { ime.bottomInsetPx.toDp() })
         ) {
+            // The colour goes from edge to edge, and so do the keys. What you read stays clear of the camera.
+            val sides = with(LocalDensity.current) { PaddingValues(start = ime.cutLeftPx.toDp(), end = ime.cutRightPx.toDp()) }
             KeyboardToolbar(ime, deckMode, ribbon, people, onLabel = { dockLabel = it })
             AnimatedContent(
                 targetState = deckMode,
@@ -254,9 +263,9 @@ internal fun YapKeyboard(ime: YapInputMethodService, splash: Splash) {
                 label = "kbDeck"
             ) { mode ->
                 // Talking needs its whole panel; the rest fits or scrolls.
-                Box(Modifier.fillMaxWidth().height(keysAreaHeight(if (mode == KeyboardDeckMode.Voice) KeyHeight else keyHeight))) {
+                Box(Modifier.fillMaxWidth().height(keysAreaHeight(if (mode == KeyboardDeckMode.Voice) KeyHeight else keyHeight)).then(if (mode == KeyboardDeckMode.Keys) Modifier else Modifier.padding(sides))) {
                     when (mode) {
-                        KeyboardDeckMode.Keys -> CompositionLocalProvider(LocalKeyHeight provides keyHeight, LocalWhose provides ime.dressedFor?.let { if (ime.noteOpen) "About ${it.name}" else "To ${it.name}" }) {
+                        KeyboardDeckMode.Keys -> CompositionLocalProvider(LocalKeyHeight provides keyHeight, LocalCutouts provides ime.cutouts, LocalWhose provides ime.dressedFor?.let { if (ime.noteOpen) "About ${it.name}" else "To ${it.name}" }) {
                             KeyGrid(
                                 ime = ime,
                                 ribbon = ribbon,
@@ -275,7 +284,7 @@ internal fun YapKeyboard(ime: YapInputMethodService, splash: Splash) {
             }
         }
 
-        if (ime.noteOpen) NoteCard(ime, bottom = top - NoteGap)
+        if (ime.noteOpen) Box(with(LocalDensity.current) { Modifier.padding(start = ime.cutLeftPx.toDp(), end = ime.cutRightPx.toDp()) }) { NoteCard(ime, bottom = top - NoteGap) }
 
         // Rendered above the clipped keyboard Column so popups float freely into headroom.
         keyPopup?.let { popup ->
@@ -1431,6 +1440,9 @@ private fun RowScope.Key(
         registry.keys[id] = state
         onDispose { if (registry.keys[id] === state) registry.keys.remove(id) }
     }
+    val cutouts = LocalCutouts.current
+    var spot by remember { mutableStateOf(Rect.Zero) }
+    val covered = remember(spot, cutouts) { clearOf(spot, cutouts) }
     val pressed = state.pressed || state.active
     val scale by animateFloatAsState(
         if (pressed) 1.05f else 1f,
@@ -1464,7 +1476,10 @@ private fun RowScope.Key(
         Modifier
             .weight(weight.coerceAtLeast(0.5f))
             .fillMaxHeight()
-            .onGloballyPositioned { state.bounds = it.boundsInRoot() }
+            .onGloballyPositioned {
+                state.bounds = it.boundsInRoot()
+                spot = Rect(it.positionOnScreen(), it.size.toSize())
+            }
             .zIndex(if (pressed) 1f else 0f)
             .graphicsLayer {
                 scaleX = scale
@@ -1485,7 +1500,25 @@ private fun RowScope.Key(
                 }
             },
         contentAlignment = Alignment.Center
-    ) { content(pressed) }
+    ) {
+        // The key is as wide as ever; what's on it moves over to where you can see it.
+        Box(
+            with(LocalDensity.current) { Modifier.fillMaxSize().padding(start = covered.first.toDp(), end = covered.second.toDp()) },
+            contentAlignment = Alignment.Center
+        ) { CompositionLocalProvider(LocalTight provides (covered.first + covered.second > 0f)) { content(pressed) } }
+    }
+}
+
+/** How much of [key] the camera takes, from its left and from its right. */
+internal fun clearOf(key: Rect, cutouts: List<Rect>): Pair<Float, Float> {
+    for (c in cutouts) {
+        if (!c.overlaps(key)) continue
+        val left = c.right - key.left
+        val right = key.right - c.left
+        // On the side where the most is left.
+        return if (left <= right) left.coerceIn(0f, key.width * 0.8f) to 0f else 0f to right.coerceIn(0f, key.width * 0.8f)
+    }
+    return 0f to 0f
 }
 
 @Composable
@@ -1510,7 +1543,7 @@ private fun RowScope.CharKey(
         rippleColor = colors.primary,
     ) { pressed ->
         Box(Modifier.fillMaxSize()) {
-            if (altHint != null) {
+            if (altHint != null && !LocalTight.current) {
                 Text(
                     altHint,
                     fontSize = 9.5.sp,

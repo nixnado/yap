@@ -10,7 +10,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -63,21 +62,37 @@ internal interface HeldRow {
     fun lift(cancelled: Boolean)
 }
 
-private val SlotWidth = 48.dp
+/** As far apart as they get, and as close together. */
+private val Apart = 62.dp
+private val Close = 46.dp
 private const val RISEN = 1.6f
 
+/** Places for [count] things side by side, in the middle of a row that starts at [left]. */
+internal class Spots(private val left: Float, private val width: Float, val count: Int, widest: Float) {
+    val each: Float = if (count == 0) widest else minOf(widest, width / count)
+    fun at(i: Int): Float = left + width / 2 + (i - (count - 1) / 2f) * each
+    /** The one at [x], or -1 off either end. */
+    fun under(x: Float): Int = kotlin.math.floor((x - at(0)) / each + 0.5f).toInt().let { if (it in 0 until count) it else -1 }
+}
+
 /**
- * The people you write to, rolled out over the bar. Slide to one and let go, and the keyboard is
- * theirs. The one it's for already has a cross on it: let go there to have it back.
+ * The people you write to, rolled out in the middle of the bar. Slide to one and let go, and the
+ * keyboard is theirs. The one it's for already has a cross on it: let go there to have it back.
+ * Everyone keeps their place from one time to the next, so your thumb gets to know where they are.
  */
 @Stable
 class PeopleRibbon internal constructor(private val ime: YapInputMethodService, private val scope: CoroutineScope, private val density: Density) : HeldRow {
     internal var row by mutableStateOf<Rect?>(null)
         private set
-    internal var people by mutableStateOf<List<YapPerson?>>(emptyList())
+    internal var people by mutableStateOf<List<YapPerson>>(emptyList())
         private set
-    internal var anchor = 0
+    internal var spots = Spots(0f, 1f, 0, 1f)
         private set
+    /** Where the button is that they come out of. */
+    internal var home = 0f
+        private set
+    /** Someone may well be under the finger already: they only count once it has moved. */
+    private var hasMoved = false
     internal var slot by mutableIntStateOf(-1)
         private set
     internal var finger by mutableFloatStateOf(0f)
@@ -92,11 +107,14 @@ class PeopleRibbon internal constructor(private val ime: YapInputMethodService, 
     override fun rollOut(over: Rect, at: Float): Boolean {
         val all = ime.everyone
         if (all.isEmpty()) return false
-        val slots = (over.width / with(density) { SlotWidth.toPx() }).toInt().coerceIn(5, 14)
-        anchor = ((at - over.left) / (over.width / slots)).toInt().coerceIn(0, slots - 1)
-        people = ribbonSlots(slots, anchor, all)
+        val fit = (over.width / with(density) { Close.toPx() }).toInt().coerceAtLeast(1)
+        // The ones you wrote to last, if there isn't room for all, but in an order that doesn't change.
+        people = all.take(fit).sortedWith(compareBy({ it.createdAtMillis }, { it.id }))
+        spots = Spots(over.left, over.width, people.size, with(density) { Apart.toPx() })
+        home = at
+        hasMoved = false
         finger = at
-        slot = anchor
+        slot = -1
         isHeld = true
         row = over
         moving?.cancel()
@@ -116,8 +134,9 @@ class PeopleRibbon internal constructor(private val ime: YapInputMethodService, 
         if (!isHeld) return
         finger = to.x
         val reach = with(density) { 84.dp.toPx() }
-        val each = over.width / people.size
-        val now = if (to.y < over.top - reach || to.y > over.bottom + reach) -1 else ((to.x - over.left) / each).toInt().coerceIn(people.indices)
+        if (!hasMoved && abs(to.x - home) < with(density) { 10.dp.toPx() }) return
+        hasMoved = true
+        val now = if (to.y < over.top - reach || to.y > over.bottom + reach) -1 else spots.under(to.x)
         if (now == slot) return
         slot = now
         ime.yap.haptics.play(YapHaptic.DETENT)
@@ -138,7 +157,7 @@ class PeopleRibbon internal constructor(private val ime: YapInputMethodService, 
             slot = -1
         }
         if (cancelled) return
-        if (person != null) ime.pickPerson(person.takeIf { it.id != ime.person?.id }) else if (on == anchor) ime.toggleDrawer(KeyboardDrawer.People)
+        if (person != null) ime.pickPerson(person.takeIf { it.id != ime.person?.id }) else if (!hasMoved) ime.toggleDrawer(KeyboardDrawer.People)
     }
 }
 
@@ -156,10 +175,9 @@ internal fun PeopleRibbonRow(ribbon: PeopleRibbon, ime: YapInputMethodService, o
     val context = LocalContext.current
     val settings by ime.yap.repository.settings.collectAsState()
     val dark = settings.look.isDark()
-    val theirs: List<ColorScheme?> = remember(ribbon.people, settings.look, dark) {
-        ribbon.people.map { p -> p?.let { yapColorScheme(context, settings.look.copy(mode = it.theme ?: settings.themeMode), dark) } }
+    val theirs: List<ColorScheme> = remember(ribbon.people, settings.look, dark) {
+        ribbon.people.map { yapColorScheme(context, settings.look.copy(mode = it.theme ?: settings.themeMode), dark) }
     }
-    val group = rememberVectorPainter(Icons.Rounded.Group)
     val cross = rememberVectorPainter(Icons.Rounded.Close)
     val density = LocalDensity.current
     val paint = remember(density) {
@@ -172,43 +190,36 @@ internal fun PeopleRibbonRow(ribbon: PeopleRibbon, ime: YapInputMethodService, o
     Canvas(Modifier.fillMaxSize().zIndex(14f)) {
         val top = row.top - origin.y
         val left = row.left - origin.x
-        val count = ribbon.people.size
-        val slot = row.width / count
+        val spots = ribbon.spots
         val middle = top + row.height / 2
         val leave = ribbon.leave.value
-        val home = left + slot * (ribbon.anchor + 0.5f)
+        val home = ribbon.home - origin.x
+        val button = 44.dp.toPx()
         val reach = ribbon.unroll.value * (1f - leave)
         val tall = minOf(row.height, 48.dp.toPx())
-        val from = lerp(home - slot / 2, left, reach).coerceAtLeast(left - 2.dp.toPx())
-        val to = lerp(home + slot / 2, left + row.width, reach).coerceAtMost(left + row.width + 2.dp.toPx())
+        val from = lerp(home - button / 2, left, reach).coerceAtLeast(left - 2.dp.toPx())
+        val to = lerp(home + button / 2, left + row.width, reach).coerceAtMost(left + row.width + 2.dp.toPx())
         drawRoundRect(colors.surfaceContainerHighest, Offset(from, middle - tall / 2), Size(to - from, tall), CornerRadius(tall / 2), alpha = 1f - leave * leave)
 
-        val badge = 34.dp.toPx()
+        val badge = 36.dp.toPx()
         val lift = minOf(44.dp.toPx(), middle - badge / 2 * RISEN - 1.dp.toPx())
         val finger = ribbon.finger - origin.x
 
         fun one(i: Int) {
-            val rest = left + slot * (i + 0.5f)
-            val p = ((ribbon.land.value - abs(i - ribbon.anchor) * 0.055f) / 0.5f).coerceIn(0f, 1f)
+            val rest = spots.at(i) - origin.x
+            // The nearest to the button first.
+            val p = ((ribbon.land.value - (abs(rest - home) / row.width).coerceAtMost(1f) * 0.4f) / 0.5f).coerceIn(0f, 1f)
             val grown = overshoot(p)
-            val u = (rest - finger) / slot
+            val u = (rest - finger) / spots.each
             val person = ribbon.people[i]
-            val near = if (person == null || ribbon.slot < 0) 0f else (1f - leave) * exp(-u * u * 1.1f)
+            val near = if (ribbon.slot < 0) 0f else (1f - leave) * exp(-u * u * 1.1f)
             val side = badge / 2 * (1f + (RISEN - 1f) * near)
             val x = (lerp(home, rest, grown) + (home - rest) * leave * 0.6f).coerceIn(left + side, left + row.width - side)
             val alpha = (1f - leave) * (p * 3f).coerceAtMost(1f)
             if (alpha <= 0f) return
             val centre = Offset(x, middle - lift * near)
             val size = badge * (0.3f + 0.7f * grown) * (1f + (RISEN - 1f) * near) * (1f - 0.6f * leave)
-            if (person == null) {
-                if (i != ribbon.anchor) return
-                val icon = 23.dp.toPx()
-                translate(centre.x - icon / 2, centre.y - icon / 2) {
-                    with(group) { draw(Size(icon, icon), alpha, ColorFilter.tint(if (ribbon.slot == i) colors.primary else colors.onSurfaceVariant)) }
-                }
-                return
-            }
-            val scheme = theirs[i] ?: return
+            val scheme = theirs[i]
             if (near > 0.3f) {
                 val under = Offset(centre.x, centre.y + size * 0.16f)
                 drawCircle(Brush.radialGradient(listOf(Color.Black.copy(alpha = 0.34f * near * alpha), Color.Transparent), under, size * 0.68f), size * 0.68f, under)
@@ -225,7 +236,7 @@ internal fun PeopleRibbonRow(ribbon: PeopleRibbon, ime: YapInputMethodService, o
                 }
             }
         }
-        for (i in 0 until count) if (i != ribbon.slot) one(i)
+        for (i in 0 until spots.count) if (i != ribbon.slot) one(i)
         if (ribbon.slot >= 0) one(ribbon.slot)
     }
 }

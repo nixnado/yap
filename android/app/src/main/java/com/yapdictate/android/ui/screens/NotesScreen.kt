@@ -67,8 +67,6 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FloatingActionButtonMenu
 import androidx.compose.material3.FloatingActionButtonMenuItem
-import androidx.compose.material3.FloatingToolbarDefaults
-import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -485,14 +483,9 @@ private fun NotePage(activity: MainActivity, id: String, modifier: Modifier, onB
                     ),
                 ) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
                 Spacer(Modifier.weight(1f))
-                HorizontalFloatingToolbar(
-                    expanded = true,
-                    colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
-                        toolbarContainerColor = paper.ink.text.copy(alpha = 0.08f),
-                        toolbarContentColor = paper.ink.text,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 4.dp),
-                    expandedShadowElevation = 0.dp,
+                Row(
+                    Modifier.height(48.dp).background(paper.ink.text.copy(alpha = 0.08f), CircleShape).padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     PaperButton(papers, Modifier.size(44.dp), dot = 22.dp)
                     IconButton(onClick = { haptics.keyTick(); editing.pinned = !editing.pinned }) {

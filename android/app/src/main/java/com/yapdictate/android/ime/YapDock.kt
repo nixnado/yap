@@ -267,7 +267,8 @@ internal fun Dock(
                     val near = lift.value * nearness(touch.x, slotWidth * (slot + 0.5f), slotWidth)
                     translationX = (MIC - slot) * slotWidth * (1f - out)
                     translationY = -7.dp.toPx() * near
-                    alpha = (p * 2.4f).coerceAtMost(1f)
+                    // While everyone's out, their button is what they came from.
+                    alpha = (p * 2.4f).coerceAtMost(1f) * if (tool == DockTool.People && people.row != null) people.leave.value else 1f
                     val s = (0.5f + 0.5f * out) * (1f + 0.55f * near)
                     scaleX = s
                     scaleY = s

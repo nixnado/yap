@@ -116,6 +116,15 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
     var bottomInsetPx by androidx.compose.runtime.mutableIntStateOf(0)
         private set
 
+    /** Where the camera is on the screen, and how far in from either side it reaches. */
+    var cutouts by mutableStateOf<List<androidx.compose.ui.geometry.Rect>>(emptyList())
+        private set
+    var cutLeftPx by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+    var cutRightPx by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
+    private var inputView: ComposeView? = null
+
     /** Counts openings, so per-opening moments (like showing your last copy) can restart. */
     var timesShown by androidx.compose.runtime.mutableIntStateOf(0)
         private set
@@ -362,6 +371,7 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
         super.onCreate()
         savedStateController.performRestore(null)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+        getSystemService(android.hardware.display.DisplayManager::class.java).registerDisplayListener(turns, android.os.Handler(mainLooper))
         speech = YapSpeechEngine(this, policy = { SpeechPolicy.of(yap.repository.settings.value, privateField = !editor.mayUseCloud) }, tag = "keyboard", mac = yap.macCompute)
         scope.launch { speech.state.collect(::onSpeechState) }
         scope.launch {
@@ -387,14 +397,21 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
         window.window?.let {
             androidx.core.view.WindowCompat.setDecorFitsSystemWindows(it, false)
             it.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+            // Held sideways, the strip beside the camera is the keyboard's as well: the keys make room for the hole itself.
+            it.attributes = it.attributes.apply {
+                layoutInDisplayCutoutMode = if (android.os.Build.VERSION.SDK_INT >= 30) android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                else android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
+        // Turning the phone asks for another one, and the last would live on unseen.
+        inputView?.disposeComposition()
         window.window?.decorView?.let {
             it.setViewTreeLifecycleOwner(this)
             it.setViewTreeSavedStateRegistryOwner(this)
         }
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
-        return ComposeView(this).apply {
+        return ComposeView(this).also { inputView = it }.apply {
             setViewTreeLifecycleOwner(this@YapInputMethodService)
             setViewTreeSavedStateRegistryOwner(this@YapInputMethodService)
             // Keep the Compose tree warm across IME show/hide cycles so rising never stutters.
@@ -408,6 +425,7 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
                     bottomInsetPx = next
                     android.util.Log.d("YapIME", "bottom inset nav=$nav applied=$bottomInsetPx")
                 }
+                findCamera()
                 insets
             }
             bottomInsetPx = systemSize("navigation_bar_frame_height")
@@ -443,6 +461,7 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
 
     override fun onWindowShown() {
         super.onWindowShown()
+        findCamera()
         timesShown++
         keepMacFresh?.cancel()
         keepMacFresh = scope.launch {
@@ -584,11 +603,34 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
     override fun onDestroy() {
         yap.gestures.detach(gestures)
         yap.chats.sense.onOpened = null
+        getSystemService(android.hardware.display.DisplayManager::class.java).unregisterDisplayListener(turns)
         speech.destroy()
         scope.cancel()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         super.onDestroy()
     }
+
+    /** From the screen itself: a keyboard's window isn't told about it, nor that the phone was turned right round. */
+    private fun findCamera() {
+        val cut = window.window?.decorView?.display?.cutout
+        val round = cut?.boundingRects.orEmpty().filterNot { it.isEmpty }
+        // The rectangle reaches to the edge of the screen; the hole itself often doesn't.
+        val hole = if (round.size == 1 && android.os.Build.VERSION.SDK_INT >= 31) cut?.cutoutPath?.let { path ->
+            android.graphics.RectF().also { path.computeBounds(it, true) }.let { android.graphics.Rect().apply(it::roundOut) }.takeIf { it.intersect(round[0]) && !it.isEmpty }
+        } else null
+        cutouts = (hole?.let(::listOf) ?: round).map { androidx.compose.ui.geometry.Rect(it.left.toFloat(), it.top.toFloat(), it.right.toFloat(), it.bottom.toFloat()) }
+        cutLeftPx = cut?.safeInsetLeft ?: 0
+        cutRightPx = cut?.safeInsetRight ?: 0
+    }
+
+    private val turns = object : android.hardware.display.DisplayManager.DisplayListener {
+        override fun onDisplayChanged(displayId: Int) = findCamera()
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+    }
+
+    /** Sideways, Android would put a plain text box of its own over the app. You write in the app's, as ever. */
+    override fun onEvaluateFullscreenMode(): Boolean = false
 
     override fun onComputeInsets(outInsets: Insets) {
         super.onComputeInsets(outInsets)

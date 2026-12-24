@@ -112,7 +112,7 @@ internal fun PeopleDrawer(ime: YapInputMethodService) {
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item(key = "who") {
-            LazyRow(contentPadding = PaddingValues(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally)) {
                 if (people.isNotEmpty()) item(key = "nobody") {
                     Face("Anyone", who == null, onClick = { ime.pickPerson(null) }) {
                         ShapeBadge(11, colors.surfaceContainerHighest, 44.dp) { Icon(Icons.Rounded.Group, null, Modifier.size(20.dp), tint = colors.onSurfaceVariant) }
