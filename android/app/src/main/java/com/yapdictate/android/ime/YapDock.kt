@@ -23,8 +23,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.StickyNote2
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Mood
 import androidx.compose.material.icons.rounded.Tune
@@ -65,6 +65,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.yapdictate.android.core.YapPerson
+import com.yapdictate.android.people.PersonBadge
 import com.yapdictate.android.service.YapHaptic
 import com.yapdictate.android.speech.DictationState
 import com.yapdictate.android.ui.components.YapMorphBadge
@@ -80,7 +82,7 @@ internal enum class DockTool(val label: String, val icon: ImageVector) {
     Emoji("Emoji", Icons.Rounded.Mood),
     Clipboard("Clipboard", Icons.Rounded.ContentPaste),
     Notes("Notes", Icons.AutoMirrored.Rounded.StickyNote2),
-    Snippets("Snippets", Icons.Rounded.Bolt),
+    People("People", Icons.Rounded.Group),
     CatchUp("Catch-Up", Icons.Rounded.AutoAwesome),
     Settings("Settings", Icons.Rounded.Tune),
     /** In place of Settings while there are suggestions to go back to. */
@@ -90,7 +92,7 @@ internal enum class DockTool(val label: String, val icon: ImageVector) {
 private const val SLOTS = 7
 private const val MIC = SLOTS / 2
 private val OffBar = 40.dp
-/** How long to hold the emoji button for your favourites. */
+/** How long to hold the emoji button for your favourites, or People for everyone. */
 internal const val HOLD_FOR_RIBBON_MS = 260L
 
 /** The tool's name, over the bar at [x] in root coordinates. */
@@ -116,13 +118,14 @@ internal fun Dock(
     onWords: () -> Unit,
     onLabel: (DockLabel?) -> Unit,
     ribbon: EmojiRibbon,
+    people: PeopleRibbon,
 ) {
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     val tools = remember(hasWords) {
         listOf(
             DockTool.Emoji, DockTool.Clipboard, DockTool.Notes, null,
-            DockTool.Snippets, DockTool.CatchUp, if (hasWords) DockTool.Words else DockTool.Settings
+            DockTool.People, DockTool.CatchUp, if (hasWords) DockTool.Words else DockTool.Settings
         )
     }
     // They come out from behind the microphone each time the bar does.
@@ -136,13 +139,18 @@ internal fun Dock(
     var width by remember { mutableIntStateOf(1) }
     val shown by rememberUpdatedState(tools)
     val back by rememberUpdatedState(onWords)
+    fun rowOf(slot: Int): HeldRow? = when (shown.getOrNull(slot)) {
+        DockTool.Emoji -> ribbon
+        DockTool.People -> people.takeIf { ime.everyone.isNotEmpty() }
+        else -> null
+    }
 
     fun use(slot: Int) {
         when (shown.getOrNull(slot)) {
             DockTool.Emoji -> ime.toggleDrawer(KeyboardDrawer.Emoji)
             DockTool.Clipboard -> ime.toggleDrawer(KeyboardDrawer.Clipboard)
             DockTool.Notes -> ime.toggleNote()
-            DockTool.Snippets -> ime.toggleDrawer(KeyboardDrawer.Snippets)
+            DockTool.People -> ime.tapPeople()
             DockTool.CatchUp -> ime.toggleDrawer(KeyboardDrawer.CatchUp)
             DockTool.Settings -> { ime.yap.haptics.lightClick(); ime.openApp() }
             DockTool.Words -> { ime.yap.haptics.lightClick(); back() }
@@ -159,6 +167,7 @@ internal fun Dock(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     fun slotAt(x: Float) = (x / size.width * SLOTS).toInt().coerceIn(0, SLOTS - 1)
+                    var held: HeldRow? = null
                     fun name(slot: Int) = onLabel(
                         DockLabel(shown[slot]?.label ?: "Talk", origin.x + size.width / SLOTS.toFloat() * (slot + 0.5f))
                     )
@@ -166,24 +175,29 @@ internal fun Dock(
                     touch.slot = slotAt(down.position.x)
                     ime.haptic()
                     val rise = scope.launch { lift.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 1_100f)) }
-                    // Held still, it tells you its name. The emoji button has something better.
+                    // Held still, it tells you its name. Emoji and People have something better.
                     val telling = scope.launch {
-                        if (shown.getOrNull(touch.slot) != DockTool.Emoji) {
+                        val row = rowOf(touch.slot)
+                        if (row == null) {
                             delay(350)
                             name(touch.slot)
                             return@launch
                         }
                         delay(HOLD_FOR_RIBBON_MS)
                         val bar = Rect(origin, Size(size.width.toFloat(), size.height.toFloat()))
-                        if (ribbon.open(bar, origin.x + size.width / SLOTS.toFloat() * (touch.slot + 0.5f))) touch.slot = -1
+                        if (row.rollOut(bar, origin.x + size.width / SLOTS.toFloat() * (touch.slot + 0.5f))) {
+                            held = row
+                            touch.slot = -1
+                        }
                     }
                     var sliding = false
                     var chosen = false
                     try {
                         while (true) {
                             val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                            if (ribbon.isHeld) {
-                                if (change.pressed) ribbon.move(origin + change.position) else ribbon.lift(cancelled = change.isConsumed)
+                            val row = held?.takeIf { it.isHeld }
+                            if (row != null) {
+                                if (change.pressed) row.move(origin + change.position) else row.lift(cancelled = change.isConsumed)
                                 change.consume()
                                 if (change.pressed) continue else break
                             }
@@ -193,7 +207,7 @@ internal fun Dock(
                             if (!sliding && abs(moved.x) > viewConfiguration.touchSlop) {
                                 sliding = true
                                 // Already on its way somewhere: this isn't a hold.
-                                if (shown.getOrNull(touch.slot) == DockTool.Emoji) telling.cancel()
+                                if (rowOf(touch.slot) != null) telling.cancel()
                             }
                             if (!sliding) continue
                             change.consume()
@@ -213,7 +227,7 @@ internal fun Dock(
                     } finally {
                         // However it ended, even with the bar gone from under the finger.
                         telling.cancel()
-                        ribbon.lift(cancelled = true)
+                        held?.lift(cancelled = true)
                     }
                     rise.cancel()
                     onLabel(null)
@@ -245,28 +259,49 @@ internal fun Dock(
                 // The one you'd get lights up; nothing's drawn round it for it to outgrow.
                 val on = touch.slot == slot || tool == DockTool.Notes && ime.noteOpen
                 val ink by animateColorAsState(if (on) colors.primary else colors.onSurfaceVariant, tween(90), label = "tool")
-                Icon(
-                    tool.icon, null,
-                    Modifier
-                        .size(22.dp)
-                        .graphicsLayer {
-                            val slotWidth = width / SLOTS.toFloat()
-                            // The nearest go first, and each overshoots a touch.
-                            val p = ((land.value - (abs(slot - MIC) - 1) * 0.13f) / 0.62f).coerceIn(0f, 1f)
-                            val out = overshoot(p)
-                            val near = lift.value * nearness(touch.x, slotWidth * (slot + 0.5f), slotWidth)
-                            translationX = (MIC - slot) * slotWidth * (1f - out)
-                            translationY = -7.dp.toPx() * near
-                            alpha = (p * 2.4f).coerceAtMost(1f)
-                            val s = (0.5f + 0.5f * out) * (1f + 0.55f * near)
-                            scaleX = s
-                            scaleY = s
-                        },
-                    tint = ink
-                )
+                val moves = Modifier.graphicsLayer {
+                    val slotWidth = width / SLOTS.toFloat()
+                    // The nearest go first, and each overshoots a touch.
+                    val p = ((land.value - (abs(slot - MIC) - 1) * 0.13f) / 0.62f).coerceIn(0f, 1f)
+                    val out = overshoot(p)
+                    val near = lift.value * nearness(touch.x, slotWidth * (slot + 0.5f), slotWidth)
+                    translationX = (MIC - slot) * slotWidth * (1f - out)
+                    translationY = -7.dp.toPx() * near
+                    alpha = (p * 2.4f).coerceAtMost(1f)
+                    val s = (0.5f + 0.5f * out) * (1f + 0.55f * near)
+                    scaleX = s
+                    scaleY = s
+                }
+                val who = if (tool == DockTool.People) ime.person ?: ime.asking else null
+                if (who == null) Icon(tool.icon, null, Modifier.size(22.dp).then(moves), tint = ink)
+                else WhoBadge(ime, who, asking = ime.person == null, moves)
             }
         }
     }
+}
+
+/** Whose keyboard it is, in place of the People button. While it's only a guess it nods at you: tap it if it's right. */
+@Composable
+private fun WhoBadge(ime: YapInputMethodService, who: YapPerson, asking: Boolean, modifier: Modifier) {
+    val settings by ime.yap.repository.settings.collectAsState()
+    val nod = remember { Animatable(0f) }
+    LaunchedEffect(who.id, asking) {
+        if (!asking) return@LaunchedEffect
+        repeat(3) {
+            nod.animateTo(1f, tween(260))
+            nod.animateTo(0f, spring(dampingRatio = 0.35f, stiffness = 500f))
+            delay(500)
+        }
+    }
+    PersonBadge(
+        who, settings.look, 28.dp,
+        modifier.graphicsLayer {
+            scaleX = 1f + 0.16f * nod.value
+            scaleY = scaleX
+            rotationZ = -14f * nod.value
+            alpha = if (asking) 0.72f + 0.28f * nod.value else 1f
+        }
+    )
 }
 
 /** 1 right under the finger, falling off over the slots beside it. */

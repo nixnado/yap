@@ -21,7 +21,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Lock
@@ -124,55 +123,6 @@ internal fun ClipboardDrawer(ime: YapInputMethodService) {
 }
 
 @Composable
-internal fun SnippetsDrawer(ime: YapInputMethodService) {
-    val colors = MaterialTheme.colorScheme
-    val settings by ime.yap.repository.settings.collectAsState()
-    val snippets = settings.activeSnippets
-
-    if (snippets.isEmpty()) {
-        EmptyDrawerState(
-            icon = Icons.Rounded.Bolt,
-            title = "No snippets yet",
-            subtitle = "Add triggers in Yap Settings to drop full replies in one tap."
-        )
-        return
-    }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        items(snippets, key = { it.id }) { s ->
-            Surface(
-                onClick = { ime.pasteClip(s.expansion, consumeFresh = false) },
-                shape = RoundedCornerShape(18.dp),
-                color = colors.surfaceContainerHigh,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                    Text(
-                        s.trigger,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        s.expansion,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 internal fun CatchUpDrawer(ime: YapInputMethodService) {
     val colors = MaterialTheme.colorScheme
     val repo = ime.yap.repository
@@ -259,7 +209,7 @@ internal fun CatchUpDrawer(ime: YapInputMethodService) {
 }
 
 @Composable
-private fun EmptyDrawerState(
+internal fun EmptyDrawerState(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
     subtitle: String,

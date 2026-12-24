@@ -21,12 +21,18 @@ class NotesDesk(private val notes: YapNotes) {
     fun editing(id: String): NoteEditing =
         open.getOrPut(id) { NoteEditing(notes.find(id) ?: if (id == clean.id) clean else YapNote(id = id)) }
 
-    /** Lays them out afresh. The page to start on: the last note touched, or the clean sheet. */
-    fun lay(): Int {
+    /** Whose notes these are, when they're only somebody's. */
+    var person: String? = null
+        private set
+
+    /** Lays them out afresh, all of them or only [person]'s. The page to start on: the last note touched, or the clean sheet. */
+    fun lay(person: String? = null): Int {
+        this.person = person
         open.clear()
-        clean = YapNote(paper = notes.nextPaper())
-        pages = listOf(clean.id) + notes.notes.value.map { it.id }
-        val last = notes.notes.value.maxByOrNull { it.updatedAtMillis } ?: return 0
+        clean = sheet()
+        val out = notes.notes.value.filter { person == null || it.person == person }
+        pages = listOf(clean.id) + out.map { it.id }
+        val last = out.maxByOrNull { it.updatedAtMillis } ?: return 0
         return pages.indexOf(last.id)
     }
 
@@ -35,10 +41,12 @@ class NotesDesk(private val notes: YapNotes) {
         val note = editing(id).current()
         notes.put(note)
         if (id == clean.id && !note.isBlank) {
-            clean = YapNote(paper = notes.nextPaper())
+            clean = sheet()
             pages = listOf(clean.id) + pages
         }
     }
+
+    private fun sheet() = YapNote(paper = notes.nextPaper(), person = person)
 
     fun pin(id: String) {
         editing(id).run { pinned = !pinned }

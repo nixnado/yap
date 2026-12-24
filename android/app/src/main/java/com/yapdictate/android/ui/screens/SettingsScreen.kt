@@ -358,7 +358,7 @@ private fun SettingsHub(
                 YapSegmentedSwitchRow(
                     index = 1, count = 2,
                     title = "Privacy Lock",
-                    subtitle = "Hide Catch-Up summaries, and stop capture and meeting sharing",
+                    subtitle = "Hide Catch-Up, your people and their messages, and stop all listening",
                     checked = settings.privacyLockEnabled,
                     onCheckedChange = { v -> repo.updateSettings { it.copy(privacyLockEnabled = v) } },
                 )

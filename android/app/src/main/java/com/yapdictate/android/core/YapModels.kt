@@ -233,6 +233,11 @@ data class YapSettings(
     val clipboardKeep: ClipboardKeep = ClipboardKeep.DAY,
     /** Pinned clips go when their time is up, like the rest. */
     val clipboardPinsExpire: Boolean = false,
+    /** Read chat notifications, for the people you've added. Android asks you as well. */
+    val peopleChats: Boolean = false,
+    val peopleKeep: MessageKeep = MessageKeep.MONTH,
+    /** When Privacy Lock last came off: what was said before that and isn't kept yet never will be. */
+    val peopleSinceMillis: Long = 0,
     val aiPolishDictations: Boolean = true,
     val aiCatchUp: Boolean = true,
     /** Lift the phone to your ear to dictate; lower it to finish. */

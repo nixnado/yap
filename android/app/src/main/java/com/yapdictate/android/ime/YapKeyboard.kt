@@ -88,6 +88,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -157,6 +158,8 @@ private val KeyHeight = 52.dp
 /** Sideways there's little screen to share with the app you're typing in. */
 private val KeyHeightShort = 37.dp
 private val LocalKeyHeight = staticCompositionLocalOf { KeyHeight }
+/** What the space bar says: whom your words are going to. */
+private val LocalWhose = compositionLocalOf<String?> { null }
 private const val SHORT_SCREEN_DP = 480
 
 /** How tall the keyboard is on a screen [screenDp] tall, without the system's strip below it. */
@@ -175,10 +178,10 @@ private val periodAlternatives = listOf("?", "!", "'", "\"", "-", "/", "@")
 private val symbolRows = listOf("1234567890", "@#\$_&-+()/", "*\"':;!?")
 private val moreSymbolRows = listOf("~`|•√π÷×¶∆", "£¢€¥^°={}\\", "%©®™✓[]")
 
-private enum class KeyboardDeckMode { Keys, Voice, Emoji, Clipboard, Notes, Snippets, CatchUp }
+private enum class KeyboardDeckMode { Keys, Voice, Emoji, Clipboard, Notes, People, CatchUp }
 
 @Composable
-fun YapKeyboard(ime: YapInputMethodService) {
+internal fun YapKeyboard(ime: YapInputMethodService, splash: Splash) {
     val colors = MaterialTheme.colorScheme
     val deckMode = when {
         ime.voiceMode -> KeyboardDeckMode.Voice
@@ -186,7 +189,7 @@ fun YapKeyboard(ime: YapInputMethodService) {
         ime.drawer == KeyboardDrawer.Emoji -> if (ime.emojiQuery == null) KeyboardDeckMode.Emoji else KeyboardDeckMode.Keys
         ime.drawer == KeyboardDrawer.Clipboard -> KeyboardDeckMode.Clipboard
         ime.drawer == KeyboardDrawer.Notes -> KeyboardDeckMode.Notes
-        ime.drawer == KeyboardDrawer.Snippets -> KeyboardDeckMode.Snippets
+        ime.drawer == KeyboardDrawer.People -> KeyboardDeckMode.People
         ime.drawer == KeyboardDrawer.CatchUp -> KeyboardDeckMode.CatchUp
         else -> KeyboardDeckMode.Keys
     }
@@ -198,6 +201,7 @@ fun YapKeyboard(ime: YapInputMethodService) {
     var tonePopup by remember { mutableStateOf<TonePopupState?>(null) }
     var dockLabel by remember { mutableStateOf<DockLabel?>(null) }
     val ribbon = rememberEmojiRibbon(ime)
+    val people = rememberPeopleRibbon(ime)
     val top = if (ime.noteOpen) NoteHeadroomDp.dp + ime.noteSpace else PopupHeadroomDp.dp
     val keyHeight = if (LocalConfiguration.current.screenHeightDp < SHORT_SCREEN_DP) KeyHeightShort else KeyHeight
 
@@ -234,9 +238,10 @@ fun YapKeyboard(ime: YapInputMethodService) {
                 .drawBehind { outwardCurve(colors.surfaceContainer, EdgeRadius.toPx() * (-curve).coerceIn(0f, 1f)) }
                 .clip(RoundedCornerShape(topStart = corner, topEnd = corner))
                 .background(colors.surfaceContainer)
+                .then(splash.modifier)
                 .padding(bottom = with(LocalDensity.current) { ime.bottomInsetPx.toDp() })
         ) {
-            KeyboardToolbar(ime, deckMode, ribbon, onLabel = { dockLabel = it })
+            KeyboardToolbar(ime, deckMode, ribbon, people, onLabel = { dockLabel = it })
             AnimatedContent(
                 targetState = deckMode,
                 transitionSpec = {
@@ -251,7 +256,7 @@ fun YapKeyboard(ime: YapInputMethodService) {
                 // Talking needs its whole panel; the rest fits or scrolls.
                 Box(Modifier.fillMaxWidth().height(keysAreaHeight(if (mode == KeyboardDeckMode.Voice) KeyHeight else keyHeight))) {
                     when (mode) {
-                        KeyboardDeckMode.Keys -> CompositionLocalProvider(LocalKeyHeight provides keyHeight) {
+                        KeyboardDeckMode.Keys -> CompositionLocalProvider(LocalKeyHeight provides keyHeight, LocalWhose provides ime.dressedFor?.let { if (ime.noteOpen) "About ${it.name}" else "To ${it.name}" }) {
                             KeyGrid(
                                 ime = ime,
                                 ribbon = ribbon,
@@ -263,7 +268,7 @@ fun YapKeyboard(ime: YapInputMethodService) {
                         KeyboardDeckMode.Emoji -> EmojiDrawer(ime, onTones = { tonePopup = it })
                         KeyboardDeckMode.Clipboard -> ClipboardDrawer(ime)
                         KeyboardDeckMode.Notes -> NotesDrawer(ime)
-                        KeyboardDeckMode.Snippets -> SnippetsDrawer(ime)
+                        KeyboardDeckMode.People -> PeopleDrawer(ime)
                         KeyboardDeckMode.CatchUp -> CatchUpDrawer(ime)
                     }
                 }
@@ -282,6 +287,7 @@ fun YapKeyboard(ime: YapInputMethodService) {
         tonePopup?.let { ToneTray(tray = it, origin = rootOrigin, widthPx = rootWidthPx) }
         dockLabel?.let { DockLabelBubble(it, rootOrigin, top = top - 25.dp) }
         Box(Modifier.matchParentSize()) { EmojiRibbonRow(ribbon, rootOrigin) }
+        Box(Modifier.matchParentSize()) { PeopleRibbonRow(people, ime, rootOrigin) }
     }
 }
 
@@ -290,7 +296,7 @@ fun YapKeyboard(ime: YapInputMethodService) {
  * either side; as soon as there are words to offer it moves over to the right and makes room.
  */
 @Composable
-private fun KeyboardToolbar(ime: YapInputMethodService, deckMode: KeyboardDeckMode, ribbon: EmojiRibbon, onLabel: (DockLabel?) -> Unit) {
+private fun KeyboardToolbar(ime: YapInputMethodService, deckMode: KeyboardDeckMode, ribbon: EmojiRibbon, people: PeopleRibbon, onLabel: (DockLabel?) -> Unit) {
     val settings by ime.yap.repository.settings.collectAsState()
     val freshClip by ime.yap.clipboard.fresh.collectAsState()
     var dragDown by remember { mutableStateOf(0f) }
@@ -348,7 +354,7 @@ private fun KeyboardToolbar(ime: YapInputMethodService, deckMode: KeyboardDeckMo
         )
         if (dock) {
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = under }) {
-                if (!clipShowing) Dock(ime, touch, hasWords = strip != null, onWords = { showControls = false }, onLabel = onLabel, ribbon = ribbon)
+                if (!clipShowing) Dock(ime, touch, hasWords = strip != null, onWords = { showControls = false }, onLabel = onLabel, ribbon = ribbon, people = people)
             }
         }
         Box(
@@ -471,7 +477,7 @@ private fun DrawerTitle(ime: YapInputMethodService, deckMode: KeyboardDeckMode) 
             if (removed == 1) "Note deleted" else if (removed > 1) "$removed notes deleted" else when (deckMode) {
                 KeyboardDeckMode.Clipboard -> "Clipboard"
                 KeyboardDeckMode.Notes -> "Notes"
-                KeyboardDeckMode.Snippets -> "Snippets"
+                KeyboardDeckMode.People -> ime.person?.name ?: "People"
                 KeyboardDeckMode.CatchUp -> "Catch-Up"
                 else -> ""
             },
@@ -480,6 +486,7 @@ private fun DrawerTitle(ime: YapInputMethodService, deckMode: KeyboardDeckMode) 
             modifier = Modifier.weight(1f)
         )
         if (removed > 0) TitleAction("Undo") { ime.undoDeleteNote() }
+        if (deckMode == KeyboardDeckMode.People) ime.person?.let { TitleAction("Open page") { ime.openPeople(it.id) } }
         if (deckMode == KeyboardDeckMode.Clipboard) {
             val hasUnpinned = ime.yap.repository.clipboardHistory.collectAsState().value.any { !it.pinned }
             if (hasUnpinned) TitleAction("Clear") {
@@ -1581,6 +1588,7 @@ private fun RowScope.BackspaceKey(registry: KeyRegistry) {
 @Composable
 private fun RowScope.SpaceKey(registry: KeyRegistry) {
     val colors = MaterialTheme.colorScheme
+    val name = LocalWhose.current
     Key(registry, "space", KeyAction.Space, 5.15f, colors.surfaceContainerHighest, colors.primaryContainer, colors.primary) { pressed ->
         val state = registry.keys["space"]
         val dragging = state?.active == true
@@ -1604,10 +1612,11 @@ private fun RowScope.SpaceKey(registry: KeyRegistry) {
             }
         } else {
             Text(
-                "Yap",
+                name ?: "Yap",
                 style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Medium,
-                color = (if (pressed) colors.onPrimaryContainer else colors.onSurfaceVariant).copy(alpha = 0.55f)
+                fontWeight = if (name == null) FontWeight.Medium else FontWeight.Bold,
+                color = (if (pressed) colors.onPrimaryContainer else if (name == null) colors.onSurfaceVariant else colors.primary).copy(alpha = if (name == null) 0.55f else 0.9f),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 8.dp)
             )
         }
     }

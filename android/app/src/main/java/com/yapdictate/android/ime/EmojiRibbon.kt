@@ -70,7 +70,7 @@ internal fun <T : Any> ribbonSlots(slots: Int, anchor: Int, favourites: List<T>)
  * slides to one and lets go. Staying on one pins it, or takes its pin out.
  */
 @Stable
-class EmojiRibbon internal constructor(private val ime: YapInputMethodService, private val scope: CoroutineScope, private val density: Density) {
+class EmojiRibbon internal constructor(private val ime: YapInputMethodService, private val scope: CoroutineScope, private val density: Density) : HeldRow {
     /** The row it covers, in root coordinates, for as long as there's anything to draw. */
     internal var row by mutableStateOf<Rect?>(null)
         private set
@@ -100,7 +100,8 @@ class EmojiRibbon internal constructor(private val ime: YapInputMethodService, p
     private var staying: Job? = null
     private var justPinned = -1
 
-    val isHeld: Boolean get() = held
+    override val isHeld: Boolean get() = held
+    override fun rollOut(over: Rect, at: Float) = open(over, at)
 
     /** Whether there are keys under it to hide, corners and all. */
     internal var overKeys = false
@@ -136,7 +137,7 @@ class EmojiRibbon internal constructor(private val ime: YapInputMethodService, p
     }
 
     /** The finger is at [to], in root coordinates. */
-    fun move(to: Offset) {
+    override fun move(to: Offset) {
         val over = row ?: return
         if (!held) return
         finger = to.x
@@ -162,7 +163,7 @@ class EmojiRibbon internal constructor(private val ime: YapInputMethodService, p
     }
 
     /** Let go. Types the emoji under the finger, or opens the rest if it never left the button. */
-    fun lift(cancelled: Boolean = false) {
+    override fun lift(cancelled: Boolean) {
         if (!held) return
         held = false
         staying?.cancel()

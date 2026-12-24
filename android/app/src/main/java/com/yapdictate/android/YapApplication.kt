@@ -7,11 +7,14 @@ import android.content.Context
 import android.os.Build
 import android.os.PersistableBundle
 import android.content.ClipDescription
+import com.yapdictate.android.core.ChatSense
+import com.yapdictate.android.core.Vault
 import com.yapdictate.android.core.YapDictationItem
 import com.yapdictate.android.core.YapDictationSource
 import com.yapdictate.android.core.YapMacCompute
 import com.yapdictate.android.core.YapMacSyncClient
 import com.yapdictate.android.core.YapNotes
+import com.yapdictate.android.core.YapPeople
 import com.yapdictate.android.core.YapRepository
 import com.yapdictate.android.ai.NanoStatus
 import com.yapdictate.android.ai.RewriteStyle
@@ -25,6 +28,7 @@ import com.yapdictate.android.speech.DictationState
 import com.yapdictate.android.ime.YapClipboardMonitor
 import com.yapdictate.android.ime.YapKeyReachability
 import com.yapdictate.android.service.YapHaptic
+import com.yapdictate.android.service.YapChats
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -41,6 +45,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
+import java.io.File
+import kotlinx.coroutines.withContext
 
 class YapApplication : Application() {
     lateinit var repository: YapRepository
@@ -58,6 +64,9 @@ class YapApplication : Application() {
     lateinit var clipboard: YapClipboardMonitor
         private set
 
+    /** Opening the vault takes a moment, so it's done in the background as Yap starts. */
+    val people by lazy { YapPeople(File(filesDir, "yap_store/people"), Vault(), scope) }
+    val chats by lazy { YapChats(this, repository, people, ChatSense()) }
     lateinit var gestures: YapGestures
         private set
     lateinit var meetingLink: YapMeetingLink
@@ -100,7 +109,17 @@ class YapApplication : Application() {
             while (true) {
                 delay(YapRepository.CLIPBOARD_SWEEP_MS)
                 repository.purgeClipboard()
+                people.purge(repository.settings.value.peopleKeep)
             }
+        }
+        // Switched off, or locked: nothing is known of any chat from that moment on.
+        scope.launch {
+            withContext(Dispatchers.IO) { people }
+            repository.settings.map { it.peopleChats && !it.privacyLockEnabled }.distinctUntilChanged().collect { if (it) chats.catchUp() else chats.forget() }
+        }
+        scope.launch(Dispatchers.IO) {
+            // The first to ask for them, here.
+            repository.settings.map { it.peopleKeep }.distinctUntilChanged().collect(people::purge)
         }
         YapSpeakers.init(this)
     }

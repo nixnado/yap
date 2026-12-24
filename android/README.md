@@ -23,6 +23,7 @@ The first build downloads the speaker recognition library and model (70 MB) from
 | --- | --- |
 | `ime/` | The keyboard: typing, gliding, suggestions, clipboard, dictation |
 | `notes/` | The note editor, used by the keyboard's note card and the Notes tab |
+| `people/` | A person's badge and colours, shared by the keyboard and the People tab |
 | `speech/` | Microphone, recognition, telling speakers apart |
 | `service/` | Catch-Up listening in the background, haptics |
 | `meeting/` | One meeting shared by two phones |
@@ -38,6 +39,14 @@ The first build downloads the speaker recognition library and model (70 MB) from
 The note card is a real text field inside the keyboard's own window. A keyboard's window can't have the focus, so `NoteCard` tells the field it does and catches its request for an input connection, and `YapInputMethodService.getCurrentInputConnection()` hands that out in place of the app's. Everything the keyboard can do to an app, it does to the note.
 
 `core/NoteText.kt` holds the rules for formatting as plain functions over text and marks. Lists are characters in the text (`• `, `☐ `, `1. `), so they survive being copied anywhere. Notes stay on the phone in `yap_store/notes.json`; they aren't synced with the Mac.
+
+## People
+
+Someone you add has a theme, notes and quick replies, and the keyboard takes them on while you write to them. Android tells a keyboard which app it's in but not which chat, so `core/ChatSense.kt` goes by what led there: the notification you tapped, their name in the field, or whom you picked. Only a tap or a name switches the keyboard by itself. Anything less nods the People button, and waits for you.
+
+"Bring chats together" is off until you turn it on in Yap and allow it in Android's settings. `service/YapChats.kt` then reads chat notifications (`MessagingStyle`). It keeps messages only from private chats you've linked to someone, and only from then on: a notification is all Android shows of another app, so older messages, chats you have open and groups aren't there. An answer goes out through the notification's own reply action, or by opening the app. What you send inside a chat app is noticed by its field emptying (`SentWatch`), while the keyboard is on that person.
+
+`core/YapPeople.kt` writes it all through `core/Vault.kt`, AES-GCM with a key in Android's keystore. None of it is synced with the Mac. Privacy Lock hides people and messages, and what arrives while it's on is never kept.
 
 ## Sync with the Mac
 

@@ -26,6 +26,8 @@ data class YapNote(
     /** Its first line is the title, even while there's nothing on it. Older notes get theirs when they're next opened. */
     val titled: Boolean = false,
     val pinned: Boolean = false,
+    /** The id of the person it's about, if it's about one. */
+    val person: String? = null,
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = createdAtMillis,
 ) {
@@ -79,6 +81,11 @@ class YapNotes(context: Context, private val scope: CoroutineScope) {
         val note = find(id) ?: return null
         set(_notes.value - note)
         return note
+    }
+
+    /** They're gone; what you wrote about them is still yours. */
+    fun withoutPerson(id: String) {
+        if (_notes.value.any { it.person == id }) set(_notes.value.map { if (it.person == id) it.copy(person = null) else it })
     }
 
     /** The paper for the next note: one of the theme's, and not the same as the last one's. */

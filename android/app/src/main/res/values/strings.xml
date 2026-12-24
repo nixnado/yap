@@ -8,4 +8,5 @@
     <string name="widget_pill_description">One-tap voice dictation pill with live status and Mac auto-paste.</string>
     <string name="widget_dashboard_label">Yap Voice &amp; Catch-Up</string>
     <string name="widget_dashboard_description">Quick Dictate, recent transcript copy, and live Quick Catch-Up summary.</string>
+    <string name="chats_name">Yap People</string>
 </resources>

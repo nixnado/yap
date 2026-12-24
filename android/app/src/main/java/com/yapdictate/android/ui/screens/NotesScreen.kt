@@ -194,8 +194,8 @@ fun NotesScreen(activity: MainActivity, snackbar: SnackbarHostState, open: Strin
 private var fresh: YapNote? = null
 
 /** A clean sheet to open. */
-internal fun freshNote(notes: YapNotes, initialText: String = "", titled: Boolean = false): String =
-    YapNote(paper = notes.nextPaper(), text = initialText, titled = titled).also { fresh = it }.id
+internal fun freshNote(notes: YapNotes, initialText: String = "", titled: Boolean = false, person: String? = null): String =
+    YapNote(paper = notes.nextPaper(), text = initialText, titled = titled, person = person).also { fresh = it }.id
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable

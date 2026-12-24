@@ -44,10 +44,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.StickyNote2
 import androidx.compose.material.icons.automirrored.rounded.StickyNote2
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Tune
@@ -96,12 +98,14 @@ import com.yapdictate.android.ui.screens.CatchUpScreen
 import com.yapdictate.android.ui.screens.DictateScreen
 import com.yapdictate.android.ui.screens.HistoryScreen
 import com.yapdictate.android.ui.screens.NotesScreen
+import com.yapdictate.android.ui.screens.PeopleScreen
 import com.yapdictate.android.ui.screens.SettingsScreen
 import com.yapdictate.android.ui.theme.YapTheme
 import com.yapdictate.android.ui.theme.isDark
 
 enum class YapTab(val label: String, val icon: ImageVector, val selectedIcon: ImageVector) {
     Dictate("Yap", Icons.Outlined.Mic, Icons.Rounded.Mic),
+    People("People", Icons.Outlined.Group, Icons.Rounded.Group),
     Notes("Notes", Icons.AutoMirrored.Outlined.StickyNote2, Icons.AutoMirrored.Rounded.StickyNote2),
     History("History", Icons.Outlined.History, Icons.Rounded.History),
     CatchUp("Catch-Up", Icons.Outlined.AutoAwesome, Icons.Rounded.AutoAwesome),
@@ -124,6 +128,8 @@ class MainActivity : ComponentActivity() {
         const val TAB_CATCH_UP = "catchup"
         const val EXTRA_REQUEST_MIC = "yap.requestMic"
         const val EXTRA_NOTE = "yap.note"
+        /** Someone's id, or empty for everybody. */
+        const val EXTRA_PERSON = "yap.person"
         const val EXTRA_CAPTURE_REFUSED = "yap.captureRefused"
     }
 
@@ -185,12 +191,14 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
         outState.putString("tab", tab.name)
         outState.putString("note", openNote)
+        outState.putString("person", openPerson)
     }
 
     override fun onRestoreInstanceState(savedInstanceState: Bundle) {
         super.onRestoreInstanceState(savedInstanceState)
         savedInstanceState.getString("tab")?.let { name -> tab = YapTab.entries.firstOrNull { it.name == name } ?: tab }
         openNote = savedInstanceState.getString("note")
+        openPerson = savedInstanceState.getString("person")
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -260,6 +268,23 @@ class MainActivity : ComponentActivity() {
     /** The note on screen in the Notes tab, or none for all of them. */
     var openNote by mutableStateOf<String?>(null)
 
+    /** The person whose page is open in the People tab, or none for everybody. */
+    var openPerson by mutableStateOf<String?>(null)
+    /** Goes back there, not to all your notes, once a note about them is closed. */
+    private var fromPerson = false
+
+    fun showNote(id: String) {
+        fromPerson = true
+        openNote = id
+        tab = YapTab.Notes
+    }
+
+    internal fun noteOpened(id: String?) {
+        openNote = id
+        if (id == null && fromPerson) tab = YapTab.People
+        fromPerson = false
+    }
+
     /** Something to say as soon as there's a screen to say it on. */
     var notice by mutableStateOf<String?>(null)
 
@@ -269,6 +294,10 @@ class MainActivity : ComponentActivity() {
         intent?.getStringExtra(EXTRA_NOTE)?.let {
             tab = YapTab.Notes
             openNote = it
+        }
+        intent?.getStringExtra(EXTRA_PERSON)?.let {
+            tab = YapTab.People
+            openPerson = it.ifEmpty { null }
         }
         if (intent?.getBooleanExtra(EXTRA_REQUEST_MIC, false) == true) requestMic()
         if (intent?.getBooleanExtra(EXTRA_CAPTURE_REFUSED, false) == true) {
@@ -330,7 +359,10 @@ private fun YapRoot(
     val typing = WindowInsets.isImeVisible
     // A note has the whole screen to itself.
     val inNote = tab == YapTab.Notes && activity.openNote != null
-    val docked = !inNote && !typing
+    val locked = activity.yap.repository.settings.collectAsState().value.privacyLockEnabled
+    // Locked, there's no page to be on, and the way to Settings has to stay.
+    val inPerson = tab == YapTab.People && activity.openPerson != null && !locked
+    val docked = !inNote && !inPerson && !typing
     LaunchedEffect(tab) { dock.folded = false }
 
     val edges = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
@@ -360,7 +392,8 @@ private fun YapRoot(
                 ) { t ->
                     when (t) {
                         YapTab.Dictate -> DictateScreen(activity, setup, onOpenHistory = { onTab(YapTab.History) })
-                        YapTab.Notes -> NotesScreen(activity, snackbar, activity.openNote, onOpen = { activity.openNote = it })
+                        YapTab.Notes -> NotesScreen(activity, snackbar, activity.openNote, onOpen = activity::noteOpened)
+                        YapTab.People -> PeopleScreen(activity, snackbar, activity.openPerson, resumeTick, onOpen = { activity.openPerson = it })
                         YapTab.History -> HistoryScreen(activity, snackbar)
                         YapTab.CatchUp -> CatchUpScreen(activity)
                         YapTab.Settings -> SettingsScreen(activity, setup, resumeTick)
@@ -369,9 +402,9 @@ private fun YapRoot(
             }
 
             // Off at once for a note, and back only when it's out of the way again.
-            val shade = if (inNote) tween<Float>(90) else tween(220, delayMillis = 280)
+            val shade = if (inNote || inPerson) tween<Float>(90) else tween(220, delayMillis = 280)
             // What scrolls up behind the clock thins out, so the time stays readable.
-            val veil by animateFloatAsState(if (inNote) 0f else 1f, shade, label = "veil")
+            val veil by animateFloatAsState(if (inNote || inPerson) 0f else 1f, shade, label = "veil")
             Box(
                 Modifier.fillMaxWidth().height(edges.calculateTopPadding() + 8.dp).graphicsLayer { alpha = veil }
                     .background(Brush.verticalGradient(0f to colors.surface.copy(alpha = 0.94f), 0.55f to colors.surface.copy(alpha = 0.75f), 1f to colors.surface.copy(alpha = 0f)))
@@ -383,7 +416,7 @@ private fun YapRoot(
                     .background(Brush.verticalGradient(0f to colors.surface.copy(alpha = 0f), 0.5f to colors.surface.copy(alpha = 0.7f), 1f to colors.surface.copy(alpha = 0.94f)))
             )
 
-            val clear by animateDpAsState(if (docked) DockRoom else if (inNote) 60.dp else 8.dp, label = "clear")
+            val clear by animateDpAsState(if (docked) DockRoom else if (inNote || inPerson) 60.dp else 8.dp, label = "clear")
             SnackbarHost(
                 snackbar,
                 Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars)).padding(bottom = clear)

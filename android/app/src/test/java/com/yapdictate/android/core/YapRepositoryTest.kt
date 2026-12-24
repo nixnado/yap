@@ -208,6 +208,18 @@ class YapRepositoryTest {
         assertEquals(emptyList<YapDictationItem>(), repo.history.value)
     }
 
+    /** Notifications stay up while it's locked, and are all still there when it comes off. */
+    @Test fun whatWasSaidWhileLockedIsNeverCaughtUpOn() {
+        val repo = repository()
+        assertEquals(0, repo.settings.value.peopleSinceMillis)
+        repo.updateSettings { it.copy(privacyLockEnabled = true) }
+        now += 60_000
+        repo.updateSettings { it.copy(hapticStrength = 0.5f) }
+        assertEquals("still locked", 0, repo.settings.value.peopleSinceMillis)
+        repo.updateSettings { it.copy(privacyLockEnabled = false) }
+        assertEquals(now, repository().settings.value.peopleSinceMillis)
+    }
+
     // ---------- pairing ----------
 
     @Test fun aPairingIsHeldToEncryptionInTheSameWrite() {

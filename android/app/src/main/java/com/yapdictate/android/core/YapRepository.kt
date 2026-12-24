@@ -314,7 +314,11 @@ class YapRepository internal constructor(private val dir: File, private val now:
         val kept = _settings.value.run { clipboardKeep to clipboardPinsExpire }
         val wasLocked = _settings.value.privacyLockEnabled
         // Counted before anyone watching the settings hears of it.
-        _settings.change(settingsFile) { old -> transform(old).also { if (it.privacyLockEnabled && !wasLocked) timesLocked++ } }
+        _settings.change(settingsFile) { old ->
+            transform(old).also { if (it.privacyLockEnabled && !wasLocked) timesLocked++ }
+                // What was said while it was locked is never caught up on.
+                .let { if (wasLocked && !it.privacyLockEnabled) it.copy(peopleSinceMillis = now()) else it }
+        }
         if (_settings.value.run { clipboardKeep to clipboardPinsExpire } != kept) purgeClipboard()
     }
 

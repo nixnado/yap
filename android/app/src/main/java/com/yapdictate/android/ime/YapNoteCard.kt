@@ -279,7 +279,9 @@ private fun HeaderButton(icon: ImageVector, name: String, tint: Color, onClick: 
 /** Every note in place of the keys, to pick from, pin or throw away. */
 @Composable
 internal fun NotesDrawer(ime: YapInputMethodService) {
-    val notes by ime.yap.notes.notes.collectAsState()
+    val all by ime.yap.notes.notes.collectAsState()
+    // The same ones the card has: everybody's, or one person's.
+    val notes = ime.desk.person.let { who -> if (who == null) all else all.filter { it.person == who } }
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
         modifier = Modifier.fillMaxSize(),

@@ -29,6 +29,11 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <!-- The names and icons of the apps you chat in, and opening them. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application
@@ -84,6 +89,23 @@
             <meta-data
                 android:name="android.view.im"
                 android:resource="@xml/yap_method" />
+        </service>
+
+        <!-- Reads chat notifications for the people you've added. Android only runs it once you allow it. -->
+        <service
+            android:name=".service.YapChatListener"
+            android:exported="true"
+            android:label="@string/chats_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.notification.default_filter_types"
+                android:value="conversations|alerting|silent" />
+            <meta-data
+                android:name="android.service.notification.disabled_filter_types"
+                android:value="ongoing" />
         </service>
 
         <!-- Foreground Microphone Service for Ambient & Meeting Capture -->

@@ -1,5 +1,10 @@
 package com.yapdictate.android.ime
 
+import com.yapdictate.android.service.YapHaptic
+import com.yapdictate.android.core.YapPerson
+import com.yapdictate.android.core.SentWatch
+import com.yapdictate.android.core.Guess
+import android.os.SystemClock
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -47,13 +52,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 enum class KeyboardPage { Letters, Symbols, MoreSymbols }
 enum class ShiftState { Off, Once, Locked }
-enum class KeyboardDrawer { None, Emoji, Clipboard, Notes, Snippets, CatchUp }
+enum class KeyboardDrawer { None, Emoji, Clipboard, Notes, People, CatchUp }
 
 /** One slot in the suggestion strip. [literal] = "keep exactly what I typed". */
 data class Suggestion(val text: String, val emphasized: Boolean = false, val literal: Boolean = false)
@@ -73,6 +79,11 @@ data class PendingPolish(val dictationId: String, val from: String, val to: Stri
 private const val TAG = "YapIME"
 /** Two people kissing, each with a skin tone, is 15 chars; a run of flags needs an even number of them. */
 private const val LONGEST_EMOJI = 32
+/** Yap's own fields say who they're for. */
+const val PERSON_OPTION = "com.yapdictate.person="
+/** How much of a long message is kept. */
+private const val MOST_SENT = 2_000
+private const val LATE_MS = 4_000L
 
 class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRegistryOwner {
 
@@ -112,6 +123,101 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
     var strip by mutableStateOf<SuggestionStrip?>(null)
         private set
 
+    // ---- who you're writing to: see ChatSense ----
+
+    private var personId by mutableStateOf<String?>(null)
+    private var askingId by mutableStateOf<String?>(null)
+    /** Whose keyboard it is right now, in their colours. */
+    val person: YapPerson? get() = everyone.firstOrNull { it.id == personId }
+    /** Someone you're sliding over, or null inside for nobody: the keyboard shows how it would be. */
+    internal var trying by mutableStateOf<Trying?>(null)
+    internal class Trying(val person: YapPerson?)
+    /** Whom the keyboard is dressed for: [person], but for a moment's try. */
+    val dressedFor: YapPerson? get() = trying.let { if (it != null) it.person else person }
+    /** Who it might be. A tap on the People button says so. */
+    val asking: YapPerson? get() = if (personId != null) null else everyone.firstOrNull { it.id == askingId }
+    /** The people you've added; nobody while Privacy Lock is on. */
+    internal var everyone by mutableStateOf<List<YapPerson>>(emptyList())
+        private set
+    private val sent = SentWatch()
+    /** The app whose field this is, and when it was entered. */
+    private var app = ""
+    private var enteredAt = 0L
+
+    /** Another field: works out whose it is. */
+    private fun meet(info: EditorInfo) {
+        app = info.packageName.orEmpty()
+        enteredAt = SystemClock.uptimeMillis()
+        sent.reset()
+        val own = info.privateImeOptions?.takeIf { app == packageName }?.substringAfter(PERSON_OPTION, "")?.takeIf { it.isNotEmpty() }
+        val guess = when {
+            settings.privacyLockEnabled || info.inputType == InputType.TYPE_NULL || describeField(info.inputType, info.imeOptions).isPassword -> Guess.Nobody
+            own != null -> yap.people.find(own)?.let { Guess.Sure(it) } ?: Guess.Nobody
+            else -> yap.chats.sense.guess(app, info.hintText?.toString(), yap.people.people.value)
+        }
+        personId = (guess as? Guess.Sure)?.person?.id
+        askingId = (guess as? Guess.Maybe)?.person?.id
+        personId?.let { if (own == null) yap.people.used(it) }
+    }
+
+    /** What you tapped to get here is sometimes only heard of once you're here. */
+    private fun heardWhoItIs() {
+        val info = super.getCurrentInputEditorInfo() ?: return
+        if (personId == null && noteInput == null && info.inputType != InputType.TYPE_NULL && SystemClock.uptimeMillis() - enteredAt < LATE_MS) meet(info)
+    }
+
+    /** It's [who], or nobody in particular. */
+    fun pickPerson(who: YapPerson?) {
+        yap.haptics.play(if (who == null) YapHaptic.UNDO else YapHaptic.CLUNK)
+        personId = who?.id
+        askingId = null
+        sent.reset()
+        yap.chats.sense.picked(app, who?.id)
+        if (who != null) yap.people.used(who.id)
+    }
+
+    fun tapPeople() {
+        val who = asking
+        if (who != null) pickPerson(who) else toggleDrawer(KeyboardDrawer.People)
+    }
+
+    /** Keeps what you send them, where you've asked for your chats to be kept. */
+    private fun watchSending() {
+        val who = personId ?: return
+        if (noteInput != null || app == packageName || !settings.peopleChats || settings.privacyLockEnabled || !editor.mayLearn) return
+        val ic = currentInputConnection ?: return
+        val text = ic.getTextBeforeCursor(MOST_SENT, 0)?.toString().orEmpty() + ic.getTextAfterCursor(MOST_SENT, 0)?.toString().orEmpty()
+        sent.saw(text)?.let { yap.people.said(who, app, it, settings.peopleKeep) }
+    }
+
+    /** Puts one of their quick replies in the field, for you to send. */
+    fun insertReply(text: String) {
+        yap.haptics.lightClick()
+        insertText(text)
+        closeDrawer()
+    }
+
+    /** What's in the field now becomes something you can say to them with one tap. */
+    fun keepAsReply() {
+        val who = person ?: return
+        val ic = currentInputConnection ?: return
+        val text = (ic.getTextBeforeCursor(500, 0)?.toString().orEmpty() + ic.getTextAfterCursor(500, 0)?.toString().orEmpty()).trim()
+        if (text.isEmpty() || field.isPassword) return yap.haptics.play(YapHaptic.WOBBLE)
+        yap.people.update(who.id) { if (text in it.replies) it else it.copy(replies = listOf(text) + it.replies) }
+        yap.haptics.play(YapHaptic.SPARKLE)
+    }
+
+    fun openPeople(id: String? = null) {
+        yap.haptics.lightClick()
+        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(MainActivity.EXTRA_PERSON, id.orEmpty()))
+    }
+
+    fun openTheirNote(id: String?) {
+        closeDrawer()
+        if (!noteOpen) toggleNote()
+        noteAsked = id ?: desk.pages.firstOrNull()
+    }
+
     // ---- a note over the app: see NoteCard ----
 
     val desk by lazy { NotesDesk(yap.notes) }
@@ -146,7 +252,7 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
     fun toggleNote() {
         yap.haptics.lightClick()
         if (noteOpen) return closeNote()
-        firstNote = desk.lay()
+        firstNote = desk.lay(personId)
         noteLeaving = false
         noteOpen = true
     }
@@ -195,21 +301,21 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
     }
 
     fun deleteNote(id: String) {
-        yap.haptics.play(com.yapdictate.android.service.YapHaptic.UNDO)
+        yap.haptics.play(YapHaptic.UNDO)
         notesRemoved += desk.remove(id) ?: return
     }
 
     fun undoDeleteNote() {
         notesRemoved.asReversed().forEach(desk::putBack)
         notesRemoved = emptyList()
-        yap.haptics.play(com.yapdictate.android.service.YapHaptic.SPARKLE)
+        yap.haptics.play(YapHaptic.SPARKLE)
     }
 
     /** The note's words into the field underneath, as if you'd typed them there. */
     fun sendNote() {
         val text = noteWritten?.text?.text?.toString()?.trim().orEmpty()
         val app = super.getCurrentInputConnection()
-        if (text.isEmpty() || app == null) return yap.haptics.play(com.yapdictate.android.service.YapHaptic.WOBBLE)
+        if (text.isEmpty() || app == null) return yap.haptics.play(YapHaptic.WOBBLE)
         val before = app.getTextBeforeCursor(1, 0)?.toString().orEmpty()
         app.commitText(if (before.isEmpty() || before.last().isWhitespace()) text else " $text", 1)
         yap.haptics.dictationLanded()
@@ -259,6 +365,12 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
         speech = YapSpeechEngine(this, policy = { SpeechPolicy.of(yap.repository.settings.value, privateField = !editor.mayUseCloud) }, tag = "keyboard", mac = yap.macCompute)
         scope.launch { speech.state.collect(::onSpeechState) }
         scope.launch {
+            withContext(Dispatchers.IO) { yap.people }
+            yap.chats.sense.onOpened = ::heardWhoItIs
+            // Locked, there's nobody here.
+            combine(yap.people.people, yap.repository.settings) { all, s -> if (s.privacyLockEnabled) emptyList() else all }.distinctUntilChanged().collect { everyone = it }
+        }
+        scope.launch {
             yap.repository.settings.map { s -> s.activeVocabulary.map { it.replacement } }.distinctUntilChanged()
                 .collect(YapWords::useVocabulary)
         }
@@ -301,7 +413,8 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
             bottomInsetPx = systemSize("navigation_bar_frame_height")
             setContent {
                 val settings by yap.repository.settings.collectAsState()
-                YapTheme(settings.look) {
+                val splash = rememberSplash(this@YapInputMethodService, settings.look)
+                YapTheme(splash.look) {
                     // Android draws the hide and switch-keyboard buttons on top of us: keep them legible.
                     val dark = settings.look.isDark()
                     androidx.compose.runtime.LaunchedEffect(dark) {
@@ -309,7 +422,7 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
                             androidx.core.view.WindowCompat.getInsetsController(it, it.decorView).isAppearanceLightNavigationBars = !dark
                         }
                     }
-                    YapKeyboard(this@YapInputMethodService)
+                    YapKeyboard(this@YapInputMethodService, splash)
                 }
             }
         }
@@ -360,10 +473,13 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
     override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
         super.onStartInput(info, restarting)
         if (info != null) yap.clipboard.entered(info.inputType, info.imeOptions)
+        if (!restarting && info != null) meet(info)
         // A note has its own connection, and whatever the app does with its field is none of its business.
         if (noteInput != null) return
         leaveField()
         if (info != null) enterField(info)
+        // An app that empties its field starts it over, and says nothing of the cursor.
+        if (restarting) watchSending()
     }
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
@@ -462,10 +578,12 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
         if (shift != ShiftState.Locked && !skipShiftCheck) updateAutoShift()
         skipShiftCheck = false
         refreshSuggestions()
+        watchSending()
     }
 
     override fun onDestroy() {
         yap.gestures.detach(gestures)
+        yap.chats.sense.onOpened = null
         speech.destroy()
         scope.cancel()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
@@ -554,7 +672,7 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
                     lastAutocorrect = Triple(word, fix, sep)
                     // Only a real fix ticks — capitalising "i" or similar stays quiet.
                     if (!fix.equals(word, ignoreCase = true)) {
-                        yap.haptics.play(com.yapdictate.android.service.YapHaptic.AUTOCORRECT)
+                        yap.haptics.play(YapHaptic.AUTOCORRECT)
                         if (settings.keyboardAdaptiveMode != com.yapdictate.android.core.AdaptiveKeyMode.OFF) {
                             YapKeyReachability.recordAutocorrect(word, fix)
                         }
@@ -622,6 +740,7 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
     /** [held] counts the deletes since delete was pressed: 0 for a tap, or the first of a hold. */
     fun backspace(held: Int = 0) {
         if (deletesFromSearch(held)) return
+        sent.deleted()
         val ic = currentInputConnection ?: return
         // Undo an autocorrect with a single backspace, and remember the word you meant.
         lastAutocorrect?.let { (original, corrected, sep) ->
@@ -631,7 +750,7 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
                 ic.deleteSurroundingText(corrected.length + sep.length, 0)
                 ic.commitText(original, 1)
                 ic.endBatchEdit()
-                yap.haptics.play(com.yapdictate.android.service.YapHaptic.UNDO)
+                yap.haptics.play(YapHaptic.UNDO)
                 learn(original, null, boost = 3)
                 return
             }
@@ -684,6 +803,7 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
     /** Long-hold backspace accelerates to deleting whole words. */
     fun deleteWord(held: Int = 0) {
         if (deletesFromSearch(held)) return
+        sent.deleted()
         val ic = currentInputConnection ?: return
         val before = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
         if (before.isEmpty()) return
@@ -744,6 +864,7 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
         val anchor = scrubAnchor
         if (anchor < 0) return
         scrubAnchor = -1
+        if (length > 0) sent.deleted()
         currentInputConnection?.let { ic ->
             ic.beginBatchEdit()
             // commitText replaces a composing region in preference to the selection, so drop it first.
@@ -851,7 +972,7 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
                         it.copy(formattedText = p.to, wordCount = com.yapdictate.android.core.YapDictationItem.countWords(p.to), polished = true)
                     }
                     learnText(p.to)
-                    yap.haptics.play(com.yapdictate.android.service.YapHaptic.SPARKLE)
+                    yap.haptics.play(YapHaptic.SPARKLE)
                 }
                 pendingPolish = null
                 strip = null
@@ -942,7 +1063,7 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
     }
 
     fun toggleShift() {
-        if (shift == ShiftState.Once) yap.haptics.play(com.yapdictate.android.service.YapHaptic.CLUNK)
+        if (shift == ShiftState.Once) yap.haptics.play(YapHaptic.CLUNK)
         shift = when (shift) {
             ShiftState.Off -> ShiftState.Once
             ShiftState.Once -> ShiftState.Locked

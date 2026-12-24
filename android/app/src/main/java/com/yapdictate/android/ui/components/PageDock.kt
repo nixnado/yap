@@ -92,9 +92,11 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
-private val Slot = 50.dp
+private val Tall = 50.dp
+/** Room for the names' longest, and the screen's edges. */
+private val Around = 118.dp
 private val Rim = 4.dp
-private val DockHeight = Slot + Rim * 2
+private val DockHeight = Tall + Rim * 2
 private val BubbleRoom = 30.dp
 
 /** What the dock takes up over the system's strip, for pages to end above. */
@@ -169,7 +171,10 @@ fun PageDock(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val tabs = YapTab.entries
-    val slot = with(density) { Slot.toPx() }
+    val screen = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
+    val slotWidth = minOf(Tall, (screen - Around) / tabs.size)
+    val slot = with(density) { slotWidth.toPx() }
+    val tall = with(density) { Tall.toPx() }
     val rim = with(density) { Rim.toPx() }
     val style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
     val measurer = rememberTextMeasurer()
@@ -236,7 +241,7 @@ fun PageDock(
                         }
                         val left = rim + minOf(edge(lead.value, false), edge(trail.value, false))
                         val right = rim + maxOf(edge(lead.value, true), edge(trail.value, true))
-                        drawRoundRect(colors.primaryContainer, Offset(left, rim), Size(right - left, slot), CornerRadius(slot / 2))
+                        drawRoundRect(colors.primaryContainer, Offset(left, rim), Size(right - left, tall), CornerRadius(tall / 2))
                     }
                     .pointerInput(state) {
                         awaitEachGesture {
@@ -306,12 +311,12 @@ fun PageDock(
                             }
                             .layout { inside, _ ->
                                 val full = (slot + names[i]).roundToInt()
-                                val placed = inside.measure(Constraints.fixed(full, slot.roundToInt()))
-                                layout(widthOf(i).roundToInt(), slot.roundToInt()) { placed.place(0, 0) }
+                                val placed = inside.measure(Constraints.fixed(full, tall.roundToInt()))
+                                layout(widthOf(i).roundToInt(), tall.roundToInt()) { placed.place(0, 0) }
                             }
                     ) {
                         Box(
-                            Modifier.size(Slot).graphicsLayer {
+                            Modifier.size(slotWidth, Tall).graphicsLayer {
                                 val share = shares[i].value
                                 val near = lift.value * nearness(finger, rim + startOf(i) + slot / 2, slot)
                                 val here = 1f - fold.value.coerceIn(0f, 1f) * (1f - share)
@@ -326,7 +331,7 @@ fun PageDock(
                             t.label, style = style, color = ink, maxLines = 1, softWrap = false,
                             modifier = Modifier
                                 .align(Alignment.CenterStart)
-                                .offset(x = Slot - 5.dp)
+                                .offset(x = slotWidth - 5.dp)
                                 .graphicsLayer { alpha = ((shares[i].value - 0.45f) / 0.55f).coerceIn(0f, 1f) * (1f - fold.value * 1.6f).coerceIn(0f, 1f) }
                         )
                     }
