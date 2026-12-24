@@ -43,8 +43,29 @@ final class YapVisualCaptureService: ObservableObject {
     @Published private(set) var access = YapMomentAccess()
     /// Goes up when the words of a locked moment changed, which its record does not show.
     @Published private(set) var sealedRevision = 0
+    /// Privacy Lock is on, or the saved settings do not say for certain that it is off. What the
+    /// camera draws goes by this, many times a second; whatever is stored or sent asks the settings
+    /// themselves, as they are then (`isLockedNow`).
+    @Published private(set) var isPrivacyLocked: Bool
+    /// How often the lock went on while Yap ran, also when it could not be saved.
+    private var locksSeen = 0
     /// Which surface the camera is asked to show. A link can ask while it is open.
     @Published var requestedSurface: YapCameraSurface = .capture
+    /// Photos that were deleted and can still be brought back (`deleteSoon`). They are not among
+    /// `moments`.
+    @Published private(set) var pendingDeletion: YapPendingMomentDeletion? {
+        didSet { Self.deletions.note(pendingDeletion) }
+    }
+    /// The same, for Catch-Up, which reads the photos off the disk and not on the main thread.
+    nonisolated static let deletions = YapPendingDeletionLedger()
+    /// Goes up when photos that were to be deleted could not be, and are back.
+    @Published private(set) var failedDeletions = 0
+    private var deletionTimer: Task<Void, Never>?
+    /// The look the camera takes photos in, as the lamp has it.
+    @Published var lookSelection = YapLookSelection(stored: UserDefaults.standard.string(forKey: lookKey) ?? "") {
+        didSet { UserDefaults.standard.set(lookSelection.stored, forKey: Self.lookKey) }
+    }
+    private static let lookKey = "yap.camera.look"
 
     /// The key to the words of locked moments.
     let momentKeys: YapMomentKeyStoring = YapKeychainMomentKey()
@@ -93,6 +114,7 @@ final class YapVisualCaptureService: ObservableObject {
 
     init(store: YapSharedStore = .shared) {
         self.store = store
+        self.isPrivacyLocked = !store.isPrivacyLockConfirmedOff()
         self.mediaSync = YapVisualMediaSync(store: store)
         let gate = YapPhotoSaveGate(settings: { store.loadSettings() }, isHoldSaved: false)
         self.photoSaves = gate
@@ -109,8 +131,12 @@ final class YapVisualCaptureService: ObservableObject {
         self.app = app
         subscriptions.removeAll()
         YapStagedMoment.removeLeftovers()
+        YapLookSwitches.shared.attach(to: app)
         mediaSync.isAutoSyncEnabled = { [weak app] in
             app?.settings.autoSyncEnabled ?? true
+        }
+        mediaSync.isHeldForUpdate = { [weak app] in
+            app?.sync.peerUpdateRequirement != nil
         }
         mediaSync.extraHost = { [weak app] in
             app?.sync.extraHost() ?? ""
@@ -125,8 +151,8 @@ final class YapVisualCaptureService: ObservableObject {
             await self?.takeIn(lockedClip: url, file) ?? false
         }
         // No photo leaves this iPhone while Privacy Lock is on.
-        mediaSync.isPrivacyLockEnabled = { [weak app] in
-            app?.settings.privacyLockEnabled ?? true
+        mediaSync.isPrivacyLockEnabled = { [weak self] in
+            self?.isLockedNow() ?? true
         }
         // Nor while "Sync Visual Captures to Paired Mac" is off.
         mediaSync.isMediaSyncEnabled = { [weak app] in
@@ -150,6 +176,8 @@ final class YapVisualCaptureService: ObservableObject {
         // were still to be followed by.
         finishProtecting()
         mediaSync.takeBackPending()
+        // Or somebody who never changed a setting would be locked out of the camera's looks.
+        store.saveSettingsOnNewInstall()
         // The gate goes by the lock as the app has it, from here on.
         privacyLockChanged(to: app.settings.privacyLockEnabled)
         app.$settings
@@ -184,6 +212,28 @@ final class YapVisualCaptureService: ObservableObject {
             .sink { meetingId in
                 YapLockedCameraHandoff.publishContext(meetingId: meetingId)
             }
+            .store(in: &subscriptions)
+        // And how the user's camera is drawn, and whether Privacy Lock is on: here, or as another
+        // process saved it.
+        app.$settings
+            .map { [AnyHashable($0.cameraTheme), AnyHashable($0.hardwareDeckStyle), AnyHashable($0.privacyLockEnabled)] }
+            .combineLatest($isPrivacyLocked)
+            .removeDuplicates { $0.0 == $1.0 && $0.1 == $1.1 }
+            .dropFirst()
+            // Both still hold their old value while they are being published.
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.cameraChanged() }
+            .store(in: &subscriptions)
+        // What the locked camera took while Privacy Lock was on waits in its folder until it is off.
+        app.$settings
+            .map(\.privacyLockEnabled)
+            .combineLatest($isPrivacyLocked)
+            .map { $0 || $1 }
+            .removeDuplicates()
+            .dropFirst()
+            .filter { !$0 }
+            .receive(on: DispatchQueue.main)
+            .sink { _ in YapLockedCameraHandoff.importPending() }
             .store(in: &subscriptions)
         // The capture intent asks here. One that ran before this line is answered now.
         YapCameraLaunchRequests.shared.install { [weak self] in
@@ -236,6 +286,8 @@ final class YapVisualCaptureService: ObservableObject {
             .sink { [weak self] _ in
                 guard let self else { return }
                 self.closeLockedMoments()
+                // Yap may not get another turn.
+                self.commitDeletion()
                 self.holdExpiry.values.forEach { $0.cancel() }
                 self.holdExpiry.removeAll()
                 self.hold.leave()
@@ -251,6 +303,9 @@ final class YapVisualCaptureService: ObservableObject {
                 self?.tellOfPhotosLeftovers()
             }
             .store(in: &subscriptions)
+        #if DEBUG && targetEnvironment(simulator)
+        YapSampleMoments.addIfAsked(to: app)
+        #endif
     }
 
     /// A lock, blocks or a deletion that Yap was ended in the middle of: the photo from before is
@@ -265,7 +320,7 @@ final class YapVisualCaptureService: ObservableObject {
     }
 
     func reload() {
-        let loaded = Array(store.loadVisualMoments().reversed())
+        let loaded = YapPendingMomentDeletion.visible(store.loadVisualMoments().reversed(), pending: pendingDeletion)
         if loaded != moments {
             // A photo that is gone (deleted, cleared, or removed to make room for a new
             // one) must not stay decoded in memory.
@@ -277,6 +332,27 @@ final class YapVisualCaptureService: ObservableObject {
             // Catch-Up in the Live Activity is made of the photos too.
             app?.refreshLiveActivity()
         }
+    }
+
+    // MARK: - The Locked Camera
+
+    /// The user has changed how their camera looks or what it is set to: the locked camera is told.
+    func cameraChanged() {
+        YapLockedCameraHandoff.publishContext(meetingId: app?.activeMeeting?.id)
+    }
+
+    /// Puts into `context` how the user's own camera is drawn and set, for the locked camera. Nothing
+    /// that is theirs to keep: not a recipe's name, not a look, which is made from a day's Vibes.
+    func describeCamera(in context: inout YapCameraCaptureContext) {
+        let defaults = UserDefaults.standard
+        // Asked of the saved settings: with no telling, it is on.
+        context.isPrivacyLocked = isLockedNow()
+        context.selectedThemeID = app?.settings.cameraTheme ?? .default
+        context.deckStyle = app?.settings.hardwareDeckStyle ?? .default
+        context.opticsNatural = defaults.bool(forKey: YapCameraCraft.naturalKey)
+        context.aspectRatio = defaults.string(forKey: YapCameraCraft.ratioKey).flatMap(YapCameraAspectRatio.init(rawValue:)) ?? .native
+        // As Yap's own camera records: the sharpest there is.
+        context.clipQuality = .uhd4K
     }
 
     // MARK: - Opening the Camera
@@ -380,6 +456,69 @@ final class YapVisualCaptureService: ObservableObject {
         ).label(for: kind)
     }
 
+    // MARK: - Look
+
+    /// The looks the lamp can be lit in: today's, and those of the last week. None under Privacy
+    /// Lock, and none while "Day Look" is off.
+    var looks: [YapLookRecipe] { looks(isPrivacyLocked: isPrivacyLocked) }
+
+    private func looks(isPrivacyLocked: Bool) -> [YapLookRecipe] {
+        guard let app else { return [] }
+        return YapLookStrip.looks(
+            days: app.vibes.snapshot.days, calendar: .current, isPrivacyLocked: isPrivacyLocked,
+            rules: YapLookRules(app.settings)
+        )
+    }
+
+    /// Leave to use a look, from the settings as they are saved now. `nil` under Privacy Lock.
+    ///
+    /// What the camera takes is kept by it as well: the same one later on means that the lock has not
+    /// been on in between, neither here nor as saved by another process.
+    func lookPermit() -> YapLookPermit? {
+        guard app?.settings.privacyLockEnabled == false else { return nil }
+        return store.lookPermit(locksSeen: locksSeen)
+    }
+
+    /// Privacy Lock is on, or there is no telling, as of now. Asked of the saved settings, by whatever
+    /// shows, copies or changes a photo, as it does.
+    func isLockedNow() -> Bool {
+        app?.settings.privacyLockEnabled != false || !store.isPrivacyLockConfirmedOff()
+    }
+
+    /// Looks at Privacy Lock again: when the camera comes up, and whenever anything was saved, here or
+    /// by Yap Keyboard.
+    ///
+    /// - Parameter enabled: the lock as the app has it, while its settings still hold the old one.
+    func refreshPrivacyLock(enabled: Bool? = nil) {
+        let isLocked = enabled ?? (app?.settings.privacyLockEnabled != false) || !store.isPrivacyLockConfirmedOff()
+        guard isPrivacyLocked != isLocked else { return }
+        isPrivacyLocked = isLocked
+        guard isLocked else { return }
+        images.forgetAll()
+        commitDeletion()
+    }
+
+    /// The look for a photo or a clip, asked for as the shutter is pressed.
+    func lookAtShutter() -> YapCaptureLook {
+        let permit = lookPermit()
+        return YapCaptureLook(permit == nil ? nil : chosenLook(), permit: permit)
+    }
+
+    /// With the lamp out it still has its day's, switched off, so that it can be turned on later.
+    private func chosenLook() -> YapLookRecipe? {
+        let looks = looks(isPrivacyLocked: false)
+        let today = YapVibesDates.dayKey(for: Date(), calendar: .current)
+        guard lookSelection == .original else { return lookSelection.look(in: looks, today: today) }
+        return looks.first { $0.day == today }?.choosing(.off)
+    }
+
+    /// Shows a photo in its look, or as it was taken. Its file stays as it is either way.
+    func setLook(_ id: UUID, _ choice: YapLookChoice?) {
+        guard moment(id)?.look != nil, !isLockedNow() else { return }
+        change(id) { $0.look?.choice = choice }
+        mediaSync.uploadPendingSoon(reason: .afterEdit)
+    }
+
     // MARK: - Capture
 
     /// Stores what the camera just took and returns the new moment, already in the timeline.
@@ -395,6 +534,14 @@ final class YapVisualCaptureService: ObservableObject {
     ///   has ended. `nil` is the meeting being recorded now, if any.
     /// - Parameter flattensPage: look for a page in it, and lay it flat. The original is kept
     ///   beside it. `nil` looks for one in a whiteboard or a slide, and nowhere else.
+    /// - Parameter subject: what it is of, when the caller knows.
+    /// - Parameter shutterLook: its look, from the moment the shutter was pressed. `nil` is now, and
+    ///   none for a photo that was not taken just now.
+    /// - Parameter capturedWhileLocked: it is from the locked camera, and says so for good.
+    /// - Parameter isFromLibrary: it is in the user's photo library already (`importFromLibrary`),
+    ///   and is never copied to it, whatever "Save Snaps to Photos" says.
+    /// Returns `nil`, with nothing kept, under Privacy Lock.
+    ///
     /// - Parameter undoFor: how long "Saved · Undo · Lock" will be up for it. The photo goes
     ///   nowhere until `releaseCapture`. `nil`, for a photo with no pill, holds nothing.
     @discardableResult
@@ -405,21 +552,37 @@ final class YapVisualCaptureService: ObservableObject {
         capturedAt: Date? = nil,
         meetingId recordedMeetingId: UUID? = nil,
         flattensPage: Bool? = nil,
+        subject knownSubject: YapVisualSubject? = nil,
+        look shutterLook: YapCaptureLook? = nil,
+        capturedWhileLocked: Bool = false,
+        isFromLibrary: Bool = false,
         undoFor: TimeInterval? = nil
     ) async -> YapVisualMoment? {
+        guard !isLockedNow() else { return nil }
         let startedAt = Date()
         let looksForPage = flattensPage ?? requestedKind.isMeetingMaterial
+        // What is kept on Scan was there to be read. As the lamp is while the shutter is pressed.
+        let subject = knownSubject
+            ?? (capturedAt == nil && !isFromLibrary && isCameraPresented && requestedSurface == .scan ? .document : nil)
+        let look = shutterLook ?? (capturedAt == nil ? lookAtShutter() : .unattested)
         let meetingId = YapCaptureAttribution.meetingId(recorded: recordedMeetingId, active: app?.activeMeeting?.id)
         // "Save Snaps to Photos" is settled now, as the shutter is pressed, and not once
         // the photo has been prepared: Privacy Lock coming on in between calls the copy
         // off for good, even when the lock is off again by the time the photo is ready.
-        let photoSave = beginPhotoSave()
+        let photoSave = isFromLibrary ? nil : beginPhotoSave()
         let prepared = await Task.detached(priority: .userInitiated) {
             await Self.prepare(photoData, looksForPage: looksForPage)
         }.value
         guard let prepared else {
             abandonPhotoSave(photoSave)
             yapLog(.app, "camera.capture_failed", ["kind": requestedKind.rawValue, "stage": "prepare"])
+            return nil
+        }
+        // Privacy Lock came on while the photo was being prepared: nothing is kept. One from the locked
+        // camera is still in its folder, and comes in once the lock is off.
+        guard !isLockedNow() else {
+            abandonPhotoSave(photoSave)
+            yapLog(.app, "camera.capture_failed", ["kind": requestedKind.rawValue, "stage": "locked"])
             return nil
         }
         let photo = prepared.photo
@@ -436,7 +599,11 @@ final class YapVisualCaptureService: ObservableObject {
             meetingId: meetingId,
             useAsDayCover: useAsDayCover || kind == .dayCover,
             dominantPalette: palette,
-            page: prepared.quad.map { YapVisualPage(quad: $0, otherFilename: YapVisualMoment.imageFilename(for: UUID())) }
+            page: prepared.quad.map { YapVisualPage(quad: $0, otherFilename: YapVisualMoment.imageFilename(for: UUID())) },
+            // Asked again here: Privacy Lock may have come on while the photo was being prepared.
+            look: look.look(under: lookPermit()),
+            subject: subject,
+            capturedWhileLocked: capturedWhileLocked
         )
         // Before it is in the store, where a pass that is running would find it.
         if let undoFor { holdCapture(moment.id, for: undoFor) }
@@ -479,6 +646,26 @@ final class YapVisualCaptureService: ObservableObject {
         return moment
     }
 
+    /// Takes in a photo from the user's library, picked in the system's photo picker. It is kept
+    /// like one that was just taken: upright, small, without where and when it was taken in it, read
+    /// by Vision, and sent to the paired Mac when photos are.
+    ///
+    /// It is never copied back to Photos, and has no look: the day's is for what the camera sees.
+    ///
+    /// - Parameter capturedAt: `nil` is now. The day it is added to is the one it is looked for on.
+    @discardableResult
+    func importFromLibrary(
+        photoData: Data, kind: YapVisualMomentKind = .ambientPhoto, capturedAt: Date? = nil, undoFor: TimeInterval? = nil
+    ) async -> YapVisualMoment? {
+        guard YapLibraryImport.accepts(byteCount: photoData.count) else {
+            yapLog(.app, "camera.capture_failed", ["kind": kind.rawValue, "stage": "size", "bytes": photoData.count])
+            return nil
+        }
+        return await capture(
+            photoData: photoData, kind: kind, capturedAt: capturedAt, look: .unattested, isFromLibrary: true, undoFor: undoFor
+        )
+    }
+
     /// A photo ready to be kept.
     private struct PreparedPhoto: Sendable {
         /// The flat page, or the photo when there is no page in it.
@@ -506,6 +693,8 @@ final class YapVisualCaptureService: ObservableObject {
     /// Takes in a clip from the locked camera. Copied and not moved: its folder is the
     /// system's, and the file is deleted there once this has it.
     private func takeIn(lockedClip url: URL, _ file: YapLockedCaptureFile) async -> Bool {
+        // From before it is read: a lock that comes on from here on keeps the clip in its folder.
+        guard !isLockedNow(), let permit = lookPermit() else { return false }
         let copy = FileManager.default.temporaryDirectory.appendingPathComponent("yap-clip-\(UUID().uuidString).mov")
         let isCopied = await Task.detached(priority: .utility) {
             (try? FileManager.default.copyItem(at: url, to: copy)) != nil
@@ -513,7 +702,8 @@ final class YapVisualCaptureService: ObservableObject {
         guard isCopied else { return false }
         return await capture(
             clip: YapRecordedClip(url: copy, startedAt: file.capturedAt, hasAudio: false),
-            kind: file.kind, meetingId: file.meetingId
+            kind: file.kind, meetingId: file.meetingId, look: file.shutterLook, capturedWhileLocked: file.capturedWhileLocked,
+            permit: permit
         ) != nil
     }
 
@@ -690,12 +880,20 @@ final class YapVisualCaptureService: ObservableObject {
     ///
     /// - Parameter recordedMeetingId: the meeting that was being recorded as the clip
     ///   began. The clip is that meeting's, also when it has been stopped since.
+    /// - Parameter shutterLook: its look, from the moment it began. `nil` is now.
+    /// - Parameter permit: `lookPermit()` from before the clip began. The clip is deleted when Privacy
+    ///   Lock was on at any time from then until it is stored. The locked camera cannot tell, and a
+    ///   clip of its has the one from when it is taken in.
     @discardableResult
     func capture(
         clip: YapRecordedClip,
         kind requestedKind: YapVisualMomentKind,
-        meetingId recordedMeetingId: UUID? = nil
+        meetingId recordedMeetingId: UUID? = nil,
+        look shutterLook: YapCaptureLook? = nil,
+        capturedWhileLocked: Bool = false,
+        permit: YapLookPermit?
     ) async -> YapVisualMoment? {
+        let look = shutterLook ?? lookAtShutter()
         // A day's cover is a picture, and the Mac's cover of the day is a photo it was
         // sent. A clip taken with Cover selected is a moment.
         let kind = Self.clipKind(for: requestedKind)
@@ -716,6 +914,13 @@ final class YapVisualCaptureService: ObservableObject {
             yapLog(.app, "camera.capture_failed", ["kind": kind.rawValue, "stage": "prepare", "video": true])
             return nil
         }
+        // Reading it can take until Yap is back on screen. Privacy Lock can have come on since it
+        // began, and have gone off again.
+        guard let permit, lookPermit() == permit else {
+            try? FileManager.default.removeItem(at: clip.url)
+            yapLog(.app, "camera.clip_discarded", ["kind": kind.rawValue])
+            return nil
+        }
         let id = UUID()
         let moment = YapVisualMoment(
             id: id,
@@ -730,10 +935,26 @@ final class YapVisualCaptureService: ObservableObject {
                 pixelHeight: prepared.pixelHeight,
                 hasAudio: clip.hasAudio,
                 byteCount: prepared.byteCount
-            )
+            ),
+            // The day's look, leaning to the room it was filmed in. None when Privacy Lock was on at
+            // any time since it began.
+            look: look.look(under: lookPermit()).map {
+                YapRoomLook.recipe($0, liveliness: YapLookStrip.liveliness(
+                    turns: app?.turns ?? [], from: clip.startedAt, seconds: prepared.durationSeconds
+                ))
+            },
+            capturedWhileLocked: capturedWhileLocked
         )
         guard store.addVisualMoment(moment, posterJPEG: prepared.poster.jpegData, movieAt: clip.url) else {
             yapLog(.app, "camera.capture_failed", ["kind": kind.rawValue, "stage": "store", "video": true])
+            return nil
+        }
+        // Yap Keyboard can have saved the lock while the clip was being written. It is nowhere but
+        // here, so that deleting it here is all there is to do.
+        guard lookPermit() == permit else {
+            let isDeleted = store.deleteVisualMoment(id: id)
+            reload()
+            yapLog(.app, "camera.clip_discarded", ["kind": kind.rawValue, "stored": !isDeleted])
             return nil
         }
         reload()
@@ -778,7 +999,7 @@ final class YapVisualCaptureService: ObservableObject {
     /// Returns whether it is gone.
     func undoCapture(_ moment: YapVisualMoment) -> Bool {
         // Calls the copy to Photos off, and drops the hold.
-        guard delete(moment) else { return false }
+        guard remove(moment) else { return false }
         yapLog(.app, "camera.undone", ["kind": moment.kind.rawValue])
         return true
     }
@@ -809,10 +1030,16 @@ final class YapVisualCaptureService: ObservableObject {
     /// permission prompt, or on the Photos library, finds this out at its next step and
     /// stops there. Turning the lock off again does not bring it back.
     func setPrivacyLock(_ enabled: Bool, saving save: () -> Void) {
+        if enabled { locksSeen += 1 }
         let cancelled = photoSaves.setPrivacyLock(enabled, write: save)
         if enabled {
             dropPhotoSaveTasks(cancelled: cancelled)
+            // Nothing that was decoded stays in memory, and nothing that was deleted waits for an
+            // Undo nobody can see.
+            images.forgetAll()
+            commitDeletion()
         }
+        refreshPrivacyLock(enabled: enabled)
     }
 
     /// Privacy Lock is on or off now, however that came about. The setting is saved
@@ -840,7 +1067,7 @@ final class YapVisualCaptureService: ObservableObject {
         let id = moment.id
         let kind = moment.kind.rawValue
         photoSaveTasks[ticket] = Task.detached(priority: .utility) { [weak self] in
-            let end = await Self.addToPhotos(jpegData: jpegData, of: id, gate: gate, ticket: ticket, store: store)
+            let end = await Self.addToPhotos(.photo(jpegData), of: id, gate: gate, ticket: ticket, store: store)
             // One that is still due keeps its ticket, for another try (`copyWhatIsDue`).
             if !end.isDue { gate.finish(ticket) }
             yapLog(.app, "camera.photos_save", [
@@ -848,6 +1075,56 @@ final class YapVisualCaptureService: ObservableObject {
                 "written": end.unsaved == nil && !end.isDue
             ])
             await self?.photoSaveEnded(ticket, end)
+        }
+    }
+
+    /// "Save to Photos": this one photo or clip, as it is shown, because the user asked for it. In its
+    /// look when it has one that is on, and with its blocks.
+    ///
+    /// It goes the way the automatic copy goes, and is called off by the same things. Only the
+    /// switch for the automatic one has no say in it.
+    func saveToPhotos(_ moment: YapVisualMoment) async -> YapPhotosSaveOutcome {
+        guard !isLockedNow() else { return .refusedByPrivacyLock }
+        guard let current = self.moment(moment.id), access.allows(current), !hold.isEditing(current.id) else { return .failed }
+        // Its copy is on its way already, and one is enough.
+        if momentPhotoSaves.ticket(for: current.id) != nil { return .saved }
+        guard let ticket = photoSaves.beginExplicit() else { return .refusedByPrivacyLock }
+        momentPhotoSaves.take(ticket, for: current.id)
+        let gate = photoSaves, store = store, access = access
+        let look = current.isVideo ? nil : current.drawnLook(YapLookSwitches.shared.rules, words: words(of: current))
+        let work = Task.detached(priority: .userInitiated) { () -> YapPhotosCopyEnd in
+            // Kept for as long as the library reads it, and deleted with this.
+            var staged: YapStagedMoment?
+            defer { staged?.remove() }
+            let what: PhotosResource
+            if current.isVideo {
+                staged = store.stageVisualMoment(current, access: access)
+                guard let staged else { return YapPhotosCopyEnd(why: "unreadable") }
+                what = .clip(staged.url)
+            } else {
+                guard let data = YapMomentExport.jpeg(of: current, in: look, access: access, store: store) else {
+                    return YapPhotosCopyEnd(why: "unreadable")
+                }
+                what = .photo(data)
+            }
+            return await Self.addToPhotos(what, of: current.id, gate: gate, ticket: ticket, store: store)
+        }
+        photoSaveTasks[ticket] = Task {
+            await withTaskCancellationHandler { _ = await work.value } onCancel: { work.cancel() }
+        }
+        var end = await work.value
+        // One that could not be written down is not tried again by itself: the user is told.
+        end.isDue = false
+        gate.finish(ticket)
+        photoSaveEnded(ticket, end)
+        yapLog(.app, "camera.photos_save", [
+            "kind": current.kind.rawValue, "video": current.isVideo, "asked": true, "saved": end.why == nil, "why": end.why,
+            "left_in_photos": end.leftover != nil
+        ])
+        switch end.why {
+        case nil: return .saved
+        case "permission": return .noPermission
+        default: return isLockedNow() ? .refusedByPrivacyLock : .failed
         }
     }
 
@@ -888,7 +1165,7 @@ final class YapVisualCaptureService: ObservableObject {
     /// off meanwhile is found out right after (`requestEnded`), and the copy is taken out again. That
     /// it may be there is on disk from before the library is asked: Yap can be ended at any point.
     private nonisolated static func addToPhotos(
-        jpegData: Data,
+        _ what: PhotosResource,
         of momentID: UUID,
         gate: YapPhotoSaveGate,
         ticket: YapPhotoSaveGate.Ticket,
@@ -905,11 +1182,20 @@ final class YapVisualCaptureService: ObservableObject {
             try await PHPhotoLibrary.shared().performChanges {
                 ask {
                     let request = PHAssetCreationRequest.forAsset()
-                    request.addResource(with: .photo, data: jpegData, options: nil)
+                    switch what {
+                    case .photo(let data): request.addResource(with: .photo, data: data, options: nil)
+                    case .clip(let copy): request.addResource(with: .video, fileURL: copy, options: nil)
+                    }
                     return request.placeholderForCreatedAsset?.localIdentifier
                 }
             }
         }, takeOut: takeOutOfPhotos)
+    }
+
+    /// What the library is given. A clip is a copy, never the file Yap keeps.
+    private enum PhotosResource: Sendable {
+        case photo(Data)
+        case clip(URL)
     }
 
     /// Deletes one photo from the library. Returns whether it is gone.
@@ -1024,12 +1310,14 @@ final class YapVisualCaptureService: ObservableObject {
     }
 
     func setDayCover(_ moment: YapVisualMoment, _ isCover: Bool) {
+        guard !isLockedNow() else { return }
         change(moment.id) { $0.useAsDayCover = isCover }
         yapLog(.app, "camera.cover", ["on": isCover, "kind": moment.kind.rawValue])
         mediaSync.uploadPendingSoon(reason: .afterEdit)
     }
 
     func setCaption(_ id: UUID, _ caption: String?) {
+        guard !isLockedNow() else { return }
         let trimmed = caption?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard moment(id)?.isLocked != true else {
             amendLockedWords(id) { $0.caption = trimmed.isEmpty ? nil : trimmed }
@@ -1042,9 +1330,16 @@ final class YapVisualCaptureService: ObservableObject {
     /// Deletes a photo from this iPhone, and from the Mac when the Mac may have it.
     ///
     /// That the Mac is to be asked is on disk before the photo goes. Returns whether it is gone:
-    /// when that, or the deletion, could not be written it stays, still held if it was.
+    /// when that, or the deletion, could not be written it stays, still held if it was. Under Privacy
+    /// Lock it stays as well: nobody can see what they are deleting.
     @discardableResult
     func delete(_ moment: YapVisualMoment) -> Bool {
+        guard !isLockedNow() else { return false }
+        return remove(moment)
+    }
+
+    /// Undo in the camera, which is offered under Privacy Lock too, and photos whose Undo is over.
+    private func remove(_ moment: YapVisualMoment) -> Bool {
         if captioningID == moment.id {
             cancelVoiceCaption()
         }
@@ -1068,6 +1363,64 @@ final class YapVisualCaptureService: ObservableObject {
         app?.refreshCatchUp()
         yapLog(.app, "camera.deleted", ["kind": moment.kind.rawValue])
         return true
+    }
+
+    // MARK: Deleting, With Undo
+
+    /// Takes photos away at once, and deletes them once Undo has been there for a few seconds.
+    ///
+    /// Until then each is held as one is that has blocks placed on it (`beginEditing`): what is on
+    /// its way of it, to Photos or to the Mac, is called off, and nothing more goes. That is on disk.
+    /// Yap ended in that time has them all still, going nowhere.
+    ///
+    /// Returns whether they are gone from the screen.
+    @discardableResult
+    func deleteSoon(_ moments: [YapVisualMoment]) -> Bool {
+        guard !isLockedNow() else { return false }
+        commitDeletion()
+        let ids = Set(moments.map(\.id)).intersection(self.moments.map(\.id))
+        guard !ids.isEmpty else { return false }
+        if let captioningID, ids.contains(captioningID) { cancelVoiceCaption() }
+        ids.forEach(beginEditing)
+        let seconds = YapPendingMomentDeletion.window(voiceOverRunning: UIAccessibility.isVoiceOverRunning)
+        pendingDeletion = YapPendingMomentDeletion(ids: ids, deadline: Date().addingTimeInterval(seconds))
+        ids.forEach(closeLockedMoment)
+        reload()
+        app?.refreshCatchUp()
+        deletionTimer = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            self?.commitDeletion()
+        }
+        return true
+    }
+
+    /// They are back, and go on where they were: to the Mac and to Photos, when they were to go there.
+    func undoDeletion() {
+        guard !isLockedNow(), let pending = pendingDeletion else { return }
+        deletionTimer?.cancel()
+        pendingDeletion = nil
+        // Before they are let go of, which looks for them among the photos there are.
+        reload()
+        pending.ids.forEach(endEditing)
+        app?.refreshCatchUp()
+    }
+
+    /// The time for Undo is over: they are deleted for good. One that cannot be is back, as it was,
+    /// and `failedDeletions` says so. Returns whether all of them are gone.
+    @discardableResult
+    func commitDeletion() -> Bool {
+        guard let pending = pendingDeletion else { return true }
+        deletionTimer?.cancel()
+        deletionTimer = nil
+        let failed = store.loadVisualMoments().filter { pending.ids.contains($0.id) && !remove($0) }
+        pendingDeletion = nil
+        guard !failed.isEmpty else { return true }
+        reload()
+        failed.forEach { endEditing($0.id) }
+        app?.refreshCatchUp()
+        failedDeletions += 1
+        return false
     }
 
     // MARK: - Locking a Moment
@@ -1126,11 +1479,12 @@ final class YapVisualCaptureService: ObservableObject {
 
     /// Face ID, and the moment is open until its page is closed.
     func openLocked(_ moment: YapVisualMoment, reason: String = "Open this locked moment.") async -> Bool {
+        guard !isLockedNow() else { return false }
         if access.open.contains(moment.id) { return true }
         guard await YapMomentAuthenticator.authenticate(reason) else { return false }
         // Privacy Lock may have come on, or the moment have gone, behind the prompt.
         // Or Yap have left the screen, which is when every grant ends.
-        guard app?.settings.privacyLockEnabled == false, self.moment(moment.id) != nil,
+        guard !isLockedNow(), self.moment(moment.id) != nil,
               UIApplication.shared.applicationState != .background else { return false }
         access.grant(moment.id)
         return true
@@ -1276,6 +1630,7 @@ final class YapVisualCaptureService: ObservableObject {
     /// held is held still.
     @discardableResult
     func clearTimelinePhotos() -> Bool {
+        commitDeletion()
         guard !moments.isEmpty else { return true }
         let cleared = moments
         cancelVoiceCaption()
@@ -1411,82 +1766,184 @@ final class YapVisualCaptureService: ObservableObject {
     }
 }
 
+/// What became of "Save to Photos".
+enum YapPhotosSaveOutcome: Equatable {
+    case saved
+    case refusedByPrivacyLock
+    /// The user has said that Yap may not add to Photos.
+    case noPermission
+    case failed
+}
+
 // MARK: - Loading Photos
 
 /// Decodes stored photos at the size they are drawn at, away from the main thread, and keeps
 /// the decoded ones in memory so a timeline of thumbnails scrolls without reading the disk.
+///
+/// The small ones and the pages of the viewer are kept apart: looking at a few photos does not
+/// cost the grid behind them its thumbnails. Only so many are decoded at a time, and one nobody
+/// waits for any more is not decoded at all.
+///
+/// It asks the saved settings about Privacy Lock itself, whoever asks for a photo: under the lock, or
+/// when there is no telling, it hands out nothing, reads nothing and keeps nothing.
 final class YapVisualImageLoader: @unchecked Sendable {
     static let shared = YapVisualImageLoader()
 
-    private let cache: NSCache<NSString, UIImage> = {
-        let cache = NSCache<NSString, UIImage>()
-        cache.countLimit = 80
-        cache.totalCostLimit = 72 * 1024 * 1024
-        return cache
-    }()
-    /// The sizes a photo was decoded at, so all of them can be dropped with the photo.
+    /// The largest that is a thumbnail.
+    private static let largestThumbnail = YapThumbnailBucket.sizes[YapThumbnailBucket.sizes.count - 1]
+
+    private let thumbs = YapVisualImageLoader.cache(count: 400, megabytes: 48)
+    private let pages = YapVisualImageLoader.cache(count: 4, megabytes: 48)
+    private let thumbLane = YapVisualImageLoader.lane("thumbs", atOnce: 3)
+    private let pageLane = YapVisualImageLoader.lane("pages", atOnce: 2)
+    /// What a photo was decoded as, at each size and in each look, so all of it can be dropped with
+    /// the photo.
     private let lock = NSLock()
-    private var sizes: [String: Set<Int>] = [:]
+    private var kept: [String: Set<String>] = [:]
     /// How often each photo was dropped, so one decoded across a `forget` is not kept.
     private var forgotten: [String: Int] = [:]
+    /// How often everything was.
+    private var purges = 0
 
-    private static func key(_ filename: String, _ maxPixel: Int) -> NSString {
-        "\(filename)@\(maxPixel)" as NSString
+    private init() {
+        // The pages are read again as they are turned to.
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil
+        ) { [pages] _ in pages.removeAllObjects() }
     }
 
-    /// A photo that is already decoded, without waiting.
-    func memoryImage(filename: String, maxPixel: Int) -> UIImage? {
-        cache.object(forKey: Self.key(filename, maxPixel))
+    private static func cache(count: Int, megabytes: Int) -> NSCache<NSString, UIImage> {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = count
+        cache.totalCostLimit = megabytes * 1024 * 1024
+        return cache
     }
 
-    /// The photo, at most `maxPixel` on its long edge. `nil` when its file is gone.
-    func image(filename: String, maxPixel: Int, store: YapSharedStore = .shared) async -> UIImage? {
-        if let ready = memoryImage(filename: filename, maxPixel: maxPixel) {
+    private static func lane(_ name: String, atOnce count: Int) -> OperationQueue {
+        let lane = OperationQueue()
+        lane.name = "yap.visual.\(name)"
+        lane.maxConcurrentOperationCount = count
+        lane.qualityOfService = .userInitiated
+        return lane
+    }
+
+    private func isThumbnail(_ maxPixel: Int) -> Bool { maxPixel <= Self.largestThumbnail }
+
+    private static func key(_ filename: String, _ maxPixel: Int, _ look: YapLookRecipe?) -> String {
+        "\(filename)@\(maxPixel)" + (look.map { "|\($0.drawingKey)" } ?? "")
+    }
+
+    private func cached(_ filename: String, _ maxPixel: Int, _ look: YapLookRecipe?) -> UIImage? {
+        (isThumbnail(maxPixel) ? thumbs : pages).object(forKey: Self.key(filename, maxPixel, look) as NSString)
+    }
+
+    /// What was found in memory, unless Privacy Lock is on: then nothing of it stays there either. The
+    /// settings are only read when there is something to hand out.
+    private func allowed(_ found: UIImage?, _ store: YapSharedStore) -> UIImage? {
+        guard let found else { return nil }
+        guard store.isPrivacyLockConfirmedOff() else {
+            forgetAll()
+            return nil
+        }
+        return found
+    }
+
+    /// A photo that is already decoded, without waiting. `nil` under Privacy Lock.
+    func memoryImage(
+        filename: String, maxPixel: Int, look: YapLookRecipe? = nil, store: YapSharedStore = .shared
+    ) -> UIImage? {
+        allowed(cached(filename, maxPixel, look), store)
+    }
+
+    /// The largest there is of it already, at whatever size. `nil` under Privacy Lock.
+    func anyMemoryImage(filename: String, look: YapLookRecipe? = nil, store: YapSharedStore = .shared) -> UIImage? {
+        let sizes = [YapVisualImageProcessor.maxLongEdge] + YapThumbnailBucket.sizes.reversed()
+        return allowed(sizes.lazy.compactMap { [self] in cached(filename, $0, look) }.first, store)
+    }
+
+    /// The photo, at most `maxPixel` on its long edge, drawn in `look` when there is one. `nil` when
+    /// its file is gone, when nobody waits for it any more, and when Privacy Lock is on or came on
+    /// meanwhile.
+    func image(
+        filename: String, maxPixel: Int, look: YapLookRecipe? = nil, store: YapSharedStore = .shared
+    ) async -> UIImage? {
+        if let ready = memoryImage(filename: filename, maxPixel: maxPixel, look: look, store: store) {
             return ready
         }
-        let generation = forgetCount(filename)
-        let decoded = await Task.detached(priority: .userInitiated) { () -> UIImage? in
-            guard let data = store.visualMomentImageData(filename: filename),
-                  let image = YapVisualImageProcessor.decode(data, maxPixel: maxPixel) else { return nil }
-            return UIImage(cgImage: image)
-        }.value
-        guard let decoded else { return nil }
-        // Deleted while it was being decoded: shown this once, and not kept.
-        guard isCurrent(filename, generation) else { return decoded }
-        let pixels = Int(decoded.size.width * decoded.scale) * Int(decoded.size.height * decoded.scale)
-        cache.setObject(decoded, forKey: Self.key(filename, maxPixel), cost: max(1, pixels * 4))
-        remember(filename, maxPixel)
-        // `forget` may have run between the check and the two lines above.
-        if !isCurrent(filename, generation) {
-            forget(filename: filename)
+        let (generation, purge) = forgetCount(filename)
+        let decoded = await decode(on: isThumbnail(maxPixel) ? thumbLane : pageLane) { isWanted in
+            guard isWanted(), store.isPrivacyLockConfirmedOff(), let data = store.visualMomentImageData(filename: filename),
+                  isWanted(), let image = YapVisualImageProcessor.decode(data, maxPixel: maxPixel),
+                  isWanted() else { return nil }
+            return UIImage(cgImage: YapLookRenderer.image(image, in: look))
         }
-        return decoded
+        // Asked again before it is shown or kept: the lock may have come on while it was being decoded.
+        guard let decoded, store.isPrivacyLockConfirmedOff(), forgetCount(filename).purge == purge else { return nil }
+        // Deleted while it was being decoded: shown this once, and not kept.
+        guard forgetCount(filename) == (generation, purge) else { return decoded }
+        let pixels = Int(decoded.size.width * decoded.scale) * Int(decoded.size.height * decoded.scale)
+        let key = Self.key(filename, maxPixel, look)
+        (isThumbnail(maxPixel) ? thumbs : pages).setObject(decoded, forKey: key as NSString, cost: max(1, pixels * 4))
+        remember(filename, key)
+        // Either may have run between the check and the two lines above.
+        let now = forgetCount(filename)
+        if now != (generation, purge) { forget(filename: filename) }
+        return now.purge == purge ? decoded : nil
+    }
+
+    /// Runs `work` when its turn comes. It is told when nobody waits for it any more.
+    private func decode(
+        on lane: OperationQueue, _ work: @escaping @Sendable (_ isWanted: () -> Bool) -> UIImage?
+    ) async -> UIImage? {
+        let job = YapDecodeJob()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                lane.addOperation { continuation.resume(returning: work { job.isWanted }) }
+            }
+        } onCancel: {
+            job.drop()
+        }
     }
 
     /// Drops every decoded size of a photo that was deleted or pruned.
     func forget(filename: String) {
         lock.lock()
-        let known = sizes.removeValue(forKey: filename) ?? []
+        let known = kept.removeValue(forKey: filename) ?? []
         forgotten[filename, default: 0] += 1
         lock.unlock()
-        for size in known {
-            cache.removeObject(forKey: Self.key(filename, size))
+        for key in known {
+            thumbs.removeObject(forKey: key as NSString)
+            pages.removeObject(forKey: key as NSString)
         }
     }
 
-    private func forgetCount(_ filename: String) -> Int {
+    /// Privacy Lock is on: no photo stays decoded, and none that is being decoded is kept or shown.
+    func forgetAll() {
+        lock.lock()
+        kept.removeAll()
+        purges += 1
+        lock.unlock()
+        thumbs.removeAllObjects()
+        pages.removeAllObjects()
+    }
+
+    private func forgetCount(_ filename: String) -> (generation: Int, purge: Int) {
         lock.lock()
         defer { lock.unlock() }
-        return forgotten[filename] ?? 0
+        return (forgotten[filename] ?? 0, purges)
     }
 
-    private func isCurrent(_ filename: String, _ generation: Int) -> Bool {
-        forgetCount(filename) == generation
-    }
-
-    private func remember(_ filename: String, _ maxPixel: Int) {
+    private func remember(_ filename: String, _ key: String) {
         lock.lock()
-        sizes[filename, default: []].insert(maxPixel)
+        kept[filename, default: []].insert(key)
         lock.unlock()
     }
+}
+
+private final class YapDecodeJob: @unchecked Sendable {
+    private let lock = NSLock()
+    private var wanted = true
+
+    var isWanted: Bool { lock.withLock { wanted } }
+    func drop() { lock.withLock { wanted = false } }
 }

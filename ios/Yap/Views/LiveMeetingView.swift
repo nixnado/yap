@@ -106,7 +106,7 @@ struct LiveMeetingView: View {
         }
         .onChange(of: listensForKnocks, initial: true) { _, isWanted in listenForKnocks(isWanted) }
         // On a stand or on power the page stays readable, and face-down the screen is dark.
-        .yapScreenAwake(.init(isRecording: model.activeMeeting != nil && !model.isMeetingPaused))
+        .yapScreenAwake(.init(isRecording: model.activeMeeting != nil && !model.isMeetingHeld))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live_meeting")
     }
@@ -124,18 +124,23 @@ struct LiveMeetingView: View {
             VStack(spacing: 0) {
                 // Nor is there room for the head over the transcript on the shortest iPhones.
                 if isTyping || geo.size.height < 560 {
-                    YapLiveMeetingCompactHead(deck: deck, isPaused: model.isMeetingPaused)
+                    YapLiveMeetingCompactHead(deck: deck, isPaused: model.isMeetingHeld)
                         .transition(.opacity)
                 } else {
                     YapLiveMeetingHead(
                         deck: deck,
-                        isPaused: model.isMeetingPaused,
+                        isPaused: model.isMeetingHeld,
                         speakers: isPrivacyLocked ? nil : Set(turns.map(\.speaker)).count,
                         isLocked: isPrivacyLocked,
                         turnOffsets: turns.map { $0.timestamp.timeIntervalSince(meeting.startedAt) },
                         height: geo.size.height
                     )
                     .transition(.opacity)
+                }
+                if model.isGhostPaused {
+                    YapGhostPausedBanner(isMeeting: true)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
                 }
                 titleBlock(meeting, deck: deck)
                     .padding(.horizontal, 16)
@@ -182,10 +187,9 @@ struct LiveMeetingView: View {
         .yapDeckBars(deck)
         .yapDeckTabBar(deck)
         .animation(.snappy(duration: 0.22), value: isTyping)
-        .sheet(item: $viewingPhoto) { moment in
-            YapVisualMomentDetailView(momentID: moment.id)
-                .environmentObject(model)
-        }
+        .yapMediaViewer($viewingPhoto.viewerRequest("live") { moment in
+            moment.meetingId.map { .meeting($0) } ?? .single(moment.id)
+        }, model: model)
         .toolbar {
             // Done is in the bar, not over the keyboard: there it would sit on the notes.
             if isTyping {
@@ -249,7 +253,7 @@ struct LiveMeetingView: View {
     @ViewBuilder
     private func photoStrip(for meeting: YapMeetingSession) -> some View {
         let deck = model.deck
-        let photos = isPrivacyLocked ? [] : visual.moments.filter { $0.meetingId == meeting.id }
+        let photos = isPrivacyLocked || visual.isPrivacyLocked ? [] : visual.moments.filter { $0.meetingId == meeting.id }
         if !photos.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
@@ -287,6 +291,7 @@ struct LiveMeetingView: View {
                             scroller.scrollTo(newest, anchor: .trailing)
                         }
                     }
+                    .yapFollowsViewer { scroller.scrollTo($0) }
                 }
             }
             .padding(.top, 10)
@@ -432,10 +437,10 @@ struct LiveMeetingView: View {
                                 YapDeckTimeStamp(
                                     deck: deck,
                                     time: YapEditorialFormat.clock(model.meetingElapsed(at: context.date) ?? 0),
-                                    lit: !model.isMeetingPaused
+                                    lit: !model.isMeetingHeld
                                 )
                             }
-                            Text("\(Text(model.isMeetingPaused ? (model.isMeetingMicMuted ? "Muted" : "Paused") : (turns.isEmpty ? "Listening. What's said shows up here." : "Listening")).foregroundStyle(deck.ink2))\(Text(model.isMeetingPaused ? "" : " ▍").foregroundStyle(YapDeckInk.orange))")
+                            Text("\(Text(model.isMeetingHeld ? (model.isMeetingMicMuted ? "Muted" : "Paused") : (turns.isEmpty ? "Listening. What's said shows up here." : "Listening")).foregroundStyle(deck.ink2))\(Text(model.isMeetingHeld ? "" : " ▍").foregroundStyle(YapDeckInk.orange))")
                                 .font(.yap(14.5, relativeTo: .subheadline, limit: 1.25))
                                 .fixedSize(horizontal: false, vertical: true)
                         }

@@ -22,6 +22,9 @@ public final class YapKeyboardStudio: ObservableObject {
     @Published public private(set) var profile: YapResolvedFieldProfile?
     @Published public var panel: Panel?
     @Published public private(set) var proof = YapProofStrip()
+    /// What of Silent & Fast Typing put words on the strip, or in what was last thrown off it. They
+    /// may only stay for as long as each of these may be done.
+    private var proofSources: Set<YapSilentFeature> = []
     @Published public private(set) var mathResult: String?
     /// The text copied last that Yap keeps. Only read while its module is on the bar.
     @Published public private(set) var clipboardPeek: String?
@@ -45,6 +48,8 @@ public final class YapKeyboardStudio: ObservableObject {
     public var onDismiss: (() -> Void)?
     /// A dictation that waited on the bar goes in, by the way every dictation does.
     public var onInsertDictation: ((String) -> Void)?
+    /// What the field is at this moment. An app may change it and say so late.
+    public var fieldSensitivity: (() -> YapFieldSensitivity)?
     /// Takes the keyboard's last insertion back, where no tape is kept.
     public var onUndo: (() -> Void)?
     /// The blend slider was moved on the keyboard itself.
@@ -63,6 +68,8 @@ public final class YapKeyboardStudio: ObservableObject {
     // What was read from the shared store.
     public private(set) var showsNumberRow = false
     private(set) var savedEmail: String?
+    /// Haptic Strength.
+    private(set) var hapticProfile = YapKeyboardHapticProfile.defaultProfile
     private var book = YapFieldProfileBook()
     private var shortcut: YapKeyboardProfilePayload?
     private(set) var surroundings = YapKeyboardSurroundings()
@@ -112,6 +119,7 @@ public final class YapKeyboardStudio: ObservableObject {
         let wantsWear = tracksWear
         queue.async { [weak self] in
             let powerPack = store.loadKeyboardPowerPackPreferences()
+            let hapticProfile = store.loadHapticStrength()
             let book = store.loadFieldProfiles()
             let shortcut = store.loadKeyboardProfile()
             let surroundings = wantsSurroundings ? YapKeyboardSurroundings.read(from: store) : YapKeyboardSurroundings()
@@ -122,6 +130,7 @@ public final class YapKeyboardStudio: ObservableObject {
                     guard let self, self.reloads == asked else { return }
                     let hadNumberRow = self.showsNumberRow
                     self.adopt(powerPack)
+                    self.hapticProfile = hapticProfile
                     self.book = book
                     self.shortcut = shortcut
                     self.surroundings = surroundings
@@ -301,8 +310,8 @@ public final class YapKeyboardStudio: ObservableObject {
     /// The typing engine is done with one key.
     func textDidChange(_ result: YapTypingResult, isLocalEdit: Bool, now: TimeInterval) {
         tapeBridge.settle()
-        // What is typed to find an emoji is not text.
-        guard watchesText, let session, !session.isSearchingEmoji else { return }
+        // What is typed to find an emoji, or for a note, is not text in the field.
+        guard watchesText, let session, !session.isTypingElsewhere else { return }
         if customization.commandBar.isOn(.mathResult) {
             let result = YapInlineMathEngine.result(forTextBeforeCursor: session.coordinator.typingContext.text)
             if mathResult != result { mathResult = result }
@@ -359,7 +368,7 @@ public final class YapKeyboardStudio: ObservableObject {
 
     /// The host moved the cursor, or changed the text.
     func hostDidChange() {
-        guard session?.isSearchingEmoji != true else { return }
+        guard session?.isTypingElsewhere != true else { return }
         let bar = customization.commandBar
         // Asked of the app only for a bar the user arranged: it is a call into another process.
         let selected = bar != .default && !isRestricted ? session?.bridge.selectedText : nil
@@ -370,7 +379,7 @@ public final class YapKeyboardStudio: ObservableObject {
     func fieldDidChange() {
         if panel != nil { panel = nil }
         // A dictation that waits belongs to the field it was asked for in.
-        if proof.state != .empty { proof.reset() }
+        clearProof()
         sentences.reset()
         if control.state != .off {
             control = YapTerminalControl()
@@ -386,7 +395,7 @@ public final class YapKeyboardStudio: ObservableObject {
         unsavedHits = []
         unsettledLetter = nil
         deletedLetter = nil
-        proof.reset()
+        clearProof()
         sentences.reset()
         tape.reset()
         publishTape()
@@ -414,7 +423,12 @@ public final class YapKeyboardStudio: ObservableObject {
         guard let session, count > 0 || !text.isEmpty else { return }
         session.leaveInk()
         for _ in 0..<count { tapeBridge.deleteBackward() }
-        if !text.isEmpty { tapeBridge.insertText(text) }
+        if !text.isEmpty {
+            // What was copied is not what the user writes: it teaches nothing.
+            session.followUpBridge.isUsersOwn = kind != .paste
+            tapeBridge.insertText(text)
+            session.followUpBridge.isUsersOwn = true
+        }
         tapeBridge.settle()
         session.onLocalEdit?()
         session.noteExternalEdit()
@@ -483,7 +497,7 @@ public final class YapKeyboardStudio: ObservableObject {
     func perform(_ action: YapGestureAction) {
         guard let session else { return }
         // It is for the text in the field, and has to be worked out from that.
-        if action != .none { session.endEmojiSearch() }
+        if action != .none { session.endTypingElsewhere() }
         switch action {
         case .none: break
         case .undo: undo()
@@ -499,6 +513,7 @@ public final class YapKeyboardStudio: ObservableObject {
             edit(inserting: YapReturnSlide.newline(
                 returnKeyType: session.field.returnKeyType, keyboardType: session.field.keyboardType
             ))
+        case .expand, .gist, .burst, .replyPad, .pocket: session.silent.perform(action)
         }
     }
 
@@ -559,7 +574,7 @@ public final class YapKeyboardStudio: ObservableObject {
 
     func perform(_ action: YapKeyAction) {
         guard let session else { return }
-        session.endEmojiSearch()
+        session.endTypingElsewhere()
         if isTerminal, let sequence = action.terminalSequence { return edit(inserting: sequence) }
         switch action {
         case .escape: onDismiss?()
@@ -681,7 +696,7 @@ public final class YapKeyboardStudio: ObservableObject {
             session?.feedback.refused()
             return
         }
-        session?.endEmojiSearch()
+        session?.endTypingElsewhere()
         edit(inserting: text)
     }
 
@@ -715,6 +730,8 @@ public final class YapKeyboardStudio: ObservableObject {
     }
 
     public func receive(_ text: String) -> Arrival {
+        // Before it picks a word on the strip, or lands behind what is there.
+        recheckProof()
         let fusion = customization.fusion
         if fusion.speakToPick, pick(text) { return .taken }
         var text = fusion.modifiers.apply(heldVoiceKeys, to: text)
@@ -724,7 +741,7 @@ public final class YapKeyboardStudio: ObservableObject {
         let isRewritten = session?.fieldPlan.allowsDictationRewrite ?? true
         if let tone, isRewritten || dialedTone != nil { text = Self.toned(text, tone) }
         guard fusion.landing == .proofStrip else { return .insert(text) }
-        proof.land(text)
+        land(text)
         return .taken
     }
 
@@ -775,15 +792,69 @@ public final class YapKeyboardStudio: ObservableObject {
 
     // MARK: - The Proof Strip
 
-    public func tapProofWord(_ id: Int) { proof.tapWord(id) }
-    public func replaceProofWord(with text: String) { proof.replace(with: text) }
-    public func restoreProof() { proof.restoreDiscarded() }
+    public func tapProofWord(_ id: Int) {
+        if mayUseProof() { proof.tapWord(id) }
+    }
 
-    public func flickProof(dx: CGFloat, dy: CGFloat) { finish(proof.flick(dx: dx, dy: dy)) }
-    public func insertProof() { finish(proof.insert()) }
+    public func replaceProofWord(with text: String) {
+        if mayUseProof() { proof.replace(with: text) }
+    }
+
+    public func restoreProof() {
+        if mayUseProof() { proof.restoreDiscarded() }
+    }
+
+    public func flickProof(dx: CGFloat, dy: CGFloat) {
+        if mayUseProof() { finish(proof.flick(dx: dx, dy: dy)) }
+    }
+
+    public func insertProof() {
+        if mayUseProof() { finish(proof.insert()) }
+    }
+
     public func discardProof() { finish(proof.discard()) }
 
+    /// Words that were heard, and not typed: they wait here whatever the landing is.
+    func hold(_ text: String, from source: YapSilentFeature) { land(text, from: source) }
+
+    private func land(_ text: String, from source: YapSilentFeature? = nil) {
+        // Nothing waits in front of it, and what was thrown away is let go of.
+        if proof.state == .empty { proofSources = [] }
+        if let source { proofSources.insert(source) }
+        proof.land(text)
+    }
+
+    /// Asks again whether what the suite put on the strip may still be there: the lock may have gone
+    /// on, or the field become a password's, without a word to the keyboard.
+    private func recheckProof() {
+        guard !proofSources.isEmpty else { return }
+        guard let session, fieldSensitivity?() ?? .ordinary == .ordinary else { return clearProof() }
+        session.silent.gateMayHaveChanged()
+    }
+
+    /// `false` when what was on the strip had to go just now.
+    private func mayUseProof() -> Bool {
+        guard !proofSources.isEmpty else { return true }
+        recheckProof()
+        guard proofSources.isEmpty else { return true }
+        session?.feedback.refused()
+        return false
+    }
+
+    /// The suite may do less than it could. A strip with words of something that is closed goes as a
+    /// whole, with a dictation that landed behind them. A dictation alone is none of the suite's.
+    func dropProof(unless isAllowed: (YapSilentFeature) -> Bool) {
+        if !proofSources.allSatisfy(isAllowed) { clearProof() }
+    }
+
+    private func clearProof() {
+        proofSources = []
+        if proof != YapProofStrip() { proof.reset() }
+    }
+
     private func finish(_ outcome: YapProofStrip.Outcome) {
+        // It is in the text now, and none of it is left here.
+        if proof == YapProofStrip() { proofSources = [] }
         switch outcome {
         case .none: break
         case .insert(let text): onInsertDictation?(text)
@@ -806,7 +877,7 @@ public final class YapKeyboardStudio: ObservableObject {
 
     /// Presses and misses are counted where something is drawn from them, and where the Studio
     /// has a use for them: not on a keyboard nobody has changed.
-    private var tracksWear: Bool { store != nil && customization != .default }
+    private var tracksWear: Bool { store != nil && !customization.isStudioUntouched }
 
     private var unsavedPresses: [String: Int] = [:]
     private var unsavedHits: [(letter: String, missed: Bool)] = []

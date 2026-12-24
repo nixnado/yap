@@ -2,18 +2,19 @@ import SwiftUI
 import UniformTypeIdentifiers
 import YapCore
 
-/// Settings → Privacy & Data: Privacy Lock, the diagnostic log, and what is kept on this
+/// Settings → Privacy & Data: Privacy Lock, Ghost Mode, the diagnostic log, and what is kept on this
 /// iPhone.
 struct PrivacySettingsView: View {
     @EnvironmentObject private var model: YapAppModel
     @EnvironmentObject private var sync: YapSyncManager
     @ObservedObject private var visual = YapVisualCaptureService.shared
+    @ObservedObject private var shared = YapShareInboxCoordinator.shared
 
     @State private var isConfirmingClearHistory = false
     @State private var isConfirmingClearTimeline = false
 
     private var hasTimeline: Bool {
-        !model.turns.isEmpty || !model.bookmarks.isEmpty || !visual.moments.isEmpty
+        !model.turns.isEmpty || !model.bookmarks.isEmpty || !visual.moments.isEmpty || !shared.shelf.items.isEmpty
     }
 
     private var isLocked: Bool {
@@ -23,6 +24,7 @@ struct PrivacySettingsView: View {
     var body: some View {
         Form {
             lockSection
+            YapGhostSettingsSection(ghost: model.ghost)
             diagnosticsSection
             YapResourceUsageSection()
             exportSection
@@ -137,9 +139,9 @@ struct PrivacySettingsView: View {
                     visual.clearTimelinePhotos()
                 }
             } message: {
-                Text(visual.moments.isEmpty
+                Text(visual.moments.isEmpty && shared.shelf.items.isEmpty
                     ? "Every turn and marked moment is removed from this iPhone, meeting transcripts and audio included. This can’t be undone."
-                    : "Every turn, marked moment and photo is removed from this iPhone, meeting transcripts and audio included. This can’t be undone.")
+                    : "Every turn, marked moment, photo and shared item is removed from this iPhone, meeting transcripts and audio included. This can’t be undone.")
             }
         } footer: {
             Text("Vocabulary, snippets and learned corrections are not affected.")

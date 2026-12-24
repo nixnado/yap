@@ -41,6 +41,9 @@ struct YapRootView: View {
                 }
                 .tag(YapTab.settings)
         }
+        // Photos deleted in the viewer or the grid, over whichever page is there after it.
+        // Clear of the keys on Ambient, which are over the tab bar.
+        .overlay(alignment: .bottom) { YapUndoDeletionPill().padding(.bottom, model.selectedTab == .ambient ? 176 : 64) }
         // What the Meetings and Ambient tabs list, built once for both.
         .environmentObject(model.library)
         // iOS 18 translates only for a view that is on screen.
@@ -86,10 +89,17 @@ struct YapRootView: View {
                 model.startAmbientAtLaunchIfAsked()
             }
         }
+        // Quick Sort, from People & Voices, a meeting or the reminder.
+        .modifier(YapQuickSortHost(people: model.people))
         // Yap's camera, wherever it was asked for.
         .modifier(YapCameraCaptureHost())
         // Silent Lip-Reading, from Dictation or asked for by Yap Keyboard.
         .modifier(YapLipReadingHost())
+        // "Keep this?", for a nod. Only with Nod to Keep on and AirPods in.
+        .modifier(YapNodToKeepHost())
+        .modifier(YapAskTheTapeHost())
+        // The search of everything, from the top of a tab or Command-K.
+        .modifier(YapGlobalSearchHost())
     }
 }
 

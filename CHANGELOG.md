@@ -1,5 +1,56 @@
 # Changelog
 
+## 0.1.94 · Dec 24, 2026
+
+- **Ghost Mode Pack B — Live BLE Nearby "Don't Record Me" Radio & Controls (macOS + iOS):** Broadcasts and detects anonymous 50-byte rotating Ghost Mode tokens over CoreBluetooth BLE with zero identity in advertisements, fresh per-read GATT frames, Control Center and live inline Bluetooth status controls, paused Ambient Listening state & status pill, and synchronous fail-closed teardown on Privacy Lock / Privacy Mute.
+- **YapMesh Pack 1 — Offline E2EE Chat Core & 1:1 Local Transport Foundation (macOS + iOS):** Adds the cryptographic offline chat engine (`Noise_XXpsk0` peer links, pairwise Double Ratchet, sealed SQLite store with column AAD and `secure_delete`, store-and-forward carry routing, deterministic convergence, and cross-platform Bonjour/AWDL transport), gated behind a rehearsal flag ahead of the Chats UI, with strict fail-closed Privacy Lock & Ghost Mode silence and zero iOS extension leakage.
+- **Yap for iOS `0.1.87` (Build 24):**
+  - Includes Ghost Mode Pack B live CoreBluetooth radio, Control Center toggle, and paused Ambient Listening indicators.
+  - Includes the YapMesh Pack 1 encrypted offline chat core and transport foundation (rehearsal-gated).
+
+## 0.1.93 · Dec 23, 2026
+
+- **Insane-Fast Global & All-Days Ambient Search (macOS + iOS):** Full-text FTS5 search across every day of Ambient Listening, meetings, dictations, photos, and notes with millisecond latency (⌘K global palette and ⌘F all-days Ambient search on Mac; dedicated search across tabs on iPhone), strict fail-closed Privacy Lock & screen-lock enforcement, and zero extension leaks.
+- **Ghost Mode Pack A — Anonymous Nearby "Don't Record Me" Signal Foundation (macOS + iOS):** Cryptographic anonymous Ghost Mode protocol (`YapGhostFrame`, `YapGhostSession`, `YapGhostSettler`) with 50-byte rotating zero-identity frames, hold-and-drop settle windows, fail-closed Privacy Lock enforcement, and cross-platform parity.
+- **Yap for iOS `0.1.87` (Build 23):**
+  - **20 Keyboard Themes, 8 Glide Trails & Per-Button Function Keys:** Twenty curated editorial keyboard themes, eight customizable glide trail styles in eight colors, and independent per-button styling for Space, Delete, and Return — all within strict keyboard extension memory limits.
+  - **Native iOS 26 Gallery, Photo & Video Viewer Overhaul:** Native UIKit zoomable media pager, unified All Photos grid, custom clip transport with audio-session arbitration, integrated Cut & Keep Stickers lifting, soft-delete Undo consistency, and frame-by-frame fail-closed Privacy Lock protection.
+  - **Spotlight, Deep Links, Sync History Unlock & Reply Pad Wiring:** On-device CoreSpotlight indexing for meetings, marks, and whiteboard/slide captures (strictly purged under Privacy Lock), `yap://meeting/<uuid>?t=<sec>` and `yap://moment/<uuid>` deep links, automatic Sync History refresh on unlock and post-sync, encrypted Reach selection transport, and refined Reply Pad topic extraction.
+
+## 0.1.92 · Dec 23, 2026
+
+- **Yapper ID v1 Foundation & Per-Device Keys (macOS + iOS):** Cryptographic local-first identity (`YapperKeys`, `YapperCard`, `YapperRecovery`, `YapperHandoff`, `YapperPresence`, `YapperBook`) with printable Recovery Kits, sealed local handoff between your paired devices, anonymous rotating Ghost beacons, and strict fail-closed Privacy Lock enforcement.
+- **60-Minute Mac Voice Clean-Up, Stateless Compute Exemption & Dual-Attached Photo Privacy (macOS + iOS):** Raises Clean Up Voices on Mac from 10 to 60 minutes (with 10-minute server deadline, client hang-up cancellation, and accurate length vs. size messages), allows stateless iPhone compute requests when the Mac Ambient Vault is locked without ever touching Mac data, and preserves dual-attached Meeting + Ambient photo privacy on Ambient Forget and Privacy Lock.
+- **Yap for iOS `0.1.87` (Build 22):**
+  - **Top 5 Apple SDK Quick Wins:** **Nod to Keep** (opt-in AirPods head gestures for Ambient marks), **Photo Keeper & Lens Smudge Hint** (on-device Vision cover ranking & smudge banner), **Cut & Keep Stickers** (lift stickers straight to Yap Keyboard with lock-safe rollback), **Shelf Tags** (automatic local topic tags for meetings), and **Ask the Tape** (private on-device `FoundationModels` Q&A over your transcripts with jump-to-line citations).
+  - **Includes all Build 21 improvements:** Seamless E2EE People & Voiceprint Sync ("You" + named speakers), spacious 4-row Emoji Picker & crisp iOS 26 emoji search, Camera Optics & `.cube` Film Recipes, Catch-Up on Apple Intelligence, Silent & Fast Typing, and up to 200 synced Mac meetings.
+  - **App Store Connect Siri/Shortcuts compliance fix:** Updated `Dictate to Pocket` intent description to pass ITMS-90626 validation cleanly.
+
+## 0.1.91 · Dec 23, 2026
+
+- **Seamless E2EE People & Voiceprint Sync (macOS ↔ iOS):** Automatically syncs your Voice ID ("You") and named speaker voiceprints over end-to-end encrypted local sync between Mac and iPhone, with fail-closed Privacy Lock enforcement and clean forget/sync-history propagation.
+- **Catch-Up Overhaul & Apple Intelligence Default (macOS + iOS):** Faster, clearer Catch-Up summaries defaulting to on-device Apple Intelligence while strictly keeping forgotten and privacy-muted audio out of Catch-Up and Ambient voices.
+- **Expanded Mac Meetings Sync (Up to 200 Meetings):** Raises the synced Mac meeting list cap from 30 to 200 so busy Ambient days never crowd out your meetings, with direct pull-to-refresh on the iOS Meetings tab.
+- **Dictation Latency & Watchdog Safety:** Lower dictation turnaround latency and hardened audio/recognition watchdog recovery.
+- **Yap for iOS `0.1.87` (Build 21):**
+  - **Spacious 4-Row Emoji Picker & Sharp iOS 26 Emoji Search:** Expands the emoji grid to 4 full rows (9 across) with whole-row scroll snap, 2 clean bars, and disables iOS 26 scroll-edge blur so emoji search results stay sharp.
+  - **Camera Optics & Craft (Pack A):** Adds Natural optics mode, custom `.cube` 3D film recipes with live Metal viewfinder preview, and 4:3 / 16:9 / 1:1 / 65:24 framelines with fail-closed Privacy Lock enforcement.
+  - **Silent & Fast Typing Integrated:** Brings eyes-free reply pad, shorthand, murmur/whisper typing, and refined tactile keyboard controls.
+
+## 0.1.90 · Dec 23, 2026
+
+- **People & Voices Hub, Quick Sort & Sync History (macOS + iOS):** Dedicated People & Voices workspace for managing recognized speakers, quick sorting, and auditing or safely reverting synced history changes.
+- **macOS System APIs Packs 1–3:** Adds Apple `FoundationModels` local polish, macOS `NSServices`, Force Touch triggers, Personal Voice support, Spotlight & Shortcuts integration, and a bundled `YapQuickLook.appex` preview extension.
+- **Yap Visual Suite Pack A (`Day Look` 33³ LUTs & `Room Look`):** Editorial 33³ LUT looks for captured moments with hold-to-peek Original comparison and automatic Look Off for scanned documents.
+- **Ambient Trace (Opt-In Private Place Context):** Enriches your local life journal timeline with private, on-device place context that stays strictly local and respects Privacy Lock.
+- **Audio Engine Crash Protection, Bidirectional Sync Version Gate & Remote Mac Updates:** Wraps CoreAudio/AVAudioEngine hardware reconfigurations behind an Objective-C exception bridge (`YapObjCBridge`), gates incompatible Mac/iPhone sync peers before exchanging user data, and lets a paired iPhone trigger a verified Mac update remotely.
+- **Xcode 26.3 / Swift 6.2.4 Compatibility & Contributor Docs:** Restores clean builds on Xcode 26.3+, documents Yap's life-journal vision and invariants in `CONTRIBUTING.md` and `AGENTS.md`, and updates PR/issue templates.
+- **Yap for iOS `0.1.87` (Build 20):**
+  - **Yap Camera Themes:** Choose between Plate, Light Meter, Grid, Glass, and Data Back camera decks with an interactive Theme Selector and fail-closed Privacy Lock enforcement.
+  - **Live QR Scanner & Default UPI Launcher:** Detects QR codes directly in the viewfinder with one-tap native app and UPI payment launching.
+  - **Share Extension (`YapShareExtension.appex`) & Gallery Upload:** Send photos and content into Yap from anywhere on iOS or import directly from your photo library.
+  - **In-Keyboard Note Card & Custom Keyboard Haptics:** Capture quick notes without leaving your keyboard and enjoy refined tactile haptics.
+
 ## 0.1.89 · Dec 23, 2026
 
 - **Phone Vibes Cover Art Sync Parity (macOS ↔ iOS):** Sends ETag-verified Vibes cover art over end-to-end encrypted phone sync so your iPhone displays the exact same editorial covers as your Mac, with strict ETag cache validation and automatic purging on cover removal or Privacy Lock.

@@ -9,12 +9,15 @@ struct AmbientSettingsView: View {
     @EnvironmentObject private var model: YapAppModel
     @EnvironmentObject private var sync: YapSyncManager
     @ObservedObject private var translation = YapOfflineTranslationService.shared
+    @ObservedObject private var trace = YapTraceService.shared
+    @ObservedObject private var headMotion = YapHeadphoneMotionService.shared
 
     var body: some View {
         Form {
             captureSection
             subtitlesSection
             privacySection
+            traceSection
             alertsSection
             meetingAudioSection
             airPodsSection
@@ -39,6 +42,16 @@ struct AmbientSettingsView: View {
             }
             .yapSettingRow("ambient_settings_catchup_window")
 
+            Toggle(isOn: model.settingBinding(\.useAppleIntelligence)) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Use Apple Intelligence")
+                    Text(YapCatchUpAppleEngine.statusText)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .yapSettingRow("ambient_settings_apple_intelligence")
+
             Toggle("Auto-Start on App Open", isOn: model.settingBinding(\.autoStartAmbientOnLaunch))
                 .yapSettingRow("ambient_settings_auto_start")
 
@@ -47,7 +60,7 @@ struct AmbientSettingsView: View {
         } header: {
             Text("Capture & Catch-Up")
         } footer: {
-            Text("Quick Catch-Up sums up the last 5, 10 or 15 minutes, here, in Yap Keyboard and in the Live Activity. Ambient Listening waits while you dictate and carries on when you are done. Flip to Pause pauses it while your iPhone lies face down, and never pauses a meeting. With Privacy Lock on, it stays paused until you turn the lock off.")
+            Text("Quick Catch-Up sums up the last 5, 10 or 15 minutes, here, in Yap Keyboard and in the Live Activity. With Apple Intelligence it is written on this iPhone, and nothing leaves it; without, it quotes what was said. Ambient Listening waits while you dictate and carries on when you are done. Flip to Pause pauses it while your iPhone lies face down, and never pauses a meeting. With Privacy Lock on, it stays paused until you turn the lock off.")
         }
     }
 
@@ -88,6 +101,27 @@ struct AmbientSettingsView: View {
             Text("Privacy")
         } footer: {
             Text(YapPrivacyLock.explanation)
+        }
+    }
+
+    // MARK: - Trace
+
+    private var traceSection: some View {
+        Section {
+            NavigationLink {
+                TraceSettingsView()
+            } label: {
+                LabeledContent {
+                    Text(trace.settings.isOn ? "On" : "Off")
+                } label: {
+                    YapRowLabel("Trace", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                }
+            }
+            .yapSettingRow("ambient_settings_trace")
+        } header: {
+            Text("Ambient Trace")
+        } footer: {
+            Text("Where you were and what you were working on around a moment. A trace, not a recording.")
         }
     }
 
@@ -161,16 +195,28 @@ struct AmbientSettingsView: View {
                 }
                 .yapSettingRow("ambient_settings_stem_pinch_mode")
             }
+            Toggle(YapNodToKeep.title, isOn: model.settingBinding(\.nodToKeepEnabled))
+                .yapSettingRow("ambient_settings_nod_to_keep")
+                // iOS asks for head motion now, and not in the middle of a meeting.
+                .onChange(of: model.settings.nodToKeepEnabled) { _, isOn in
+                    if isOn { headMotion.askForPermission() }
+                }
         } header: {
             Text("AirPods")
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
                 Text(YapAirPodsStemPinchConfig.explanation)
                 if pinch.isEnabled { Text(pinch.mode.explanation) }
+                Text(YapNodToKeep.explanation)
+                if model.settings.nodToKeepEnabled, headMotion.isDenied {
+                    Text("Head motion is off for Yap. Turn on Motion & Fitness for Yap in the iPhone’s Settings.")
+                        .foregroundStyle(YapTheme.danger)
+                }
             }
             .accessibilityIdentifier("ambient_settings_stem_pinch_footer")
         }
         .animation(.snappy(duration: 0.22), value: pinch.isEnabled)
+        .onAppear { headMotion.refreshPermission() }
     }
 
     // MARK: - Fine-Tune

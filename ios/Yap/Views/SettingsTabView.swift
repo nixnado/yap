@@ -5,9 +5,11 @@ import YapCore
 /// Yap. Each row says in a word or two how its page is set.
 ///
 ///   Appearance              Hardware Deck Style: Monolith Disc · TE Composer · Alabaster
+///   Camera                  Camera Theme
 ///   Sound Effects           On or off · Sound Pack
 ///   Features                Ambient & Meetings · Dictation & Correction · Keyboard · Vibes & Visual Capture
 ///   Connected & Compute     Paired Computers & Sync · Compute & Streaming · On-Device Models & Storage
+///   People                  My Yapper ID
 ///   System & Privacy        Shortcuts, Controls & Widgets · Privacy & Data
 ///   About & Setup           What's New · Run Setup Guide, and the version
 ///
@@ -42,8 +44,10 @@ struct SettingsTabView: View {
                     resultsSection
                 } else {
                     appearanceSection
+                    cameraSection
                     soundSection
                     featuresSection
+                    peopleSection
                     connectedSection
                     systemSection
                     aboutSection
@@ -114,6 +118,8 @@ struct SettingsTabView: View {
             KeyboardSandboxView()
         case .keyboardThemes:
             KeyboardThemePickerView()
+        case .silentTyping:
+            YapSilentTypingSettingsView()
         case .vibes:
             VibesSettingsView()
         case .macSync:
@@ -128,6 +134,10 @@ struct SettingsTabView: View {
             PrivacySettingsView()
         case .sounds:
             SoundPackSettingsView()
+        case .camera:
+            YapCameraThemeSettingsView()
+        case .yapperID:
+            YapYapperIDView(yapper: model.yapper)
         }
     }
 
@@ -143,6 +153,8 @@ struct SettingsTabView: View {
             LearnedCorrectionsView()
         case .snippets:
             SnippetsSettingsView()
+        case .keyboardHaptics:
+            KeyboardHapticsCustomizerView()
         case .keyboardStudio:
             YapKeyboardStudioView()
         case .studioKeycaps:
@@ -219,6 +231,24 @@ struct SettingsTabView: View {
         } footer: {
             Text("Applies to Camera, Ambient, and Meetings. Each deck brings its own sounds and keyboard theme, except one you chose yourself.")
                 .accessibilityIdentifier("settings_deck_style_footer")
+        }
+    }
+
+    // MARK: - Camera
+
+    /// What the camera's own controls are drawn as. Classic goes with the deck above.
+    private var cameraSection: some View {
+        Section {
+            YapSettingsLink(
+                .camera, "Camera Theme",
+                systemImage: "camera",
+                value: model.settings.cameraTheme.displayName,
+                identifier: "settings_camera_theme"
+            )
+        } header: {
+            Text("Camera")
+        } footer: {
+            Text("Classic matches your hardware deck. The other themes stay the same with any deck.")
         }
     }
 
@@ -310,6 +340,22 @@ struct SettingsTabView: View {
         return parts.isEmpty ? "Off" : parts.joined(separator: " · ")
     }
 
+    // MARK: - People
+
+    private var peopleSection: some View {
+        Section {
+            // Not whether there is one, and not who: this row is there with Privacy Lock on too.
+            YapSettingsLink(
+                .yapperID, "My Yapper ID",
+                systemImage: "person.text.rectangle",
+                value: model.settings.privacyLockEnabled ? "Locked" : "",
+                identifier: "settings_yapper_id"
+            )
+        } header: {
+            Text("People")
+        }
+    }
+
     // MARK: - Connected & Compute
 
     private var connectedSection: some View {
@@ -354,6 +400,8 @@ struct SettingsTabView: View {
             return "Syncing…"
         case .failed:
             return "Not reachable"
+        case .updateRequired(let requirement):
+            return requirement.title
         case .idle:
             return YapSyncStatusFormatter.syncedLabel(lastSyncedAt: sync.state.lastSyncedAt, now: now)
         }

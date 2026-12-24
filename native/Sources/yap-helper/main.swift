@@ -535,7 +535,11 @@ case "meeting-preview":
             let localDisplayName: String?
             let sensitivity: String?
         }
-        struct LegacyResp: Encodable { let text: String }
+        struct LegacyResp: Encodable {
+            let text: String
+            /// When each word was said, for Quick Catch-Up.
+            let words: [QuickRecapLiveASRWord]
+        }
         struct StreamResp: Encodable {
             let ok: Bool
             let upserted: [MeetingSegment]
@@ -640,6 +644,7 @@ case "meeting-preview":
 
             // Legacy single-shot ASR path (`{"wavPath":"..."}`).
             var outText = ""
+            var outWords: [QuickRecapLiveASRWord] = []
             if let wavPath = req.wavPath,
                let samples = try? PCM16WAVFile.readFloats(from: URL(fileURLWithPath: wavPath)),
                !samples.isEmpty
@@ -651,9 +656,12 @@ case "meeting-preview":
                 var state = TdtDecoderState.make(decoderLayers: await asrManager.decoderLayerCount)
                 if let res = try? await asrManager.transcribe(padded, decoderState: &state) {
                     outText = res.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    outWords = buildWordTimings(from: res.tokenTimings ?? []).map {
+                        QuickRecapLiveASRWord(text: $0.word.trimmingCharacters(in: .whitespacesAndNewlines), start: $0.startTime, end: $0.endTime)
+                    }
                 }
             }
-            if let data = try? encoder.encode(LegacyResp(text: outText)) {
+            if let data = try? encoder.encode(LegacyResp(text: outText, words: outWords)) {
                 print(String(decoding: data, as: UTF8.self))
                 fflush(stdout)
             }
@@ -1054,6 +1062,10 @@ case "hook", "hooks":
 
 case "loops", "loop":
     LoopsCLI.run(Array(arguments.dropFirst()))
+
+case "intents":
+    // intents: the Shortcuts actions this Yap.app lists, once each was found in it. For the build.
+    do { printJSON(["actions": try SystemSurfaceIntents.listed(in: Bundle.main)]) } catch { fail("\(error)") }
 
 case "send-time":
     // send-time [--reset]: how long dictations take from start to send, as JSON.

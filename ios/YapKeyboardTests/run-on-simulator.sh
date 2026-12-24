@@ -1,6 +1,6 @@
 #!/bin/zsh
-# Runs YapKeyboardHostedLayoutTests, YapKeyboardStudioHostedTests and
-# YapKeyboardTypingAPIHostedTests: Yap Keyboard's real controller, laid out the way the
+# Runs YapKeyboardHostedLayoutTests, YapKeyboardStudioHostedTests, YapKeyboardNoteHostedTests
+# and YapKeyboardTypingAPIHostedTests: Yap Keyboard's real controller, laid out the way the
 # keyboard's host lays it out, on an iOS Simulator.
 #
 #   ios/YapKeyboardTests/run-on-simulator.sh <derived-data> [<simulator-udid>]
@@ -23,6 +23,7 @@
 # The keyboard's own sources are compiled here, next to the tests, into one test bundle.
 # They are in no Xcode test target: `YapCoreTests` imports YapCore, and the keyboard's
 # sources name some of their types as YapCore names its own.
+# With them is one view of the app's, which the pad in Keyboard Haptics is made on.
 set -euo pipefail
 
 if (( $# < 1 )); then
@@ -65,6 +66,18 @@ sources=(
   Shared/Keyboard/YapEmojiRibbonView.swift
   Shared/Keyboard/YapEmojiSearchViews.swift
   Shared/Keyboard/YapEmojiPickerView.swift
+  Shared/Keyboard/YapNoteBridge.swift
+  Shared/Keyboard/YapNoteCardView.swift
+  Shared/Keyboard/YapSilentTypingCoordinator.swift
+  Shared/Keyboard/YapShorthandLane.swift
+  Shared/Keyboard/YapSilentReceiptStrip.swift
+  Shared/Keyboard/YapEyesFreeLane.swift
+  Shared/Keyboard/YapPocketChipViews.swift
+  Shared/Keyboard/YapReplyPadView.swift
+  Shared/Keyboard/YapFollowUpBar.swift
+  Shared/Keyboard/YapBurstOverlayView.swift
+  Shared/Keyboard/YapSensorLane.swift
+  Shared/Keyboard/YapBackbeatSensor.swift
   YapKeyboard/KeyboardViewController.swift
 )
 
@@ -105,6 +118,8 @@ xcrun --sdk iphonesimulator swiftc \
   "$ios/YapKeyboardTests/YapKeyboardHostedLayoutTests.swift" \
   "$ios/YapKeyboardTests/YapKeyboardStudioHostedTests.swift" \
   "$ios/YapKeyboardTests/YapKeyboardTypingAPIHostedTests.swift" \
+  "$ios/YapKeyboardTests/YapKeyboardNoteHostedTests.swift" \
+  "$ios/Yap/Views/YapSwipeKeepingView.swift" \
   "${sources[@]/#/$ios/}" \
   "$products/YapCore.o"
 codesign --force --sign - "$bundle" 2>/dev/null

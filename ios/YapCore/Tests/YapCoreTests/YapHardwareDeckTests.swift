@@ -1242,13 +1242,21 @@ final class YapHardwareDeckTests: XCTestCase {
 
         // The photo's page shows neither picture nor player under the lock, wherever it was
         // opened from, and lets go of both.
-        let detail = try source("Yap/Views/YapVisualMomentViews.swift")
-        let page = block(in: detail, from: "struct YapVisualMomentDetailView: View {")
-        XCTAssertTrue(page.contains("if isPrivacyLocked {\n                    ContentUnavailableView(\"Hidden by Privacy Lock\""))
-        let locking = block(in: page, from: ".onChange(of: isPrivacyLocked, initial: true) { _, locked in")
-        for line in ["player?.pause()", "player = nil", "image = nil"] {
+        let viewer = try source("Yap/Views/YapMediaViewerController.swift")
+        XCTAssertTrue(viewer.contains("if model.isPrivacyLocked { showLock() } else { build() }"))
+        XCTAssertTrue(block(in: try source("Yap/Views/YapMediaViewerChrome.swift"), from: "struct YapViewerLockView: View {")
+            .contains("Text(\"Hidden by Privacy Lock\")"))
+        let locking = block(in: viewer, from: "func privacyLockChanged(isLocked: Bool) {")
+        for line in ["model.letGoForPrivacyLock()", "pager?.letGo()", "pager = nil", "showLock()"] {
             XCTAssertTrue(locking.contains(line), line)
         }
+        let model = try source("Yap/Services/YapMediaViewerModel.swift")
+        XCTAssertTrue(block(in: model, from: "func letGoForPrivacyLock() {").contains("evict()"))
+        XCTAssertTrue(block(in: model, from: "private func evict() {").contains("clip.evict()"))
+        let clip = block(in: try source("Yap/Services/YapClipPlayback.swift"), from: "func evict() {")
+        for line in ["player.pause()", "player.replaceCurrentItem(with: nil)"] { XCTAssertTrue(clip.contains(line), line) }
+        let page = block(in: try source("Yap/Views/YapMediaPager.swift"), from: "    func letGo() {\n        loading?.cancel()")
+        for line in ["original = nil", "canvas.letGo()"] { XCTAssertTrue(page.contains(line), line) }
     }
 
     // MARK: - Meetings Recorder
@@ -1300,7 +1308,7 @@ final class YapHardwareDeckTests: XCTestCase {
         let view = try source("Yap/Views/YapMeetingsRecorderDeckView.swift")
         let canRun = block(in: view, from: "private var canRun: Bool {")
         for condition in [
-            "isRecording", "!model.isMeetingPaused", "isTabShown", "isOnScreen", "scenePhase == .active",
+            "isRecording", "!model.isMeetingHeld", "isTabShown", "isOnScreen", "scenePhase == .active",
             "!visual.isCameraPresented",
         ] {
             XCTAssertTrue(canRun.contains(condition), condition)

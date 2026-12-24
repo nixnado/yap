@@ -79,6 +79,8 @@ final class AppStore: ObservableObject {
     enum Tab: String, CaseIterable, Identifiable {
         case home = "Home"
         case vibes = "Vibes"
+        /// People & Voices.
+        case people = "People"
         case history = "History"
         case settings = "Settings"
         /// Rendered as its own end-of-row tab with the on/off switch embedded (see `AmbientHeaderTab`).
@@ -87,7 +89,7 @@ final class AppStore: ObservableObject {
         var id: String { rawValue }
 
         /// Tabs drawn by the segmented `TabSwitcher`; `.ambient` sits after it.
-        static let primary: [Tab] = [.home, .vibes, .history, .settings]
+        static let primary: [Tab] = [.home, .vibes, .people, .history, .settings]
 
         var showsNearbyAmbientRail: Bool { self == .home || self == .ambient }
     }
@@ -197,12 +199,25 @@ final class AppStore: ObservableObject {
     /// hidden tabs.
     final class AmbientNavigationModel: ObservableObject {
         @Published var pendingAmbientJump: AmbientJumpTarget? = nil
+        @Published var pendingDayJump: AmbientDayJump? = nil
     }
 
     let tabSelection = TabSelectionModel()
     let settingsNavigation = SettingsNavigationModel()
     let coverBackdrops = CoverBackdropModel()
     let ambientNavigation = AmbientNavigationModel()
+    /// ⌘K. An object of its own, so typing in it redraws nothing behind it.
+    let globalSearch = YapGlobalSearchModel()
+    /// What ⌘F on the Ambient tab asks. Tests bring their own.
+    var searchIndex = YapGlobalSearchIndex.shared
+    /// A dictation found with ⌘K, for History to show.
+    @Published var pendingHistoryJump: String?
+    /// Somebody found with ⌘K, for People to open.
+    @Published var pendingPersonJump: String?
+    /// How many dictations History lists. All of them once an older one was asked for.
+    private var historyLimit: Int? = 200
+    /// Ambient Trace. An object of its own, so a new span redraws only what shows it.
+    let trace = AmbientTraceModel()
 
     var selectedTab: Tab {
         get { tabSelection.selectedTab }
@@ -603,6 +618,8 @@ final class AppStore: ObservableObject {
     private(set) var timelineRevision = 0
     private var cachedOpenLoopGroups: (revision: Int, groups: [AmbientOpenLoopGroup])?
     @Published private(set) var homeLibrary = HomeLibrarySnapshot()
+    /// Whether the sessions have been read from disk since launch. An empty list says nothing before.
+    private(set) var hasReadLibrary = false
     @Published private(set) var meetingSessions: [MeetingSessionRecord] = [] {
         didSet {
             timelineRevision &+= 1
@@ -629,11 +646,13 @@ final class AppStore: ObservableObject {
     /// shown from before this, and none of them until `releaseRelated` says it is over.
     func withholdRelated(_ ids: Set<String>?) {
         relatedGate.withhold(ids)
+        YapGlobalSearchIndex.shared.withhold(ids)
         MeetingSearchIndex.shared.semantics?.evict(ids ?? Set(meetingSessions.lazy.filter(\.isAmbient).map(\.id)))
     }
 
     func releaseRelated(_ ids: Set<String>?) {
         relatedGate.release(ids)
+        YapGlobalSearchIndex.shared.release(ids)
     }
 
     /// A moment was sealed, unsealed or forgotten: what was attached while it was heard follows
@@ -645,6 +664,8 @@ final class AppStore: ObservableObject {
             unlockedSessionId: ambientMediaUnlockedSessionId, sessions: meetingSessions)
         if next != attachments.privacy { attachments.reload(privacy: next) }
     }
+    /// Ghost Mode, from this Mac and nearby. Nil in a store no app stands behind.
+    var ghost: GhostService?
     @Published var ambientSnapshot = AmbientRecordingController.Snapshot() {
         didSet { ambientDeckSession.update(ambientSnapshot) }
     }
@@ -891,11 +912,12 @@ final class AppStore: ObservableObject {
     /// conversation around `timestampSeconds`, playing from there unless `autoplay` is off.
     /// Leaves `selectedMeetingId` alone.
     func openAmbientMoment(
-        id: String, at timestampSeconds: Double? = nil, focused: Bool = false, autoplay: Bool = true
+        id: String, at timestampSeconds: Double? = nil, focused: Bool = false, autoplay: Bool = true,
+        segmentId: String? = nil
     ) {
         pendingAmbientJump = AmbientJumpTarget(
             sessionId: id, timestampSeconds: timestampSeconds.map { max(0, $0) }, openFocusedView: focused,
-            autoplay: autoplay)
+            autoplay: autoplay, segmentId: segmentId)
         showingSpeakerProfiles = false
         selectedTab = .ambient
     }
@@ -919,9 +941,9 @@ final class AppStore: ObservableObject {
     /// Queues a jump to `seconds` in a saved session: it fires as soon as that session's
     /// transcript is open, and again to start playback once its audio has loaded. Select the
     /// session after calling this. Without `autoplay` the playhead goes there and waits.
-    func prepareMeetingJump(id: String, at seconds: Double, autoplay: Bool = true) {
+    func prepareMeetingJump(id: String, at seconds: Double, segmentId: String? = nil, autoplay: Bool = true) {
         let jump = MeetingMomentJump(
-            meetingId: id, timestampSeconds: max(0, seconds), segmentId: nil, autoplay: autoplay)
+            meetingId: id, timestampSeconds: max(0, seconds), segmentId: segmentId, autoplay: autoplay)
         if selectedMeetingDocument?.id == id {
             // The meeting can be open with its audio let go of (another tab was showing). A jump
             // that only moves the playhead then waits for the audio: see `handleMomentJump`.
@@ -971,6 +993,36 @@ final class AppStore: ObservableObject {
     @Published var trustedPeers: [TrustedPeer] = []
     /// iPhone Sync state, observed by its own Settings section only.
     let phoneSync = PhoneSyncModel()
+    /// People & Voices and Quick Sort. Reads nothing until the page is opened.
+    lazy var peopleVoices = PeopleVoicesModel()
+    /// Sync History, behind the same lock.
+    lazy var syncHistory = SyncHistoryModel(gate: peopleVoices.gate)
+    /// My Yapper ID, contacts and teams, behind it too.
+    lazy var yapper = YapperDesk(gate: peopleVoices.gate)
+    /// Chats with devices nearby. Nil unless Yap was started to rehearse them.
+    lazy var mesh = MeshDesk.rehearsal(gate: peopleVoices.gate, yapper: yapper.model)
+    /// Quick Sort is to open in People & Voices, for one meeting or for all.
+    @Published var wantsQuickSort = false
+    var quickSortMeeting: String?
+    /// Whose details the editor on Home is to open with.
+    @Published var speakerEditorName: String?
+
+    func openPeople() {
+        showingSpeakerProfiles = false
+        selectedTab = .people
+    }
+
+    func openQuickSort(meeting: String? = nil) {
+        quickSortMeeting = meeting
+        openPeople()
+        wantsQuickSort = true
+    }
+
+    func openSpeakerEditor(named name: String) {
+        speakerEditorName = name
+        showingSpeakerProfiles = true
+        selectedTab = .home
+    }
     /// Nearby Macs asking to connect to this one, oldest first (drives the floating approval panel).
     @Published var pendingPairingRequests: [CollabPairingRequest] = []
     @Published var voiceprintSyncPhase: VoiceprintSyncPhase = .idle
@@ -1105,6 +1157,8 @@ final class AppStore: ObservableObject {
     var previewAudioState: (duration: Double, currentTime: Double, micBins: [Float], sysBins: [Float])? = nil
     /// Optional preview timeline state (zoom, hover, sound filter) for deterministic renders.
     var previewTimeline: MeetingTimelinePreviewState? = nil
+    /// A search of the meetings asked for from outside the window.
+    @Published var librarySearchRequest: String?
     /// Optional transcript search query applied when a preview meeting opens.
     var previewTranscriptSearch: String? = nil
     /// Optional deterministic cover art URLs for off-screen preview tests (never set in production).
@@ -1143,6 +1197,8 @@ final class AppStore: ObservableObject {
     var onCopyText: ((String) -> Void)?
     var onCheckForUpdates: (() -> Void)?
     var onInstallUpdate: (() -> Void)?
+    /// Looks for an update and installs it, in one go.
+    var onUpdateNow: (() -> Void)?
     var onOpenReleaseNotes: (() -> Void)?
     var onShowChangelog: (() -> Void)?
     var levelProvider: (() -> Float)?
@@ -1480,6 +1536,7 @@ final class AppStore: ObservableObject {
         self.state = state
         self.showOnboarding = !UserDefaults.standard.bool(forKey: "yap.completedOnboarding")
         relatedWatch = MeetingRelatedWatch(.shared) { [weak self] in self?.relatedGate.withdraw() }
+        globalSearch.attach(to: self)
         reloadHistory()
     }
 
@@ -1498,11 +1555,23 @@ final class AppStore: ObservableObject {
         }
     }
 
+    /// Shows the dictation `id` (`HistoryEntry.id`) in History, however old it is.
+    func openDictation(id: String) {
+        showingSpeakerProfiles = false
+        selectedTab = .history
+        pendingHistoryJump = id
+        if !historyEntries.contains(where: { $0.id == id }) {
+            historyLimit = nil
+            reloadHistory()
+        }
+    }
+
     func reloadHistory() {
         historyTask?.cancel()
         historyTask = Task { @MainActor [weak self] in
             guard !Task.isCancelled else { return }
-            let snapshot = await PageLoading.run { HistorySnapshot(History.entries(limit: 200)) }
+            let limit = self?.historyLimit
+            let snapshot = await PageLoading.run { HistorySnapshot(History.entries(limit: limit)) }
             guard !Task.isCancelled, let self else { return }
             self.applyHistory(snapshot)
             self.historyRevision &+= 1
@@ -1675,6 +1744,7 @@ final class AppStore: ObservableObject {
             let storageStats = MeetingRetentionManager.storageStats(sessions: sessions)
             DispatchQueue.main.async {
                 guard let self, self.libraryLoadGeneration == libraryGen else { return }
+                self.hasReadLibrary = true
                 self.homeLibrary = library
                 if sessionsChanged {
                     self.takeMeetingSessions(sessions, readable: readable)
@@ -1752,6 +1822,10 @@ final class AppStore: ObservableObject {
         homeCoverTask?.cancel()
         lastVibeReport = nil
         vibeTranscripts.clear()
+        globalSearch.close()
+        pendingHistoryJump = nil
+        pendingPersonJump = nil
+        historyLimit = 200
         setHistory([])
         BlurredCoverBackdropCache.removeAll()
         LocalImageGenerator.clearDecodedImageCache()
@@ -2725,7 +2799,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? {
-        store.undoManager
+        store.selectedTab == .people && store.peopleVoices.batch != nil ? store.peopleVoices.undoManager : store.undoManager
     }
 
     private func syncWindowVisibilityState() {
@@ -2759,6 +2833,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             window = nil
         }
         syncWindowVisibilityState()
+        store.peopleVoices.endSorting()
+        store.peopleVoices.gate.leave()
         store.releaseWindowTransientCaches()
     }
 
@@ -2818,7 +2894,7 @@ private final class YapMainWindow: NSWindow {
 
 // MARK: - Materials and tokens
 
-private struct VisualEffectSurface: NSViewRepresentable {
+struct VisualEffectSurface: NSViewRepresentable {
     var material: NSVisualEffectView.Material = .hudWindow
     var blendingMode: NSVisualEffectView.BlendingMode = .behindWindow
 
@@ -3189,6 +3265,8 @@ struct MainWindowView: View {
                         UpdateBanner(store: store)
                             .transition(.opacity.combined(with: .offset(y: -6)))
                     }
+                    if let ghost = store.ghost { GhostPausedBanner(ghost: ghost) }
+                    SortReminderBar(model: store.peopleVoices, tabSelection: store.tabSelection) { store.openQuickSort() }
                     // Each tab runs in its own isolated NSHostingView with AppKit `isHidden = !isActive`:
                     // instant tab switching while hidden tabs skip layout and SwiftUI graph diffing.
                     IsolatedTabContainerHost(
@@ -3203,12 +3281,17 @@ struct MainWindowView: View {
                 }
                 .animation(.easeOut(duration: 0.2), value: store.showsUpdateBanner)
                 .transition(.opacity)
+
+                YapGlobalSearchOverlay(model: store.globalSearch)
             }
         }
         .onAppear { store.refreshModelAvailability() }
         .onChange(of: store.config.localLLMModel) { _, _ in store.refreshModelAvailability() }
         .onReceive(NotificationCenter.default.publisher(for: LocalImageGenerator.modelStatusDidChangeNotification)) { _ in
             store.refreshModelAvailability()
+        }
+        .onChange(of: store.isMainWindowVisibleOnScreen) { _, onScreen in
+            if onScreen, !store.showOnboarding { Task { @MainActor in await store.peopleVoices.windowOpened() } }
         }
         .environment(\.yapWindowOnScreen, store.isMainWindowVisibleOnScreen)
         .ignoresSafeArea()
@@ -3328,6 +3411,8 @@ private struct IsolatedTabContent: View, Equatable {
             HomeView(store: store, chrome: chrome)
         case .vibes:
             VibeInsightsView(store: store)
+        case .people:
+            PeopleHubView(store: store)
         case .history:
             HistoryView(store: store)
         case .settings:
@@ -3509,6 +3594,7 @@ private struct TopBar: View {
     @State private var hoveringHomeCoverTrigger = false
     @State private var showHomeHeaderLayoutPopover = false
     @State private var hoveringHomeHeaderLayout = false
+    @State private var hoveringSearch = false
 
     private var showsTransientStatus: Bool {
         store.isRecordingDictation || store.isTranscribing || store.config.paused
@@ -3520,7 +3606,7 @@ private struct TopBar: View {
         switch store.ambientSnapshot.phase {
         case .capturingEpisode: return Palette.accent
         case .idleListening: return .green
-        case .privacyMuted, .pausedClamshell, .pausedForManualMeeting, .sleeping: return .orange
+        case .privacyMuted, .pausedGhostNearby, .pausedClamshell, .pausedForManualMeeting, .sleeping: return .orange
         case .finalizing: return Palette.accent.opacity(0.55)
         case .off: return Color.secondary.opacity(0.35)
         }
@@ -3572,13 +3658,10 @@ private struct TopBar: View {
                         cornerStatus(chipCompact: true, status: .dot)
                     }
                 }
-                if store.showsHomeHeaderChrome {
-                    HStack(spacing: 4) {
-                        homeHeaderLayoutButton
-                        if store.hasActiveHomeCover {
-                            homeCoverTriggerButton
-                        }
-                    }
+                // The narrowest window has no room for it beside Home's own two. ⌘K is always there.
+                ViewThatFits(in: .horizontal) {
+                    cornerButtons(withSearch: !showsTransientStatus)
+                    cornerButtons(withSearch: false)
                 }
             }
             .padding(.leading, 8)
@@ -3602,6 +3685,34 @@ private struct TopBar: View {
                 .animation(.easeOut(duration: 0.14), value: selectedTab)
                 .animation(.easeOut(duration: 0.25), value: store.activeWindowCoverBackdrop != nil)
         }
+    }
+
+    private func cornerButtons(withSearch: Bool) -> some View {
+        HStack(spacing: 4) {
+            if withSearch { searchButton }
+            if store.showsHomeHeaderChrome {
+                homeHeaderLayoutButton
+                if store.hasActiveHomeCover { homeCoverTriggerButton }
+            }
+        }
+    }
+
+    private var searchButton: some View {
+        Button { store.globalSearch.toggle() } label: {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11.5, weight: .regular))
+                .foregroundStyle(Color.primary.opacity(
+                    hoveringSearch ? (scheme == .dark ? 0.88 : 0.82) : (scheme == .dark ? 0.56 : 0.48)))
+                .frame(width: 24, height: 24)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.primary.opacity(hoveringSearch ? (scheme == .dark ? 0.10 : 0.07) : 0)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hoveringSearch = $0 }
+        .help("Search everything (⌘K)")
+        .accessibilityLabel("Search everything")
     }
 
     private func cornerStatus(chipCompact: Bool, status: StatusLabel.Detail) -> some View {
@@ -3820,7 +3931,7 @@ private struct TabSwitcher: View {
                         .foregroundStyle(
                             active ? Color.primary : hovered == tab ? Color.primary.opacity(0.8) : Color.secondary
                         )
-                        .frame(width: 64, height: 22)
+                        .frame(width: 60, height: 22)
                         .background {
                             if active { activeThumb }
                         }
@@ -5479,6 +5590,8 @@ private struct HistoryView: View {
     @State private var moodFilter: MeetingEmotion? = nil
     @State private var onlyNotMe = false
     @State private var confirmClear = false
+    /// The dictation ⌘K found, marked for a moment.
+    @State private var marked: String?
     @FocusState private var searchFocused: Bool
 
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -5542,30 +5655,38 @@ private struct HistoryView: View {
             } else if days.isEmpty {
                 emptyState
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 1, pinnedViews: [.sectionHeaders]) {
-                        ForEach(days) { day in
-                            Section {
-                                ForEach(day.items) { item in
-                                    HistoryRow(
-                                        item: item,
-                                        onCopy: { store.onCopyText?($0) },
-                                        onDelete: { store.onDeleteHistoryEntry?(item.entry) }
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 1, pinnedViews: [.sectionHeaders]) {
+                            ForEach(days) { day in
+                                Section {
+                                    ForEach(day.items) { item in
+                                        HistoryRow(
+                                            item: item,
+                                            onCopy: { store.onCopyText?($0) },
+                                            onDelete: { store.onDeleteHistoryEntry?(item.entry) }
+                                        )
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                .fill(Palette.accent.opacity(marked == item.id ? 0.14 : 0)))
+                                    }
+                                } header: {
+                                    HistoryDaySectionHeader(
+                                        day: day,
+                                        isFirst: day.id == days.first?.id,
+                                        store: store
                                     )
                                 }
-                            } header: {
-                                HistoryDaySectionHeader(
-                                    day: day,
-                                    isFirst: day.id == days.first?.id,
-                                    store: store
-                                )
                             }
                         }
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, 12)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 12)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onChange(of: "\(store.pendingHistoryJump ?? "")|\(store.historyRevision)|\(searching)", initial: true) { _, _ in
+                        show(store.pendingHistoryJump, with: proxy)
+                    }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .background {
@@ -5582,6 +5703,13 @@ private struct HistoryView: View {
                 if !active { searchFocused = false }
             }
         }
+        // A filter left on here may hide the one that was found, or leave no list to scroll.
+        .onChange(of: store.pendingHistoryJump, initial: true) { _, id in
+            guard id != nil else { return }
+            query = ""
+            moodFilter = nil
+            onlyNotMe = false
+        }
         .task(id: filter) {
             guard searching else { filtered = nil; return }
             let source = store.historyDays
@@ -5593,6 +5721,18 @@ private struct HistoryView: View {
             Button("Clear History", role: .destructive) { store.clearHistory() }
         } message: {
             Text("Every saved dictation and its recording is deleted from this Mac. This can’t be undone.")
+        }
+    }
+
+    /// Scrolls to the dictation ⌘K found once it is listed: an older one is still being read.
+    private func show(_ id: String?, with proxy: ScrollViewProxy) {
+        guard let id, trimmedQuery.isEmpty, !hasActiveFilter else { return }
+        guard store.historyEntries.contains(where: { $0.id == id }) else { return }
+        store.pendingHistoryJump = nil
+        marked = id
+        DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
+            withAnimation(.easeOut(duration: 0.4)) { if marked == id { marked = nil } }
         }
     }
 
@@ -6136,6 +6276,7 @@ private struct SettingsView: View {
         case .hotkey: hotkeySection
         case .meetingShortcuts: meetingShortcutsSection
         case .actionShortcuts: actionShortcutsSection
+        case .hardwareTriggers: HardwareTriggerSettings(store: store)
         case .text: textSection
         case .cleanup: cleanupSection
         case .translation: DictationTranslationSection(store: store)
@@ -6147,14 +6288,20 @@ private struct SettingsView: View {
         case .replacements: replacementsSection
         case .snippets: snippetsSection
         case .meetings: meetingsSection
+        case .recordedApps: RecordedAppsSettings(store: store)
         case .meetingSpeakers: meetingSpeakersSection
         case .meetingNotes: meetingNotesSection
         case .vibesMood: vibesMoodSection
         case .meetingStorage: meetingStorageSection
+        case .meetingSurfaces:
+            SystemSurfaceSettings(
+                spotlight: binding(\.system.systemSurface.spotlightMeetings), folder: binding(\.system.systemSurface.meetingsFolder),
+                isVaultOn: store.config.ambientEncryptWithSecureEnclave)
         case .meetingAdvanced: meetingAdvancedSection
         case .ambient: ambientSection
         case .ambientPrivacy: ambientPrivacySection
         case .subtitles: BilingualSubtitleSection(store: store)
+        case .trace: AmbientTraceSettingsSection(store: store)
         case .ambientNotices: ambientNoticesSection
         case .ambientPower: ambientPowerSection
         case .tts: readAloudVoiceSection
@@ -6988,6 +7135,12 @@ private struct SettingsView: View {
                 Text("Summarize what happened in Ambient or your active meeting over the last 5, 10, or 15 minutes. Supports single or double tap/click.")
             }
 
+            Toggle(isOn: binding(\.system.craft.appleIntelligenceForSummaries)) {
+                Text("Use Apple Intelligence")
+                Text("Writes Quick Catch-Up with the model built into macOS 26 and later, on this Mac. Turned off, or while Privacy Lock or the Ambient Vault is on, Yap’s own local model writes it.")
+                Text("Apple Intelligence: \(YapCatchUpAppleEngine.statusText)")
+            }
+
             LabeledContent {
                 actionHotkeyField(\.rewriteSelectionHotkey, display: store.rewriteSelectionHotkeyDisplay)
             } label: {
@@ -7221,6 +7374,8 @@ private struct SettingsView: View {
 
                 NarrationMusicModelRow()
             }
+
+            PersonalVoiceSettings(isOn: binding(\.system.craft.personalVoiceReadBack))
         } header: {
             Text("Read Aloud Voice")
         } footer: {
@@ -7292,6 +7447,11 @@ private struct SettingsView: View {
                 Text("Polish & format with local AI")
                 Text(localPolishNote)
             }
+            Toggle(isOn: binding(\.system.craft.systemLanguageModel)) {
+                Text("Use Apple Intelligence until it’s ready")
+                Text("Polishes with the model built into macOS 26 and later while yours is loading or not downloaded. Not while Privacy Lock or the Ambient Vault is on. Nothing leaves this Mac.")
+            }
+            .disabled(!store.config.localPolish)
         } header: {
             Text("Cleanup")
         }
@@ -7455,6 +7615,10 @@ private struct SettingsView: View {
                 Text("Show floating indicators")
                 Text("Shows the dictation pill and the draggable meeting recording chip.")
             }
+            Toggle(isOn: binding(\.system.craft.trackpadFeedback)) {
+                Text("Trackpad feedback & Force Click")
+                Text("Taps the trackpad at marks and speaker changes while you scrub. Force Click the empty part of a transcript line, or its grip, to bookmark it.")
+            }
         }
     }
 
@@ -7464,6 +7628,7 @@ private struct SettingsView: View {
                 Text("Keep a history")
                 Text("Saved on this Mac only. The recording of each dictation is kept for a day, except while Ambient is on Privacy Mute or encrypted with Touch ID.")
             }
+            if let ghost = store.ghost { GhostSettingsRow(ghost: ghost) }
         }
     }
 

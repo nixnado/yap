@@ -74,14 +74,15 @@ final class MacSettingsCatalogTests: XCTestCase {
         }
     }
 
-    /// Where each of the 75 rows is. A row that moves has to be moved here too.
+    /// Where each of the 88 rows is. A row that moves has to be moved here too.
     func testEveryRowIsOnItsPage() {
         let expected: [(MacSettingsSection, AppStore.SettingsCategory, [String])] = [
             (.hotkey, .shortcuts, ["hotkey-key"]),
             (.meetingShortcuts, .shortcuts, ["hotkey-meeting", "hotkey-bookmark"]),
-            (.actionShortcuts, .shortcuts, ["hotkey-read", "hotkey-speak-image", "hotkey-catchup", "hotkey-rewrite", "hotkey-scan"]),
+            (.actionShortcuts, .shortcuts, ["hotkey-read", "hotkey-speak-image", "hotkey-catchup", "catchup-apple-intelligence", "hotkey-rewrite", "hotkey-scan"]),
+            (.hardwareTriggers, .shortcuts, ["hardware-triggers", "hardware-hid"]),
             (.text, .dictation, ["dictation-deliver", "dictation-live-typing", "dictation-caret-pill", "dictation-space", "dictation-clipboard"]),
-            (.cleanup, .dictation, ["dictation-format", "dictation-digits", "dictation-polish"]),
+            (.cleanup, .dictation, ["dictation-format", "dictation-digits", "dictation-polish", "dictation-system-model"]),
             (.translation, .dictation, ["dictation-translate"]),
             (.accuracy, .dictation, ["dictation-screen", "dictation-learn"]),
             (.voicecommands, .dictation, ["dictation-voice-commands"]),
@@ -91,17 +92,20 @@ final class MacSettingsCatalogTests: XCTestCase {
             (.replacements, .vocabulary, ["vocab-replace"]),
             (.snippets, .vocabulary, ["vocab-snippets"]),
             (.meetings, .meetings, ["meetings-capture", "meetings-language", "meetings-exclude", "meetings-mic", "meetings-stem"]),
+            (.recordedApps, .meetings, ["recording-calls", "recording-apps"]),
             (.meetingSpeakers, .meetings, ["meetings-settings", "meetings-sensitivity"]),
             (.meetingNotes, .meetings, ["meetings-brief", "meetings-reminders", "meetings-search"]),
             (.vibesMood, .meetings, ["meetings-mood", "vibes-mood"]),
             (.meetingStorage, .meetings, ["meetings-storage", "meetings-retention"]),
+            (.meetingSurfaces, .meetings, ["meetings-spotlight", "meetings-folder"]),
             (.meetingAdvanced, .meetings, ["meetings-embedder", "meetings-denoise", "meetings-music"]),
             (.ambient, .ambient, ["ambient-recording"]),
             (.subtitles, .ambient, ["ambient-subtitles"]),
+            (.trace, .ambient, ["ambient-trace", "ambient-trace-places", "ambient-trace-keep"]),
             (.ambientPrivacy, .ambient, ["ambient-privacy", "ambient-vault", "ambient-presence"]),
             (.ambientNotices, .ambient, ["ambient-alerts", "ambient-names", "ambient-loops", "ambient-search"]),
             (.ambientPower, .ambient, ["ambient-defer"]),
-            (.tts, .voice, ["models-tts", "models-music"]),
+            (.tts, .voice, ["models-tts", "models-music", "models-personal-voice"]),
             (.lyla, .voice, ["lyla"]),
             (.iphone, .devices, ["general-iphone", "general-iphone-paste", "general-iphone-compute"]),
             (.nearby, .devices, ["meetings-nearby"]),
@@ -111,17 +115,17 @@ final class MacSettingsCatalogTests: XCTestCase {
             (.sounds, .appearance, ["general-sounds"]),
             (.homeHeader, .appearance, ["general-stats"]),
             (.vibesLayout, .appearance, ["vibes-layout"]),
-            (.feedback, .appearance, ["general-feedback"]),
+            (.feedback, .appearance, ["general-feedback", "general-trackpad"]),
             (.storage, .models, ["models-storage"]),
             (.model, .models, ["models-speed"]),
             (.localllm, .models, ["models-localllm"]),
             (.imggen, .models, ["models-imggen"]),
             (.resources, .models, ["resources-timeline"]),
             (.updates, .general, ["general-updates"]),
-            (.history, .general, ["general-history"]),
+            (.history, .general, ["general-history", "general-ghost"]),
             (.app, .general, ["general-app"]),
         ]
-        XCTAssertEqual(MacSettingsCatalog.entries.count, 75)
+        XCTAssertEqual(MacSettingsCatalog.entries.count, 89)
         XCTAssertEqual(expected.flatMap(\.2), MacSettingsCatalog.entries.map(\.id))
         XCTAssertEqual(expected.map(\.0), MacSettingsSection.allCases)
         for (section, page, ids) in expected {
@@ -252,7 +256,7 @@ final class MacSettingsCatalogTests: XCTestCase {
             "hardware deck": "ambient-deck", "hardware set": "ambient-set", "alabaster": "ambient-deck",
             "match deck": "ambient-set", "sound pack": "general-sounds", "walnut": "general-sounds", "sounds": "general-sounds",
             "mac compute": "general-iphone-compute", "iphone sync": "general-iphone", "tailscale": "general-iphone",
-            "catch-up": "hotkey-catchup", "anchor pill": "dictation-caret-pill", "scan to cursor": "hotkey-scan", "retention": "meetings-retention", "reminders": "meetings-reminders",
+            "catch-up": "hotkey-catchup", "use apple intelligence": "catchup-apple-intelligence", "anchor pill": "dictation-caret-pill", "scan to cursor": "hotkey-scan", "retention": "meetings-retention", "reminders": "meetings-reminders",
             "always on": "ambient-recording", "history": "general-history", "login": "general-app",
         ]
         for (query, id) in expected { XCTAssertEqual(first(query), id, query) }

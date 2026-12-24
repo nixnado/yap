@@ -17,6 +17,7 @@ import Security
 //   POST /v1/paste  YapMacPasteRequest, `Authorization: Bearer <token>` → YapMacPasteResponse
 //   GET  /v1/vibes  `Authorization: Bearer <token>` → YapVibesSnapshot
 //   GET  /v1/artwork/<id>  `Authorization: Bearer <token>`, `If-None-Match` → image bytes or 304
+//   GET  /v1/update/status, POST /v1/update/trigger   → YapMacUpdateReport; see `PhoneSync/YapMacUpdates.swift`
 //   /v1/compute/…   Paired Mac Compute; see `YapComputeModels.swift`
 //
 // Every `Authorization: Bearer` request goes sealed to a Mac that can open it, and never carries
@@ -24,7 +25,8 @@ import Security
 //
 // All timestamps on the wire are seconds since 1970 as doubles. Merging is idempotent:
 // dictations and ambient turns are unioned by id; vocabulary, snippets and learned
-// corrections are last-write-wins by `updatedAt`, with `deleted` tombstones.
+// corrections are last-write-wins by `updatedAt`, with `deleted` tombstones. Ambient turns
+// go one way, from the Mac to this iPhone.
 
 public enum YapPeerSyncConstants {
     public static let bonjourServiceType = "_yap-sync._tcp"
@@ -42,6 +44,8 @@ public struct YapSyncPing: Codable, Equatable, Sendable {
     public var pairingActive: Bool
     /// The Mac offers Paired Mac Compute. `nil` from a Mac that does not know about it.
     public var computeAvailable: Bool?
+    /// Which Yap the Mac runs. `nil` from one from before it said so.
+    public var peer: YapSyncPeerInfo?
 
     public init(
         app: String = YapPeerSyncConstants.appIdentifier,
@@ -71,6 +75,7 @@ public struct YapSyncPing: Codable, Equatable, Sendable {
         macName = try c.decodeIfPresent(String.self, forKey: .macName) ?? "Mac"
         pairingActive = try c.decodeIfPresent(Bool.self, forKey: .pairingActive) ?? false
         computeAvailable = try? c.decodeIfPresent(Bool.self, forKey: .computeAvailable)
+        peer = try? c.decodeIfPresent(YapSyncPeerInfo.self, forKey: .peer)
     }
 
     public var isYap: Bool {
@@ -101,6 +106,8 @@ public struct YapSyncPairResponse: Codable, Equatable, Sendable {
     public var macId: String?
     /// The Mac's lasting key. Only from pairing v2, and then the pairing is always encrypted.
     public var macE2EEPubKey: Data?
+    /// Which Yap the Mac runs. `nil` from one from before it said so.
+    public var peer: YapSyncPeerInfo?
 
     public init(
         token: String,
@@ -127,6 +134,7 @@ public struct YapSyncPairResponse: Codable, Equatable, Sendable {
         tailscaleHost = try c.decodeIfPresent(String.self, forKey: .tailscaleHost)
         macId = try? c.decodeIfPresent(String.self, forKey: .macId)
         macE2EEPubKey = try? c.decodeIfPresent(Data.self, forKey: .macE2EEPubKey)
+        peer = try? c.decodeIfPresent(YapSyncPeerInfo.self, forKey: .peer)
     }
 }
 
@@ -344,6 +352,8 @@ public struct YapSyncPayload: Codable, Equatable, Sendable {
     public var dictations: [YapSyncDictation]
     public var vocabulary: [YapSyncVocabularyEntry]
     public var snippets: [YapSyncSnippet]
+    /// Always sent empty (`YapSyncMerger.makePayload`): a Mac keeps no turns of an iPhone's. The
+    /// key stays, as every Mac has been sent it.
     public var ambientTurns: [YapSyncAmbientTurn]
     /// New lines of the iPhone's diagnostic log (`YapDiagnosticLog`), oldest first. The Mac
     /// appends them to `~/Library/Logs/yap/iphone.log`. Events only, never anything said.
@@ -817,24 +827,25 @@ public enum YapSyncMerger {
     public static let turnLimit = 500
 
     /// Builds the `POST /v1/sync` body. With `changedAfter == nil` every local record is
-    /// sent (first sync and "Sync Now"); otherwise only dictations and turns created after
-    /// that moment. Vocabulary and snippets are small and always sent in full, tombstones included.
+    /// sent (first sync and "Sync Now"); otherwise only dictations created after that moment.
+    /// Vocabulary and snippets are small and always sent in full, tombstones included. The
+    /// snapshot's turns are left out: a Mac has nowhere to keep them.
+    ///
+    /// - Parameter settledBefore: reserved for unsettled-turn gating (`unsettled`).
     public static func makePayload(
         deviceId: String,
         deviceName: String,
         since: Double,
         snapshot: YapSyncSnapshot,
         changedAfter: Date? = nil,
+        settledBefore: Date = .distantFuture,
         diagnosticLogs: [String] = []
     ) -> YapSyncPayload {
         let dictations = snapshot.history.filter { item in
             guard let changedAfter else { return true }
             return item.createdAt > changedAfter
         }
-        let turns = snapshot.turns.filter { turn in
-            guard let changedAfter else { return true }
-            return turn.timestamp > changedAfter
-        }
+        _ = settledBefore
         return YapSyncPayload(
             deviceId: deviceId,
             deviceName: deviceName,
@@ -842,10 +853,16 @@ public enum YapSyncMerger {
             dictations: dictations.map(YapSyncDictation.init),
             vocabulary: snapshot.vocabulary.map(YapSyncVocabularyEntry.init),
             snippets: snapshot.snippets.map(YapSyncSnippet.init),
-            ambientTurns: turns.map(YapSyncAmbientTurn.init),
             diagnosticLogs: diagnosticLogs,
             learnedCorrections: YapLearnedCorrections.outbound(snapshot.learned)
         )
+    }
+
+    /// What was heard on this iPhone so lately that it may yet have to go: somebody in Ghost Mode
+    /// who turns up now takes the last moments with them (`YapGhostQuarantine.settleTime`). What a Mac
+    /// sent is not among it.
+    public static func unsettled(_ turns: [YapTranscriptTurn], settledBefore: Date) -> [YapTranscriptTurn] {
+        turns.filter { $0.origin == nil && $0.timestamp > settledBefore }
     }
 
     /// Folds a Mac response into local data. Applying the same response twice gives the same result.
@@ -1369,6 +1386,9 @@ public enum YapPeerSyncError: Error, Equatable, LocalizedError, Sendable {
     case unauthenticatedRefusal
     case pairingNotActive
     case server(status: Int, message: String?)
+    /// 426 about versions: the Mac syncs nothing until it or this iPhone is updated. With which Yap
+    /// the Mac runs.
+    case updateRequired(YapSyncPeerInfo)
 
     /// A short code for the diagnostic log: `unreachable`, `timeout`, `http_401`.
     public var diagnosticCode: String {
@@ -1383,6 +1403,7 @@ public enum YapPeerSyncError: Error, Equatable, LocalizedError, Sendable {
         case .unauthenticatedRefusal: return "unauthenticated_refusal"
         case .pairingNotActive: return "pairing_not_active"
         case .server(let status, _): return "http_\(status)"
+        case .updateRequired: return "update_required"
         }
     }
 
@@ -1409,6 +1430,8 @@ public enum YapPeerSyncError: Error, Equatable, LocalizedError, Sendable {
         case .server(let status, let message):
             if let message, !message.isEmpty { return message }
             return "Your Mac answered with an error (\(status))."
+        case .updateRequired:
+            return "Yap needs an update before your iPhone and Mac can sync. See Paired Computers & Sync."
         }
     }
 }
@@ -1878,6 +1901,12 @@ public final class YapPeerSyncClient: Sendable {
             throw YapPeerSyncError.unauthorized
         case 409, 423:
             throw YapPeerSyncError.pairingNotActive
+        case 426:
+            // Others have this status too, about how a request was sent.
+            if let refusal = YapSyncUpdateRequired(body: response.body) {
+                throw YapPeerSyncError.updateRequired(refusal.peer)
+            }
+            throw YapPeerSyncError.server(status: 426, message: message)
         default:
             throw YapPeerSyncError.server(status: response.status, message: message)
         }
@@ -1945,7 +1974,8 @@ public final class YapNetworkTransport: YapSyncTransport {
             parameters: Self.parameters(for: endpoint),
             payload: payload,
             timeout: timeout,
-            connectTimeout: connectTimeout
+            connectTimeout: connectTimeout,
+            timer: YapExchangeTimer.current
         )
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -1969,11 +1999,15 @@ public final class YapNetworkTransport: YapSyncTransport {
         private var lastWaitingReason: String?
         /// The connection came up and the request was handed to it.
         private var didSend = false
+        /// Told how long each step took, when somebody wants to know.
+        private let timer: YapExchangeTimer?
+        private var stepStartedAt = DispatchTime.now()
 
         init(
             target: NWEndpoint, parameters: NWParameters, payload: Data,
-            timeout: TimeInterval, connectTimeout: TimeInterval
+            timeout: TimeInterval, connectTimeout: TimeInterval, timer: YapExchangeTimer?
         ) {
+            self.timer = timer
             self.connection = NWConnection(to: target, using: parameters)
             self.payload = payload
             self.timeout = timeout
@@ -1993,6 +2027,7 @@ public final class YapNetworkTransport: YapSyncTransport {
             connection.stateUpdateHandler = { [weak self] state in
                 self?.handle(state)
             }
+            stepStartedAt = .now()
             connection.start(queue: queue)
             queue.asyncAfter(deadline: .now() + timeout) { [weak self] in
                 self?.timeOut()
@@ -2022,15 +2057,24 @@ public final class YapNetworkTransport: YapSyncTransport {
             queue.async { self.complete(result) }
         }
 
+        /// Milliseconds since the last step.
+        private func step() -> Int {
+            let now = DispatchTime.now()
+            defer { stepStartedAt = now }
+            return Int((now.uptimeNanoseconds - stepStartedAt.uptimeNanoseconds) / 1_000_000)
+        }
+
         private func handle(_ state: NWConnection.State) {
             switch state {
             case .ready:
                 didSend = true
+                timer?.noteConnected(ms: step())
                 connection.send(content: payload, completion: .contentProcessed { [weak self] error in
                     guard let self else { return }
                     if let error {
                         self.complete(.failure(YapPeerSyncError.unreachable(error.localizedDescription)))
                     } else {
+                        self.timer?.noteUploaded(ms: self.step())
                         self.receive()
                     }
                 })

@@ -8,13 +8,15 @@ import YapTelemetry
 struct YapDiscoveredMac: Identifiable, Hashable {
     let name: String
     let endpoint: YapSyncEndpoint
+    /// Which Yap it says it runs. Anyone close by can say anything: it is a hint to show.
+    var peer: YapSyncPeerInfo?
 
     var id: String { name }
 }
 
 /// Automatic Mac ↔ iPhone sync: Bonjour discovery, PIN pairing, and merging dictations,
-/// vocabulary, snippets, learned corrections and ambient turns with the paired Mac. After a
-/// sync it also brings over the Mac's Vibes and the cover art that goes with them.
+/// vocabulary, snippets and learned corrections with the paired Mac. A sync also brings over the
+/// Mac's recent ambient turns, and after it the Mac's Vibes and the cover art that goes with them.
 ///
 /// More than one Mac can be paired. One is the Primary Sync Mac, which is the Mac all of
 /// the above goes to, Auto-Paste included; `state`'s own fields describe it. Any paired Mac
@@ -25,8 +27,12 @@ final class YapSyncManager: ObservableObject {
         case idle
         case syncing
         case failed(String)
+        /// Nothing is synced until the Mac or this iPhone is updated.
+        case updateRequired(YapPeerUpdateRequirement)
     }
 
+    /// Sync History: what each sync changed here.
+    var journal: YapSyncJournal?
     @Published private(set) var state: YapSyncState
     @Published private(set) var activity: Activity = .idle
     @Published private(set) var discovered: [YapDiscoveredMac] = []
@@ -49,8 +55,40 @@ final class YapSyncManager: ObservableObject {
     /// How sending the Primary Sync Mac this iPhone's resource samples stands.
     @Published private(set) var telemetrySync = YapResourceTelemetrySyncStatus()
 
+    /// Set while the Primary Sync Mac and this iPhone cannot sync: which of them is too old. Nothing
+    /// of either is sent or taken in until the Mac says that it has changed.
+    @Published private(set) var peerUpdateRequirement: YapPeerUpdateRequirement?
+    /// An update of the Primary Sync Mac that was started here.
+    @Published private(set) var remoteMacUpdateState: YapRemoteMacUpdateState = .idle
+    /// How long between two looks at how that is doing.
+    var macUpdatePollDelay: TimeInterval = 2
+    private var macUpdate: Task<Void, Never>?
+    /// Who is too old. The app is strict: a Mac that says nothing about its version is.
+    /// Photos and what else goes to a Mac by itself ask the same one.
+    private let versions: YapMacVersionCheck
+    /// When the Mac was last asked, while the two cannot sync.
+    private var versionCheckedAt: Date?
+    /// Goes up with every hold, so that a sync can tell one that came while it was under way.
+    private var holdCount = 0
+    /// How long automatic syncs leave it alone after that. "Sync Now" asks at once.
+    private static let heldCheckInterval: TimeInterval = 60
+
     /// Called after a sync changed local data, so the app can reload it.
     var onDataMerged: (() -> Void)?
+    /// The way to the Primary Sync Mac that a sync has just gone.
+    struct SyncedRoute {
+        var macID: UUID
+        var endpoint: YapSyncEndpoint
+        var token: String
+    }
+
+    /// Called after each sync that worked, for what goes to the Mac in a request of its own.
+    var onSynced: ((SyncedRoute) async -> Void)?
+    /// People & Voices, which has the voices and takes them in: called with the Primary Sync Mac and
+    /// the way to it, and with whether it still is that Mac.
+    var onVoicesDue: ((YapPairedMac, YapMacParityClient, @escaping @MainActor () -> Bool) async -> Void)?
+    /// Called with the Macs that are no longer paired.
+    var onUnpaired: ((Set<UUID>) -> Void)?
     /// Whether automatic sync is switched on in Settings.
     var isAutoSyncEnabled: () -> Bool = { true }
     /// An extra host for reaching the Mac away from its Wi-Fi, usually its Tailscale name.
@@ -63,10 +101,17 @@ final class YapSyncManager: ObservableObject {
     /// Browsing stopped only because Yap went to the background.
     private var resumesBrowsing = false
     private var pendingAutoSync: Task<Void, Never>?
+    private(set) var leftOverSync: Task<Void, Never>?
+    /// How old a turn has to be before it is sent: zero unless somebody in Ghost Mode can take it
+    /// back until then (`YapGhostQuarantine.settleTime`).
+    var settleTime: TimeInterval = 0
     /// Settings the primary's away host could not be saved to: see `retryAwayHost`.
     private var awayHostRetry: Task<Void, Never>?
     private var isSyncing = false
     private var syncAgainWhenDone = false
+    private let parity: YapMacParityClient
+    private var isSyncingVoices = false
+    private var syncsVoicesAgain = false
     /// How far each paired Mac's clock is from this iPhone's, from the syncs since launch.
     private var clockSkew: [UUID: YapPeerClockSkewEstimator] = [:]
     private let diagnosticLog: YapDiagnosticLog
@@ -74,7 +119,10 @@ final class YapSyncManager: ObservableObject {
     let telemetryStore: YapResourceTelemetryStore
     private let telemetryClient: YapResourceTelemetryClient
     /// The upload under way and the Mac it is going to. `nil` when none is.
-    private var telemetryUpload: (macID: UUID, task: Task<YapResourceTelemetryFlushResult, Never>)?
+    private var telemetryUpload: (macID: UUID, token: String, task: Task<YapResourceTelemetryFlushResult, Never>)?
+    /// The last committed primary Mac and token, so re-pairing the same Mac with a new token
+    /// resets version holds and telemetry state just like switching primaries.
+    private var lastCommittedPrimary = PrimaryPairing()
     /// Goes up each time an upload under way is called off. One that started before then
     /// has nothing to report when it comes back.
     private var telemetryUploadEpoch = 0
@@ -99,6 +147,10 @@ final class YapSyncManager: ObservableObject {
     private var artworkUnreachableUntil: Date?
     /// Privacy Lock, once the app has said (`setPrivacyLocked`).
     private var isPrivacyLocked: Bool?
+    /// Goes up when Privacy Lock comes on: what a Mac was asked before that is not kept after it.
+    private var lockCount = 0
+    /// Goes up with every question for the text selected on a Mac: only the last one is kept.
+    private var selectionRequests = 0
 
     /// A backlog of log lines is sent in at most this many extra requests after a sync.
     private static let maxLogBacklogUploads = 4
@@ -130,8 +182,11 @@ final class YapSyncManager: ObservableObject {
         telemetryClient: YapResourceTelemetryClient = YapResourceTelemetryClient(),
         artwork: YapArtworkCache = .shared,
         compute: YapMacComputeClient = YapMacComputeClient(),
-        remoteAPI: YapRemoteMacAPI = YapRemoteMacAPI(transport: YapPhoneSyncE2EETransport.standard)
+        remoteAPI: YapRemoteMacAPI = YapRemoteMacAPI(transport: YapPhoneSyncE2EETransport.standard),
+        parityTransport: YapSyncTransport = YapPhoneSyncE2EETransport.standard,
+        versions: YapMacVersionCheck = YapMacVersionCheck(gate: .lenient)
     ) {
+        self.versions = versions
         self.store = store
         self.client = client
         self.tokens = tokens
@@ -141,6 +196,9 @@ final class YapSyncManager: ObservableObject {
         self.artwork = artwork
         self.compute = compute
         self.remoteAPI = remoteAPI
+        // Read from the file each time: settings that cannot be read count as locked.
+        self.parity = YapMacParityClient(
+            transport: parityTransport, versions: versions, isPrivacyLocked: { store.loadPrivacyLockEnabled() })
         // A pairing made by a build that knew one Mac becomes the first paired Mac here.
         var loaded = store.loadSyncStateMigratingPairedMacs()
         // That build kept its one token under one name. It is copied to the Mac's own slot
@@ -177,6 +235,10 @@ final class YapSyncManager: ObservableObject {
         }
         self.tokenCache = cache
         self.state = loaded
+        self.lastCommittedPrimary = PrimaryPairing(
+            macID: loaded.primaryMac?.id,
+            token: loaded.primaryMac.flatMap { cache[$0.id] }
+        )
         var preference = store.loadComputePreference()
         preference.prune(to: loaded.macs)
         self.computePreference = preference
@@ -187,6 +249,10 @@ final class YapSyncManager: ObservableObject {
         self.telemetrySync.lastSyncedAt = loaded.primaryMac.flatMap { telemetryStore.lastSyncedAt(forMacID: $0.id) }
         // Yap was closed before Settings could be saved.
         retryAwayHost()
+        // A photo may get to the Mac before a sync does.
+        versions.onMismatch { [weak self] token, requirement in
+            Task { @MainActor in self?.noteMismatch(requirement, token: token) }
+        }
     }
 
     var isPaired: Bool {
@@ -209,15 +275,18 @@ final class YapSyncManager: ObservableObject {
         let parameters = NWParameters()
         parameters.includePeerToPeer = true
         let browser = NWBrowser(
-            for: .bonjour(type: YapPeerSyncConstants.bonjourServiceType, domain: nil),
+            for: .bonjourWithTXTRecord(type: YapPeerSyncConstants.bonjourServiceType, domain: nil),
             using: parameters
         )
         browser.browseResultsChangedHandler = { [weak self] results, _ in
             let macs = results.compactMap { result -> YapDiscoveredMac? in
                 guard case let .service(name, _, domain, _) = result.endpoint else { return nil }
+                var fields: [String: String]?
+                if case .bonjour(let record) = result.metadata { fields = record.dictionary }
                 return YapDiscoveredMac(
                     name: name,
-                    endpoint: YapSyncEndpoint(bonjourName: name, domain: domain.isEmpty ? "local." : domain)
+                    endpoint: YapSyncEndpoint(bonjourName: name, domain: domain.isEmpty ? "local." : domain),
+                    peer: fields.map(YapSyncPeerInfo.init(macBonjourFields:))
                 )
             }
             Task { @MainActor [weak self] in
@@ -309,6 +378,9 @@ final class YapSyncManager: ObservableObject {
             throw YapPeerSyncError.unauthenticatedRefusal
         }
         var mac = existing ?? YapPairedMac(macName: response.macName)
+        if telemetryUpload?.macID == mac.id {
+            cancelTelemetryUpload()
+        }
         guard tokens.saveToken(response.token, for: mac.id) else {
             yapLog(.sync, "pair.keychain_failed")
             throw YapPeerSyncError.server(status: 0, message: "Couldn't save the pairing in the Keychain.")
@@ -418,6 +490,7 @@ final class YapSyncManager: ObservableObject {
         var settingsChanged = false
         if mac.isPrimarySync {
             pendingAutoSync?.cancel()
+            leftOverSync?.cancel()
             partialVibesFollowUp?.cancel()
             warmUp?.cancel()
             warmEndpoint = nil
@@ -449,6 +522,7 @@ final class YapSyncManager: ObservableObject {
         guard next.setPrimarySyncMac(id: macID) else { return }
         yapLog(.sync, "primary.changed", ["macs": next.macs.count])
         pendingAutoSync?.cancel()
+        leftOverSync?.cancel()
         partialVibesFollowUp?.cancel()
         warmUp?.cancel()
         warmEndpoint = nil
@@ -599,8 +673,42 @@ final class YapSyncManager: ObservableObject {
         }
     }
 
-    /// - Parameter full: send every local record and ask the Mac for everything ("Sync Now").
-    func syncNow(full: Bool) async {
+    /// Sends what was too recent for the sync that has just ended, as soon as the first of it is old
+    /// enough. Apart from `requestAutoSync`, so that a dictation made meanwhile is not kept waiting
+    /// for it. With Auto Sync off that is what there was when the user asked for a sync, and no more.
+    private func syncLeftOver(_ turns: [YapTranscriptTurn], askedAt: Date) {
+        leftOverSync?.cancel()
+        leftOverSync = nil
+        // Held while the sync that has just ended was under way.
+        guard peerUpdateRequirement == nil else { return }
+        let isAutomatic = isAutoSyncEnabled()
+        let owed = isAutomatic ? turns : turns.filter { $0.timestamp <= askedAt }
+        guard let wait = YapGhostQuarantine.wait(for: owed, settleTime: settleTime, at: Date()) else { return }
+        // Yap may be sent to the background meanwhile, and is given a little time there. When that
+        // is not enough, it goes once Yap is running again.
+        let background = YapBackgroundHold(name: "YapSyncLeftOver")
+        leftOverSync = Task { @MainActor [weak self] in
+            defer { background.end() }
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled, let self else { return }
+            // No longer waiting: the sync it begins looks for what is left over once more, and does
+            // not call itself off.
+            self.leftOverSync = nil
+            // Auto Sync was turned off meanwhile.
+            guard !isAutomatic || self.isAutoSyncEnabled() else { return }
+            await self.syncNow(full: false, askedAt: askedAt)
+        }
+    }
+
+    /// The user's own devices, as Ghost Mode tells them from everybody else's.
+    func ghostKeyring() -> YapGhostKeyring {
+        YapGhostKeyring(tokens: state.macs.compactMap { token(for: $0) })
+    }
+
+    /// - Parameters:
+    ///   - full: send every local record and ask the Mac for everything ("Sync Now").
+    ///   - askedAt: when the sync that this one finishes was asked for (`syncLeftOver`).
+    func syncNow(full: Bool, askedAt: Date? = nil) async {
         guard state.isPaired, state.endpoint != nil else { return }
         guard let token = primaryToken else {
             markNeedsPairing("Pair again to keep syncing.")
@@ -610,10 +718,22 @@ final class YapSyncManager: ObservableObject {
             syncAgainWhenDone = true
             return
         }
+        // Every change here asks for a sync. A Mac that cannot take one is not asked each time.
+        if peerUpdateRequirement != nil, !full, let last = versionCheckedAt,
+           Date().timeIntervalSince(last) < Self.heldCheckInterval {
+            return
+        }
         isSyncing = true
         activity = .syncing
+        // The pairing this sync is with. Whatever comes back once there is another is not about it.
+        let pairing = PrimaryPairing(macID: state.primaryMac?.id, token: token)
+        let holdsBefore = holdCount
         defer {
             isSyncing = false
+            // However this sync ended, a hold that came during it and still stands is what is shown.
+            if holdCount != holdsBefore, let requirement = peerUpdateRequirement {
+                activity = .updateRequired(requirement)
+            }
             if syncAgainWhenDone {
                 syncAgainWhenDone = false
                 requestAutoSync(after: 0.5)
@@ -627,6 +747,7 @@ final class YapSyncManager: ObservableObject {
         defer { background.end() }
 
         let builtAt = Date()
+        finishInterruptedRevert()
         let cursor = store.loadSyncState()
         let changedAfter: Date? = full
             ? nil
@@ -634,12 +755,18 @@ final class YapSyncManager: ObservableObject {
         // New diagnostic lines ride along. They are only marked as sent once the Mac has
         // answered 200; until then the same lines go out again with the next sync.
         let logs = sendsDiagnosticLogs ? await pendingLogs() : .empty
+        let snapshot = localSnapshot()
+        // Somebody in Ghost Mode may turn up and take the last moments with them. What a Mac has
+        // been sent cannot be taken back, so those go with the sync after this one.
+        let settledBefore = settleTime > 0 ? builtAt.addingTimeInterval(-settleTime) : .distantFuture
+        let leftOver = YapSyncMerger.unsettled(snapshot.turns, settledBefore: settledBefore)
         let payload = YapSyncMerger.makePayload(
             deviceId: cursor.deviceId,
             deviceName: deviceName,
             since: full ? 0 : cursor.lastServerTime,
-            snapshot: localSnapshot(),
+            snapshot: snapshot,
             changedAfter: changedAfter,
+            settledBefore: settledBefore,
             diagnosticLogs: logs.lines
         )
 
@@ -651,10 +778,40 @@ final class YapSyncManager: ObservableObject {
             var lastError: YapPeerSyncError = .unreachable("")
             var latency = 0
             var status = 0
+            var holdsWhenAsked = holdCount
             for candidate in candidates {
-                let attemptedAt = Date()
+                guard isStillPrimary(pairing) else { return }
+                var attemptedAt = Date()
+                holdsWhenAsked = holdCount
                 do {
+                    // Asked first, with nothing of the user's in it: an older Mac would take in what
+                    // it is sent, and nobody would know what it made of it.
+                    if versions.gate.requiresReportedVersion {
+                        // Once more when something else that went to the Mac failed meanwhile: it may
+                        // have answered before it was restarted as another Yap.
+                        var isKnown = false
+                        for _ in 0..<2 where !isKnown {
+                            let generation = versions.generation(for: token)
+                            let report = try await client.macUpdateStatus(candidate, token: token)
+                            guard isStillPrimary(pairing) else { return }
+                            if let requirement = versions.note(
+                                report?.peer, from: candidate, token: token, askedIn: generation
+                            ) {
+                                hold(for: requirement)
+                                return
+                            }
+                            // Something else was turned away while this was asked: nothing goes either.
+                            guard holdCount == holdsWhenAsked else {
+                                versions.forget(token: token)
+                                return
+                            }
+                            isKnown = versions.isVerified(candidate, token: token)
+                        }
+                        guard isKnown else { throw YapPeerSyncError.unreachable("Your Mac may have restarted.") }
+                        attemptedAt = Date()
+                    }
                     let answer = try await client.syncReturningStatus(candidate, token: token, payload: payload)
+                    guard isStillPrimary(pairing) else { return }
                     let answeredAt = Date()
                     response = answer.response
                     status = answer.status
@@ -674,10 +831,17 @@ final class YapSyncManager: ObservableObject {
                         "code": error.diagnosticCode,
                         "ms": Int(Date().timeIntervalSince(attemptedAt) * 1000)
                     ])
+                    versions.forget(token: token)
                     lastError = error
                 }
             }
             guard let response, let reached else { throw lastError }
+            // A hold from after the Mac was asked is newer than what it said.
+            if holdCount == holdsWhenAsked {
+                peerUpdateRequirement = nil
+            } else {
+                versions.forget(token: token)
+            }
             // The lines count as delivered on a 200 and nothing else.
             if status == 200 {
                 diagnosticLog.markSynced(logs)
@@ -688,7 +852,6 @@ final class YapSyncManager: ObservableObject {
                 "full": full,
                 "via": reached.kind.rawValue,
                 "sent_dictations": payload.dictations.count,
-                "sent_turns": payload.ambientTurns.count,
                 "sent_logs": logs.lines.count,
                 "sent_learned": payload.learnedCorrections?.count ?? 0,
                 "sent_forgotten": payload.learnedCorrections?.filter(\.deleted).count ?? 0,
@@ -697,28 +860,226 @@ final class YapSyncManager: ObservableObject {
                 "got_learned": response.learnedCorrections?.count
             ])
             apply(response, builtAt: builtAt, reached: reached)
+            syncLeftOver(leftOver, askedAt: askedAt ?? builtAt)
+            // Held meanwhile: nothing more goes there.
+            guard peerUpdateRequirement == nil else { return }
             if logs.hasMore, status == 200 {
-                await uploadLogBacklog(to: reached, token: token, deviceId: cursor.deviceId)
+                await uploadLogBacklog(to: reached, pairing: pairing, deviceId: cursor.deviceId)
+                // That took a while, and may itself have been turned away.
+                guard isStillPrimary(pairing), peerUpdateRequirement == nil else { return }
             }
             // The Mac's Vibes follow a sync, without holding it up.
             Task { @MainActor [weak self] in
                 await self?.fetchVibes(reason: .afterSync)
             }
+            // And the voices of People & Voices.
+            Task { @MainActor [weak self] in
+                guard let self, self.isPrimary(pairing) else { return }
+                await self.syncVoices()
+            }
             // So do this iPhone's resource samples, to the address that just answered.
             Task { @MainActor [weak self] in
-                await self?.flushResourceTelemetry(reason: .afterSync, preferred: reached)
+                // Another Mac's address by now, if there is another Mac.
+                guard let self, self.isPrimary(pairing) else { return }
+                await self.flushResourceTelemetry(reason: .afterSync, preferred: reached)
+            }
+            if let mac = cursor.primaryMac {
+                Task { @MainActor [weak self] in
+                    // Unpaired since: it is told nothing more.
+                    guard let self, self.state.primaryMac?.id == mac.id else { return }
+                    await self.onSynced?(SyncedRoute(macID: mac.id, endpoint: reached, token: token))
+                }
             }
         } catch let error as YapPeerSyncError {
+            // It may be restarting as another Yap: photos and the rest ask it again first.
+            versions.forget(token: token)
             yapLog(.sync, "sync.failed", ["code": error.diagnosticCode, "full": full])
+            guard isStillPrimary(pairing) else { return }
             if error == .unauthorized {
                 markNeedsPairing("Your Mac no longer recognises this iPhone. Pair again.")
+            } else if case .updateRequired(let mac) = error {
+                hold(for: versions.noteRefusal(by: mac, token: token))
             } else {
                 record(failure: error.errorDescription ?? "Sync failed.")
             }
         } catch {
+            versions.forget(token: token)
             yapLog(.sync, "sync.failed", ["code": YapDiagnosticLog.code(for: error), "full": full])
+            guard isStillPrimary(pairing) else { return }
             record(failure: "Sync failed.")
         }
+    }
+
+    // MARK: - Voices
+
+    /// Voices changed here, were asked for, or are being looked at.
+    ///
+    /// - Parameter always: also with automatic sync off, when the user has just asked for it.
+    func requestVoiceSync(always: Bool = false) {
+        guard always || isAutoSyncEnabled() else { return }
+        Task { @MainActor [weak self] in await self?.syncVoices() }
+    }
+
+    /// Brings People & Voices in step with the Primary Sync Mac. It is a request of its own, and says
+    /// nothing when it fails: a Mac from before it could do this syncs everything else.
+    func syncVoices() async {
+        guard let onVoicesDue, state.isPaired, peerUpdateRequirement == nil, let token = primaryToken,
+              !parity.privacyLocked, let mac = pairedMacs.first(where: \.isPrimarySync) else { return }
+        guard !isSyncingVoices else {
+            syncsVoicesAgain = true
+            return
+        }
+        isSyncingVoices = true
+        let background = YapBackgroundHold(name: "YapVoiceSync")
+        let pairing = PrimaryPairing(macID: mac.id, token: token)
+        await onVoicesDue(mac, parity) { [weak self] in
+            guard let self else { return false }
+            return self.isPrimary(pairing) && self.peerUpdateRequirement == nil
+        }
+        background.end()
+        isSyncingVoices = false
+        if syncsVoicesAgain {
+            syncsVoicesAgain = false
+            await syncVoices()
+        }
+    }
+
+    // MARK: - Versions
+
+    private func hold(for requirement: YapPeerUpdateRequirement) {
+        yapLog(.sync, "sync.held", [
+            "side": requirement.side == .mac ? "mac" : "iphone", "remote_update": requirement.canTriggerRemoteUpdate
+        ])
+        versionCheckedAt = Date()
+        holdCount += 1
+        peerUpdateRequirement = requirement
+        // Nor does what was left over for later. The first sync that goes through again finds what is
+        // owed by itself.
+        leftOverSync?.cancel()
+        leftOverSync = nil
+        // What is still to go of the samples does not.
+        cancelTelemetryUpload()
+        // A sync under way shows it when it ends.
+        if !isSyncing { activity = .updateRequired(requirement) }
+    }
+
+    /// Something else that was to go to a Mac found that it cannot. About another Mac than the primary
+    /// that is for whoever asked it to tell. A sync under way may have asked the Mac before it changed,
+    /// so it does not get to undo this.
+    private func noteMismatch(_ requirement: YapPeerUpdateRequirement, token: String) {
+        guard state.isPaired, token == primaryToken else { return }
+        hold(for: requirement)
+    }
+
+    /// The same for something that went to the Mac of `pairing` without a sync, when `error` is the Mac
+    /// turning it away for its version.
+    private func noteRefusal(_ error: Error, of pairing: PrimaryPairing) {
+        guard case .updateRequired(let mac)? = error as? YapPeerSyncError, let token = pairing.token else { return }
+        let requirement = versions.noteRefusal(by: mac, token: token)
+        if isPrimary(pairing) { hold(for: requirement) }
+    }
+
+    /// A Mac as the primary, under one token: pairing with it again makes another one.
+    private struct PrimaryPairing: Equatable {
+        var macID: UUID?
+        var token: String?
+    }
+
+    private func isPrimary(_ pairing: PrimaryPairing) -> Bool {
+        pairing == PrimaryPairing(macID: state.primaryMac?.id, token: primaryToken)
+    }
+
+    /// For the sync under way, which ends when this says no.
+    private func isStillPrimary(_ pairing: PrimaryPairing) -> Bool {
+        guard !isPrimary(pairing) else { return true }
+        activity = .idle
+        return false
+    }
+
+    /// Another Mac is the primary now, or none is: what was known is about one that is not.
+    private func forgetMacVersion() {
+        macUpdate?.cancel()
+        macUpdate = nil
+        remoteMacUpdateState = .idle
+        versionCheckedAt = nil
+        peerUpdateRequirement = nil
+        versions.forgetAll()
+        if case .updateRequired = activity { activity = .idle }
+    }
+
+    /// Whether a Mac that was found, and is not paired yet, is too old to sync with.
+    func isTooOld(_ mac: YapDiscoveredMac) -> Bool {
+        guard let peer = mac.peer,
+              case .peerTooOld = versions.gate.evaluate(local: versions.localPeer, peer: peer, peerRole: .mac)
+        else { return false }
+        return true
+    }
+
+    /// Has the Primary Sync Mac look for an update and install it, and follows it through the restart.
+    /// The Mac checks what it installs the way it always does, and finishes a dictation or a meeting
+    /// first. Syncing goes on by itself afterwards.
+    func updateMac() {
+        guard let mac = state.primaryMac, let token = primaryToken, !remoteMacUpdateState.isWorking else { return }
+        yapLog(.sync, "mac_update.start")
+        remoteMacUpdateState = .checking
+        let candidates = state.endpointCandidates(extra: YapSyncEndpoint.parse(extraHost()))
+        macUpdate?.cancel()
+        macUpdate = Task { @MainActor [weak self] in
+            await self?.followMacUpdate(macID: mac.id, token: token, candidates: candidates)
+        }
+    }
+
+    private enum MacUpdateAnswer {
+        case report(YapMacUpdateReport, YapSyncEndpoint)
+        case unsupported
+        case refused(String)
+        case silence
+    }
+
+    private func followMacUpdate(macID: UUID, token: String, candidates: [YapSyncEndpoint]) async {
+        var tracker = YapRemoteMacUpdateTracker()
+        var candidates = candidates
+        var isStarted = false
+        while !tracker.isFinished {
+            let answer = await askMacAboutUpdate(starting: !isStarted, token: token, candidates: candidates)
+            guard !Task.isCancelled, state.primaryMac?.id == macID else { return }
+            switch answer {
+            case .report(let report, let reached):
+                isStarted = true
+                candidates.removeAll { $0 == reached }
+                candidates.insert(reached, at: 0)
+                tracker.note(report)
+            case .unsupported: tracker.noteUnsupported()
+            case .refused(let message): tracker.noteRefusal(message)
+            case .silence: tracker.noteSilence()
+            }
+            if remoteMacUpdateState != tracker.state { remoteMacUpdateState = tracker.state }
+            guard !tracker.isFinished else { break }
+            guard await YapPolling.pause(macUpdatePollDelay), state.primaryMac?.id == macID else { return }
+        }
+        yapLog(.sync, "mac_update.end", ["ok": { if case .failed = tracker.state { false } else { true } }()])
+        guard case .updated = tracker.state else { return }
+        versionCheckedAt = nil
+        await syncNow(full: false)
+    }
+
+    private func askMacAboutUpdate(
+        starting: Bool, token: String, candidates: [YapSyncEndpoint]
+    ) async -> MacUpdateAnswer {
+        for candidate in candidates {
+            do {
+                let report = starting
+                    ? try await client.triggerMacUpdate(candidate, token: token)
+                    : try await client.macUpdateStatus(candidate, token: token)
+                return report.map { .report($0, candidate) } ?? .unsupported
+            } catch let error as YapPeerSyncError where Self.isConnectivity(error) {
+                continue
+            } catch {
+                // On its way down or up, it may answer with anything.
+                return starting ? .refused((error as? YapPeerSyncError)?.errorDescription ?? "Your Mac didn’t answer.") : .silence
+            }
+        }
+        return .silence
     }
 
     // MARK: - Diagnostic Logs
@@ -737,21 +1098,25 @@ final class YapSyncManager: ObservableObject {
     /// More lines were waiting than fit into the sync: a first sync after a long time away
     /// from the Mac. They go to `POST /v1/logs`, a batch at a time. Anything but a `200`
     /// (a Mac that does not have the endpoint yet, the network going away) just ends this;
-    /// what is left rides along with later syncs.
-    private func uploadLogBacklog(to endpoint: YapSyncEndpoint, token: String, deviceId: String) async {
+    /// what is left rides along with later syncs. A Mac that refuses it for its version holds the sync,
+    /// and nothing goes once there is a hold or another Mac.
+    private func uploadLogBacklog(to endpoint: YapSyncEndpoint, pairing: PrimaryPairing, deviceId: String) async {
+        guard let token = pairing.token else { return }
         for _ in 0..<Self.maxLogBacklogUploads {
             let batch = await pendingLogs()
-            guard !batch.isEmpty else { return }
+            guard !batch.isEmpty, peerUpdateRequirement == nil, isPrimary(pairing) else { return }
             do {
                 try await client.uploadLogs(
                     endpoint,
                     token: token,
                     upload: YapDiagnosticLogUpload(deviceId: deviceId, deviceName: deviceName, lines: batch.lines)
                 )
+                guard isPrimary(pairing) else { return }
                 diagnosticLog.markSynced(batch)
             } catch {
                 let code = (error as? YapPeerSyncError)?.diagnosticCode ?? YapDiagnosticLog.code(for: error)
                 yapLog(.sync, "logs.upload_failed", ["code": code, "lines": batch.lines.count])
+                noteRefusal(error, of: pairing)
                 return
             }
             guard batch.hasMore else { return }
@@ -773,7 +1138,8 @@ final class YapSyncManager: ObservableObject {
     /// - Returns: whether the Mac has everything that was waiting.
     @discardableResult
     func flushResourceTelemetry(reason: YapResourceFlushReason, preferred: YapSyncEndpoint? = nil) async -> Bool {
-        guard state.isPaired, let mac = state.primaryMac, let token = primaryToken else { return false }
+        // Not while the two cannot sync, whoever asks. A hold that comes later calls it off.
+        guard state.isPaired, peerUpdateRequirement == nil, let mac = state.primaryMac, let token = primaryToken else { return false }
         guard sendsDiagnosticLogs else { return false }
         if reason != .manual {
             // "Sync Automatically" off: only a sync the user asked for carries them.
@@ -805,6 +1171,7 @@ final class YapSyncManager: ObservableObject {
         // The ticket is taken here, while this Mac is known to be paired. If it is unpaired
         // before the Mac answers, `commit` voids the ticket and calls the upload off: the
         // answer moves no watermark, no further request goes, and nothing below runs.
+        let pairing = PrimaryPairing(macID: mac.id, token: token)
         let ticket = telemetryStore.beginSync(forMacID: mac.id)
         let epoch = telemetryUploadEpoch
         let upload = Task {
@@ -817,15 +1184,15 @@ final class YapSyncManager: ObservableObject {
                 timeout: timeout
             )
         }
-        telemetryUpload = (mac.id, upload)
+        telemetryUpload = (mac.id, token, upload)
         telemetrySync.isSyncing = true
         let result = await upload.value
-        // Called off while it was out: that Mac is unpaired or no longer the primary, and
-        // what the card says is already about the Mac there is now.
+        // Called off while it was out: that Mac is unpaired, re-paired with a new token, or no
+        // longer the primary, and what the card says is already about the Mac there is now.
         guard epoch == telemetryUploadEpoch else { return false }
         telemetryUpload = nil
         telemetrySync.isSyncing = false
-        guard !result.wasCancelled else { return false }
+        guard !result.wasCancelled, isPrimary(pairing) else { return false }
 
         if let failure = result.failure {
             // A Mac running a Yap from before this: it will not have it in a minute either.
@@ -838,6 +1205,7 @@ final class YapSyncManager: ObservableObject {
                 "sent": result.sentSamples
             ])
             telemetrySync.lastFailure = Self.telemetryFailureText(failure)
+            noteRefusal(failure, of: PrimaryPairing(macID: mac.id, token: token))
         } else {
             telemetryUnsupportedUntil = nil
             telemetrySync.lastFailure = nil
@@ -867,6 +1235,7 @@ final class YapSyncManager: ObservableObject {
     private func cancelTelemetryUpload() {
         guard let upload = telemetryUpload else { return }
         telemetryUploadEpoch += 1
+        telemetryStore.invalidateTickets(forMacID: upload.macID)
         upload.task.cancel()
         telemetryUpload = nil
         telemetrySync.isSyncing = false
@@ -911,7 +1280,20 @@ final class YapSyncManager: ObservableObject {
         )
     }
 
+    /// A revert in Sync History that was cut short is carried out before anything here is read for a
+    /// sync, or the sync would save what it takes back over it.
+    @discardableResult
+    private func finishInterruptedRevert() -> Bool {
+        guard let journal, (try? journal.finishInterrupted()) == true else { return false }
+        yapLog(.sync, "journal.finished")
+        onDataMerged?()
+        return true
+    }
+
     private func apply(_ response: YapSyncResponse, builtAt: Date, reached: YapSyncEndpoint) {
+        let hasFinishedRevert = finishInterruptedRevert()
+        // What it put back was not in what the Mac has just been sent.
+        if hasFinishedRevert { syncAgainWhenDone = true }
         // Read local data again: a dictation may have landed while the request was in flight.
         let local = localSnapshot()
         var next = store.loadSyncState()
@@ -922,6 +1304,30 @@ final class YapSyncManager: ObservableObject {
             deletedTurnIds: Set(next.deletedTurnIds ?? []),
             macClockOffset: next.primaryMac.flatMap { clockSkew[$0.id]?.offset } ?? 0
         )
+
+        // What this changes is written down first, with what was here before, so that it can be
+        // taken back. Without that nothing is changed, and the next sync offers it again.
+        if let journal {
+            do {
+                let mac = next.primaryMac
+                try journal.record(
+                    YapSyncJournal.changes(from: local, to: merged), deviceID: mac?.id.uuidString ?? "",
+                    deviceName: mac?.macName ?? response.macName, deviceSymbol: mac?.resolvedIconSymbolName ?? "laptopcomputer",
+                    // Only a Mac the user has paired gets here.
+                    trust: .ownDevice
+                )
+            } catch {
+                yapLog(.sync, "journal.failed", ["code": YapDiagnosticLog.code(for: error)])
+                // The journal cannot be opened while the iPhone is locked. That is no failure: what
+                // the Mac sent is offered again by the sync that runs when Yap is opened.
+                guard UIApplication.shared.isProtectedDataAvailable else {
+                    activity = .idle
+                    return
+                }
+                activity = .failed("Yap couldn’t write down what this sync would change, so nothing was changed. Try again.")
+                return
+            }
+        }
 
         var changed = false
         var isAllSaved = true
@@ -952,7 +1358,7 @@ final class YapSyncManager: ObservableObject {
         if response.serverTime > 0, isAllSaved {
             next.lastServerTime = response.serverTime
         }
-        next.lastPushedAt = builtAt.timeIntervalSince1970
+        if !hasFinishedRevert { next.lastPushedAt = builtAt.timeIntervalSince1970 }
         next.lastSyncedAt = Date().timeIntervalSince1970
         next.lastErrorMessage = nil
         next.lastWorkingEndpoint = reached
@@ -970,6 +1376,8 @@ final class YapSyncManager: ObservableObject {
             next.updatePairedMac(id: primary.id) { mac in
                 var merged = capabilities
                 merged.supportsStreaming = capabilities.supportsStreaming ?? mac.capabilities?.supportsStreaming
+                merged.maxStreamDictationSeconds = capabilities.maxStreamDictationSeconds
+                    ?? mac.capabilities?.maxStreamDictationSeconds
                 merged.supportsRemoteSession = capabilities.supportsRemoteSession ?? mac.capabilities?.supportsRemoteSession
                 mac.capabilities = merged
             }
@@ -1004,7 +1412,7 @@ final class YapSyncManager: ObservableObject {
 
     /// `GET /v1/vibes`, then the covers for what is on the first screen.
     private func fetchVibes(reason: VibesReason) async {
-        guard state.isPaired, let token = primaryToken else { return }
+        guard state.isPaired, peerUpdateRequirement == nil, let token = primaryToken else { return }
         if reason == .afterSync, let last = lastVibesFetchAt,
            Date().timeIntervalSince(last) < Self.vibesCooldown {
             return
@@ -1102,6 +1510,10 @@ final class YapSyncManager: ObservableObject {
     func setPrivacyLocked(_ isLocked: Bool) {
         let wasLocked = isPrivacyLocked == true
         isPrivacyLocked = isLocked
+        if isLocked { lockCount += 1 }
+        // What was said and selected goes with the lock. Once more as it goes off, should the
+        // first time not have worked.
+        if isLocked || wasLocked { _ = YapVoiceMagicStorage.clearAll(in: store) }
         sealArtwork(of: macVibes)
         guard wasLocked, !isLocked, let macVibes, state.isPaired else { return }
         Task { _ = await prefetchArtwork(for: macVibes, policy: .ifStale) }
@@ -1133,7 +1545,7 @@ final class YapSyncManager: ObservableObject {
     }
 
     private func fetchArtwork(id: String, cachedEtag: String?) async -> YapArtworkResponse? {
-        guard state.isPaired, let token = primaryToken else { return nil }
+        guard state.isPaired, peerUpdateRequirement == nil, let token = primaryToken else { return nil }
         if let until = artworkUnreachableUntil, Date() < until { return nil }
         for candidate in state.endpointCandidates(extra: YapSyncEndpoint.parse(extraHost())) {
             do {
@@ -1194,6 +1606,7 @@ final class YapSyncManager: ObservableObject {
     /// Its Vibes go with it. What Privacy Lock hides among the covers it made from private
     /// photos is kept: pairing with that Mac again brings the same covers back.
     private func markNeedsPairing(_ message: String) {
+        leftOverSync?.cancel()
         var next = store.loadSyncState()
         next.reconcilePairedMacs()
         var settingsChanged = false
@@ -1227,7 +1640,6 @@ final class YapSyncManager: ObservableObject {
         noteSavedAwayHost(in: &next)
         next.reconcilePairedMacs()
         store.saveSyncState(next)
-        let previousPrimary = state.primaryMac?.id
         let previousMacs = Set(state.macs.map(\.id))
         state = next
         // Every way a Mac stops being paired or stops being the primary comes through
@@ -1238,12 +1650,17 @@ final class YapSyncManager: ObservableObject {
             // A Mac that is gone is owed nothing: its watermark goes, and so does the leave
             // an upload already on its way to it had to write one.
             telemetryStore.retainWatermarks(forMacIDs: pairedMacs)
+            onUnpaired?(previousMacs.subtracting(pairedMacs))
         }
-        if let upload = telemetryUpload, !pairedMacs.contains(upload.macID) || next.primaryMac?.id != upload.macID {
+        if let upload = telemetryUpload,
+           !pairedMacs.contains(upload.macID) || next.primaryMac?.id != upload.macID || primaryToken != upload.token {
             cancelTelemetryUpload()
         }
-        if next.primaryMac?.id != previousPrimary {
+        let currentPrimary = PrimaryPairing(macID: next.primaryMac?.id, token: primaryToken)
+        if currentPrimary != lastCommittedPrimary {
+            lastCommittedPrimary = currentPrimary
             refreshTelemetrySyncStatus()
+            forgetMacVersion()
         }
         retryAwayHost()
     }
@@ -1607,6 +2024,9 @@ extension YapSyncManager {
         let stream = YapThinClientStream(
             macID: macID,
             mode: mode,
+            // What that Mac said it holds, when it was last asked. A minute from an older one.
+            maxDictationSeconds: (computeProbes[macID]?.capabilities ?? mac.capabilities)?.streamDictationLimit
+                ?? YapComputeTiming.oldestStreamLimit,
             transport: .remoteMac(mac, api: api)
         )
         yapLog(.sync, "stream.open", ["mode": mode.rawValue, "skips_load": plan.skipsEagerLocalModelLoad])
@@ -1642,6 +2062,41 @@ extension YapSyncManager {
         computeProbes[macID] = probe
     }
 
+    // MARK: Reach
+
+    /// Asks a paired Mac for the text selected on it, and leaves it where Yap Keyboard can read it,
+    /// for two minutes. Only for somebody who has just asked for it: nothing calls this by itself.
+    ///
+    /// Whatever comes of it, what an earlier one left is gone. Under Privacy Lock no Mac is asked,
+    /// and an answer that arrives after the lock came on is not kept, also when it is off again.
+    ///
+    /// - Parameter macID: the Primary Sync Mac when it is not given.
+    func fetchSelection(from macID: UUID? = nil) async throws -> YapReachSelectionOutcome {
+        selectionRequests += 1
+        let asked = selectionRequests, locks = lockCount, store = store
+        let kept = YapVoiceMagicStore<YapReachSelectionPayload>(store: store)
+        // One that cannot be cleared is not to pass for the new one either.
+        guard kept.clear() else { throw YapComputeFailure.unavailable }
+        let isLocked: @Sendable () -> Bool = { store.loadPrivacyLockEnabled() || store.isPrivacyLockOnOrUnknown }
+        guard isPrivacyLocked != true, !isLocked() else { return .privacyLocked }
+        guard let mac = pairedMacs.first(where: { macID == nil ? $0.isPrimarySync : $0.id == macID }) else {
+            throw YapComputeFailure.unreachable
+        }
+        // One of the two is too old to talk to the other.
+        guard !mac.isPrimarySync || peerUpdateRequirement == nil else { throw YapComputeFailure.unsupported }
+        let outcome = try await remoteAPI.fetchSelection(on: mac, isPrivacyLocked: isLocked)
+        guard lockCount == locks, isPrivacyLocked != true, !isLocked() else {
+            yapLog(.sync, "reach", ["answer": YapReachSelectionOutcome.privacyLocked.logValue])
+            return .privacyLocked
+        }
+        yapLog(.sync, "reach", ["answer": outcome.logValue])
+        guard case .selection(let payload) = outcome else { return outcome }
+        // Another question was asked meanwhile, or that Mac is no longer paired.
+        guard asked == selectionRequests, state.pairedMac(id: mac.id) != nil else { throw CancellationError() }
+        guard kept.save(payload, isPrivacyLocked: isLocked()) else { throw YapComputeFailure.badResponse }
+        return outcome
+    }
+
     // MARK: Offloading a Dictation
 
     /// What `YapSpeechService` is given: whether a Mac may take the next dictation, a
@@ -1653,9 +2108,11 @@ extension YapSyncManager {
                 self?.prewarmCompute()
                 self?.refreshThinClientReadiness()
             },
+            refreshRoutes: { [weak self] in self?.prewarmCompute(isRefresh: true) },
             run: { [weak self] samples, deadline in
                 await self?.offloadDictation(samples16k: samples, deadline: deadline) ?? .runOnDevice
             },
+            fallsBackToDevice: { [weak self] in self?.computeRoute.fallsBackToDevice ?? true },
             openStream: { [weak self] mode in self?.openThinClientStream(mode: mode) },
             streamTargetName: { [weak self] in self?.thinClientStreamTargetName },
             streamEnded: { [weak self] macID, failure in
@@ -1666,10 +2123,10 @@ extension YapSyncManager {
     }
 
     /// Finds the Macs a dictation would go to while the user is still talking.
-    func prewarmCompute() {
+    func prewarmCompute(isRefresh: Bool = false) {
         let route = computeRoute
         guard route.usesMac else { return }
-        compute.prewarm(route.macs)
+        compute.prewarm(route.macs, isRefresh: isRefresh)
     }
 
     /// Offers a finished dictation's audio to the paired Macs, in priority order.
@@ -1691,6 +2148,8 @@ extension YapSyncManager {
             deadline: deadline
         )
         isOffloadingDictation = false
+        // Called off from this side: nothing was learned about any Mac.
+        guard !Task.isCancelled else { return report.outcome }
         // The screen's idea of each Mac follows what just happened.
         var probes = computeProbes
         let now = Date()

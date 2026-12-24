@@ -66,6 +66,19 @@ public struct YapKeycapTone: Equatable {
     public var label: Color
     /// A word on the cap, such as "space": quieter than the symbol where that still reads.
     public var caption: Color
+    /// A line round the cap, on a key the user styled as an outline, and its width.
+    public var stroke: Color?
+    public var strokeWidth: CGFloat = 0
+
+    /// One of the function keys in a cap of its own.
+    public init(_ cap: YapResolvedKeycap, increaseContrast: Bool) {
+        self.init(
+            YapKeycapFinish(fill: cap.fill, pressedFill: cap.pressedFill, legend: cap.legend),
+            increaseContrast: increaseContrast
+        )
+        stroke = cap.stroke.map { Color(uiColor: UIColor($0)) }
+        strokeWidth = CGFloat(cap.strokeWidth)
+    }
 
     /// - Parameter increaseContrast: the legend is black or white, whichever is further
     ///   from the cap, and the caption is as strong as the legend.
@@ -101,6 +114,9 @@ public struct YapKeyboardPalette {
     public var spaceTone: YapKeycapTone? = nil
     public var deleteTone: YapKeycapTone? = nil
     public var returnTone: YapKeycapTone? = nil
+    /// The microphone at rest, where the theme or the user set it apart. Live, it is Yap's
+    /// orange whatever this says.
+    public var micTone: YapKeycapTone? = nil
     public var divider: Color
     /// A QuickType candidate. A step quieter than a key's label, as the system's are.
     public var candidateLabel: Color
@@ -254,6 +270,27 @@ public struct YapKeyboardPalette {
     }
 }
 
+extension YapKeyboardPalette {
+    /// Puts the Studio's choices for single keys on the bar and the voice keyboard, as the
+    /// letter deck has them: the same colors, from the same place.
+    mutating func dress(in craft: YapKeycapCraftConfig, on variant: YapKeyboardThemeVariant, increaseContrast: Bool) {
+        // The glass themes take their caps from the system, so an accent goes on them here.
+        let accents = craft.accents
+        if accents.space != nil { spaceTone = YapKeycapTone(variant.space, increaseContrast: increaseContrast) }
+        if accents.delete != nil { deleteTone = YapKeycapTone(variant.delete, increaseContrast: increaseContrast) }
+        if accents.action != nil { returnTone = YapKeycapTone(variant.action, increaseContrast: increaseContrast) }
+        func tone(_ key: YapFunctionKey) -> YapKeycapTone? {
+            variant.keycap(key, style: craft.functionKeys[key], increaseContrast: increaseContrast)
+                .map { YapKeycapTone($0, increaseContrast: increaseContrast) }
+        }
+        if let space = tone(.space) { spaceTone = space }
+        if let delete = tone(.delete) { deleteTone = delete }
+        if let action = tone(.returnKey) { returnTone = action }
+        micTone = tone(.mic)
+        if let radius = craft.seams.cornerRadius { cornerRadius = CGFloat(radius) }
+    }
+}
+
 public struct YapKeyboardActions {
     /// Quick tap on the voice key: start or finish hands-free listening.
     public var onVoiceTap: () -> Void
@@ -287,6 +324,11 @@ public struct YapKeyboardActions {
     public var onLayoutChange: ((_ isQwerty: Bool, _ drawerOpen: Bool) -> Void)?
     /// The lip-reading tile in the drawers: the host opens it in Yap. `nil` hides the tile.
     public var onLipRead: (() -> Void)?
+    /// The microphone on the note card: speaks into that note, or finishes it. `nil` hides it.
+    public var onDictateNote: ((UUID) -> Void)?
+    /// What the bar does with Scratchpad drafts, and with a dictation that was cancelled. `nil` where
+    /// there are none, as in the sandbox.
+    public var drafts: YapKeyboardDraftActions?
 
     public init(
         onVoiceTap: @escaping () -> Void,
@@ -307,8 +349,12 @@ public struct YapKeyboardActions {
         onInsertPunctuation: ((String) -> Void)? = nil,
         onNextKeyboard: (() -> Void)? = nil,
         onLayoutChange: ((_ isQwerty: Bool, _ drawerOpen: Bool) -> Void)? = nil,
-        onLipRead: (() -> Void)? = nil
+        onLipRead: (() -> Void)? = nil,
+        onDictateNote: ((UUID) -> Void)? = nil,
+        drafts: YapKeyboardDraftActions? = nil
     ) {
+        self.drafts = drafts
+        self.onDictateNote = onDictateNote
         self.onVoiceTap = onVoiceTap
         self.onVoiceHoldBegan = onVoiceHoldBegan
         self.onVoiceHoldEnded = onVoiceHoldEnded
@@ -328,6 +374,59 @@ public struct YapKeyboardActions {
         self.onNextKeyboard = onNextKeyboard
         self.onLayoutChange = onLayoutChange
         self.onLipRead = onLipRead
+    }
+}
+
+/// The host decides about every one of them anew, by Privacy Lock and by the field.
+public struct YapKeyboardDraftActions {
+    /// The dictation being taken goes into a new draft from here on, and the pad shows it.
+    public var onTalkInto: () -> Void
+    /// The microphone was held and slid up: into a draft, and done.
+    public var onHoldInto: () -> Void
+    /// The dictation being taken goes on in Yap, or the one that waits on the bar opens there.
+    public var onContinueInYap: () -> Void
+    /// Brings a cancelled dictation back.
+    public var onUndoCancel: () -> Void
+    public var onBar: (YapDraftBar.Action) -> Void
+    /// Types the draft that is open on the pad.
+    public var onPaste: (_ id: UUID, _ text: String, _ state: YapNoteDraft.State) -> Void
+    public var onCopy: (_ text: String) -> Void
+    /// Takes the dictation that just went in out of the field again, and keeps it as a draft.
+    public var onLift: () -> Void
+
+    public init(
+        onTalkInto: @escaping () -> Void, onHoldInto: @escaping () -> Void, onContinueInYap: @escaping () -> Void,
+        onUndoCancel: @escaping () -> Void, onBar: @escaping (YapDraftBar.Action) -> Void,
+        onPaste: @escaping (UUID, String, YapNoteDraft.State) -> Void, onCopy: @escaping (String) -> Void,
+        onLift: @escaping () -> Void
+    ) {
+        self.onTalkInto = onTalkInto
+        self.onHoldInto = onHoldInto
+        self.onContinueInYap = onContinueInYap
+        self.onUndoCancel = onUndoCancel
+        self.onBar = onBar
+        self.onPaste = onPaste
+        self.onCopy = onCopy
+        self.onLift = onLift
+    }
+}
+
+/// What the bar needs to know of a dictation beside its phase and its words.
+public struct YapKeyboardDictationState: Equatable {
+    public var destination: YapDictationBar.Destination
+    public var takesSoFar: Int
+    /// One was cancelled a moment ago.
+    public var canUndoCancel: Bool
+    public var draftBar: YapDraftBar?
+
+    public init(
+        destination: YapDictationBar.Destination = .field, takesSoFar: Int = YapDictationBar.coachedTakes,
+        canUndoCancel: Bool = false, draftBar: YapDraftBar? = nil
+    ) {
+        self.destination = destination
+        self.takesSoFar = takesSoFar
+        self.canUndoCancel = canUndoCancel
+        self.draftBar = draftBar
     }
 }
 
@@ -374,8 +473,12 @@ struct YapKeycapShape: View {
     }
 
     var body: some View {
-        RoundedRectangle(cornerRadius: cornerRadius ?? palette.cornerRadius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: cornerRadius ?? palette.cornerRadius, style: .continuous)
+        shape
             .fill(fill)
+            .overlay {
+                if let stroke = tone?.stroke { shape.strokeBorder(stroke, lineWidth: tone?.strokeWidth ?? 1) }
+            }
             .shadow(color: palette.keyShadow, radius: 0, x: 0, y: 1)
     }
 }
@@ -559,7 +662,7 @@ private struct YapLiveDot: View {
 ///                                recording strip meanwhile.
 ///
 /// On both, the small key at the start of the bar opens a drawer in the keys' place: emoji,
-/// kaomoji, the clipboard or stickers (`YapKeyboardDrawerPanel`).
+/// kaomoji, the clipboard, notes or stickers (`YapKeyboardDrawerPanel`).
 ///
 /// The two share a `YapKeyboardTypingSession`: this view shows its QuickType slots.
 public struct YapKeyboardView: View {
@@ -590,6 +693,7 @@ public struct YapKeyboardView: View {
     public var privacyLockEnabled: Bool
     /// The Catch-Up window chosen last, in Yap or in this drawer.
     public var defaultCatchUpWindow: YapCatchUpWindow
+    public var dictation: YapKeyboardDictationState
     /// `true` in the in-app sandbox; the extension leaves it `false` for a clear background.
     public var paintsBackdrop: Bool
     /// Landscape on iPhone: shorter rows.
@@ -598,13 +702,17 @@ public struct YapKeyboardView: View {
 
     /// The typing the letter keys do, and the QuickType bar that goes with it.
     @ObservedObject private var typing: YapKeyboardTypingSession
-    /// Emoji, kaomoji, the clipboard and stickers: the drawers that take the keys' place.
+    /// Emoji, kaomoji, the clipboard, notes and stickers: the drawers that take the keys' place.
     @ObservedObject private var drawers: YapKeyboardDrawerModel
     @ObservedObject private var macDraft: YapContinueFromMacModel
     /// What was copied, or was sent here from Yap.
     @ObservedObject private var incoming: YapIncomingChipModel
     /// What the Customization Studio puts on the bar.
     @ObservedObject private var studio: YapKeyboardStudio
+    /// What Silent & Fast Typing puts on the bar and over the keys.
+    @ObservedObject private var silent: YapSilentTypingCoordinator
+    /// What to say next, right after a message was sent.
+    @ObservedObject private var followUps: YapFollowUpModel
 
     @Environment(\.colorScheme) private var colorScheme
     /// Increase Contrast, in Settings → Accessibility → Display & Text Size.
@@ -621,6 +729,8 @@ public struct YapKeyboardView: View {
     /// The finger holding the microphone was flicked to the left: lifting throws away what was
     /// said. Sliding back takes that back.
     @State private var throwsAway = false
+    /// The same upwards: lifting puts what was said in a draft.
+    @State private var isBoundForDraft = false
     @State private var holdTask: Task<Void, Never>?
     @GestureState private var isVoiceDown = false
 
@@ -640,6 +750,7 @@ public struct YapKeyboardView: View {
         turns: [YapTranscriptTurn],
         privacyLockEnabled: Bool,
         defaultCatchUpWindow: YapCatchUpWindow = .tenMinutes,
+        dictation: YapKeyboardDictationState = .init(),
         paintsBackdrop: Bool = false,
         isCompact: Bool = false,
         visualMoments: (@Sendable () -> [YapVisualMoment])? = nil,
@@ -659,6 +770,7 @@ public struct YapKeyboardView: View {
         self.turns = turns
         self.privacyLockEnabled = privacyLockEnabled
         self.defaultCatchUpWindow = defaultCatchUpWindow
+        self.dictation = dictation
         self.paintsBackdrop = paintsBackdrop
         self.isCompact = isCompact
         self.recapEngine = YapQuickRecapEngine(
@@ -669,6 +781,8 @@ public struct YapKeyboardView: View {
         self.macDraft = typing.macDraft
         self.incoming = typing.incoming
         self.studio = typing.studio
+        self.silent = typing.silent
+        self.followUps = typing.followUps
         self.actions = actions
         self._selectedWindow = State(initialValue: defaultCatchUpWindow)
     }
@@ -733,19 +847,15 @@ public struct YapKeyboardView: View {
             increaseContrast: colorSchemeContrast == .increased,
             translucent: sitsOnSystemGlass
         )
-        // The glass themes take their caps from the system, so an accent goes on them here.
-        let accents = customization.craft.accents, contrast = colorSchemeContrast == .increased
-        if accents.space != nil { palette.spaceTone = YapKeycapTone(variant.space, increaseContrast: contrast) }
-        if accents.delete != nil { palette.deleteTone = YapKeycapTone(variant.delete, increaseContrast: contrast) }
-        if accents.action != nil { palette.returnTone = YapKeycapTone(variant.action, increaseContrast: contrast) }
-        if let radius = customization.craft.seams.cornerRadius { palette.cornerRadius = CGFloat(radius) }
+        palette.dress(in: customization.craft, on: variant, increaseContrast: colorSchemeContrast == .increased)
         return palette
     }
 
     /// Under the letter keys the bar is as tall as the key layout reserves for it.
     private var barHeight: CGFloat {
         if isReed { return YapReedMetrics.resolve(isLandscape: isCompact).barHeight }
-        if isQwerty { return typing.barHeight }
+        // A little lower over the emoji, for a fourth whole row of them.
+        if isQwerty { return drawers.open == .emoji ? min(typing.barHeight, 40) : typing.barHeight }
         return isCompact ? 36 : YapKeyboardMetrics.barHeight
     }
 
@@ -773,7 +883,7 @@ public struct YapKeyboardView: View {
 
     /// The letters are folded into Reed's strip. It has a bar of its own, drawn with it, and
     /// this view has the microphone in that and whatever Yap itself has to say.
-    private var isReed: Bool { typing.isReed && isQwerty && drawers.open == nil }
+    private var isReed: Bool { typing.isReed && isQwerty && drawers.open == nil && silent.panel == nil }
 
     /// A drawer is open. Only ever on the voice-only keyboard: over the letters there is
     /// nowhere for one to go without hiding them.
@@ -805,15 +915,24 @@ public struct YapKeyboardView: View {
                     palette: palette, feedback: typing.feedback, isCompact: isCompact,
                     coversLetters: isQwerty,
                     onInsert: { actions.onInsertText($0) },
-                    onSearch: typing.canSearchEmoji ? { typing.beginEmojiSearch() } : nil,
                     onDelete: actions.onDeleteBackward,
                     onDeleteWord: actions.onDeleteWord,
-                    onLipRead: actions.onLipRead
+                    onLipRead: actions.onLipRead,
+                    onJot: typing.canJot ? { typing.beginJotting() } : nil,
+                    onDictateNote: actions.onDictateNote,
+                    onPasteDraft: actions.drafts?.onPaste,
+                    onCopyDraft: actions.drafts?.onCopy,
+                    liveText: liveText
                 )
                 .padding(.leading, isQwerty ? typing.barInsets.left : 0)
                 .padding(.trailing, isQwerty ? typing.barInsets.right : 0)
                 .transition(.opacity)
                 if !isQwerty { utilityStrip }
+            } else if isQwerty, let panel = silent.panel {
+                YapSilentPanelView(panel: panel, silent: silent, palette: palette, feedback: typing.feedback)
+                    .padding(.leading, typing.barInsets.left)
+                    .padding(.trailing, typing.barInsets.right)
+                    .transition(.opacity)
             } else if isQwerty {
                 // The UIKit key deck is laid over this space and takes its touches. It is
                 // there the whole time, while dictating included.
@@ -864,7 +983,8 @@ public struct YapKeyboardView: View {
                 drawer = nil
             }
             // Over the letters the bar says all there is to say, and the drawer may stay.
-            if newPhase.isListening, !isQwerty { drawers.close() }
+            // Nor does a note that is spoken into go: it is on the card.
+            if newPhase.isListening, !isQwerty, drawers.notes.dictating == nil { drawers.close() }
         }
         .onChange(of: defaultCatchUpWindow) { _, window in
             // Switched in Yap while the keyboard was open.
@@ -880,9 +1000,13 @@ public struct YapKeyboardView: View {
 
     /// What the bar is for right now. One thing at a time: it never shows the same control
     /// twice, and never repeats what the voice key already says.
-    private enum BarMode {
+    private enum BarMode: Equatable {
         /// Starting or listening.
         case capture
+        /// A dictation was cancelled a moment ago: Undo.
+        case cancelled
+        /// Something happened to a Scratchpad draft: it is ready, or was pasted, or sent.
+        case draft(YapDraftBar)
         /// A dictation is waiting to be placed: Insert or Discard.
         case pending
         /// A dictation was just inserted: Undo, Copy, Insert Again.
@@ -893,6 +1017,11 @@ public struct YapKeyboardView: View {
     private var barMode: BarMode {
         if phase.isCapturing {
             return .capture
+        }
+        // Never under Privacy Lock, whatever the host still thinks.
+        if !phase.isBusy, !privacyLockEnabled, actions.drafts != nil {
+            if dictation.canUndoCancel { return .cancelled }
+            if let draft = dictation.draftBar { return .draft(draft) }
         }
         if hasPendingResult {
             return .pending
@@ -917,7 +1046,7 @@ public struct YapKeyboardView: View {
         switch barMode {
         case .capture: activity = .capturing
         case .pending: activity = .pending
-        case .result: activity = .result
+        case .result, .cancelled, .draft: activity = .result
         case .standard: activity = statusText.isEmpty ? .idle : .result
         }
         if typing.quickType.isPinned, barMode == .standard {
@@ -945,17 +1074,30 @@ public struct YapKeyboardView: View {
                 .padding(.leading, typing.barInsets.left)
                 .padding(.trailing, typing.barInsets.right)
                 .frame(height: barHeight)
+        } else if isQwerty, drawers.isJotting {
+            YapNoteJotBar(model: drawers.notes, palette: palette, feedback: typing.feedback) { typing.endJotting() }
+                .padding(.leading, typing.barInsets.left)
+                .padding(.trailing, typing.barInsets.right)
+                .frame(height: barHeight)
         } else if isReed {
             reedBar
-        } else if isQwerty, hasArrangedBar {
+        } else if isQwerty, hasArrangedBar, drawers.open != .emoji {
             arrangedBar
         } else if isQwerty {
             HStack(spacing: 0) {
-                drawerKey
-                lamps
-                tuckedChipKey
-                suggestionArea
-                    .frame(maxWidth: .infinity)
+                if showsEmojiBar {
+                    YapEmojiTopBar(
+                        model: drawers, tabs: drawerTabs, palette: palette, feedback: typing.feedback, height: barHeight,
+                        onSearch: typing.canSearchEmoji ? { typing.beginEmojiSearch() } : nil, onLipRead: actions.onLipRead
+                    )
+                } else {
+                    drawerKey
+                    lamps
+                    silentChips
+                    tuckedChipKey
+                    suggestionArea
+                        .frame(maxWidth: .infinity)
+                }
                 barMicKey
             }
             .padding(.leading, typing.barInsets.left)
@@ -974,6 +1116,17 @@ public struct YapKeyboardView: View {
         }
     }
 
+    /// With the emoji up there is nothing to suggest a word for: the bar has the search and the
+    /// other drawers. A dictation, one that waits and a passing note still come first.
+    private var showsEmojiBar: Bool {
+        guard isQwerty, drawers.open == .emoji, !hasPassingStatus,
+              studio.proof.state == .empty, studio.panel == nil else { return false }
+        switch barMode {
+        case .standard, .result: return true
+        case .capture, .pending, .cancelled, .draft: return false
+        }
+    }
+
     // MARK: Words and Sentences
 
     /// What the bar has between the drawers' key and the microphone: words, or whole sentences.
@@ -982,10 +1135,17 @@ public struct YapKeyboardView: View {
         Group {
             if let takeover {
                 takeoverBar(takeover)
+            } else if let receipt = shownReceipt {
+                YapSilentReceiptStrip(edit: receipt, silent: silent, palette: palette, height: barHeight)
             } else if let wideChip {
                 incomingBar(wideChip)
             } else if typing.isSentenceMode, offersSentences {
                 sentenceBar
+            } else if showsFollowUps {
+                YapFollowUpBar(
+                    chips: followUps.chips, palette: palette, height: barHeight, capsuleHeight: candidateCapsuleHeight,
+                    onPress: { followUps.pressed($0) }, onTap: { typing.followUpTapped(slot: $0) }
+                )
             } else if let state = quickTypeState {
                 quickTypeBar(state)
             } else {
@@ -1004,7 +1164,25 @@ public struct YapKeyboardView: View {
     /// The bar has nothing to say of its own, and sentences may be offered in this field.
     private var offersSentences: Bool {
         guard typing.allowsSentenceMode, barMode == .standard, statusText.isEmpty else { return false }
-        return takeover == nil && wideChip == nil && !typing.quickType.isPinned
+        return takeover == nil && wideChip == nil && shownReceipt == nil && !typing.quickType.isPinned
+    }
+
+    /// A message was just sent, and the bar has nothing of its own to say.
+    private var showsFollowUps: Bool {
+        !followUps.chips.isEmpty && isQwerty && !typing.isPrivacyLocked && !privacyLockEnabled
+            && barMode == .standard && statusText.isEmpty && !typing.quickType.isPinned
+    }
+
+    /// What Silent & Fast Typing has just written, while the bar has nothing else to say.
+    private var shownReceipt: YapSilentEdit? {
+        isQwerty && barMode == .standard && statusText.isEmpty ? silent.receipt : nil
+    }
+
+    @ViewBuilder
+    private var silentChips: some View {
+        if barMode == .standard, takeover == nil, shownReceipt == nil {
+            YapSilentChipSlot(silent: silent, palette: palette, height: barHeight, feedback: typing.feedback)
+        }
     }
 
     private var sentenceSwipe: some Gesture {
@@ -1256,7 +1434,7 @@ public struct YapKeyboardView: View {
 
     @ViewBuilder
     private var blendSlider: some View {
-        if let blend = customization.fusion.blend, !isReed, !phase.isCapturing {
+        if let blend = customization.fusion.blend, !isReed, !phase.isCapturing, !showsEmojiBar {
             YapBlendSlider(
                 blend: blend, palette: palette, onChange: { studio.onBlendChange?($0) }, onPosture: { typing.feedback.tap() }
             )
@@ -1271,7 +1449,8 @@ public struct YapKeyboardView: View {
     /// Yap has something to say, or the typing engine does: it needs the whole of the bar but
     /// for the microphone.
     private var needsWholeBar: Bool {
-        barMode != .standard || takeover != nil || wideChip != nil || hasPassingStatus || typing.quickType.isPinned
+        barMode != .standard || takeover != nil || shownReceipt != nil || wideChip != nil || hasPassingStatus
+            || typing.quickType.isPinned
             || (typing.isSentenceMode && offersSentences)
     }
 
@@ -1288,7 +1467,8 @@ public struct YapKeyboardView: View {
             in: YapCommandBarLayout.Context(
                 allowsSuggestions: true, showsExtras: typing.settings.showToolbarExtras, isPrivacyLocked: privacyLockEnabled,
                 isSensitiveField: typing.policy.isRestricted, canUndo: studio.canUndo || studio.canRedo,
-                hasMathResult: studio.mathResult != nil, hasClipboard: studio.clipboardPeek != nil
+                hasMathResult: studio.mathResult != nil, hasClipboard: studio.clipboardPeek != nil,
+                offersPocket: silent.offers(.pocket), offersReply: silent.offers(.replyPad)
             ),
             size: size
         )
@@ -1300,6 +1480,7 @@ public struct YapKeyboardView: View {
         HStack(spacing: 0) {
             drawerKey
             lamps
+            silentChips
             tuckedChipKey
             GeometryReader { proxy in
                 ZStack(alignment: .topLeading) {
@@ -1344,6 +1525,10 @@ public struct YapKeyboardView: View {
             moduleChip("= \(studio.mathResult ?? "")", "Insert the Answer", identifier: "math") { studio.insertMathResult() }
         case .clipboardPeek:
             moduleChip(studio.clipboardPeek ?? "", "Insert What You Copied", identifier: "clipboard") { studio.insertPeek() }
+        case .pocket:
+            moduleButton("tray.and.arrow.up", "Pocket") { silent.perform(.pocket) }
+        case .reply:
+            moduleButton("arrowshape.turn.up.left", "Reply") { silent.perform(.replyPad) }
         }
     }
 
@@ -1428,12 +1613,12 @@ public struct YapKeyboardView: View {
 
     /// The drawers' tabs as the user arranged them.
     private var drawerTabs: [YapKeyboardDrawer] {
-        customization.commandBar.drawerTabs.tabs(isPrivacyLocked: drawers.isPrivacyLocked)
+        drawers.tabs(customization.commandBar.drawerTabs)
     }
 
     // MARK: The Drawers' Key
 
-    /// One small key at the start of the bar for all four drawers, so that the suggestions
+    /// One small key at the start of the bar for all the drawers, so that the suggestions
     /// keep their room and the microphone its end. It makes way while a dictation is taken.
     @ViewBuilder
     private var drawerKey: some View {
@@ -1458,7 +1643,7 @@ public struct YapKeyboardView: View {
             .onDisappear { typing.barEmojiFrame = .null }
             .accessibilityAction(named: "Remember for Fields Like This") { studio.toggle(.fieldProfile) }
             .padding(.leading, 4)
-            .accessibilityLabel(isOpen ? "Close Drawer" : "Emoji, Clipboard and Stickers")
+            .accessibilityLabel(isOpen ? "Close Drawer" : "Emoji, Clipboard, Notes and Stickers")
             .accessibilityAddTraits(isOpen ? .isSelected : [])
             .accessibilityIdentifier("yap_keyboard_drawer_toggle")
         }
@@ -1522,7 +1707,8 @@ public struct YapKeyboardView: View {
             .font(.system(size: 16, weight: .medium))
             .foregroundStyle(
                 mic.isAccentFilled ? Color.white
-                    : artisan != .none ? Color(uiColor: YapArtisanKeycap.legend(on: artisan)) : palette.functionKeyLabel
+                    : artisan != .none ? Color(uiColor: YapArtisanKeycap.legend(on: artisan))
+                    : palette.micTone?.label ?? palette.functionKeyLabel
             )
             .opacity(hidesGlyph ? 0 : mic.emphasis == .dimmed || isShutterClosed ? 0.4 : 1)
             .frame(width: size + 6, height: size)
@@ -1534,8 +1720,13 @@ public struct YapKeyboardView: View {
                     Image(decorative: image, scale: displayScale)
                 } else if cap == nil || mic.isAccentFilled && cap == .warmthLampRing {
                     Capsule().fill(
-                        mic.isAccentFilled ? YapTheme.accent : (isVoiceDown ? palette.functionKeyPressed : palette.functionKey)
+                        mic.isAccentFilled ? YapTheme.accent : (isVoiceDown
+                            ? palette.micTone?.pressedFill ?? palette.functionKeyPressed
+                            : palette.micTone?.fill ?? palette.functionKey)
                     )
+                    if !mic.isAccentFilled, let tone = palette.micTone, let line = tone.stroke {
+                        Capsule().strokeBorder(line, lineWidth: tone.strokeWidth)
+                    }
                 }
             }
             .background {
@@ -1697,6 +1888,8 @@ public struct YapKeyboardView: View {
                         )
                     } else {
                         Text(text)
+                            // Short for something, and left as it is for now.
+                            .underline(candidate.kind == .verbatim && typing.isProtectedToken(candidate.text), pattern: .dot)
                             .font(
                                 dress == .embossedLabelMaker
                                     ? .system(size: 13, weight: .bold, design: .monospaced) : .system(size: studio.isBarSlim ? 13 : 16)
@@ -1755,9 +1948,26 @@ public struct YapKeyboardView: View {
                     statusPill
                         .padding(.leading, 10)
                     Spacer(minLength: 8)
-                    cancelButton
-                        .padding(.trailing, 6)
+                    ForEach(captureBar.trailing, id: \.self) { control($0) }
+                        .padding(.trailing, 2)
                 }
+
+            case .cancelled:
+                barText("Discarded", identifier: "yap_keyboard_cancelled_status")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 14)
+                    .padding(.trailing, 8)
+                barButton(
+                    "Undo", systemImage: "arrow.uturn.backward", compact: false, isOn: true, hint: "Keeps it as a draft",
+                    identifier: "yap_keyboard_cancel_undo"
+                ) {
+                    actions.drafts?.onUndoCancel()
+                }
+                .layoutPriority(1)
+                .padding(.trailing, 6)
+
+            case .draft(let draft):
+                draftStrip(draft)
 
             case .pending:
                 barText("Dictation ready", identifier: "yap_keyboard_pending_status")
@@ -1765,6 +1975,7 @@ public struct YapKeyboardView: View {
                     .padding(.leading, 14)
                     .padding(.trailing, 8)
                 HStack(spacing: 0) {
+                    if offersDrafts { control(.continueInYap) }
                     barButton("Discard", systemImage: nil, compact: false, isOn: false, identifier: "yap_keyboard_pending_discard") {
                         actions.onDiscardPending()
                     }
@@ -1923,92 +2134,152 @@ public struct YapKeyboardView: View {
 
     // MARK: Recording Strip (Native Keyboard)
 
-    /// The bar while a dictation is being taken on the letter keyboard: a live dot, the
-    /// level, the words so far, what ends it, and a way out. The letters stay up under it.
+    /// The bar while a dictation is being taken on the letter keyboard: a way out, a live dot, the
+    /// level, the words so far, and the two ways to go on with it somewhere else. The letters stay
+    /// up under it.
     ///
-    /// Held: "Release to insert". Hands-free: Done finishes, as a second tap on Mic does.
+    /// Nothing on it finishes. That is the microphone key at its end, the only thing here that is
+    /// filled with the accent: held, it says "Release to insert"; hands-free, a second tap does it.
     private var recordingStrip: some View {
-        HStack(spacing: 8) {
-            if phase.isListening {
-                YapLiveDot(size: 8)
-            } else {
-                ProgressView()
-                    .controlSize(.mini)
-                    .tint(palette.secondaryLabel)
-            }
-            if let instrument = customization.commandBar.waveform {
-                YapInstrumentView(
-                    instrument: instrument, level: audioLevel, isActive: phase.isListening, tint: YapTheme.accent, ink: palette.label
-                )
-                .frame(width: 52, height: min(26, barHeight - 12))
-            } else {
-                YapWaveformView(
-                    level: audioLevel,
-                    isActive: phase.isListening,
-                    barCount: 9,
-                    tint: YapTheme.accent,
-                    maxBarHeight: min(20, barHeight - 18),
-                    barWidth: 2.5,
-                    spacing: 2.5
-                )
-                .accessibilityHidden(true)
-            }
-            Text(liveText.isEmpty ? (phase.isListening ? "Listening…" : "Starting…") : liveText)
-                .font(.system(size: 15))
-                .foregroundStyle(liveText.isEmpty ? palette.secondaryLabel : palette.label)
-                .lineLimit(1)
-                .truncationMode(.head)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("yap_keyboard_live_text")
-            if phase == .listening(hold: true) {
-                Text(releaseHint)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(palette.secondaryLabel)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .accessibilityIdentifier("yap_keyboard_release_hint")
-            } else if phase == .listening(hold: false) {
-                Button {
-                    typing.feedback.tap()
-                    actions.onVoiceTap()
-                } label: {
-                    Text("Done")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .frame(height: min(28, barHeight - 10))
-                        .background(Capsule().fill(YapTheme.accent))
-                        .frame(height: barHeight)
-                        .contentShape(Rectangle())
+        GeometryReader { proxy in
+            let bar = captureBar
+            HStack(spacing: 0) {
+                ForEach(bar.leading, id: \.self) { control($0) }
+                HStack(spacing: 8) {
+                    if phase.isListening {
+                        YapLiveDot(size: 8)
+                    } else {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .tint(palette.secondaryLabel)
+                    }
+                    if bar.showsWaveform(width: proxy.size.width) { stripWaveform }
+                    Text(bar.line.text)
+                        .font(.system(size: 15))
+                        .foregroundStyle(bar.line.isSpoken ? palette.label : palette.secondaryLabel)
+                        .lineLimit(1)
+                        .truncationMode(bar.line.isSpoken ? .head : .tail)
+                        .minimumScaleFactor(bar.line.isSpoken ? 1 : 0.8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("yap_keyboard_live_text")
+                    if phase == .listening(hold: true) {
+                        Text(releaseHint)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(palette.secondaryLabel)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .accessibilityIdentifier("yap_keyboard_release_hint")
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Done")
-                .accessibilityHint("Finishes the dictation and inserts it")
-                .accessibilityIdentifier("yap_keyboard_done")
+                .padding(.leading, bar.leading.isEmpty ? 12 : 2)
+                .padding(.trailing, 4)
+                ForEach(bar.trailing, id: \.self) { control($0) }
             }
-            cancelButton
+            .frame(width: proxy.size.width, height: proxy.size.height)
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 4)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("yap_keyboard_recording_strip")
     }
 
-    /// Stop listening and keep nothing.
+    @ViewBuilder
+    private var stripWaveform: some View {
+        if let instrument = customization.commandBar.waveform {
+            YapInstrumentView(
+                instrument: instrument, level: audioLevel, isActive: phase.isListening, tint: YapTheme.accent, ink: palette.label
+            )
+            .frame(width: 52, height: min(26, barHeight - 12))
+        } else {
+            YapWaveformView(
+                level: audioLevel,
+                isActive: phase.isListening,
+                barCount: 9,
+                tint: YapTheme.accent,
+                maxBarHeight: min(20, barHeight - 18),
+                barWidth: 2.5,
+                spacing: 2.5
+            )
+            .accessibilityHidden(true)
+        }
+    }
+
+    /// Drafts may be written and shown here, as far as this view knows. The host asks again.
+    private var offersDrafts: Bool { actions.drafts != nil && drawers.offersDrafts && !privacyLockEnabled }
+
+    /// What `YapDictationBar` has on the bar right now.
+    private var captureBar: YapDictationBar {
+        YapDictationBar.resolve(
+            phase: phase, isHeld: phase == .listening(hold: true), hasMicOnBar: isQwerty, offersDrafts: offersDrafts,
+            destination: dictation.destination, words: liveText, takesSoFar: dictation.takesSoFar
+        ) ?? .closed
+    }
+
+    @ViewBuilder
+    private func control(_ control: YapDictationBar.Control) -> some View {
+        switch control {
+        case .cancel: cancelButton
+        case .talkIntoDraft:
+            stripButton(control, hint: "Takes the words out of the field and into a draft") { actions.drafts?.onTalkInto() }
+        case .continueInYap:
+            stripButton(control, hint: "Opens Yap, and keeps it as a draft") { actions.drafts?.onContinueInYap() }
+        }
+    }
+
+    /// Stop listening and keep nothing, but for what Undo needs.
     private var cancelButton: some View {
+        stripButton(.cancel, hint: "Stops the dictation and discards it") { throwAway() }
+    }
+
+    private func stripButton(_ control: YapDictationBar.Control, hint: String, action: @escaping () -> Void) -> some View {
         Button {
-            throwAway()
+            if control != .cancel { typing.feedback.tap() }
+            action()
         } label: {
-            Image(systemName: "xmark.circle.fill")
-                .font(.system(size: 20))
+            Image(systemName: control.symbolName)
+                .font(.system(size: control == .cancel ? 20 : 17))
                 .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(palette.secondaryLabel)
-                .frame(width: 36, height: barHeight)
+                .frame(width: YapDictationBar.controlWidth, height: barHeight)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Cancel")
-        .accessibilityHint("Stops the dictation and discards it")
-        .accessibilityIdentifier("yap_keyboard_cancel")
+        .accessibilityLabel(control.accessibilityLabel)
+        .accessibilityHint(hint)
+        .accessibilityIdentifier("yap_keyboard_\(control == .cancel ? "cancel" : control == .talkIntoDraft ? "talk_into_draft" : "continue_in_yap")")
+    }
+
+    /// What became of a draft, and what there is to do about it.
+    private func draftStrip(_ draft: YapDraftBar) -> some View {
+        HStack(spacing: 0) {
+            HStack(spacing: 6) {
+                if case .pasted = draft {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(palette.secondaryLabel)
+                        .accessibilityHidden(true)
+                }
+                barText(draft.message, identifier: "yap_keyboard_draft_status")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 14)
+            .padding(.trailing, 8)
+            HStack(spacing: 0) {
+                ForEach(Array(draft.actions.enumerated()), id: \.element) { index, action in
+                    if index > 0, draft.actions[index - 1] != .continueInYap { barDivider }
+                    if action == .continueInYap {
+                        stripButton(.continueInYap, hint: "Opens the draft in Yap") { actions.drafts?.onBar(action) }
+                    } else {
+                        barButton(
+                            action.title, systemImage: nil, compact: false, isOn: action == .paste || action == .undo,
+                            identifier: "yap_keyboard_draft_\(action.rawValue)"
+                        ) {
+                            actions.drafts?.onBar(action)
+                        }
+                    }
+                }
+            }
+            .layoutPriority(1)
+            .padding(.trailing, 6)
+        }
     }
 
     private func barText(_ text: String, identifier: String) -> some View {
@@ -2086,6 +2357,15 @@ public struct YapKeyboardView: View {
                     actions.onUndo()
                 }
                 barDivider
+                if offersDrafts {
+                    barButton(
+                        "Lift", systemImage: "tray.and.arrow.up", compact: compact, isOn: false,
+                        hint: "Takes it out of the field and keeps it as a draft", identifier: "yap_keyboard_result_lift"
+                    ) {
+                        actions.drafts?.onLift()
+                    }
+                    barDivider
+                }
             }
             barButton("Copy", systemImage: "doc.on.doc", compact: compact, isOn: false, identifier: "yap_keyboard_result_copy") {
                 actions.onCopyLast()
@@ -2115,6 +2395,7 @@ public struct YapKeyboardView: View {
         compact: Bool,
         isOn: Bool,
         isEnabled: Bool = true,
+        hint: String = "",
         identifier: String,
         action: @escaping () -> Void
     ) -> some View {
@@ -2143,6 +2424,7 @@ public struct YapKeyboardView: View {
         .buttonStyle(.plain)
         .disabled(!isEnabled)
         .accessibilityLabel(title)
+        .accessibilityHint(hint)
         .accessibilityAddTraits(isOn ? .isSelected : [])
         .accessibilityIdentifier(identifier)
     }
@@ -2230,6 +2512,7 @@ public struct YapKeyboardView: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollIndicators(.visible)
                 .scrollIndicatorsFlash(onAppear: true)
+                .yapWithoutScrollEdgeEffect()
                 .frame(height: lines * lineHeight, alignment: .top)
             }
         }
@@ -2283,6 +2566,7 @@ public struct YapKeyboardView: View {
                     }
                     .padding(.horizontal, 10)
                 }
+                .yapWithoutScrollEdgeEffect()
                 .frame(maxHeight: .infinity)
             }
         }
@@ -2494,6 +2778,7 @@ public struct YapKeyboardView: View {
         holdTask?.cancel()
         isHolding = false
         throwsAway = false
+        isBoundForDraft = false
         typing.feedback.tap()
         holdTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(Int(YapBridgeTiming.holdThreshold * 1000)))
@@ -2513,6 +2798,9 @@ public struct YapKeyboardView: View {
             if throwsAway {
                 throwsAway = false
                 throwAway()
+            } else if isBoundForDraft {
+                isBoundForDraft = false
+                actions.drafts?.onHoldInto()
             } else {
                 actions.onVoiceHoldEnded()
             }
@@ -2521,11 +2809,15 @@ public struct YapKeyboardView: View {
         }
     }
 
-    /// While the microphone is held: a flick to the left arms throwing away what was said.
+    /// While the microphone is held: a flick to the left arms throwing away what was said, and one
+    /// upwards has it go into a draft.
     private func followHold(_ translation: CGSize) {
         let discards = isHolding && YapMicKeyGesture.discards(dx: translation.width, dy: translation.height)
-        guard throwsAway != discards else { return }
+        let drafts = isHolding && phase.isListening && offersDrafts && dictation.destination == .field
+            && YapMicKeyGesture.drafts(dx: translation.width, dy: translation.height)
+        guard throwsAway != discards || isBoundForDraft != drafts else { return }
         throwsAway = discards
+        isBoundForDraft = drafts
         typing.feedback.selectionChanged(now: YapKeyboardTypingSession.now())
     }
 
@@ -2536,7 +2828,11 @@ public struct YapKeyboardView: View {
     }
 
     /// What ends a dictation that is held, and what becomes of it.
-    private var releaseHint: String { throwsAway ? "Release to discard" : "Release to insert" }
+    private var releaseHint: String {
+        if isBoundForDraft { return "Release to draft" }
+        if !throwsAway, dictation.destination != .field { return "Release to finish" }
+        return throwsAway ? "Release to discard" : "Release to insert"
+    }
 
     @ViewBuilder
     private var padContent: some View {

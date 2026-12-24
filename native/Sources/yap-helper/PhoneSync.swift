@@ -42,6 +42,11 @@ enum PhoneSyncProtocol {
     static let maxMeetingTitleBodyBytes = 128 * 1024
     /// How long a compute request waits for this Mac to stop dictating before it hears `busy`.
     static let computeBusyWait: TimeInterval = 0.5
+    /// How long the end of a dictation stream waits for the compute slot. The preview it has just
+    /// called off lets go once the recognizer is through its few seconds of audio, and a take
+    /// somebody is waiting for is not worth losing over that. A dictation on this Mac is still
+    /// waited for no longer than `computeBusyWait`.
+    static let streamFinishWait: TimeInterval = 2
     /// How long a compute request waits for the local LLM to warm up.
     static let computePolishWait: TimeInterval = 4
     /// The same for a meeting's title. Nobody is watching for it, and a wait too short for a cold
@@ -58,8 +63,11 @@ enum PhoneSyncProtocol {
     static let maxStreamChunkBodyBytes = 2 * 1024 * 1024
     /// How many streams this Mac holds at once, for every paired iPhone together.
     static let maxStreamSessions = 2
-    /// The most audio a dictation stream holds until it is finished.
-    static let maxStreamDictationSeconds: TimeInterval = 60
+    /// The most audio a dictation stream holds until it is finished: as much as an iPhone keeps of
+    /// one, and as much as one transcription takes. 38.4 MB of samples, for each of
+    /// `maxStreamSessions`. Told to iPhones in `/v1/compute/capabilities`; one that hears nothing
+    /// about it takes it to be the 60 seconds it once was.
+    static let maxStreamDictationSeconds: TimeInterval = 600
     /// The most audio one piece of a stream may be once decoded. An Ambient or meeting stream
     /// holds no more than this at any moment: a piece is recognized and dropped.
     static let maxStreamChunkSeconds: TimeInterval = 30
@@ -67,6 +75,8 @@ enum PhoneSyncProtocol {
     static let streamIdleTimeout: TimeInterval = 45
     /// How much new audio a dictation stream gathers before its preview is recognized again.
     static let streamPreviewSeconds: TimeInterval = 0.5
+    /// The most audio one preview reads, however long the take is.
+    static let streamPreviewWindowSeconds: TimeInterval = 15
     static let maxStreamSessionIDLength = 64
 }
 
@@ -285,6 +295,8 @@ struct YapSyncResponse: Codable, Equatable, Sendable {
     /// What this Mac can transcribe and polish for the iPhone right now, the same object as
     /// `GET /v1/compute/capabilities`. Left out by a Mac that cannot.
     var compute: PhoneSyncComputeCapabilities?
+    /// Which Yap this is.
+    var peer: YapSyncPeerInfo?
 }
 
 struct YapSyncPing: Codable, Equatable, Sendable {
@@ -296,6 +308,8 @@ struct YapSyncPing: Codable, Equatable, Sendable {
     /// dictating nor working for another iPhone: a request sent now would be taken. Anyone on
     /// the network can read a ping, so it says no more than that. Left out by a Mac that cannot.
     var computeAvailable: Bool?
+    /// Which Yap this is, so that an iPhone can say who is too old before anything is synced.
+    var peer: YapSyncPeerInfo?
 }
 
 struct YapSyncPairRequest: Codable, Equatable, Sendable {
@@ -316,6 +330,8 @@ struct YapSyncPairResponse: Codable, Equatable, Sendable {
     var macId: String?
     /// This Mac's lasting key. Only in an answer to pairing v2, which is sealed.
     var macE2EEPubKey: Data?
+    /// Which Yap this is.
+    var peer: YapSyncPeerInfo?
 }
 
 /// `POST /v1/logs` body: diagnostic lines from a paired iPhone, for `iphone.log`.
@@ -2094,6 +2110,8 @@ struct PhoneSyncConnectionInfo: Equatable, Sendable {
     var isLinkLocal = false
     /// Over peer-to-peer Wi-Fi, or a link that cannot be told from it: on no network they share.
     var isPeerToPeer = false
+    /// Both ends have an address on the same small local network, so they are in the same place.
+    var isSameNetwork = false
 }
 
 /// Answers every endpoint. Knows nothing about sockets, so tests can drive it directly.
@@ -2134,6 +2152,10 @@ final class PhoneSyncEngine: @unchecked Sendable {
         /// What is selected on this Mac, for Reach. Until the app supplies the real thing there
         /// is nothing to read.
         var selectionEnvironment: PhoneSyncSelectionEnvironment = .nowhere
+        /// Ambient Trace. Nil answers as a Mac from before there was one.
+        var trace: PhoneSyncTraceHost? = nil
+        /// Who the user of this Mac is, for an iPhone to be too. Nil answers as a Mac from before that.
+        var yapperID: YapperHandoffHost? = nil
         /// A paired iPhone's resource samples were just kept, so Settings → Models can
         /// show them.
         var phoneTelemetryReceived: @MainActor (PhoneResourceDeviceInfo) -> Void = { _ in }
@@ -2143,6 +2165,13 @@ final class PhoneSyncEngine: @unchecked Sendable {
         /// Whether an iPhone that knows the PIN may pair. Nil asks at this Mac, with the match
         /// code the iPhone shows as well: see `PhoneSyncPairingApprovals`.
         var approvePairing: (@Sendable (PhoneSyncPairingRequest) async -> Bool)?
+        /// Who is too old to sync with this Mac. Lenient, one that says nothing about its version is
+        /// let in, and this Mac says nothing about its own. The app is strict.
+        var versionGate = YapSyncVersionGate.lenient
+        /// Yap's own version, as an iPhone shows it.
+        var appVersion: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+        /// Yap's updater, for a paired iPhone to follow and to start. Nil: this Mac cannot be asked.
+        var updates: PhoneSyncUpdateHost?
     }
 
     let pairing: PhoneSyncPairing
@@ -2173,6 +2202,8 @@ final class PhoneSyncEngine: @unchecked Sendable {
     let ledger: SyncProvenanceLedger
     /// Which sealed requests have been taken already. See `PhoneSyncE2EEEngine.swift`.
     let sealedWindow = PhoneSyncE2EE.ReplayWindow()
+    /// Which paired iPhones cannot sync until one of the two is updated. See `PhoneSyncUpdates.swift`.
+    let versions = PhoneSyncVersionBook()
     let approvals = PhoneSyncPairingApprovals()
     let identity: PhoneSyncIdentity
     private let persistQueue = DispatchQueue(label: "yap.phone-sync.state", qos: .utility)
@@ -2197,6 +2228,12 @@ final class PhoneSyncEngine: @unchecked Sendable {
         streams = PhoneSyncStreamStore(now: host.now)
         identity = PhoneSyncIdentity(url: stateURL.deletingLastPathComponent().appendingPathComponent("phone-sync-identity"))
         approvals.onChange = { [weak self] in self?.onChange?() }
+        media.onKept = { [ledger] id, device in
+            // A photo that is here is kept whether or not the history could say so.
+            _ = try? ledger.record(
+                peer: SyncPeer(id: device.deviceId, name: device.deviceName, kind: .iPhone),
+                items: [SyncLedgerDiff.moment(id: id)], protocolVersion: PhoneSyncProtocol.version)
+        }
     }
 
     var macName: String { PhoneSyncText.clean(host.macName(), limit: 64) }
@@ -2212,6 +2249,7 @@ final class PhoneSyncEngine: @unchecked Sendable {
         if connection.isPeerToPeer, request.openedFor == nil, Self.needsPairedDevice(request.path) {
             return Self.needsEncryption
         }
+        if let refusal = versionRefusal(request) { return refusal }
         switch request.path {
         case "/v1/ping":
             guard request.method == "GET" else { return .error(405, "Method not allowed", headers: ["Allow": "GET"]) }
@@ -2222,7 +2260,9 @@ final class PhoneSyncEngine: @unchecked Sendable {
             // the device rather than send its audio here to hear `busy`.
             let computeAvailable = ready ? !(await computeIsBusy()) : false
             return .json(200, YapSyncPing(
-                macName: macName, pairingActive: pairing.isActive, computeAvailable: computeAvailable))
+                macName: macName, pairingActive: pairing.isActive, computeAvailable: computeAvailable, peer: reportedPeer))
+        case YapMacUpdateReport.statusPath, YapMacUpdateReport.triggerPath:
+            return await respondToUpdate(request)
         case "/v1/pair":
             guard request.method == "POST" else { return .error(405, "Method not allowed", headers: ["Allow": "POST"]) }
             return pair(request, connection: connection)
@@ -2270,6 +2310,14 @@ final class PhoneSyncEngine: @unchecked Sendable {
                 return .error(400, "Invalid JSON body")
             }
             return await keepTelemetry(body, device: device)
+        case AmbientTraceSyncRequest.path:
+            guard request.method == "POST" else { return .error(405, "Method not allowed", headers: ["Allow": "POST"]) }
+            guard let device = authenticate(request) else {
+                return .error(401, "Unauthorized", headers: ["WWW-Authenticate": "Bearer"])
+            }
+            return await trace(request, device: device, connection: connection)
+        case YapperHandoff.path:
+            return await respondToHandoff(request)
         case let path where PhoneSyncParityExtraRoute.isServed(path):
             return await parity.respond(to: request, device: authenticate(request))
         case PhoneSyncMedia.path:
@@ -2412,7 +2460,7 @@ final class PhoneSyncEngine: @unchecked Sendable {
     func pairResponse(token: String, connection: PhoneSyncConnectionInfo) -> YapSyncPairResponse {
         YapSyncPairResponse(
             token: token, macName: macName, host: connection.localHost ?? host.fallbackHost() ?? "",
-            port: Int(connection.port), tailscaleHost: Self.tailscaleHost(connection), macId: macId)
+            port: Int(connection.port), tailscaleHost: Self.tailscaleHost(connection), macId: macId, peer: reportedPeer)
     }
 
     /// The Tailscale address to report, and only ever a bare `100.64.0.0/10` address.
@@ -2464,10 +2512,14 @@ final class PhoneSyncEngine: @unchecked Sendable {
         return written
     }
 
-    /// Throws, with nothing changed, when no receipt could be written for what would change.
+    /// Throws, with nothing changed, when no receipt could be written for what would change, or while
+    /// an old copy in Sync History cannot be deleted.
     private func sync(
         _ payload: YapSyncPayload, device: PhoneSyncDevice, connection: PhoneSyncConnectionInfo
     ) async throws -> YapSyncResponse {
+        // Also for a sync that turns out to change nothing, which `record` has no reason to look at.
+        try ledger.requireNoLeftovers()
+
         let now = host.now()
         let stamp = now.timeIntervalSince1970
 
@@ -2485,7 +2537,7 @@ final class PhoneSyncEngine: @unchecked Sendable {
         // First what would change, then its receipt, and only then the change itself.
         let shared: (
             config: Config, vocabulary: [YapSyncVocabularyEntry], snippets: [YapSyncSnippet],
-            learned: [PhoneSyncCorrectionHint]?, hasReceipt: Bool
+            learned: [PhoneSyncCorrectionHint]?
         ) =
             try await MainActor.run {
                 var config = host.readConfig()
@@ -2522,10 +2574,10 @@ final class PhoneSyncEngine: @unchecked Sendable {
                         sources: Self.sources(payload.learnedCorrections ?? [], record: PhoneSyncCorrections.record))
                 }
                 if config.history { changes += newDictations }
-                let receipt = try ledger.record(
+                try ledger.record(
                     peer: SyncPeer(id: device.deviceId, name: device.deviceName, kind: .iPhone), items: changes,
                     direction: .bidirectional, protocolVersion: PhoneSyncProtocol.version, deviceId: macId,
-                    deviceName: macName, patience: 1, removingExpired: false)
+                    deviceName: macName, patience: 1)
                 if config != configBefore { host.applyConfig(config) }
                 if let learnedAfter, learnedAfter != learnedBefore { host.applyLearned(learnedAfter) }
                 self.state = state
@@ -2535,7 +2587,7 @@ final class PhoneSyncEngine: @unchecked Sendable {
                 }
                 return (
                     config, state.vocabulary.records.map(PhoneSyncVocabulary.entry),
-                    state.snippets.records.map(PhoneSyncSnippets.snippet), learned, receipt != nil
+                    state.snippets.records.map(PhoneSyncSnippets.snippet), learned
                 )
             }
 
@@ -2547,8 +2599,6 @@ final class PhoneSyncEngine: @unchecked Sendable {
             outbound = PhoneSyncDictations.outbound(
                 from: history, since: payload.since, excludingDevice: device.deviceId)
         }
-
-        if shared.hasReceipt { ledger.removeExpiredContent() }
 
         let turns = await host.recentTurns(now)
         let name = PhoneSyncText.clean(payload.deviceName, limit: PhoneSyncLimits.deviceName)
@@ -2562,7 +2612,7 @@ final class PhoneSyncEngine: @unchecked Sendable {
             ambientTurns: Array(turns.suffix(PhoneSyncProtocol.maxAmbientTurns)), serverTime: stamp,
             macName: macName, tailscaleHost: Self.tailscaleHost(connection), macId: macId,
             learnedCorrections: shared.learned,
-            compute: await computeCapabilities(enabled: shared.config.phoneSyncComputeEnabled))
+            compute: await computeCapabilities(enabled: shared.config.phoneSyncComputeEnabled), peer: reportedPeer)
     }
 
     /// Identifier and hash of each entry as the iPhone sent it, by the key it has here.
@@ -2714,9 +2764,13 @@ final class PhoneSyncEngine: @unchecked Sendable {
         case PhoneSyncComputeRoute.streamChunk:
             return min(PhoneSyncProtocol.maxStreamChunkBodyBytes, PhoneSyncProtocol.maxBodyBytes)
         case PhoneSyncComputeRoute.meetingTitle: return PhoneSyncProtocol.maxMeetingTitleBodyBytes
+        // Neither has anything to say in its body.
+        case YapMacUpdateReport.statusPath, YapMacUpdateReport.triggerPath: return PhoneSyncUpdateHost.maxBodyBytes
         // Resource samples are small. Nobody gets more than half a megabyte for them.
         case PhoneSyncTelemetry.path:
             return min(PhoneSyncTelemetry.maxBodyBytes, PhoneSyncProtocol.maxBodyBytes)
+        case AmbientTraceSyncRequest.path: return AmbientTraceSyncRequest.maxBodyBytes
+        case YapperHandoff.path: return min(YapperHandoff.maxBodyBytes, PhoneSyncProtocol.maxBodyBytes)
         default: return PhoneSyncProtocol.maxBodyBytes
         }
         guard head.method == "POST", head.headers["origin"] == nil, authenticateHead(head) != nil
@@ -2750,9 +2804,11 @@ final class PhoneSyncEngine: @unchecked Sendable {
     static func needsPairedDevice(_ path: String) -> Bool {
         switch path {
         case "/v1/sync", "/v1/logs", "/v1/paste", "/v1/vibes", PhoneSyncMedia.path, PhoneSyncTelemetry.path,
+             AmbientTraceSyncRequest.path, YapperHandoff.path,
              PhoneSyncComputeRoute.capabilities, PhoneSyncComputeRoute.transcribe, PhoneSyncComputeRoute.polish,
              PhoneSyncComputeRoute.meetingTitle, PhoneSyncComputeRoute.streamChunk, PhoneSyncComputeRoute.streamFinish, PhoneSyncComputeRoute.streamCancel,
-             PhoneSyncRemoteRoute.status, PhoneSyncRemoteRoute.action, PhoneSyncRemoteRoute.selection:
+             PhoneSyncRemoteRoute.status, PhoneSyncRemoteRoute.action, PhoneSyncRemoteRoute.selection,
+             YapMacUpdateReport.statusPath, YapMacUpdateReport.triggerPath:
             return true
         default:
             return path.hasPrefix(PhoneSyncArtwork.pathPrefix) || PhoneSyncMedia.isItemPath(path)
@@ -2771,7 +2827,8 @@ final class PhoneSyncEngine: @unchecked Sendable {
     /// This Mac is dictating, or an iPhone's job holds the recognizer or the LLM: a compute
     /// request sent now would hear `busy`.
     private func computeIsBusy() async -> Bool {
-        if computeJobs.isBusy { return true }
+        // A preview makes way for anything, so it keeps nobody out.
+        if let running = computeJobs.current, running != .preview { return true }
         return await MainActor.run { host.compute.isInteractiveDictationActive() }
     }
 
@@ -2789,15 +2846,23 @@ final class PhoneSyncEngine: @unchecked Sendable {
     /// before this Mac is asked whether it is dictating: a dictation that starts in between
     /// finds the job in the slot and stops it, rather than finding nothing and missing it.
     /// `wait` zero asks once: the slot is taken if it is free this instant, or not at all.
-    func admitCompute(_ kind: PhoneSyncComputeJobs.Kind, wait: TimeInterval? = nil) async -> UUID? {
-        let deadline = Date().addingTimeInterval(max(0, wait ?? host.compute.busyWait))
+    /// `slotWait` is a longer wait for the slot alone, never for a dictation on this Mac. A
+    /// preview in the slot is called off for any other kind of job.
+    func admitCompute(
+        _ kind: PhoneSyncComputeJobs.Kind, wait: TimeInterval? = nil, slotWait: TimeInterval = 0
+    ) async -> UUID? {
+        let started = Date()
+        let patience = max(0, wait ?? host.compute.busyWait)
         while true {
+            if kind != .preview { computeJobs.cancelPreview() }
+            var limit = max(patience, slotWait)
             if let id = computeJobs.begin(kind) {
                 let dictating = await MainActor.run { host.compute.isInteractiveDictationActive() }
                 if !dictating, !computeJobs.isStopped(id) { return id }
                 computeJobs.end(id)
+                limit = patience
             }
-            guard Date() < deadline, !Task.isCancelled else { return nil }
+            guard Date().timeIntervalSince(started) < limit, !Task.isCancelled else { return nil }
             try? await Task.sleep(for: .milliseconds(25), tolerance: .milliseconds(5))
         }
     }
@@ -2960,6 +3025,7 @@ final class PhoneSyncEngine: @unchecked Sendable {
 
         let compute = host.compute
         let options = body.options
+        let answerBy = PhoneSyncComputePipeline.answerBy(budgetMs: body.budgetMs, from: started)
         let upload = ComputeAudio(body.audioBase64)
         body.audioBase64 = ""
         let outcome = await runCompute(id) { checkpoint async throws -> Transcribed in
@@ -2978,7 +3044,8 @@ final class PhoneSyncEngine: @unchecked Sendable {
             // before the recognizer, and let the pipeline ask before each step after it.
             try await checkpoint()
             let output = try await compute.transcribe(
-                PhoneSyncTranscribeJob(samples: samples, options: options, checkpoint: checkpoint))
+                PhoneSyncTranscribeJob(
+                    samples: samples, options: options, answerBy: answerBy, checkpoint: checkpoint))
             return Transcribed(
                 output: output, audioSeconds: Double(samples.count) / PhoneSyncAudioDecoder.sampleRate,
                 decodeMs: decodeMs)

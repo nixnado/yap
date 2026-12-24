@@ -156,6 +156,10 @@ public final class YapTypingSessionCoordinator {
             learner.letterKeys = letterKeys
         }
     }
+    /// The words Silent & Fast Typing knows to be short for something: not put right one by one.
+    public var tokenGuard: (any YapSilentTokenGuard)? {
+        didSet { corrector.tokenGuard = tokenGuard }
+    }
     /// What `.expandsTriggers` expands: Yap's dates, the user's own triggers and iOS's.
     public var triggerExpander = YapTriggerExpander()
     /// The date `/today` and the others are worked out from.
@@ -393,6 +397,14 @@ public final class YapTypingSessionCoordinator {
 
     private var pickedSentence: PickedSentence?
 
+    /// How much an edit of Silent & Fast Typing put in, while Backspace would take it back out.
+    private struct SilentInsertion {
+        var count: Int
+        var generation: UInt64
+    }
+
+    private var silentInsertion: SilentInsertion?
+
     /// A swipe left from Delete, while the finger is still down.
     private struct Sweep {
         /// All that is out, with what the key deleted as it went down.
@@ -466,6 +478,7 @@ public final class YapTypingSessionCoordinator {
         glide = nil
         undoneGlide = nil
         pickedSentence = nil
+        silentInsertion = nil
         typedRun.forget()
         faultLines.forget()
         sweep = nil
@@ -570,6 +583,23 @@ public final class YapTypingSessionCoordinator {
         if let settled { return settled.text.last }
         if let projected = currentProjection() { return projected.text.last }
         return shadowEngine.shadow.tail.last
+    }
+
+    /// The field as the app showed it to the last action, for telling when a message was sent.
+    /// Straight after `handleHostCallback` nearly all of it is in hand already.
+    public var hostLook: YapHostLook {
+        let before = hostBefore()
+        let hasText = hostHasText(given: before)
+        let selected: YapHostLook.Selection
+        switch selection {
+        case .unknown: selected = .unknown
+        case .none: selected = .none
+        case .some: selected = .some
+        }
+        return YapHostLook(
+            before: before ?? "", hasTextAfter: hostAfter(given: before, hasText: hasText)?.isEmpty == false,
+            hasText: hasText, selection: selected, documentID: hostDocumentID()
+        )
     }
 
     /// Recomputes the QuickType bar. In deferred mode, call this off the touch path.
@@ -1515,14 +1545,19 @@ public final class YapTypingSessionCoordinator {
         }
         return found.map { candidate in
             var shaped = candidate
-            if shift.state == .capsLock {
-                shaped.text = candidate.text.uppercased()
-            } else {
-                shaped.text = YapSentenceText.opening(candidate.text, isCapital: isCapital)
-            }
-            shaped.text = YapKeyboardCorrectorEngine.apostrophe(shaped.text, curly: policy.allowsSmartQuotes)
+            shaped.text = shapedSentence(candidate.text, isCapital: isCapital)
             return shaped
         }
+    }
+
+    /// A message of Yap's own as it goes in at the start of an empty field.
+    public func shapedOpening(_ text: String) -> String {
+        shapedSentence(text, isCapital: shift.isUppercaseActive)
+    }
+
+    private func shapedSentence(_ text: String, isCapital: Bool) -> String {
+        let cased = shift.state == .capsLock ? text.uppercased() : YapSentenceText.opening(text, isCapital: isCapital)
+        return YapKeyboardCorrectorEngine.apostrophe(cased, curly: policy.allowsSmartQuotes)
     }
 
     /// One of `sentencePredictions` was tapped. It goes in after a space where the text needs
@@ -1575,6 +1610,48 @@ public final class YapTypingSessionCoordinator {
         punctuation.noteUnrelatedAction()
         shift.handleSeparator()
         shift.consumeForInsertedCharacter(isLetter: true)
+        return finish([.suggestionAccepted])
+    }
+
+    // MARK: - Silent & Fast Typing
+
+    /// Puts in what a lane wrote, in the place of what was typed for it. Backspace straight after
+    /// it takes all of it back out, and what was typed is there again as it was.
+    ///
+    /// Ignored, with nothing touched, in a private field, over a selection, when the text before
+    /// the cursor is no longer what the edit was made for, and when the app does not show it.
+    @discardableResult
+    public func handleSilentEdit(_ edit: YapSilentEdit, now: TimeInterval) -> YapTypingResult {
+        prepare(now: now)
+        backspace.end()
+        guard edit.changesText, !policy.isRestricted, policy.allowsShadowBuffer, shadowEngine.isEnabled, !isSensitiveContent,
+              !hasSelection
+        else { return finish([.ignored]) }
+        if !edit.replaced.isEmpty {
+            // The shadow only knows the end of a long sentence. The rest is what the app shows.
+            guard YapTextClass.ends(context().text, with: edit.replaced),
+                  verify(YapTextClass.tail(edit.replaced, graphemes: YapTextShadow.maxTailGraphemes)).allowsDestructiveEdit
+            else { return finish([.ignored]) }
+        }
+        replace(deleting: edit.replaced.count, inserting: edit.inserted, now: now)
+        // Nobody typed these words one by one: none is learned from.
+        learner.placeLost()
+        typedRun.forget()
+        shadowEngine.invalidateTransientRecords()
+        var undo = LastAutoReplacement(
+            original: edit.replaced, replacement: edit.inserted, triggerSuffix: "", kind: .suggestion,
+            documentID: shadowEngine.shadow.documentID, cursorToken: shadowEngine.shadow.cursorToken, timestamp: now
+        )
+        undo.expectedTail = YapTextClass.tail(edit.inserted, graphemes: YapTextShadow.maxTailGraphemes)
+        shadowEngine.lastAutoReplacement = undo
+        silentInsertion = SilentInsertion(count: edit.inserted.count, generation: editGeneration)
+        punctuation.noteUnrelatedAction()
+        shift.handleSeparator()
+        shift.consumeForInsertedCharacter(isLetter: true)
+        if notesFaultLines {
+            faultLines.startWord()
+            for doubt in edit.doubts { faultLines.note(doubt) }
+        }
         return finish([.suggestionAccepted])
     }
 
@@ -2830,6 +2907,7 @@ public final class YapTypingSessionCoordinator {
         if glide != nil, currentGlide() == nil { glide = nil }
         if undoneGlide != nil, currentUndoneGlide() == nil { undoneGlide = nil }
         if let pickedSentence, pickedSentence.generation != editGeneration { self.pickedSentence = nil }
+        if let silentInsertion, silentInsertion.generation != editGeneration { self.silentInsertion = nil }
         if sweepUndo != nil, currentSweepUndo() == nil { sweepUndo = nil }
         if let touchDeleted, touchDeleted.generation != editGeneration { self.touchDeleted = nil }
         if let caseCycle, caseCycle.generation != editGeneration { self.caseCycle = nil }
@@ -3048,6 +3126,14 @@ public final class YapTypingSessionCoordinator {
             // long sentence the tail is only the end: it went in as one, and goes as one.
             let sentence = pickedSentence.flatMap { $0.generation == editGeneration ? $0 : nil }
             pickedSentence = nil
+            // What was typed comes back exactly as it was, and was never a word to put right.
+            if let silent = silentInsertion, silent.generation == editGeneration {
+                silentInsertion = nil
+                replace(deleting: silent.count, inserting: replacement.original, now: now)
+                shadowEngine.invalidateTransientRecords()
+                learner.placeLost()
+                return .undidReplacement
+            }
             let count = sentence?.insertedCount ?? replacement.expectedTail.count
             replace(deleting: count, inserting: replacement.original, now: now)
             if let sentence, personalModel?.isPrivacyLocked != true {

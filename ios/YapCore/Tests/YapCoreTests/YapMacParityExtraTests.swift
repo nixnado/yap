@@ -55,7 +55,7 @@ final class YapMacParityExtraTests: XCTestCase {
     private let mac = YapPairedMac(macName: "Studio", token: "secret", lastHost: "10.0.0.2", manualHost: "studio.tail.ts.net")
 
     private func client(_ transport: YapSyncTransport, locked: Bool = false) -> YapMacParityClient {
-        YapMacParityClient(transport: transport) { locked }
+        YapMacParityClient(transport: transport, versions: YapMacVersionCheck(gate: .lenient)) { locked }
     }
 
     private static func little(_ value: Int, _ count: Int) -> Data {
@@ -141,6 +141,11 @@ final class YapMacParityExtraTests: XCTestCase {
             (.coverArt, { _ = try await client.renderCover(.init(kind: .dayCover, seed: 1), id: "d", on: mac, store: store) }),
             (.fireHook, { _ = try await client.fireHook(.init(event: .meetingEnded), on: mac) }),
             (.agentPanels, { _ = try await client.agentPanels(on: mac) }),
+            // What asks it in the app is `YapperHandoffClient`.
+            (.yapperID, {
+                let _: YapperHandoff.Answer = try await client.post(
+                    .yapperID, YapperHandoff.Request(operation: .status, nonce: Data(count: 16)), to: mac)
+            }),
         ]
     }
 
@@ -164,7 +169,7 @@ final class YapMacParityExtraTests: XCTestCase {
                 locked.value = true
                 return YapHTTPResponse(status: 200, body: Data("{}".utf8))
             }
-            let (endpoint, call) = calls(YapMacParityClient(transport: transport) { locked.value })[index]
+            let (endpoint, call) = calls(YapMacParityClient(transport: transport, versions: YapMacVersionCheck(gate: .lenient)) { locked.value })[index]
             let failure = await failure(call)
             XCTAssertEqual(failure, .privacyLocked, endpoint.rawValue)
         }
@@ -175,12 +180,15 @@ final class YapMacParityExtraTests: XCTestCase {
             (403, "vault_locked", .macLocked), (403, "privacy_locked", .macLocked), (403, "disabled", .disabled),
             (403, "paused", .paused), (403, "not_allowed", .notAllowed), (503, "busy", .busy),
             (503, "unavailable", .unavailable), (401, "", .unauthorized), (404, "", .unsupported), (413, "too_large", .tooLarge),
+            (413, "too_long", .tooLong),
         ]
         for (status, code, expected) in refusals {
             let transport = FakeMac(json: #"{"error":"x","code":"\#(code)"}"#, status: status)
             for (endpoint, call) in calls(client(transport)) {
                 let failure = await failure(call)
-                XCTAssertEqual(failure, expected, "\(endpoint.rawValue) \(status)")
+                // Its bytes were weighed before it went: what is too large for the Mac is how long it runs.
+                let read = endpoint == .isolateVoice && expected == .tooLarge ? .tooLong : expected
+                XCTAssertEqual(failure, read, "\(endpoint.rawValue) \(status)")
                 let last = transport.sent.value.last?.request
                 XCTAssertEqual(last?.path, endpoint.rawValue)
                 XCTAssertEqual(last?.method, "POST")
@@ -319,6 +327,69 @@ final class YapMacParityExtraTests: XCTestCase {
     }
 
     // MARK: Voice isolation
+
+    func testARecordingTooLongForTheMacIsNotCalledTooManyBytes() async {
+        // What a Mac says now, and what one said before it told the two apart.
+        for code in ["too_long", "too_large"] {
+            let transport = FakeMac(json: #"{"error":"x","code":"\#(code)"}"#, status: 413)
+            let failure = await failure { try await client(transport).isolateVoice(audio, transcript: nil, on: mac) }
+            XCTAssertEqual(failure, .tooLong, code)
+            XCTAssertEqual(failure?.studioMessage(mac: "Studio"), "This recording is too long for Studio")
+        }
+        // With a transcript, that may be what is too large.
+        let transport = FakeMac(json: #"{"code":"too_large"}"#, status: 413)
+        let either = await failure { try await client(transport).isolateVoice(audio, transcript: "hello", on: mac) }
+        XCTAssertEqual(either, .tooLarge)
+        XCTAssertFalse(YapMacParityExtraFailure.tooLong.isTransient, "the same recording is as long the next time")
+        XCTAssertGreaterThan(
+            YapMacParityEndpoint.isolateVoice.timeout, YapMacParityEndpoint.moodRibbon.timeout, "an hour of voices takes longer")
+    }
+
+    func testARecordingIsWeighedBeforeItIsReadAndOneThatIsMissingIsNotTooLarge() throws {
+        func refusal(_ file: URL) -> YapMacParityExtraFailure? {
+            do {
+                _ = try YapParityAudio.contents(of: file, format: .m4a)
+                return nil
+            } catch {
+                return error as? YapMacParityExtraFailure
+            }
+        }
+        let file = root.appendingPathComponent("meeting.m4a")
+        XCTAssertEqual(refusal(file), .invalid, "there is no such file")
+        try Self.m4a.write(to: file)
+        XCTAssertEqual(try YapParityAudio.contents(of: file, format: .m4a).data, Self.m4a)
+        try Data(Self.m4a.dropLast()).write(to: file)
+        XCTAssertEqual(refusal(file), .invalid, "cut short")
+
+        // One byte too many, and none of them on the disk.
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.truncate(atOffset: UInt64(YapParityAudio.maxBytes + 1))
+        try handle.close()
+        XCTAssertEqual(refusal(file), .tooLarge)
+        XCTAssertEqual(refusal(file)?.studioMessage(mac: "Studio"), "This recording is over 25 MB")
+    }
+
+    func testAMeetingsPageSaysWhatWentWrong() {
+        let said: [(YapMacParityExtraFailure, String)] = [
+            (.tooLarge, "This recording is over 25 MB"), (.tooLong, "This recording is too long for Studio"),
+            (.invalid, "Couldn't read this meeting"), (.timeout, "Studio took too long"), (.busy, "Studio is busy"),
+            (.unavailable, "Studio doesn't have the model for this"), (.unsupported, "Update Yap on Studio"),
+            (.updateRequired(.mac), "Update Yap on Studio"), (.updateRequired(.iPhone), "Update Yap on this iPhone"),
+            (.macLocked, "Studio doesn't allow this right now"), (.privacyLocked, "Privacy Lock is on"),
+            (.unreachable, "Couldn't reach Studio"), (.server(500), "Couldn't reach Studio"),
+        ]
+        for (failure, words) in said { XCTAssertEqual(failure.studioMessage(mac: "Studio"), words) }
+    }
+
+    func testWithNoTranscriptSentNoneComesBack() async throws {
+        let transport = FakeMac(json: """
+        {"format":"m4a","audioBase64":"\(Self.m4a.base64EncodedString())","cleanedTranscript":"","diff":[],"snrImprovementDb":4}
+        """)
+        let voice = try await client(transport).isolateVoice(audio, transcript: nil, on: mac)
+        XCTAssertNil(voice.cleanedTranscript)
+        XCTAssertEqual(voice.snrImprovementDb, 4)
+        XCTAssertNil(transport.bodies.last?["transcript"], "which is how the Mac knows not to transcribe it")
+    }
 
     func testIsolationPolicy() {
         func decide(
@@ -995,7 +1066,7 @@ final class YapMacParityExtraTests: XCTestCase {
             guard online.value else { throw YapPeerSyncError.unreachable("") }
             return Self.summary(for: request)
         }
-        let sender = YapMacHookSender(client: YapMacParityClient(transport: transport) { locked.value })
+        let sender = YapMacHookSender(client: YapMacParityClient(transport: transport, versions: YapMacVersionCheck(gate: .lenient)) { locked.value })
         let sent = YapMacHookTrigger(eventID: "sent", event: .meetingEnded)
         let waiting = YapMacHookTrigger(eventID: "waiting", event: .momentMarked)
         guard case .delivered = await sender.fire(sent, to: mac) else { return XCTFail("not delivered") }

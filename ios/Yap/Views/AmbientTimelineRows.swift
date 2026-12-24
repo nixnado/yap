@@ -3,6 +3,30 @@ import YapCore
 
 // The Ambient timeline's pieces: the day scrubber, and the rows that hang on the rail.
 
+private struct YapFoundTurnKey: EnvironmentKey {
+    static let defaultValue: UUID? = nil
+}
+
+extension EnvironmentValues {
+    /// The line a search led to, while it is marked.
+    var yapFoundTurn: UUID? {
+        get { self[YapFoundTurnKey.self] }
+        set { self[YapFoundTurnKey.self] = newValue }
+    }
+}
+
+/// Where the marked line is on its day, from the top of the date down, so that the page knows what of
+/// the day there is room for above it. `nil` with nothing marked, or not drawn yet.
+struct YapFoundTurnPlaceKey: PreferenceKey {
+    /// The coordinate space of the day.
+    static let day = "ambient-day"
+    static let defaultValue: CGFloat? = nil
+
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+        value = value ?? nextValue()
+    }
+}
+
 /// Where things sit across a row of the rail: the time, the hairline, then what happened.
 enum AmbientRailMetrics {
     /// The time gutter: "10:14a" in the monospaced face.
@@ -91,7 +115,9 @@ struct AmbientDayScrubber: View {
                     }
                 }
 
-                ForEach(items) { item in
+                // Not by the items' own ids: those are the rows' on the rail, and a page that scrolls to
+                // one would find its mark here first, and stay where it is.
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     mark(item, x: x)
                 }
 
@@ -156,6 +182,13 @@ struct AmbientDayScrubber: View {
                 .frame(width: Self.markHeight, height: Self.markHeight)
                 .offset(x: x(moment.capturedAt) - Self.markHeight / 2, y: Self.baselineY - 11)
                 .accessibilityHidden(true)
+        case .saved(let card):
+            // A square, where a photo taken in Yap is a circle.
+            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                .strokeBorder(YapEditorialPalette.ink.opacity(0.5), lineWidth: 1)
+                .frame(width: Self.markHeight, height: Self.markHeight)
+                .offset(x: x(card.savedAt) - Self.markHeight / 2, y: Self.baselineY - 11)
+                .accessibilityHidden(true)
         case .bookmark, .quiet:
             EmptyView()
         }
@@ -193,8 +226,11 @@ struct AmbientRailRow: View {
     let isPrivacyLocked: Bool
     /// The day's color, for the wash behind an opened moment.
     var wash: Color?
+    /// `While at Office · Xcode · MediaViewer.swift`, when Trace knows. Never under Privacy Lock.
+    var context: String?
     let onToggle: () -> Void
     let onOpenPhoto: (YapVisualMoment) -> Void
+    let onOpenSaved: (YapShareTimelineCard) -> Void
     let onOpenMeeting: (YapAmbientMeetingMarker) -> Void
     let onToast: (String) -> Void
 
@@ -223,6 +259,16 @@ struct AmbientRailRow: View {
                 .accessibilityElement(children: .combine)
             } else {
                 visualRow(moment)
+            }
+        case .saved(let card):
+            if isPrivacyLocked || card.isRedacted {
+                frame(time: card.savedAt, mark: { lockMark }) {
+                    lockedLine(card.mediaKind.displayLabel, detail: nil)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("ambient_saved_locked")
+            } else {
+                savedRow(card)
             }
         case .meeting(let meeting):
             meetingRow(meeting)
@@ -312,6 +358,14 @@ struct AmbientRailRow: View {
                                 .multilineTextAlignment(.leading)
                         }
                         metaLine(episode)
+                        if let context {
+                            Text(context)
+                                .font(.yap(12, relativeTo: .caption1))
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(isExpanded ? 2 : 1)
+                                .truncationMode(.middle)
+                                .accessibilityIdentifier("ambient_trace_context")
+                        }
                         ForEach(Array(episode.openLoops.prefix(isExpanded ? 3 : 1).enumerated()), id: \.offset) { _, loop in
                             openLoop(loop)
                         }
@@ -427,6 +481,7 @@ struct AmbientRailRow: View {
                 HStack(alignment: .top, spacing: 10) {
                     // A clip says on its picture how long it is.
                     YapDeckVisualThumb(moment: moment, width: 132, height: 99, radius: 9)
+                        .yapMediaZoomSource(moment.id, group: "ambient", cornerRadius: 9)
                     VStack(alignment: .leading, spacing: 4) {
                         VibeFlowLayout(spacing: 6, lineSpacing: 4) {
                             YapEditorialTag(title: moment.kind.displayLabel, systemImage: moment.kind.symbolName)
@@ -500,6 +555,45 @@ struct AmbientRailRow: View {
             }
         }
         .yapDeleteFailure($deleteFailed) { visual.delete(moment) }
+    }
+
+    // MARK: Shared
+
+    /// A photo, a link, a text or a PDF from another app (`YapSavedMomentDetailView`).
+    private func savedRow(_ card: YapShareTimelineCard) -> some View {
+        Button {
+            onOpenSaved(card)
+        } label: {
+            frame(time: card.savedAt, mark: {
+                dot(YapEditorialPalette.ink.opacity(0.55), size: 7, hollow: true)
+            }) {
+                YapSavedMomentRowContent(card: card)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Shows what was shared")
+        .accessibilityIdentifier("ambient_saved_row")
+        .contextMenu {
+            if let url = card.url {
+                Link(destination: url) {
+                    Label("Open Link", systemImage: "arrow.up.right")
+                }
+            }
+            if let text = card.copyText {
+                Button {
+                    model.copyToClipboard(text)
+                    onToast("Copied")
+                } label: {
+                    Label("Copy", systemImage: "doc.on.doc")
+                }
+            }
+            Button(role: .destructive) {
+                if !YapShareInboxCoordinator.shared.delete(card.id) { onToast("Couldn't delete. Try again.") }
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+        }
     }
 
     // MARK: Meeting
@@ -591,7 +685,7 @@ struct AmbientRailRow: View {
 
 /// A stretch with nothing in it, set into the rail where it began: its time in the gutter,
 /// and what it was on a rule across the rest.
-private struct AmbientRailBreak<Rule: View>: View {
+struct AmbientRailBreak<Rule: View>: View {
     let time: Date
     @ViewBuilder var rule: Rule
 
@@ -611,7 +705,7 @@ private struct AmbientRailBreak<Rule: View>: View {
 
 /// `──── 42m quiet · nothing saved ────`, drawn as `YapTimelineGapHairlineView` draws a gap
 /// that Yap knows the reason for.
-private struct AmbientQuietRule: View {
+struct AmbientQuietRule: View {
     let label: String
 
     var body: some View {
@@ -668,9 +762,12 @@ struct AmbientMomentDrawer: View {
 
     @EnvironmentObject private var model: YapAppModel
     @Environment(\.colorScheme) private var scheme
+    @ObservedObject private var tagger = YapShelfTaggerService.shared
+    @Environment(\.yapFoundTurn) private var foundTurn
 
     var body: some View {
         let tints = YapSpeakerPalette.tints(for: episode.speakers)
+        let topics = tagger.shelf.tags(for: episode.id)?.topics ?? []
         let bands = YapMoodRibbon.bands(turns: episode.turns, start: episode.start, end: episode.end)
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
@@ -684,6 +781,16 @@ struct AmbientMomentDrawer: View {
                 YapMoodLegend(moods: bands.compactMap(\.mood))
                     .padding(.top, 4)
                     .padding(.bottom, 10)
+            }
+            if !topics.isEmpty {
+                VibeFlowLayout(spacing: 6, lineSpacing: 6) {
+                    ForEach(topics, id: \.self) { YapEditorialTag(title: $0) }
+                }
+                .padding(.top, 4)
+                .padding(.bottom, 10)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("About \(topics.joined(separator: ", "))")
+                .accessibilityIdentifier("ambient_moment_tags")
             }
             YapHairline()
             actions
@@ -771,6 +878,22 @@ struct AmbientMomentDrawer: View {
             }
         }
         .padding(.vertical, 9)
+        .background {
+            // The line that was searched for, for a moment.
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(YapEditorialPalette.accent.opacity(foundTurn == turn.id ? 0.16 : 0))
+                .padding(.horizontal, -6)
+                .padding(.vertical, 2)
+        }
+        .background {
+            if foundTurn == turn.id {
+                GeometryReader { line in
+                    Color.clear.preference(
+                        key: YapFoundTurnPlaceKey.self, value: line.frame(in: .named(YapFoundTurnPlaceKey.day)).midY)
+                }
+            }
+        }
+        .id(turn.id)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("ambient_turn_row")

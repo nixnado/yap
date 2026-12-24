@@ -210,6 +210,69 @@ public enum YapChangelog {
     public static let entries: [YapChangelogEntry] = [
         YapChangelogEntry(
             version: "0.1.87",
+            build: 24,
+            date: "2026-12-24",
+            headline: "Ghost Mode live Bluetooth radio, Control Center toggle & Ambient pause states, plus the encrypted YapMesh offline chat core foundation.",
+            highlights: [
+                YapChangelogHighlight("Ghost Mode Bluetooth Radio & Controls", "Broadcasts anonymous zero-identity Ghost Mode tokens over Bluetooth, pauses nearby Ambient Listening cleanly with clear status pills, and adds a live Control Center switch.", category: .privacy),
+                YapChangelogHighlight("Fail-Closed Bluetooth & Privacy Lock Parity", "Stops advertising and clears pending frames immediately on Privacy Lock or Bluetooth off, with clean background state restoration.", category: .ambient),
+                YapChangelogHighlight("Offline E2EE Chat Core Foundation", "Ships the local-first encrypted YapMesh protocol core, Double Ratchet sessions, and sealed local storage behind a rehearsal gate ahead of Chats.", category: .sync)
+            ]
+        ),
+        YapChangelogEntry(
+            version: "0.1.87",
+            build: 23,
+            date: "2026-12-23",
+            headline: "Global & All-Days Ambient Search, 20 Keyboard Themes with Glide Trails & Per-Button Function Keys, Native iOS 26 Gallery & Media Viewer, Ghost Mode Foundation, and Spotlight & Deep-Link Wiring.",
+            highlights: [
+                YapChangelogHighlight("Global & All-Days Ambient Search", "Search every day of Ambient Listening, meetings, photos, and notes in milliseconds with on-device FTS5 indexing and strict fail-closed Privacy Lock enforcement.", category: .ambient),
+                YapChangelogHighlight("20 Keyboard Themes, Glide Trails & Function Keys", "Pick from twenty curated keyboard themes, eight glide trail styles across eight colors, and per-button styling for Space, Delete, and Return.", category: .keyboard),
+                YapChangelogHighlight("Native iOS 26 Gallery & Media Viewer", "Browse an All Photos grid and swipe through a smooth native zoomable photo and clip viewer with integrated sticker lifting and instant Privacy Lock hiding.", category: .capture),
+                YapChangelogHighlight("Ghost Mode Foundation", "Adds the anonymous local-first Ghost Mode protocol foundation with rotating zero-identity frames and settle-window privacy protection.", category: .privacy),
+                YapChangelogHighlight("Spotlight, Deep Links & Sync History Refresh", "Find your meetings, marks, and whiteboards in Search when unlocked, jump straight to exact timestamps via links, and see Sync History refresh automatically on unlock.", category: .meetings)
+            ]
+        ),
+        YapChangelogEntry(
+            version: "0.1.87",
+            build: 22,
+            date: "2026-12-23",
+            headline: "Yapper ID v1 Foundation with per-device keys, Top 5 Apple SDK Quick Wins (Nod to Keep, Keeper & Smudge Hint, Cut & Keep Stickers, Shelf Tags, Ask the Tape), and 60-minute Mac Voice Clean-Up with dual-attached photo privacy.",
+            highlights: [
+                YapChangelogHighlight("Yapper ID v1 Foundation", "Cryptographic per-device identity, printable Recovery Kits, sealed local Mac-iPhone handoff, and verified contact cards — 100% local-first and fail-closed under Privacy Lock.", category: .privacy),
+                YapChangelogHighlight("Ask the Tape & Shelf Tags", "Ask on-device Apple Intelligence questions across your transcripts with jump-to-line playback citations, and browse meetings automatically organized with local Shelf Tags.", category: .meetings),
+                YapChangelogHighlight("Nod to Keep, Photo Keeper & Cut & Keep Stickers", "Confirm Ambient moments hands-free with AirPods head gestures, get on-device Vision cover suggestions and lens smudge hints, and lift subject stickers directly into Yap Keyboard.", category: .capture),
+                YapChangelogHighlight("60-Minute Mac Voice Clean-Up & Stateless Compute", "Clean up voices on your paired Mac for meetings up to 60 minutes with automatic hang-up cancellation, stateless compute even when your Mac vault is locked, and strict dual-attached photo privacy.", category: .compute)
+            ]
+        ),
+        YapChangelogEntry(
+            version: "0.1.87",
+            build: 21,
+            date: "2026-12-23",
+            headline: "Seamless Mac-to-iPhone People & Voiceprint sync, spacious 4-row Emoji Picker with sharp iOS 26 search, Camera Optics & .cube Film Recipes, Catch-Up on Apple Intelligence, Silent & Fast Typing, and up to 200 synced Mac meetings.",
+            highlights: [
+                YapChangelogHighlight("Seamless People & Voiceprint Sync", "Your Mac Voice ID (“You”) and named speakers now sync automatically over end-to-end encrypted local sync with fail-closed Privacy Lock enforcement.", category: .sync),
+                YapChangelogHighlight("Spacious 4-Row Emoji Picker & Crisp Search", "Four full rows of emoji (9 across) with whole-row scroll snap, cleaner two-bar layout, and sharp unblurred iOS 26 emoji search results.", category: .keyboard),
+                YapChangelogHighlight("Camera Optics & .cube Film Recipes", "Shoot with Natural optics, import custom .cube 3D LUT film recipes with live Metal viewfinder preview, and frame in 4:3, 16:9, 1:1, or 65:24.", category: .capture),
+                YapChangelogHighlight("Catch-Up on Apple Intelligence & Silent Typing", "Default on-device Apple Intelligence Catch-Up that strictly excludes forgotten or muted audio, plus integrated Silent & Fast Typing and lower dictation latency.", category: .ambient),
+                YapChangelogHighlight("Up to 200 Synced Mac Meetings", "Pull down directly on the Meetings tab to refresh up to 200 synced meetings from your paired Mac.", category: .meetings)
+            ]
+        ),
+        YapChangelogEntry(
+            version: "0.1.87",
+            build: 20,
+            date: "2026-12-23",
+            headline: "Camera Themes, Live QR & UPI Launcher, Day Look 33³ LUTs, iOS Share Extension, People & Voices Hub, Ambient Trace, In-Keyboard Note Card, Custom Keyboard Haptics, and Sync Version Gate with Remote Mac Updates.",
+            highlights: [
+                YapChangelogHighlight("Yap Camera Themes", "Switch between Plate, Light Meter, Grid, Glass, and Data Back camera decks with an interactive Theme Selector and fail-closed Privacy Lock protection.", category: .capture),
+                YapChangelogHighlight("Live QR Scanner & Fast UPI Launcher", "Instant in-viewfinder QR code detection with one-tap native app opening and configurable default UPI payment app launching, strictly paused under Privacy Lock.", category: .capture),
+                YapChangelogHighlight("Day Look, Room Look & Original Peek", "Apply 33³ color LUTs across captured moments, peek at the original with a hold, and automatically disable looks on scanned documents.", category: .capture),
+                YapChangelogHighlight("Share Extension & Gallery Upload", "Send photos and snippets straight into Yap from the iOS Share Sheet or pick existing gallery photos into your timeline.", category: .capture),
+                YapChangelogHighlight("People & Voices Hub & Sync History", "Organize recognized speakers with Quick Sort, inspect encrypted Sync History with revert protection, and verify peer compatibility with automatic version gating and one-tap Remote Mac Updates.", category: .sync),
+                YapChangelogHighlight("Ambient Trace, Note Card & Keyboard Haptics", "Opt into private local place context for your day, jot quick notes straight from the keyboard Note Card, and feel crisp custom keyboard haptics.", category: .keyboard)
+            ]
+        ),
+        YapChangelogEntry(
+            version: "0.1.87",
             build: 19,
             date: "2026-12-23",
             headline: "Best-in-class emoji picker with an always-on Recent tab, Mobile Vibes 2.0 with synced desktop cover art, Yap Notes with checklists, speed-adaptive swipe delete, and opt-in Raise-to-Talk.",

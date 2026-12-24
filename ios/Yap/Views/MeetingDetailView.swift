@@ -1,6 +1,18 @@
 import SwiftUI
 import YapCore
 
+private struct YapTakesLinkedPlaceKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// The meeting's page is the one a link opens (`YapAppModel.linkedPlace`).
+    var yapTakesLinkedPlace: Bool {
+        get { self[YapTakesLinkedPlaceKey.self] }
+        set { self[YapTakesLinkedPlaceKey.self] = newValue }
+    }
+}
+
 /// One meeting, wherever it was recorded: opened from the Meetings list, from Vibes, and
 /// from a meeting's row on the Ambient timeline.
 ///
@@ -24,7 +36,10 @@ import YapCore
 /// the Mac sent with its Vibes: the summary, the highlights and the moods.
 struct MeetingDetailView: View {
     let meetingID: String
+    /// The line to open the transcript at, for one that was searched for.
+    var focusTurn: UUID?
 
+    @Environment(\.yapTakesLinkedPlace) private var takesLinkedPlace
     @EnvironmentObject private var model: YapAppModel
     @EnvironmentObject private var library: YapEditorialLibraryModel
     @ObservedObject private var visual = YapVisualCaptureService.shared
@@ -62,6 +77,8 @@ struct MeetingDetailView: View {
     @State private var renamingSpeaker: String?
     @State private var speakerNameDraft = ""
     @State private var isShowingCover = false
+    /// The page has been at `focusTurn`. Coming back to it, it stays where it was left.
+    @State private var hasShownFocusTurn = false
     /// The Speaker Separation pack is on this iPhone. Looked up when the page appears.
     @State private var hasSpeakerModel = false
     /// Plays the conversation and keeps the playhead. Held, not observed: only the deck
@@ -70,6 +87,8 @@ struct MeetingDetailView: View {
     /// The five seconds of a picked turn, at the ear.
     @StateObject private var earTape = YapEarTape()
     @State private var openedAt = Date()
+    /// On its way to the turn an answer of Ask the Tape led to.
+    @State private var tapeJump: Task<Void, Never>?
     /// What a paired Mac does for this meeting.
     @StateObject private var studio = YapMacStudio()
     /// Offers this meeting, at the playhead, to the user's Mac (Handoff).
@@ -193,6 +212,10 @@ struct MeetingDetailView: View {
             .coordinateSpace(name: Self.scrollSpace)
             .scrollDismissesKeyboard(.interactively)
             }
+            .onChange(of: model.tapeDestination, initial: true) { _, citation in
+                if citation?.documentID == entry.id { play(from: citation, of: entry, scroller: scroller) }
+            }
+            .task { await showFocusTurn(of: entry, scroller: scroller) }
         }
         .background(alignment: .top) {
             ZStack(alignment: .top) {
@@ -234,10 +257,9 @@ struct MeetingDetailView: View {
         .animation(.snappy(duration: 0.2), value: toast)
         .overlay(alignment: .bottom) { YapEarTapeHint(tape: earTape) }
         .sheet(item: $studio.cleanVoice, onDismiss: { studio.discardVoice() }) { YapCleanVoiceSheet(voice: $0) }
-        .sheet(item: $viewing) { moment in
-            YapVisualMomentDetailView(momentID: moment.id)
-                .environmentObject(model)
-        }
+        .yapMediaViewer($viewing.viewerRequest("meeting") { photo in
+            photo.meetingId.map { .meeting($0) } ?? .single(photo.id)
+        }, model: model)
         .sheet(isPresented: $isShowingCover) {
             MeetingCoverSheet(meetingID: entry.id)
                 .environmentObject(model)
@@ -269,6 +291,14 @@ struct MeetingDetailView: View {
     /// The page, kept in step with the meeting and with Privacy Lock.
     private func page(_ entry: YapMeetingLibraryEntry) -> some View {
         pageWithSheets(entry)
+        // Over the end of the page, where it is seen without scrolling past the deck.
+        .safeAreaInset(edge: .bottom) {
+            if !isPrivacyLocked, let session = entry.session {
+                YapMeetingNewVoicesLine(people: model.people, session: session)
+                    .padding(.horizontal, YapEditorialPalette.margin)
+                    .padding(.bottom, 8)
+            }
+        }
         .onAppear {
             // Coming back from a photo's sheet must not put the stored notes over what
             // was typed a moment ago.
@@ -319,6 +349,7 @@ struct MeetingDetailView: View {
             // The lock takes the notes off the screen; unlocked, they are read again.
             if locked {
                 // Nothing that was said is played while the lock is on, nor handed over.
+                tapeJump?.cancel()
                 playback.unload()
                 handoff.withdraw()
                 earTape.letGo()
@@ -349,12 +380,15 @@ struct MeetingDetailView: View {
             }
         }
         .onDisappear {
+            tapeJump?.cancel()
             saveNotesTask?.cancel()
             saveNotes(entry.id)
             earTape.letGo()
             studio.cancel()
             handoff.withdraw()
             playback.stop()
+            // A page with nothing to play did not take it.
+            if takesLinkedPlace, let place = model.linkedPlace, place.meetingID == entry.session?.id { model.linkedPlace = nil }
         }
     }
 
@@ -391,13 +425,25 @@ struct MeetingDetailView: View {
         .onAppear {
             playback.load(meeting: entry.session?.id, startedAt: data.start, span: data.timeline.span)
             playback.turns = data.timeline.turns
+            goToLinkedPlace(entry)
         }
+        // The page was open already.
+        .onChange(of: model.linkedPlace) { goToLinkedPlace(entry) }
         .onChange(of: data.timeline.turns) { _, turns in
             playback.turns = turns
         }
         .onChange(of: data.timeline.span) { _, span in
             playback.load(meeting: entry.session?.id, startedAt: data.start, span: span)
         }
+    }
+
+    /// Puts the playhead where a link asked for (`yap://meeting/<uuid>?t=<seconds>`). Only on the
+    /// Meetings tab, where the link leads: another tab may have the same meeting open.
+    private func goToLinkedPlace(_ entry: YapMeetingLibraryEntry) {
+        guard takesLinkedPlace, let place = model.linkedPlace, let seconds = place.seconds,
+              place.meetingID == entry.session?.id else { return }
+        model.linkedPlace = nil
+        playback.seek(to: Double(seconds))
     }
 
     /// The conversation's title block at the top of the deck: its cover as a small sleeve,
@@ -444,7 +490,7 @@ struct MeetingDetailView: View {
     }
 
     private func photos(of entry: YapMeetingLibraryEntry) -> [YapVisualMoment] {
-        guard !isPrivacyLocked, let uuid = entry.uuid else { return [] }
+        guard !isPrivacyLocked, !visual.isPrivacyLocked, let uuid = entry.uuid else { return [] }
         return visual.moments.filter { $0.meetingId == uuid }.sorted { $0.capturedAt < $1.capturedAt }
     }
 
@@ -1329,6 +1375,53 @@ struct MeetingDetailView: View {
         }
     }
 
+    /// A line of an answer from Ask the Tape led here: the playhead goes to its turn, and plays from its
+    /// first word when the meeting's audio is on this iPhone.
+    private func play(from citation: YapTapeCitation?, of entry: YapMeetingLibraryEntry, scroller: ScrollViewProxy) {
+        model.tapeDestination = nil
+        tapeJump?.cancel()
+        // Asked again after each wait, of the saved settings too: they may have been locked elsewhere.
+        func mayPlay() -> Bool {
+            !Task.isCancelled && !isPrivacyLocked && model.store.isPrivacyLockConfirmedOff() && library.entry(entry.id)?.isLocked == false
+        }
+        guard mayPlay(), let citation, let id = citation.turnID,
+              let turn = entry.turns.first(where: { $0.id == id }) else { return }
+        speakerFilter = nil
+        query = ""
+        tab = .transcript
+        focusedTurn = id
+        tapeJump = Task { @MainActor in
+            // The transcript has to be laid out before it can be scrolled.
+            try? await Task.sleep(for: .milliseconds(120))
+            guard mayPlay() else { return }
+            withAnimation(.snappy(duration: 0.3)) { scroller.scrollTo(id, anchor: .center) }
+            // The deck gets the audio ready as it appears.
+            try? await Task.sleep(for: .milliseconds(230))
+            guard mayPlay() else { return }
+            let start = entry.session?.startedAt ?? entry.turns.first?.timestamp ?? entry.startedAt
+            playback.pause()
+            playback.seek(to: turn.timestamp.timeIntervalSince(start))
+            // Without audio the playhead is on the line all the same, and stands there.
+            if playback.hasAudio { playback.play() }
+        }
+    }
+
+    /// Opens the page at the line that was searched for.
+    private func showFocusTurn(of entry: YapMeetingLibraryEntry, scroller: ScrollViewProxy) async {
+        guard let turn = focusTurn, !hasShownFocusTurn, !isPrivacyLocked, entry.turns.contains(where: { $0.id == turn }) else { return }
+        hasShownFocusTurn = true
+        tab = .transcript
+        // The deck picks the line under its playhead as it comes up, and the page slides in.
+        try? await Task.sleep(for: .milliseconds(450))
+        guard !Task.isCancelled, !isPrivacyLocked else { return }
+        focusedTurn = turn
+        scroller.scrollTo(turn, anchor: .center)
+        // Rows further up are measured on the way there. Once more, from close by.
+        try? await Task.sleep(for: .milliseconds(150))
+        guard !Task.isCancelled, !isPrivacyLocked else { return }
+        withAnimation(.snappy(duration: 0.25)) { scroller.scrollTo(turn, anchor: .center) }
+    }
+
     /// Opens the transcript on one turn: from a mark, or from a line of the brief.
     private func jump(to turn: UUID, scroller: ScrollViewProxy) {
         YapHaptics.light()
@@ -1915,6 +2008,7 @@ private struct MeetingBriefSection: View {
                                     } label: {
                                         VStack(alignment: .leading, spacing: 6) {
                                             YapVisualThumbnail(moment: photo, side: 120, cornerRadius: 12)
+                                                .yapMediaZoomSource(photo.id, group: "meeting", cornerRadius: 12)
                                             Text(photo.kind.displayLabel)
                                                 .font(.caption)
                                                 .foregroundStyle(.secondary)
@@ -2190,6 +2284,7 @@ struct MeetingVisualCard: View {
         Button(action: onOpen) {
             HStack(alignment: .top, spacing: 12) {
                 YapVisualThumbnail(moment: moment, side: 72, cornerRadius: 10)
+                    .yapMediaZoomSource(moment.id, group: "meeting", cornerRadius: 10)
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
                         Label(moment.kind.displayLabel, systemImage: moment.kind.symbolName)

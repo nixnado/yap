@@ -32,6 +32,16 @@ final class YapSettingsSearchTests: XCTestCase {
             "thin client": "mac.compute.streaming",
             "bottom dock": "keyboard.blendDock",
             "haptics": "keyboard.haptics",
+            "theme haptics": "keyboard.hapticTexture",
+            "match theme haptics": "keyboard.hapticTexture",
+            "crisp glass": "keyboard.hapticTexture",
+            "swipe haptic": "keyboard.swipeHaptics",
+            "swipe haptics": "keyboard.swipeHaptics",
+            "click haptic": "keyboard.clickHaptics",
+            "haptic sharpness": "keyboard.hapticSharpness",
+            "haptic strength": "keyboard.feel.haptic",
+            "word commit": "keyboard.wordCommit",
+            "cadence": "keyboard.swipeCadence",
             "whats new": "about.whatsNew",
             "reset keyboard settings": "keyboard.resetSettings"
         ]
@@ -143,8 +153,11 @@ final class YapSettingsSearchTests: XCTestCase {
 
     func testEverySwitchInSettingsIsInTheCatalog() throws {
         // Not rows of Settings: what is running or paired just now, and the older copy of a
-        // keyboard preference.
-        let elsewhere: Set = ["ambientListeningEnabled", "macCompanionConnected", "autoListenOnKeyboardAppear"]
+        // keyboard preference. And the four in `YapSettingsCatalog.notBuiltYet`.
+        let elsewhere: Set = [
+            "ambientListeningEnabled", "macCompanionConnected", "autoListenOnKeyboardAppear",
+            "glimpseEnabled", "snapContextEnabled", "snapPasteEnabled", "dayChordEnabled"
+        ]
         let saved = try XCTUnwrap(try object(YapSettings()))
         func check(_ changed: [String: Any], _ name: String) throws {
             let settings = try JSONDecoder().decode(
@@ -176,16 +189,17 @@ final class YapSettingsSearchTests: XCTestCase {
         XCTAssertEqual(Set(ids), Set(YapSettingsCatalog.targets.keys))
 
         let files: [YapSettingsScreen: String] = [
-            .hub: "SettingsTabView", .keyboard: "KeyboardSettingsView", .dictation: "DictationSettingsView",
+            .hub: "SettingsTabView", .keyboard: "KeyboardSettingsView", .keyboardHaptics: "KeyboardHapticsCustomizerView", .dictation: "DictationSettingsView",
             .ambient: "AmbientSettingsView", .alerts: "SettingsDetailViews", .vibes: "VibesSettingsView",
             .compute: "ComputeSettingsView", .privacy: "PrivacySettingsView",
-            .keyboardStudio: "YapKeyboardStudioView", .studioKeycaps: "YapStudioCraftView", .studioCanvas: "YapStudioCraftView",
+            .silentTyping: "YapSilentTypingSettingsView", .keyboardStudio: "YapKeyboardStudioView", .studioKeycaps: "YapStudioCraftView", .studioCanvas: "YapStudioCraftView",
             .studioErgonomics: "YapStudioDeckView", .studioCommandBar: "YapStudioDeckView", .studioVoice: "YapStudioVoiceView"
         ]
         for id in ids {
             let target = try XCTUnwrap(YapSettingsCatalog.target(for: id), id)
             guard let row = target.row else { continue }
-            let page = try source("Yap/Views/\(try XCTUnwrap(files[target.screen], id)).swift")
+            var page = try source("Yap/Views/\(try XCTUnwrap(files[target.screen], id)).swift")
+            if page.contains("YapGhostSettingsSection(") { page += try source("Yap/Views/YapGhostViews.swift") }
             XCTAssertTrue(page.contains(".yapSettingsPage()"), "\(target.screen)")
             let prefix = "keyboard_pref_"
             let isToggle = row.hasPrefix(prefix) && page.contains("id: \"\(row.dropFirst(prefix.count))\"")

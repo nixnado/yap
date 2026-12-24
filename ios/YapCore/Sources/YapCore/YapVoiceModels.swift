@@ -516,6 +516,11 @@ public struct YapCatchUpSummary: Codable, Equatable, Sendable {
     public var timeSpanDescription: String
     public var engineDescription: String
     public var isPrivacyLocked: Bool
+    /// The same as a card: who said what, who wrote it, who spoke and what it does not cover. `nil`
+    /// when nothing was said, under Privacy Lock, and from a Mac from before there were cards.
+    public var digest: YapCatchUpDigest?
+    /// Those of `bullets` that are about photos.
+    public var photoBullets: [String]?
 
     public init(
         window: YapCatchUpWindow,
@@ -527,7 +532,8 @@ public struct YapCatchUpSummary: Codable, Equatable, Sendable {
         speakers: [String],
         timeSpanDescription: String,
         engineDescription: String,
-        isPrivacyLocked: Bool = false
+        isPrivacyLocked: Bool = false,
+        digest: YapCatchUpDigest? = nil
     ) {
         self.window = window
         self.generatedAt = generatedAt
@@ -539,6 +545,7 @@ public struct YapCatchUpSummary: Codable, Equatable, Sendable {
         self.timeSpanDescription = timeSpanDescription
         self.engineDescription = engineDescription
         self.isPrivacyLocked = isPrivacyLocked
+        self.digest = isPrivacyLocked ? nil : digest
     }
 
     /// Nothing was said and nothing was photographed. A summary can be made of a whiteboard
@@ -555,8 +562,19 @@ public struct YapCatchUpSummary: Codable, Equatable, Sendable {
             return "No spoken turns captured in the last \(window.displayTitle)."
         }
         let header = "Yap Catch-Up (Last \(window.shortLabel)) · \(headline)"
-        let lines = bullets.map { "• \($0)" }.joined(separator: "\n")
-        return "\(header)\n\(lines)"
+        guard let card = digest?.card, !card.isEmpty else {
+            return "\(header)\n" + bullets.map { "• \($0)" }.joined(separator: "\n")
+        }
+        let lines = card.sections.flatMap(\.items).map(\.line) + (photoBullets ?? [])
+        return ([header] + (card.gist.isEmpty ? [] : [card.gist]) + lines.map { "• \($0)" }).joined(separator: "\n")
+    }
+
+    /// What Read Aloud says: what was asked of the user and what happened, never how many turns
+    /// there were.
+    public var spokenText: String {
+        if isPrivacyLocked || bullets.isEmpty { return shareableText }
+        guard let card = digest?.card, !card.isEmpty else { return bullets.map(YapCatchUpText.sentence).joined(separator: " ") }
+        return ([card.spokenText] + (photoBullets ?? []).map(YapCatchUpText.sentence)).joined(separator: " ")
     }
 }
 
@@ -596,6 +614,9 @@ public struct YapSettings: Codable, Equatable, Sendable {
     /// "AI Dictation Polish": let the on-device language model lightly polish a dictation.
     /// Its answer is only used when the safety validator accepts it.
     public var smartRewriteEnabled: Bool
+    /// "Use Apple Intelligence": let the on-device language model write Quick Catch-Up. Off, what
+    /// was said is quoted.
+    public var useAppleIntelligence: Bool
     /// Notifications for a name, a word or a sound heard during Ambient Listening.
     public var ambientAlerts: YapAmbientAlertSettings
     /// Start Ambient Listening when Yap is opened.
@@ -616,13 +637,31 @@ public struct YapSettings: Codable, Equatable, Sendable {
     public var syncVisualMediaToMac: Bool
     /// Also keep a copy of each photo taken in Yap in the Photos library.
     public var saveSnapsToPhotos: Bool
+    /// Show photos and clips in the gentle colours of their day (`YapDayLook`).
+    public var dayLookEnabled: Bool
+    /// Show anything with writing on it as it was taken, until its look is turned on.
+    public var lookOffForDocuments: Bool
+    /// Keep a bit of motion round each photo.
+    public var glimpseEnabled: Bool
+    /// Note who was talking, and what about, as a photo was taken.
+    public var snapContextEnabled: Bool
+    /// Offer the text of a scan on Yap Keyboard for a short while.
+    public var snapPasteEnabled: Bool
+    /// Play a quiet chord made from a past day as it is opened.
+    public var dayChordEnabled: Bool
     /// Tag turns with the sounds heard around them, like laughter or applause.
     public var soundTaggingEnabled: Bool
     /// Read a mood off each turn.
     public var moodAnalysisEnabled: Bool
+    /// Offer to open a QR code the camera sees while it is there to take a photo.
+    public var cameraLiveQREnabled: Bool
+    /// The payment app a UPI code is opened in.
+    public var defaultUPIApp: YapUPIApp
     /// Which hardware the camera, Ambient, a live meeting and a saved conversation are
     /// drawn as. Chosen in Settings, under Appearance.
     public var hardwareDeckStyle: YapHardwareDeckStyle
+    /// What the camera's own controls are drawn as. Classic is the hardware deck's camera.
+    public var cameraTheme: YapCameraThemeID
     /// Keep the audio of each meeting on this iPhone, so its page can play it back. On
     /// unless it is switched off: a meeting is then kept as its transcript alone. The audio
     /// stays here: it is never synced or uploaded, and goes when the meeting is deleted.
@@ -632,6 +671,9 @@ public struct YapSettings: Codable, Equatable, Sendable {
     public var airPodsStemPinchEnabled: Bool
     /// What that squeeze does.
     public var airPodsStemPinchMode: YapAirPodsStemPinchMode
+    /// Nod to Keep: with AirPods in, a nod marks something to do that was just said. Off unless it
+    /// is switched on: until then Yap never reads head motion.
+    public var nodToKeepEnabled: Bool
     /// Play a sound when a dictation or a meeting starts and stops.
     public var soundEffectsEnabled: Bool
     /// Which sounds those are.
@@ -675,6 +717,7 @@ public struct YapSettings: Codable, Equatable, Sendable {
         syncDiagnosticLogsToMac: Bool = true,
         neuralFormattingEnabled: Bool = true,
         smartRewriteEnabled: Bool = true,
+        useAppleIntelligence: Bool = true,
         ambientAlerts: YapAmbientAlertSettings = YapAmbientAlertSettings(),
         autoStartAmbientOnLaunch: Bool = false,
         autoResumeAmbientAfterInterruption: Bool = true,
@@ -685,12 +728,22 @@ public struct YapSettings: Codable, Equatable, Sendable {
         visualCaptureAutoOCR: Bool = true,
         syncVisualMediaToMac: Bool = true,
         saveSnapsToPhotos: Bool = false,
+        dayLookEnabled: Bool = true,
+        lookOffForDocuments: Bool = true,
+        glimpseEnabled: Bool = true,
+        snapContextEnabled: Bool = true,
+        snapPasteEnabled: Bool = true,
+        dayChordEnabled: Bool = false,
         soundTaggingEnabled: Bool = true,
         moodAnalysisEnabled: Bool = true,
+        cameraLiveQREnabled: Bool = true,
+        defaultUPIApp: YapUPIApp = .automatic,
         hardwareDeckStyle: YapHardwareDeckStyle = .default,
+        cameraTheme: YapCameraThemeID = .default,
         keepMeetingAudio: Bool = true,
         airPodsStemPinchEnabled: Bool = false,
         airPodsStemPinchMode: YapAirPodsStemPinchMode = .privacyMute,
+        nodToKeepEnabled: Bool = false,
         soundEffectsEnabled: Bool = true,
         soundPack: YapSoundPack = .default,
         vocabulary: [YapVocabularyEntry] = YapSettings.defaultVocabulary,
@@ -713,6 +766,7 @@ public struct YapSettings: Codable, Equatable, Sendable {
         self.syncDiagnosticLogsToMac = syncDiagnosticLogsToMac
         self.neuralFormattingEnabled = neuralFormattingEnabled
         self.smartRewriteEnabled = smartRewriteEnabled
+        self.useAppleIntelligence = useAppleIntelligence
         self.ambientAlerts = ambientAlerts
         self.autoStartAmbientOnLaunch = autoStartAmbientOnLaunch
         self.autoResumeAmbientAfterInterruption = autoResumeAmbientAfterInterruption
@@ -723,12 +777,22 @@ public struct YapSettings: Codable, Equatable, Sendable {
         self.visualCaptureAutoOCR = visualCaptureAutoOCR
         self.syncVisualMediaToMac = syncVisualMediaToMac
         self.saveSnapsToPhotos = saveSnapsToPhotos
+        self.dayLookEnabled = dayLookEnabled
+        self.lookOffForDocuments = lookOffForDocuments
+        self.glimpseEnabled = glimpseEnabled
+        self.snapContextEnabled = snapContextEnabled
+        self.snapPasteEnabled = snapPasteEnabled
+        self.dayChordEnabled = dayChordEnabled
         self.soundTaggingEnabled = soundTaggingEnabled
         self.moodAnalysisEnabled = moodAnalysisEnabled
+        self.cameraLiveQREnabled = cameraLiveQREnabled
+        self.defaultUPIApp = defaultUPIApp
         self.hardwareDeckStyle = hardwareDeckStyle
+        self.cameraTheme = cameraTheme
         self.keepMeetingAudio = keepMeetingAudio
         self.airPodsStemPinchEnabled = airPodsStemPinchEnabled
         self.airPodsStemPinchMode = airPodsStemPinchMode
+        self.nodToKeepEnabled = nodToKeepEnabled
         self.soundEffectsEnabled = soundEffectsEnabled
         self.soundPack = soundPack
         self.vocabulary = vocabulary
@@ -765,6 +829,7 @@ public struct YapSettings: Codable, Equatable, Sendable {
         syncDiagnosticLogsToMac = try c.decodeIfPresent(Bool.self, forKey: .syncDiagnosticLogsToMac) ?? d.syncDiagnosticLogsToMac
         neuralFormattingEnabled = try c.decodeIfPresent(Bool.self, forKey: .neuralFormattingEnabled) ?? d.neuralFormattingEnabled
         smartRewriteEnabled = try c.decodeIfPresent(Bool.self, forKey: .smartRewriteEnabled) ?? d.smartRewriteEnabled
+        useAppleIntelligence = (try? c.decodeIfPresent(Bool.self, forKey: .useAppleIntelligence)) ?? d.useAppleIntelligence
         ambientAlerts = (try? c.decodeIfPresent(YapAmbientAlertSettings.self, forKey: .ambientAlerts)) ?? d.ambientAlerts
         // Added in 0.1.87. Settings saved before then have none of these: each reads as its
         // default, and one that is there but unreadable never costs the rest of the settings.
@@ -781,16 +846,28 @@ public struct YapSettings: Codable, Equatable, Sendable {
         visualCaptureAutoOCR = flag(.visualCaptureAutoOCR, d.visualCaptureAutoOCR)
         syncVisualMediaToMac = flag(.syncVisualMediaToMac, d.syncVisualMediaToMac)
         saveSnapsToPhotos = flag(.saveSnapsToPhotos, d.saveSnapsToPhotos)
+        dayLookEnabled = flag(.dayLookEnabled, d.dayLookEnabled)
+        lookOffForDocuments = flag(.lookOffForDocuments, d.lookOffForDocuments)
+        glimpseEnabled = flag(.glimpseEnabled, d.glimpseEnabled)
+        snapContextEnabled = flag(.snapContextEnabled, d.snapContextEnabled)
+        snapPasteEnabled = flag(.snapPasteEnabled, d.snapPasteEnabled)
+        dayChordEnabled = flag(.dayChordEnabled, d.dayChordEnabled)
         soundTaggingEnabled = flag(.soundTaggingEnabled, d.soundTaggingEnabled)
         moodAnalysisEnabled = flag(.moodAnalysisEnabled, d.moodAnalysisEnabled)
+        cameraLiveQREnabled = flag(.cameraLiveQREnabled, d.cameraLiveQREnabled)
+        // An app that a later build knows and this one does not reads as Automatic.
+        defaultUPIApp = (try? c.decodeIfPresent(YapUPIApp.self, forKey: .defaultUPIApp)) ?? d.defaultUPIApp
         // Added with the hardware decks. Settings from before have neither: the decks are
         // the default style, and the audio of meetings from then on is kept.
         hardwareDeckStyle = (try? c.decodeIfPresent(YapHardwareDeckStyle.self, forKey: .hardwareDeckStyle))
             ?? d.hardwareDeckStyle
+        // Settings from before the themes have none: the camera stays the deck's.
+        cameraTheme = (try? c.decodeIfPresent(YapCameraThemeID.self, forKey: .cameraTheme)) ?? d.cameraTheme
         keepMeetingAudio = flag(.keepMeetingAudio, d.keepMeetingAudio)
         airPodsStemPinchEnabled = flag(.airPodsStemPinchEnabled, d.airPodsStemPinchEnabled)
         airPodsStemPinchMode = (try? c.decodeIfPresent(YapAirPodsStemPinchMode.self, forKey: .airPodsStemPinchMode))
             ?? d.airPodsStemPinchMode
+        nodToKeepEnabled = flag(.nodToKeepEnabled, d.nodToKeepEnabled)
         soundEffectsEnabled = flag(.soundEffectsEnabled, d.soundEffectsEnabled)
         soundPack = (try? c.decodeIfPresent(YapSoundPack.self, forKey: .soundPack)) ?? d.soundPack
         vocabulary = try c.decodeIfPresent([YapVocabularyEntry].self, forKey: .vocabulary) ?? d.vocabulary
@@ -981,8 +1058,14 @@ public enum YapSaveRetry {
 public enum YapKeyboardCommandAction: String, Codable, Sendable {
     case startDictation
     case stopDictation
-    /// Stop listening and throw the audio away without inserting anything.
+    /// Stop listening and throw the audio away without inserting anything. With a `noteID`, which is
+    /// where Undo would put it, Yap first holds the audio in memory for a few seconds, in case
+    /// `restoreDictation` comes (`YapCancelledTake`).
     case cancelDictation
+    /// Undo on a cancelled dictation: `cancelledRequestId` is read after all, into `noteID`.
+    case restoreDictation
+    /// The dictation being taken goes into `noteID` from here on, and not into the field.
+    case retargetDictation
     case insertText
     case triggerCatchUp
     case heartbeat
@@ -1011,6 +1094,13 @@ public struct YapKeyboardCommand: Identifiable, Codable, Equatable, Sendable {
     /// every process. Nothing said before it is ever recovered. `nil` from a keyboard that
     /// does not send it, and the dictation then begins where the microphone does.
     public var touchDownUptime: TimeInterval?
+    /// The note the dictation is for. Yap writes it there itself, and hands no words back.
+    /// `nil` for one that is to be typed.
+    public var noteID: UUID?
+    /// That note is a Scratchpad draft, and is begun as one when it is not there yet.
+    public var isDraft: Bool?
+    /// The dictation that Undo brings back.
+    public var cancelledRequestId: UUID?
 
     public init(
         id: UUID = UUID(),
@@ -1020,8 +1110,14 @@ public struct YapKeyboardCommand: Identifiable, Codable, Equatable, Sendable {
         timestamp: Date = Date(),
         requestId: UUID? = nil,
         trigger: YapDictationTrigger? = nil,
-        touchDownUptime: TimeInterval? = nil
+        touchDownUptime: TimeInterval? = nil,
+        noteID: UUID? = nil,
+        isDraft: Bool? = nil,
+        cancelledRequestId: UUID? = nil
     ) {
+        self.isDraft = isDraft
+        self.cancelledRequestId = cancelledRequestId
+        self.noteID = noteID
         self.id = id
         self.action = action
         self.payload = payload
@@ -1115,8 +1211,126 @@ public enum YapBridgeTiming {
     public static let holdThreshold: TimeInterval = 0.2
     /// A start command older than this is ignored by the host app.
     public static let staleCommandAge: TimeInterval = 6.0
-    /// How long the keyboard waits for text after asking the host app to finish.
+    /// How long the keyboard waits for text after asking the host app to finish, when Yap says
+    /// nothing meanwhile. While Yap says that it is working on it: `YapFinishWatch`.
     public static let finishTimeout: TimeInterval = 12.0
+    /// How often Yap says that it is still working on a dictation that was stopped.
+    public static let progressInterval: TimeInterval = 2.0
+}
+
+// MARK: - Finishing a Dictation
+
+/// How far Yap is with a dictation that was stopped.
+public enum YapFinishStage: String, Codable, Sendable {
+    /// The rest of the audio is on its way to a paired Mac, which then reads it.
+    case mac
+    /// This iPhone reads it, alone or beside the Mac.
+    case local
+    case formatting
+}
+
+/// Yap is at work on a dictation the keyboard waits for. Written every
+/// `YapBridgeTiming.progressInterval` seconds and at every new stage. It holds nothing of what
+/// was said, only for which request it is, how far it is and when that was.
+public struct YapKeyboardProgress: Codable, Equatable, Sendable {
+    public var requestId: UUID
+    public var stage: YapFinishStage
+    /// Seconds since 1970, to the fraction, as in `YapBridgeStatus`.
+    public var stampedAt: TimeInterval
+    /// About how long the recording is.
+    public var audioSeconds: Double
+
+    public init(requestId: UUID, stage: YapFinishStage, audioSeconds: Double, stampedAt: Date = Date()) {
+        self.requestId = requestId
+        self.stage = stage
+        self.audioSeconds = audioSeconds
+        self.stampedAt = stampedAt.timeIntervalSince1970
+    }
+
+    /// Yap was at work on `request` a moment ago. One from the future means a clock change.
+    public func isFresh(for request: UUID, now: Date, maxAge: TimeInterval = YapFinishWatch.staleAfter) -> Bool {
+        let age = now.timeIntervalSince1970 - stampedAt
+        return requestId == request && age >= -1 && age < maxAge
+    }
+}
+
+/// How long the keyboard waits for the text of a dictation it has asked Yap to finish.
+public enum YapFinishWatch {
+    /// Yap says something every two seconds. After this long without a word it is gone.
+    public static let staleAfter: TimeInterval = 8
+    /// Nobody is kept waiting for longer, whatever Yap says.
+    public static let ceiling: TimeInterval = 28
+    /// When the keyboard first looks. No word of Yap's can be `staleAfter` old before.
+    public static let firstLook: TimeInterval = min(staleAfter, YapBridgeTiming.finishTimeout)
+
+    /// How long a dictation of `audioSeconds` may take while Yap says that it is at work.
+    public static func limit(audioSeconds: Double) -> TimeInterval {
+        min(ceiling, 16 + 0.1 * max(0, audioSeconds))
+    }
+
+    public enum Verdict: Equatable, Sendable {
+        /// Look again after this many seconds.
+        case wait(TimeInterval)
+        /// Yap has gone quiet.
+        case gone
+        /// Yap is still at it, and it has been long enough.
+        case tooLong
+    }
+
+    public static func verdict(
+        request: UUID, askedAt: Date, progress: YapKeyboardProgress?, now: Date = Date()
+    ) -> Verdict {
+        let waited = now.timeIntervalSince(askedAt)
+        let quiet = YapBridgeTiming.finishTimeout - waited
+        // One from the future means a clock change: it says nothing.
+        guard let progress, progress.requestId == request,
+              case let age = now.timeIntervalSince1970 - progress.stampedAt, age >= -1 else {
+            // Not a word so far. One may come right after this look, and go stale before the end.
+            return quiet > 0 ? .wait(min(quiet, staleAfter)) : .gone
+        }
+        // It did say something, and has stopped: the twelve seconds are for one that never did.
+        let untilStale = staleAfter - age
+        guard untilStale > 0 else { return .gone }
+        let left = limit(audioSeconds: progress.audioSeconds) - waited
+        guard left > 0 else { return .tooLong }
+        return .wait(min(untilStale, quiet > 0 ? quiet : min(left, YapBridgeTiming.progressInterval)))
+    }
+}
+
+/// A dictation whose text came after the keyboard had stopped waiting for it.
+public enum YapLateDelivery {
+    /// It is still offered this long after the keyboard gave up, and this long after it was done.
+    public static let window: TimeInterval = 120
+
+    /// The keyboard still looks out for it.
+    public static func isAwaited(_ request: YapKeyboardPendingRequest, now: Date = Date()) -> Bool {
+        guard let gaveUpAt = request.gaveUpAt else { return false }
+        let age = now.timeIntervalSince1970 - gaveUpAt
+        return age >= -1 && age <= window
+    }
+
+    /// Whether text that was done at `completedAt` is still worth offering.
+    public static func isOffered(
+        _ request: YapKeyboardPendingRequest, completedAt: Date, now: Date = Date()
+    ) -> Bool {
+        guard let gaveUpAt = request.gaveUpAt else { return false }
+        // `completedAt` is kept to the second.
+        let age = now.timeIntervalSince(completedAt)
+        return completedAt.timeIntervalSince1970 - gaveUpAt <= window && age >= -1 && age <= window
+    }
+
+    /// Whether it may still go in by itself. The user was told that it did not work and may have
+    /// written it by hand: so only where nothing at all has changed, down to the text before the
+    /// cursor, and never with Privacy Lock on. Otherwise it waits behind Insert.
+    public static func insertsByItself(
+        _ request: YapKeyboardPendingRequest, current: YapDocumentAnchor?, completedAt: Date,
+        isPrivacyLocked: Bool, now: Date = Date()
+    ) -> Bool {
+        guard !isPrivacyLocked, let anchor = request.anchor, let current, anchor.isSameDocument(as: current),
+              anchor.hasIdenticalContext(as: current) else { return false }
+        return YapPendingDeliveryLogic.decide(
+            anchor: anchor, current: current, completedAt: completedAt, now: now) == .insert
+    }
 }
 
 public enum YapBridgeStartDecision: Equatable, Sendable {
@@ -1205,6 +1419,34 @@ public struct YapKeyboardPendingRequest: Codable, Equatable, Sendable {
     /// The words are to come from Silent Lip-Reading in Yap, not from the microphone. `nil`
     /// for a dictation.
     public var isLipReading: Bool?
+    /// The note it is spoken into, from the keyboard's note card. None of it is typed. `nil` for
+    /// a dictation into the field.
+    public var noteID: UUID?
+    /// That note is a Scratchpad draft: once it is done the bar offers to paste it.
+    public var isDraft: Bool?
+    /// The draft is there already, or goes on in Yap (`YapKeyboardWakeLink.continueURL`): the keyboard
+    /// comes back to it, and may have nothing to wait for.
+    public var isContinued: Bool?
+    /// Why there is no `anchor`, for the log.
+    public var anchorLoss: AnchorLoss?
+    /// When the keyboard stopped waiting for its text, in seconds since 1970. It is kept so that
+    /// text that comes after all is still offered (`YapLateDelivery`). `nil` while it is awaited.
+    public var gaveUpAt: TimeInterval?
+
+    public enum AnchorLoss: String, Codable, Sendable {
+        /// The cursor has been in another field since: another app, or another box in this one.
+        case fieldChanged = "field_changed"
+        /// Some of the words are in the field already.
+        case inkLeft = "ink_left"
+        /// It was started in Yap, and Yap was left for the app the keyboard is in.
+        case startedInYap = "started_in_yap"
+    }
+
+    /// The field it was asked for in no longer stands for where the text goes.
+    public mutating func dropAnchor(_ why: AnchorLoss) {
+        anchor = nil
+        anchorLoss = anchorLoss ?? why
+    }
 
     public init(
         id: UUID = UUID(),
@@ -1212,8 +1454,14 @@ public struct YapKeyboardPendingRequest: Codable, Equatable, Sendable {
         trigger: YapDictationTrigger = .tap,
         anchor: YapDocumentAnchor? = nil,
         wake: YapWakeReturn? = nil,
-        isLipReading: Bool? = nil
+        isLipReading: Bool? = nil,
+        noteID: UUID? = nil,
+        isDraft: Bool? = nil,
+        isContinued: Bool? = nil
     ) {
+        self.isDraft = isDraft
+        self.isContinued = isContinued
+        self.noteID = noteID
         self.isLipReading = isLipReading
         self.id = id
         self.startedAt = startedAt.timeIntervalSince1970

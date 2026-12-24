@@ -315,6 +315,20 @@ enum MediaMomentStore {
         return record
     }
 
+    // MARK: Look
+
+    /// Keeps what the user chose for the look of a photo, in its sidecar. The photo's own file is
+    /// not touched. Nothing for a photo without a look.
+    static func setLook(_ item: MediaViewerItem, choice: YapLookChoice?) throws {
+        let files = try checked(item)
+        try PhoneSyncMediaFiles.withSidecarLock {
+            var record = try record(of: files)
+            guard let look = record.look, look.choice != choice else { return }
+            record.look = look.choosing(choice)
+            guard save(record, to: files) else { throw MediaMomentError.writeFailed }
+        }
+    }
+
     // MARK: Redaction
 
     /// Covers `rects` of a picture for good in every copy of it, and takes the covered words out
@@ -327,6 +341,8 @@ enum MediaMomentStore {
         guard !item.isClip else { throw MediaMomentError.notAPicture }
         let files = try checked(item)
         guard !files.isLocked else { throw MediaMomentError.locked }
+        // The words that are covered are not found from now on. What is left of them is indexed again.
+        defer { YapGlobalSearchIndex.shared.removeVisualsSync(ids: [files.id]) }
         let earlier = files.loadRecipe()
         guard let original = MediaImages.read(earlier == nil ? files.media : files.original),
               let image = MediaImages.decode(original, maxPixels: MediaImages.fullPixels)
@@ -414,6 +430,9 @@ enum MediaMomentStore {
             return files.id
         }
         guard environment.backend.isAvailable else { throw AmbientVaultError.secureEnclaveUnavailable }
+        // Its caption and words are not found once this returns. A picture that could not be locked is
+        // indexed again.
+        defer { YapGlobalSearchIndex.shared.removeVisualsSync(ids: [files.id]) }
         let recipe = files.loadRecipe()
         guard let shown = MediaImages.read(files.media),
               let original = recipe == nil ? shown : MediaImages.read(files.original)

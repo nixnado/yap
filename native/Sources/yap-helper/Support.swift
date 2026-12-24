@@ -448,6 +448,29 @@ struct Config: Codable, Equatable {
     /// Encrypt Ambient moments on disk with this Mac's Secure Enclave chip (Apple Silicon / T2)
     /// and require Touch ID per access to decrypt and view.
     var ambientEncryptWithSecureEnclave = false
+    /// Ambient Trace: which app and document was in front, and nothing that was in it. Off until
+    /// it is switched on, and so are Places and Neighbourhood Names, each by itself.
+    var traceEnabled = false
+    var tracePlaces = false
+    /// Asks Apple Maps what a place nobody named is called, with a position blurred to about 1 km.
+    var traceNeighborhoodNames = false
+    /// One to three terms from what is on screen, read once and thrown away. Off is Strict: the
+    /// contents of a window are never read.
+    var traceTopics = true
+    var traceWebsiteNames = true
+    /// Bundle identifiers left out of Trace only. `ambientExcludedApps` are left out of it as well.
+    var traceExcludedApps: [String] = []
+    /// `github.com`, and every site under it.
+    var traceExcludedHosts: [String] = []
+    /// 7 or 30. 0 keeps Trace in memory until Yap quits, and nothing of it is written or synced.
+    var traceRetentionDays = 7
+    var traceShowInAll = false
+    /// Snaps, scans, dictations and places from a paired iPhone.
+    var tracePhoneEvents = true
+    /// What to call where a Mac that never moves stands.
+    var traceDeskLabel = ""
+    /// Seconds since 1970. Outlives a relaunch, or quitting Yap would end a pause.
+    var tracePausedUntil: Double = 0
     /// Broadcast a lightweight Bonjour/AWDL presence flag (`amb=1`) while Ambient is actively
     /// listening so nearby Yap users know and can self-mute without pairing.
     var broadcastAmbientPresence = true
@@ -456,6 +479,8 @@ struct Config: Codable, Equatable {
     var meetingStorageBudgetGB: Double = 2.0
     /// Optional audio retention age limit in days (`0` = keep audio until disk budget is reached).
     var meetingAudioRetentionDays: Int = 0
+    /// What Yap does with macOS itself: Services, trackpad, hardware and widgets.
+    var system = MacSystemConfig()
     /// Configurable coding-agent detection and global `SKILL.md` installation settings.
     var agentSkills = AgentSkillConfig()
     /// Master kill switch for local event hooks (in addition to `hooks.json` fail-closed state).
@@ -612,12 +637,26 @@ struct Config: Codable, Equatable {
         ambientExcludedApps = decode([String].self, forKey: .ambientExcludedApps, default: ambientExcludedApps)
         ambientEncryptWithSecureEnclave = decode(
             Bool.self, forKey: .ambientEncryptWithSecureEnclave, default: ambientEncryptWithSecureEnclave)
+        traceEnabled = decode(Bool.self, forKey: .traceEnabled, default: false)
+        tracePlaces = decode(Bool.self, forKey: .tracePlaces, default: false)
+        traceNeighborhoodNames = decode(Bool.self, forKey: .traceNeighborhoodNames, default: false)
+        traceTopics = decode(Bool.self, forKey: .traceTopics, default: true)
+        traceWebsiteNames = decode(Bool.self, forKey: .traceWebsiteNames, default: true)
+        traceExcludedApps = decode([String].self, forKey: .traceExcludedApps, default: [])
+        traceExcludedHosts = decode([String].self, forKey: .traceExcludedHosts, default: [])
+        let retention = decode(Int.self, forKey: .traceRetentionDays, default: 7)
+        traceRetentionDays = [0, 7, 30].contains(retention) ? retention : 7
+        traceShowInAll = decode(Bool.self, forKey: .traceShowInAll, default: false)
+        tracePhoneEvents = decode(Bool.self, forKey: .tracePhoneEvents, default: true)
+        traceDeskLabel = String(decode(String.self, forKey: .traceDeskLabel, default: "").prefix(48))
+        tracePausedUntil = decode(Double.self, forKey: .tracePausedUntil, default: 0)
         broadcastAmbientPresence = decode(
             Bool.self, forKey: .broadcastAmbientPresence, default: broadcastAmbientPresence)
         let decodedBudget = decode(Double.self, forKey: .meetingStorageBudgetGB, default: meetingStorageBudgetGB)
         meetingStorageBudgetGB = max(0.5, min(100.0, decodedBudget))
         let decodedRetention = decode(Int.self, forKey: .meetingAudioRetentionDays, default: meetingAudioRetentionDays)
         meetingAudioRetentionDays = max(0, min(3650, decodedRetention))
+        system = decode(MacSystemConfig.self, forKey: .system, default: system)
         agentSkills = decode(AgentSkillConfig.self, forKey: .agentSkills, default: agentSkills)
         hooksEnabled = decode(Bool.self, forKey: .hooksEnabled, default: hooksEnabled)
         allowedAgentURLSchemes = decode([String].self, forKey: .allowedAgentURLSchemes, default: allowedAgentURLSchemes)
@@ -1032,6 +1071,13 @@ enum History {
         }
     }
 
+    /// The dictations changed. A command that is about to end leaves it to the app, which looks at the
+    /// file whenever it starts.
+    private static func tellSearch(_ url: URL) {
+        guard let index = YapGlobalSearchIndex.holding(history: url), index.writesInBackground else { return }
+        index.historyChanged(at: url)
+    }
+
     private static func readTailLines(limit: Int, from url: URL) -> [String] {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return [] }
         defer { try? handle.close() }
@@ -1070,6 +1116,7 @@ enum History {
         }
         // Outside `ioQueue`: a clip that is still being written may be waiting to update its line.
         DictationAudioStore.removeAll(historyURL: url)
+        YapGlobalSearchIndex.holding(history: url)?.removeDictationsSync(nil)
     }
 
     /// Deletes a single matching dictation entry from `history.jsonl`, and its audio clip.
@@ -1095,6 +1142,8 @@ enum History {
             return removed.audioFile
         }
         DictationAudioStore.remove(file: clip, historyURL: url)
+        YapGlobalSearchIndex.holding(history: url)?.removeDictationsSync(entry)
+        tellSearch(url)
     }
 
     /// Points a dictation's history line at the clip that was actually saved: another name when
@@ -1171,6 +1220,7 @@ enum History {
             let out = lines.joined(separator: "\n") + "\n"
             try? Data(out.utf8).write(to: url, options: .atomic)
         }
+        tellSearch(url)
     }
 
     /// Adds dictations that arrived from a paired device, each at its place in time. Entries whose
@@ -1180,6 +1230,7 @@ enum History {
     static func importSynced(_ incoming: [HistoryEntry], to url: URL = Paths.history) -> Int {
         let candidates = incoming.filter { $0.syncId?.isEmpty == false }
         guard !candidates.isEmpty else { return 0 }
+        defer { tellSearch(url) }
         return ioQueue.sync {
             let contents = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
             var lines = contents.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
@@ -1313,6 +1364,7 @@ enum History {
                 try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
             }
         }
+        tellSearch(url)
         return at
     }
 }

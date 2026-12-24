@@ -25,7 +25,7 @@ public final class YapPhoneSyncE2EETransport: YapSealingTransport, @unchecked Se
     #if canImport(Network) && canImport(Security)
     /// The one the app uses, so that every client shares what is known about each Mac.
     public static let standard = YapPhoneSyncE2EETransport(
-        base: YapNetworkTransport(), pins: YapKeychainPinStore())
+        base: YapNetworkTransport(), pins: YapKeychainPinStore(), identity: .thisIPhone)
     #endif
 
     /// What is known about one pairing while the app runs.
@@ -71,6 +71,9 @@ public final class YapPhoneSyncE2EETransport: YapSealingTransport, @unchecked Se
     /// Where a pin outlives the app, under the key's id.
     private let pins: YapE2EEPinStoring
     private let requireEncryption: Bool
+    /// Which Yap this is, said with every request to a paired Mac and inside the seal, so that the
+    /// Mac knows whom it can sync with. `nil` says nothing, as a Yap from before this does.
+    private let identity: YapSyncPeerInfo?
     private let now: @Sendable () -> Date
     private let lock = NSLock()
     private var state = State()
@@ -79,11 +82,12 @@ public final class YapPhoneSyncE2EETransport: YapSealingTransport, @unchecked Se
     /// do anything else.
     public init(
         base: YapSyncTransport, pins: YapE2EEPinStoring, requireEncryption: Bool = false,
-        now: @escaping @Sendable () -> Date = Date.init
+        identity: YapSyncPeerInfo? = nil, now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.base = base
         self.pins = pins
         self.requireEncryption = requireEncryption
+        self.identity = identity
         self.now = now
     }
 
@@ -96,20 +100,48 @@ public final class YapPhoneSyncE2EETransport: YapSealingTransport, @unchecked Se
     public func send(
         _ request: YapHTTPRequest, to endpoint: YapSyncEndpoint, timeout: TimeInterval, connectTimeout: TimeInterval
     ) async throws -> YapHTTPResponse {
-        let exchange = Exchange(endpoint: endpoint, timeout: timeout, connectTimeout: connectTimeout)
+        try await send(
+            request, Exchange(
+                endpoint: endpoint, timeout: timeout, connectTimeout: connectTimeout, requireEncryption: requireEncryption))
+    }
+
+    /// This transport for what may never be sent in the clear, whoever the Mac is and wherever it
+    /// was found. What is known about each pairing is shared with everything else that is sent.
+    public var requiringEncryption: YapSyncTransport { Strict(transport: self) }
+
+    private struct Strict: YapSyncTransport {
+        let transport: YapPhoneSyncE2EETransport
+
+        func send(_ request: YapHTTPRequest, to endpoint: YapSyncEndpoint, timeout: TimeInterval) async throws -> YapHTTPResponse {
+            try await send(request, to: endpoint, timeout: timeout, connectTimeout: timeout)
+        }
+
+        func send(
+            _ request: YapHTTPRequest, to endpoint: YapSyncEndpoint, timeout: TimeInterval, connectTimeout: TimeInterval
+        ) async throws -> YapHTTPResponse {
+            // Without a token there is no key, and such a request goes out as it is.
+            guard bearerToken(of: request) != nil else { throw noLongerSealed }
+            return try await transport.send(
+                request, Exchange(endpoint: endpoint, timeout: timeout, connectTimeout: connectTimeout, requireEncryption: true))
+        }
+    }
+
+    private func send(_ request: YapHTTPRequest, _ exchange: Exchange) async throws -> YapHTTPResponse {
         // Finding a Mac and pairing with it have no key to be sealed with.
         guard let token = Self.bearerToken(of: request) else { return try await deliver(request, exchange) }
+        var request = request
+        if let identity { request.headers.merge(identity.headers) { own, _ in own } }
         let keys = YapPhoneSyncE2EE.Keys(token: token)
         let pinned = try isPinned(keys)
 
         switch YapPhoneSyncE2EE.route(
-            pinned: pinned, advertised: isAdvertised(endpoint),
-            requireEncryption: requireEncryption || endpoint.isNearby)
+            pinned: pinned, advertised: isAdvertised(exchange.endpoint),
+            requireEncryption: exchange.requireEncryption || exchange.endpoint.isNearby)
         {
         case .sealed:
             do {
                 return try await sendSealed(request, keys, exchange)
-            } catch let error as YapPeerSyncError where error == Self.noLongerSealed && !pinned && !requireEncryption {
+            } catch let error as YapPeerSyncError where error == Self.noLongerSealed && !pinned && !exchange.requireEncryption {
                 // A Mac from before this, or not the Mac. Nothing was asked of it but that, so
                 // the next address, where it may be spoken to as before, can be tried.
                 throw YapPeerSyncError.unreachable("This Mac can't encrypt sync nearby.")
@@ -130,7 +162,7 @@ public final class YapPhoneSyncE2EETransport: YapSealingTransport, @unchecked Se
             // Refused in the clear by a Mac that can do this: it may be that this pairing is
             // sealed already, by another request while this one was on its way, or before the
             // pin was lost. The Mac did nothing with it, so it can be sent again.
-            if answer.status == 401, try isPinned(keys) || isAdvertised(endpoint),
+            if answer.status == 401, try isPinned(keys) || isAdvertised(exchange.endpoint),
                case .ready = try await hello(keys, exchange) {
                 return try await sendSealed(request, keys, exchange)
             }
@@ -149,11 +181,13 @@ public final class YapPhoneSyncE2EETransport: YapSealingTransport, @unchecked Se
     private struct Exchange {
         let endpoint: YapSyncEndpoint
         let connectTimeout: TimeInterval
+        let requireEncryption: Bool
         private let timeout: TimeInterval
         private let startedAt = ContinuousClock.now
 
-        init(endpoint: YapSyncEndpoint, timeout: TimeInterval, connectTimeout: TimeInterval) {
+        init(endpoint: YapSyncEndpoint, timeout: TimeInterval, connectTimeout: TimeInterval, requireEncryption: Bool) {
             self.endpoint = endpoint
+            self.requireEncryption = requireEncryption
             self.timeout = timeout
             self.connectTimeout = connectTimeout
         }
@@ -332,7 +366,7 @@ public final class YapPhoneSyncE2EETransport: YapSealingTransport, @unchecked Se
     }
 
     private func mustSeal(_ keys: YapPhoneSyncE2EE.Keys, _ exchange: Exchange) throws -> Bool {
-        try requireEncryption || exchange.endpoint.isNearby || isPinned(keys)
+        try exchange.requireEncryption || exchange.endpoint.isNearby || isPinned(keys)
     }
 
     /// From here on the pairing is sealed, whether or not that can be written down. Throws when

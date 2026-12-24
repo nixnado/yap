@@ -22,11 +22,15 @@ public enum YapRemoteMacTiming {
     /// What a Mac is doing: a small answer it has at hand.
     public static let statusTimeout: TimeInterval = 3.0
     /// The same with Quick Catch-Up in it, which the Mac may have to write first.
-    public static let catchUpTimeout: TimeInterval = 20.0
+    public static let catchUpTimeout: TimeInterval = 30.0
     /// Start, stop, pause and mark.
     public static let actionTimeout: TimeInterval = 6.0
     /// One piece of audio. A Mac slower than this is not keeping up with speech.
     public static let chunkTimeout: TimeInterval = 4.0
+    /// The same for a piece of `audioSeconds`: one that was put together after Stop is larger.
+    public static func chunkTimeout(audioSeconds: Double) -> TimeInterval {
+        chunkTimeout + max(0, audioSeconds - 2) * 0.2
+    }
     /// Dropping a stream is a courtesy to the Mac; nothing waits on it for long.
     public static let cancelTimeout: TimeInterval = 2.0
 
@@ -48,11 +52,15 @@ public enum YapRemoteMacTiming {
 /// The HTTP side of a paired Mac's remote session and of streaming compute.
 public struct YapRemoteMacAPI: Sendable {
     private let transport: YapSyncTransport
+    /// For what is never sent in the clear, whichever Mac it is: what is selected on it.
+    private let sealed: YapSyncTransport
     private let connectTimeout: TimeInterval
     private let routes = RouteMemory()
 
     public init(transport: YapSyncTransport, connectTimeout: TimeInterval = YapRemoteMacTiming.connectTimeout) {
         self.transport = transport
+        // Anything else is a test's, which stands in for the Mac itself.
+        sealed = (transport as? YapPhoneSyncE2EETransport)?.requiringEncryption ?? transport
         self.connectTimeout = connectTimeout
     }
 
@@ -60,6 +68,7 @@ public struct YapRemoteMacAPI: Sendable {
 
     public static let statusPath = "/v1/remote/status"
     public static let actionPath = "/v1/remote/action"
+    public static let selectionPath = "/v1/remote/selection"
     public static let streamChunkPath = "/v1/compute/stream/chunk"
     public static let streamFinishPath = "/v1/compute/stream/finish"
     public static let streamCancelPath = "/v1/compute/stream/cancel"
@@ -76,6 +85,10 @@ public struct YapRemoteMacAPI: Sendable {
 
     public static func actionRequest(token: String, body: YapRemoteMacActionRequest) throws -> YapHTTPRequest {
         try post(actionPath, token: token, body: body)
+    }
+
+    public static func selectionRequest(token: String) -> YapHTTPRequest {
+        YapHTTPRequest(method: "GET", path: selectionPath, headers: authorization(token))
     }
 
     public static func streamChunkRequest(token: String, body: YapComputeStreamChunkRequest) throws -> YapHTTPRequest {
@@ -174,6 +187,29 @@ public struct YapRemoteMacAPI: Sendable {
         return Self.filledIn(answer, from: mac)
     }
 
+    // MARK: Reach
+
+    /// `GET /v1/remote/selection`: the text selected on `mac` right now.
+    ///
+    /// A Mac that hands none over says why, and that is an answer (`.declined`). What is thrown is a
+    /// `YapComputeFailure`: `.unsupported` is a Mac from before Reach. A Mac that cannot encrypt is
+    /// not asked at all, also when everything else still goes to it in the clear.
+    ///
+    /// - Parameter isPrivacyLocked: this iPhone's Privacy Lock, read from the store each time. It is
+    ///   asked before the Mac is, and again before anything in the answer is decoded.
+    public func fetchSelection(
+        on mac: YapPairedMac,
+        now: @Sendable () -> Date = { Date() },
+        isPrivacyLocked: @Sendable () -> Bool
+    ) async throws -> YapReachSelectionOutcome {
+        guard !isPrivacyLocked() else { return .privacyLocked }
+        let askedAt = now()
+        let request = Self.selectionRequest(token: mac.token)
+        let response = try await exchange(request, with: mac, over: sealed, timeout: YapRemoteMacTiming.actionTimeout)
+        guard !isPrivacyLocked() else { return .privacyLocked }
+        return try Self.answer(YapReachSelectionResponse.self, in: response).outcome(from: mac, askedAt: askedAt)
+    }
+
     // MARK: Streaming Compute
 
     /// `POST /v1/compute/stream/chunk`: the next piece of audio in, the words so far out.
@@ -184,7 +220,10 @@ public struct YapRemoteMacAPI: Sendable {
         guard let http = try? Self.streamChunkRequest(token: mac.token, body: request) else {
             throw YapComputeFailure.badResponse
         }
-        let response = try await exchange(http, with: mac, timeout: YapRemoteMacTiming.chunkTimeout)
+        // Three bytes of audio are four characters, and a sample is two bytes.
+        let seconds = Double(request.audioBase64.utf8.count) * 3 / 8 / Double(max(1, request.sampleRate))
+        let response = try await exchange(
+            http, with: mac, timeout: YapRemoteMacTiming.chunkTimeout(audioSeconds: seconds))
         return try Self.answer(YapComputeStreamChunkResponse.self, in: response)
     }
 
@@ -265,8 +304,10 @@ public struct YapRemoteMacAPI: Sendable {
     private func exchange(
         _ request: YapHTTPRequest,
         with mac: YapPairedMac,
+        over other: YapSyncTransport? = nil,
         timeout: TimeInterval
     ) async throws -> YapHTTPResponse {
+        let transport = other ?? transport
         guard !mac.token.isEmpty else { throw YapComputeFailure.unauthorized }
         let candidates = candidates(for: mac)
         guard !candidates.isEmpty else { throw YapComputeFailure.unreachable }
@@ -742,7 +783,7 @@ public enum YapRemoteMacSessionSelector {
     public static func isPassing(_ failure: YapComputeFailure) -> Bool {
         switch failure {
         case .unreachable, .timeout, .busy: return true
-        case .disabled, .unavailable, .unauthorized, .unsupported, .badResponse, .server: return false
+        case .disabled, .unavailable, .unauthorized, .unsupported, .badResponse, .server, .tooLong: return false
         }
     }
 
@@ -981,6 +1022,40 @@ public struct YapAudioStreamChunker: Sendable {
     /// `nil` when the audio ended exactly on a piece.
     public mutating func finish() -> YapComputeStreamChunkRequest? {
         pending.isEmpty ? nil : cut()
+    }
+
+    /// The most audio one piece holds once pieces are put together. A Mac takes 30 seconds and
+    /// 2 MB in one; this is 1.1 MB.
+    public static let mergedChunkSeconds: Double = 25
+
+    /// `pieces`, in as few requests as they fit in. For a dictation that has been stopped:
+    /// nobody is watching its words any more, so they say that nothing was spoken in them, and
+    /// a Mac adds them without looking at the take so far. `finish` has it read all of it.
+    ///
+    /// Each goes by the first number that is in it. A Mac takes a gap, and nothing twice.
+    public static func merged(
+        _ pieces: [YapComputeStreamChunkRequest], maxSeconds: Double = mergedChunkSeconds
+    ) -> [YapComputeStreamChunkRequest] {
+        var merged: [YapComputeStreamChunkRequest] = []
+        var audio = Data()
+        var first: YapComputeStreamChunkRequest?
+        func close() {
+            guard var piece = first else { return }
+            piece.audioBase64 = audio.base64EncodedString()
+            piece.isSpeech = false
+            merged.append(piece)
+            audio = Data()
+            first = nil
+        }
+        for piece in pieces {
+            // Yap packed it a moment ago, so it is always there.
+            let more = piece.audio ?? Data()
+            if Double(audio.count + more.count) > maxSeconds * Double(piece.sampleRate) * 2 { close() }
+            if first == nil { first = piece }
+            audio.append(more)
+        }
+        close()
+        return merged
     }
 
     private mutating func cut() -> YapComputeStreamChunkRequest {

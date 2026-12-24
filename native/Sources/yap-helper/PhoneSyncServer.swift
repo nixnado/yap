@@ -166,6 +166,20 @@ enum PhoneSyncNetwork {
     }
 
     /// `100.64.0.0/10` (RFC 6598), the range Tailscale hands out.
+    /// Two private IPv4 addresses with the first three numbers in common. Not over Tailscale, which
+    /// reaches this Mac from anywhere.
+    static func isSameNetwork(_ one: NWEndpoint.Host, _ other: NWEndpoint.Host) -> Bool {
+        func octets(_ host: NWEndpoint.Host) -> [UInt8]? {
+            switch host {
+            case .ipv4(let address): return Array(address.rawValue)
+            case .ipv6(let address): return address.asIPv4.map { Array($0.rawValue) }
+            default: return nil
+            }
+        }
+        guard let one = octets(one), let other = octets(other), isPrivateIPv4(one), !isTailscaleIPv4(one) else { return false }
+        return one.prefix(3) == other.prefix(3)
+    }
+
     static func isTailscaleIPv4(_ octets: [UInt8]) -> Bool {
         octets.count == 4 && octets[0] == 100 && (octets[1] & 0xC0) == 64
     }
@@ -316,6 +330,9 @@ final class YapPhoneSyncServer: @unchecked Sendable {
     /// for a polish, which may take a long text a piece at a time, and for a catch-up asked for
     /// from an iPhone.
     static let computeResponseTimeout: TimeInterval = 120
+    /// The same for a meeting's voices, which may be an hour of them. As long as the iPhone waits
+    /// (`YapMacParityEndpoint.isolateVoice.timeout`).
+    static let isolateVoiceResponseTimeout: TimeInterval = 600
     /// A paired iPhone sending more than `maxBodyBytes` of audio or of a photo gets this many
     /// times as long to send it, since a tailnet over a mobile network is slow uphill.
     static let largeBodyTimeoutFactor: Double = 4
@@ -534,6 +551,7 @@ final class YapPhoneSyncServer: @unchecked Sendable {
         if mode.advertise {
             var record = NWTXTRecord()
             record["v"] = PhoneSyncProtocol.version
+            for (key, value) in engine.reportedPeer?.bonjourFields ?? [:] { record[key] = value }
             listener.service = NWListener.Service(
                 name: PhoneSyncText.truncated(serviceName ?? engine.macName, utf8Bytes: 63),
                 type: PhoneSyncProtocol.serviceType, domain: nil,
@@ -624,6 +642,19 @@ final class YapPhoneSyncServer: @unchecked Sendable {
     }
 
     // MARK: Connections
+
+    /// How long answering a request for `path` and sending the reply may take. A sealed request
+    /// names its path in the clear, so it is given as long as any other.
+    static func responseTimeout(for path: String) -> TimeInterval {
+        if path == PhoneSyncParityExtraRoute.isolateVoice.rawValue { return isolateVoiceResponseTimeout }
+        // A catch-up recognizes what Ambient has not transcribed yet and then asks the LLM, so
+        // it is given as long as a transcription is.
+        // So is the end of a pairing: someone has to say yes at this Mac.
+        let isLong = PhoneSyncComputeRoute.isWork(path) || PhoneSyncParityExtraRoute.isServed(path)
+            || PhoneSyncRemoteRoute.isRemote(path) || path == PhoneSyncPairV2.finishPath
+            || path == YapperHandoff.path
+        return isLong ? computeResponseTimeout : responseTimeout
+    }
 
     private func accept(_ connection: NWConnection) {
         guard wanted, sessions.count < Self.maxConnections,
@@ -727,6 +758,8 @@ final class YapPhoneSyncServer: @unchecked Sendable {
         // Only pairing and syncing hand an address back, so only they look the interfaces up.
         let finishesPairing = request.path == PhoneSyncPairV2.finishPath
         let isPairing = request.path == "/v1/pair" || finishesPairing
+        // Both wait for somebody at this Mac to say yes.
+        let asksSomebody = finishesPairing || request.path == YapperHandoff.path
         let known = isPairing || request.path == "/v1/sync" ? addresses() : nil
         let local = isPairing ? known.flatMap { PhoneSyncNetwork.pairingHost(dialed: dialed, addresses: $0) } : nil
         var info = PhoneSyncConnectionInfo(localHost: local, port: port, tailscaleHost: known?.tailscale)
@@ -734,19 +767,16 @@ final class YapPhoneSyncServer: @unchecked Sendable {
             info.isLinkLocal = PhoneSyncNetwork.isLinkLocal(remote) || (dialed.map(PhoneSyncNetwork.isLinkLocal) ?? false)
             info.isPeerToPeer = PhoneSyncNetwork.isPeerToPeer(
                 remote, interfaces: session.connection.currentPath?.availableInterfaces.map(\.name) ?? [])
+            info.isSameNetwork = dialed.map { PhoneSyncNetwork.isSameNetwork($0, remote) } ?? false
         }
         // A whole take, a piece of a stream or the end of one: the recognizer or the LLM is asked.
-        let isCompute = PhoneSyncComputeRoute.isWork(request.path) || PhoneSyncParityExtraRoute.isServed(request.path)
+        let isCompute = PhoneSyncComputeRoute.isWork(request.path)
+            || PhoneSyncParityExtraRoute(rawValue: request.path).map {
+                PhoneSyncParityExtraRoute.served.contains($0) && $0.needsCompute
+            } == true
         // Watching or steering this Mac's session: someone is looking at an iPhone, waiting.
         let isRemote = PhoneSyncRemoteRoute.isRemote(request.path)
-        // A catch-up recognizes what Ambient has not transcribed yet and then asks the LLM, so
-        // it is given as long as a transcription is.
-        // So is the end of a pairing: someone has to say yes at this Mac.
-        setDeadline(
-            session,
-            after: isCompute || isRemote || finishesPairing ? Self.computeResponseTimeout : Self.responseTimeout
-        ) {
-            [weak self, weak session] in
+        setDeadline(session, after: Self.responseTimeout(for: request.path)) { [weak self, weak session] in
             guard let self, let session else { return }
             self.close(session)
         }
@@ -762,15 +792,20 @@ final class YapPhoneSyncServer: @unchecked Sendable {
         }
         // Stopped when the caller goes away first, so a catch-up nobody will read lets go of
         // the recognizer and the LLM too.
-        if isCompute || isRemote || finishesPairing {
+        if isCompute || isRemote || asksSomebody {
             session.work = work
-            if finishesPairing { watchForHangUp(session) }
+            // A clean-up nobody waits for any more would keep the compute slot, and the only place
+            // for a large body, for as long as ten minutes.
+            if asksSomebody || request.path == PhoneSyncParityExtraRoute.isolateVoice.rawValue {
+                watchForHangUp(session)
+            }
         }
     }
 
     /// An iPhone that hangs up while someone at this Mac is being asked about it, perhaps because
-    /// the codes differed there, is not paired: the question goes away with it. It has sent its
-    /// whole request, so all there is left to read is the end.
+    /// the codes differed there, is not paired: the question goes away with it. So does the work on
+    /// a meeting's voices when its iPhone stops waiting. It has sent its whole request, so all
+    /// there is left to read is the end.
     private func watchForHangUp(_ session: Session) {
         session.connection.receive(minimumIncompleteLength: 1, maximumLength: 1024) {
             [weak self, weak session] _, _, isComplete, error in
@@ -864,6 +899,8 @@ struct PhoneSyncSnapshot: Equatable, Sendable {
     /// An iPhone that knows the code, waiting for a yes.
     var approval: PhoneSyncPairingRequest?
     var devices: [PhoneSyncDevice] = []
+    /// By device identifier: why that iPhone does not sync, and which end has to be updated.
+    var versionProblems: [String: YapSyncCompatibility] = [:]
 }
 
 /// Observed only by the iPhone Sync section, so a sync never redraws the rest of Settings.
@@ -885,8 +922,8 @@ final class PhoneSyncService {
     private var expiry: DispatchWorkItem?
     private let work = DispatchQueue(label: "yap.phone-sync.service", qos: .utility)
 
-    init(host: PhoneSyncEngine.Host, model: PhoneSyncModel) {
-        engine = PhoneSyncEngine(host: host)
+    init(host: PhoneSyncEngine.Host, model: PhoneSyncModel, devices: PhoneSyncDeviceStore = PhoneSyncDeviceStore()) {
+        engine = PhoneSyncEngine(host: host, devices: devices)
         server = YapPhoneSyncServer(engine: engine)
         self.model = model
         engine.onChange = { [weak self] in self?.refresh() }
@@ -937,6 +974,7 @@ final class PhoneSyncService {
 
     func unpair(_ deviceId: String) {
         engine.devices.unpair(deviceId: deviceId)
+        engine.versions.forget(deviceId)
         refresh()
     }
 
@@ -949,7 +987,7 @@ final class PhoneSyncService {
                 isRunning: status.isRunning, port: status.port, advertising: status.advertising,
                 error: status.error, macName: self.engine.macName, addresses: PhoneSyncNetwork.addresses(),
                 pairing: self.engine.pairing.current, approval: self.engine.approvals.current,
-                devices: self.engine.devices.devices)
+                devices: self.engine.devices.devices, versionProblems: self.engine.versions.problems)
             DispatchQueue.main.async { [weak self] in
                 guard let model = self?.model, model.snapshot != snapshot else { return }
                 model.snapshot = snapshot

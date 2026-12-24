@@ -1671,7 +1671,7 @@ final class YapBuild10MeetingTests: XCTestCase {
         XCTAssertTrue(captured.contains("?? YapSpeakerLabel.unknown"))
         // The last words of a meeting deleted before they were transcribed are not
         // written down after it, and it is not announced as saved.
-        let dropped = try XCTUnwrap(captured.range(of: "if let meetingId, !meetings.contains(where: { $0.id == meetingId }) { return }"))
+        let dropped = try XCTUnwrap(captured.range(of: "if let meetingId, !meetings.contains(where: { $0.id == meetingId }) { return nil }"))
         XCTAssertLessThan(dropped.lowerBound, try XCTUnwrap(captured.range(of: "recordTurn(")).lowerBound)
         XCTAssertTrue(model.contains("announces: announces && kept"))
         // A turn that came to nothing is not counted as somebody's voice.
@@ -1699,17 +1699,20 @@ final class YapBuild10MeetingTests: XCTestCase {
         // back. The names are read in the store, in the step that writes them...
         XCTAssertFalse(settle.contains("refinedLabels("))
         XCTAssertFalse(model.contains("relabelSpeakers"))
-        let away = try XCTUnwrap(settle.range(of: "session.refinedAssignments()"))
+        let away = try XCTUnwrap(settle.range(of: "await YapMeetingSpeakerSession.settledAssignments(of: current)"))
         XCTAssertFalse(settle[..<away.lowerBound].contains("$0.speaker"), "names are noted before the wait")
         let written = try XCTUnwrap(settle.range(of: "store.settleSpeakers(assignments, inSession: id)"))
-        // ...and not at all for a meeting that was deleted while it was away.
-        let still = try XCTUnwrap(settle.range(of: "guard speakerSessions[id] != nil, meetings.contains(where: { $0.id == id }) else { return }"))
-        XCTAssertLessThan(away.lowerBound, still.lowerBound)
-        XCTAssertLessThan(still.lowerBound, written.lowerBound)
+        // ...and not at all for a meeting that was deleted while it was away: the session is asked
+        // for again after every wait (`YapMeetingSpeakerSession.settled`), and there is none then.
+        let current = block(in: settle, from: "let current: @MainActor () async -> YapMeetingSpeakerSession? = {")
+        XCTAssertTrue(current.contains("guard let self, self.meetings.contains(where: { $0.id == id }) else { return nil }"))
+        XCTAssertTrue(current.contains("return self.speakerSessions[id]"))
+        XCTAssertLessThan(away.lowerBound, written.lowerBound)
+        XCTAssertFalse(settle[away.upperBound..<written.lowerBound].contains("await"), "nothing changes in between")
         let speakers = code(try source("YapCore/Sources/YapCore/YapMobileSpeakerClusterer.swift"))
         XCTAssertFalse(speakers.contains("func relabelSpeakers"))
         XCTAssertFalse(speakers.contains("func relabeling"))
-        XCTAssertTrue(settle.contains("meetings[index].speakerEngine = session.engine"))
+        XCTAssertTrue(settle.contains("meetings[index].speakerEngine = engine"))
 
         // Deleting a meeting takes its voices, the cover picked for it and the cover made.
         let delete = block(in: model, from: "func deleteMeeting(id: String) {")
@@ -1775,7 +1778,8 @@ final class YapBuild10MeetingTests: XCTestCase {
             XCTAssertTrue(payload.contains("changed") || payload.contains(".count"), event)
         }
 
-        // The microphone path measures the voice of a meeting's utterance and of nothing else.
+        // The microphone path measures the voice of a meeting's utterance, and in Ambient Listening
+        // only what tells its speakers apart in memory (`YapCatchUpPhoneTests`).
         let speech = code(try source("Yap/Services/YapSpeechService.swift"))
         let measure = block(in: speech, from: "private nonisolated static func measureVoice(of captured: YapCapturedUtterance) async -> YapVoiceprint? {")
         XCTAssertTrue(measure.contains("guard let meeting = captured.meetingId else { return nil }"))
@@ -1862,7 +1866,7 @@ final class YapBuild10MeetingTests: XCTestCase {
         let actions = block(in: detail, from: "private func actions(_ entry: YapMeetingLibraryEntry) -> some View {")
         XCTAssertTrue(actions.contains("if !isPrivacyLocked {\n                Button {\n                    if entry.brief.isEmpty {"))
         XCTAssertTrue(block(in: detail, from: "private func photos(of entry: YapMeetingLibraryEntry) -> [YapVisualMoment] {")
-            .contains("guard !isPrivacyLocked, let uuid = entry.uuid else { return [] }"))
+            .contains("guard !isPrivacyLocked, !visual.isPrivacyLocked, let uuid = entry.uuid else { return [] }"))
 
         // The library shows no cover while the lock is on, a photo chosen as one included.
         let library = code(try source("Yap/Services/YapEditorialLibraryModel.swift"))
@@ -1900,7 +1904,7 @@ final class YapBuild10MeetingTests: XCTestCase {
         let app = try sources(ofTarget: "Yap")
         for file in ["YapMobileDiarizer.swift", "YapMeetingArtworkGenerator.swift", "YapMeetingCoverRenderer.swift"] {
             XCTAssertTrue(app.contains("/* \(file) in Sources */"), file)
-            for other in ["YapKeyboard", "YapLiveActivity", "YapLockedCameraCapture"] {
+            for other in ["YapKeyboard", "YapLiveActivity", "YapShareExtension", "YapLockedCameraCapture"] {
                 XCTAssertFalse(try sources(ofTarget: other).contains(file), "\(file) in \(other)")
             }
         }

@@ -82,6 +82,8 @@ struct AmbientSyncedPhoto: Identifiable, Equatable, Sendable {
     /// Which picture its file holds, and whether it is locked. Another one of the same size is
     /// another revision.
     var revision: String = ""
+    /// The look the iPhone took it with. Only ever drawn: its file is the photo as it was taken.
+    var look: YapLookRecipe? = nil
 
     var kindLabel: String {
         switch kind {
@@ -654,9 +656,14 @@ enum AmbientOfflineForget {
         for id in target.ids {
             MeetingRetentionManager.permanentlyDeleteSession(id: id, root: root)
         }
-        AmbientOpenLoopStore.prune(sessionIds: target.ids, since: target.cutoff, in: loopsURL)
-        AmbientTimelineStore.pruneCues(
+        let loopsBefore = Set(AmbientOpenLoopStore.load(from: loopsURL).map(\.id))
+        let loops = AmbientOpenLoopStore.prune(sessionIds: target.ids, since: target.cutoff, in: loopsURL)
+        let cuesBefore = Set(AmbientTimelineStore.loadCues(from: cuesURL).map(\.id))
+        let cues = AmbientTimelineStore.pruneCues(
             sessionIds: target.ids, since: target.cutoff ?? target.episodeStart, in: cuesURL)
+        // Those that name no session did not leave the search index with one.
+        MeetingSearchIndex.holding(root)?.index.removeForgottenSync(
+            cues: cuesBefore.subtracting(cues.map(\.id)), loops: loopsBefore.subtracting(loops.map(\.id)))
         // Photos a paired iPhone sent for those episodes, or in that time, with their day covers.
         var environment = PhoneSyncMediaEnvironment()
         environment.root = mediaRoot
@@ -1088,7 +1095,7 @@ extension AmbientTimelineStore {
             dateKey: record.dateKey, caption: locked ? nil : record.caption, ocrText: locked ? nil : record.ocrText,
             attachedTo: record.attachedTo, sessionId: record.ambientSession, imageURL: imageURL, bytes: record.bytes,
             meetingId: record.meetingSession,
-            revision: "\(stamp.inode)-\(stamp.size)-\(stamp.modified)\(locked ? "-locked" : "")")
+            revision: "\(stamp.inode)-\(stamp.size)-\(stamp.modified)\(locked ? "-locked" : "")", look: record.look)
     }
 
     /// The moment a photo is shown in, or nil when it stands on the rail by itself.

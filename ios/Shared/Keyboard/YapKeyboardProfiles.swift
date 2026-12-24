@@ -45,6 +45,7 @@ public extension YapKeyboardProfileOverride {
         } else if darkroomEnabled == false {
             preferences.customization.fields.darkroom.isEnabled = false
         }
+        preferences.customization.silent = applied(to: preferences.customization.silent)
         return preferences
     }
 
@@ -163,6 +164,13 @@ struct YapKeyboardMemory {
     var prefersReed: Bool? {
         get { defaults.object(forKey: prefix + "prefersReed") as? Bool }
         nonmutating set { defaults.set(newValue, forKey: prefix + "prefersReed") }
+    }
+
+    /// How many hands-free dictations were taken on this keyboard, as far as it matters to somebody
+    /// who is new to it (`YapDictationBar.coachedTakes`).
+    var handsFreeTakes: Int {
+        get { defaults.integer(forKey: prefix + "handsFreeTakes") }
+        nonmutating set { defaults.set(newValue, forKey: prefix + "handsFreeTakes") }
     }
 
     /// The "Reset Keyboard Dictionary" this keyboard last acted on.

@@ -67,6 +67,9 @@ public final class YapSemanticSearchModel: ObservableObject {
         return found.hits
     }
 
+    /// What is being looked for now.
+    public func query(_ scope: Scope) -> String { queries[scope] ?? "" }
+
     // MARK: What May Be Searched
 
     /// Privacy Lock. When it engages every vector, every result and every document is gone
@@ -138,6 +141,24 @@ public final class YapSemanticSearchModel: ObservableObject {
             guard !Task.isCancelled, let self, self.queries[scope] == query else { return }
             self.found[scope] = Found(query: query, hits: index.current(hits, ticket: ticket))
         }
+    }
+
+    /// What both tabs have that means something like `query`, best first, without touching what they
+    /// show. For Ask the Tape. Nothing under Privacy Lock, also when it came on meanwhile.
+    public func lookUp(_ query: String) async -> [YapSemanticHit] {
+        let query = Self.trimmed(query)
+        var all: [YapSemanticHit] = []
+        for scope in Scope.allCases {
+            let index = index(scope)
+            guard !query.isEmpty, let ticket = index.ticket(), let documents = documents[scope] else { continue }
+            let work = Task.detached(priority: .userInitiated) { index.search(query, in: documents, ticket: ticket) }
+            let hits = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+            guard !Task.isCancelled else { return [] }
+            all += index.current(hits, ticket: ticket)
+        }
+        // The first scope may have been looked through before the lock came on.
+        guard Scope.allCases.allSatisfy({ self.index($0).ticket() != nil }) else { return [] }
+        return all.sorted { $0.score > $1.score }
     }
 
     /// For tests: until the search that is running has shown what it found.

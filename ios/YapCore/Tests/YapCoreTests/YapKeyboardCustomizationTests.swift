@@ -603,7 +603,8 @@ final class YapKeyboardCustomizationTests: XCTestCase {
 
     func testTheBarIsTheUsersToArrange() throws {
         var bar = YapCommandBarLayout()
-        let everything = YapCommandBarLayout.Context(canUndo: true, hasMathResult: true, hasClipboard: true)
+        let everything = YapCommandBarLayout.Context(
+            canUndo: true, hasMathResult: true, hasClipboard: true, offersPocket: true, offersReply: true)
         XCTAssertEqual(bar.visibleModules(in: everything), [.mic, .suggestions, .snippets, .catchUp], "as it always was")
         for module in YapCommandBarModule.allCases { bar.set(module, isOn: true) }
         bar.move(.toneDial, to: 0)
@@ -628,7 +629,7 @@ final class YapKeyboardCustomizationTests: XCTestCase {
         // A module this build has never heard of goes, and one that is missing is put last, off.
         let other = try JSONDecoder().decode(
             YapCommandBarLayout.self, from: Data(#"{"slots":[{"module":"hologram","isOn":true},{"module":"catchUp","isOn":true}]}"#.utf8))
-        XCTAssertEqual(other.slots.count, 9)
+        XCTAssertEqual(other.slots.count, 11)
         XCTAssertEqual(other.visibleModules(in: everything), [.catchUp])
     }
 
@@ -694,7 +695,7 @@ final class YapKeyboardCustomizationTests: XCTestCase {
         XCTAssertEqual(tabs.tabs(isPrivacyLocked: false), YapKeyboardDrawer.allCases)
         tabs.move(.stickers, to: 0)
         tabs.setHidden(true, .emoji)
-        XCTAssertEqual(tabs.tabs(isPrivacyLocked: false), [.stickers, .kaomoji, .clipboard])
+        XCTAssertEqual(tabs.tabs(isPrivacyLocked: false), [.stickers, .kaomoji, .clipboard, .notes])
         XCTAssertEqual(tabs.tabs(isPrivacyLocked: true), [.kaomoji])
         tabs.setHidden(true, .kaomoji)
         XCTAssertEqual(tabs.tabs(isPrivacyLocked: true).count, 1, "never none")
@@ -1240,15 +1241,17 @@ final class YapKeyboardCustomizationTests: XCTestCase {
         XCTAssertEqual(old.backspaceSwipeSensitivity, 1)
         XCTAssertTrue(old.useAmbientContextForPredictions)
         // Written again it is the same file, key for key and value for value, with the two
-        // settings Build 15 added and the two of Build 16 at their defaults.
+        // settings Build 15 added, the two of Build 16 and the one for follow-ups at their defaults.
         func object(_ data: Data) throws -> NSDictionary { try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? NSDictionary) }
         let again = NSMutableDictionary(dictionary: try object(encoder.encode(old)))
         XCTAssertEqual(again["backspaceSwipeSensitivity"] as? Double, 1)
         XCTAssertEqual(again["useAmbientContextForPredictions"] as? Bool, true)
+        XCTAssertEqual(again["suggestsFollowUps"] as? Bool, true)
         XCTAssertEqual(again["holdSpaceLens"] as? Bool, true)
         XCTAssertEqual(again["dragAnimationStyle"] as? String, "theme")
         again.removeObjects(forKeys: [
-            "backspaceSwipeSensitivity", "useAmbientContextForPredictions", "holdSpaceLens", "dragAnimationStyle"
+            "backspaceSwipeSensitivity", "useAmbientContextForPredictions", "holdSpaceLens", "dragAnimationStyle",
+            "suggestsFollowUps"
         ])
         XCTAssertEqual(again, try object(Data(build13.utf8)))
         XCTAssertEqual(YapKeyboardRuntimeSettings(preferences: old).customization, .default)
@@ -1274,7 +1277,10 @@ final class YapKeyboardCustomizationTests: XCTestCase {
                 colorway: .blank, profile: .pbtDish, legendStyle: .graduatedBlank, legendFont: .condensedDIN,
                 subLegends: .onHold, caseBehavior: .smallCaps, rowSculpt: .cherry,
                 artisans: YapArtisanKeys(return: .resin, space: .knurledBrass, mic: .shutterButton),
-                accents: YapEditionAccents(action: YapAccentTint(0x00FF7F)), reactiveInk: .phosphorDecay,
+                functionKeys: YapFunctionKeyCustomization([
+                    .delete: YapFunctionKeyStyle(color: .swatch(.vermilion), finish: .outline),
+                    .returnKey: YapFunctionKeyStyle(color: .custom(hex: 0x00FF7F))
+                ]), reactiveInk: .phosphorDecay,
                 underglow: YapUnderglow(isEnabled: true, intensity: 0.3), seams: YapSeamTuning(keyGap: 2, cornerRadius: 4, frostTint: 0.5),
                 spacebar: YapEngravedSpacebar(mode: .customText, text: "yap"), callout: .nixie, suggestionDress: .underlines,
                 patinaEnabled: true, hapticHoming: true, glideTrailNodes: true),
@@ -1295,7 +1301,8 @@ final class YapKeyboardCustomizationTests: XCTestCase {
                 darkroom: YapDarkroomSchedule(isEnabled: true, startMinute: 5), closesShutterWhenLocked: true),
             fusion: YapVoiceFusionConfig(
                 modifiers: YapVoiceModifierMap(isEnabled: true, [.code: .none]), speakToPick: true, tone: .bullets, blend: 0.4,
-                landing: .proofStrip, micCap: .warmthLampRing))
+                landing: .proofStrip, micCap: .warmthLampRing),
+            silent: YapSilentTypingConfig().switched(on: true))
     }
 
     func testTheWholeStudioIsSavedAndReadBack() throws {
@@ -1331,8 +1338,9 @@ final class YapKeyboardCustomizationTests: XCTestCase {
         XCTAssertFalse(read.autoCorrection)
         XCTAssertNil(studio.craft.profile)
         XCTAssertEqual(studio.craft.legendStyle, .sidePrint)
-        XCTAssertNil(studio.craft.accents.space)
-        XCTAssertEqual(studio.craft.accents.delete, YapAccentTint(0x112233))
+        XCTAssertTrue(studio.craft.functionKeys[.space].isMatchTheme)
+        XCTAssertEqual(studio.craft.functionKeys[.delete], YapFunctionKeyStyle(color: .custom(hex: 0x112233)))
+        XCTAssertEqual(studio.craft.accents, YapEditionAccents(), "an accent is one of the function keys now")
         XCTAssertNil(studio.craft.seams.keyGap)
         XCTAssertEqual(studio.craft.seams.cornerRadius, 14)
         XCTAssertEqual(studio.layout.alphaLayout, .qwerty)

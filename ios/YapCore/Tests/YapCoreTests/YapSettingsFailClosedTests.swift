@@ -27,7 +27,7 @@ final class YapSettingsFailClosedTests: XCTestCase {
     }
 
     private func saved(locked: Bool) throws -> Data {
-        store.saveSettings(YapSettings(privacyLockEnabled: locked, autoCopyDictations: true))
+        store.saveSettings(YapSettings(privacyLockEnabled: locked, autoCopyDictations: true), explicitUnlock: !locked)
         return try Data(contentsOf: file)
     }
 
@@ -276,7 +276,7 @@ final class YapSettingsFailClosedTests: XCTestCase {
         }
         // The lock that could not be saved counts once there is a lock file again.
         try files.removeItem(at: lock)
-        XCTAssertTrue(store.saveSettings(YapSettings(privacyLockEnabled: false)))
+        XCTAssertTrue(store.saveSettings(YapSettings(privacyLockEnabled: false), explicitUnlock: true))
         XCTAssertEqual(store.savedPrivacyLock(), .off(generation: 1))
     }
 
@@ -299,7 +299,7 @@ final class YapSettingsFailClosedTests: XCTestCase {
         XCTAssertFalse(store.isPrivacyLockConfirmedOff(), "the copy in the defaults has it on")
         // By another process, which knows nothing of what this one could not save.
         let other = YapSharedStore(customContainerURL: folder, customDefaults: defaults, enableDarwinNotifications: false)
-        XCTAssertTrue(other.saveSettings(YapSettings(privacyLockEnabled: false)))
+        XCTAssertTrue(other.saveSettings(YapSettings(privacyLockEnabled: false), explicitUnlock: true))
         XCTAssertGreaterThanOrEqual(other.loadSettings().privacyLockGeneration, behind)
         XCTAssertTrue(other.isPrivacyLockConfirmedOff())
     }
@@ -605,17 +605,35 @@ final class YapSettingsFailClosedTests: XCTestCase {
     func testThePageOfAPhotoPlaysAndSharesOnlyTheCopy() throws {
         let ios = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let page = try String(contentsOf: ios.appendingPathComponent("Yap/Views/YapVisualMomentViews.swift"), encoding: .utf8)
-        XCTAssertTrue(page.contains("ShareLink(item: staged.url)"))
-        XCTAssertEqual(page.components(separatedBy: "ShareLink(").count, 2)
-        XCTAssertTrue(page.contains("copy.map { AVPlayer(url: $0.url) }"))
-        XCTAssertEqual(page.components(separatedBy: "AVPlayer(").count, 2)
-        // The copy goes with the page, and when the lock comes on.
-        for start in [".onChange(of: isPrivacyLocked, initial: true)", ".onDisappear {"] {
-            let block = try XCTUnwrap(page.components(separatedBy: start).last?.components(separatedBy: "\n        }").first)
-            XCTAssertTrue(block.contains("dropStagedCopy()"), start)
-            XCTAssertTrue(block.contains("player = nil"), start)
+        func source(_ path: String) throws -> String {
+            try String(contentsOf: ios.appendingPathComponent("Yap/\(path).swift"), encoding: .utf8)
         }
+        func body(_ start: String, in text: String) throws -> String {
+            try XCTUnwrap(XCTUnwrap(text.components(separatedBy: start).dropFirst().first).components(separatedBy: "\n    }\n").first)
+        }
+        let model = try source("Services/YapMediaViewerModel")
+        XCTAssertTrue(model.contains("YapMomentExport.staged($0.0, in: $0.1, access: access, store: store)"))
+        XCTAssertTrue(model.contains("self.present(copies.map(\\.url), from: presenter)"))
+        XCTAssertEqual(model.components(separatedBy: "UIActivityViewController(activityItems:").count, 2)
+        for path in ["Views/YapMediaViewerController", "Views/YapMediaViewerChrome", "Views/YapMomentInspector", "Views/YapMomentGrid"] {
+            let text = try source(path)
+            XCTAssertFalse(text.contains("ShareLink("), path)
+            XCTAssertFalse(text.contains("UIActivityViewController("), path)
+        }
+        let clip = try source("Services/YapClipPlayback")
+        XCTAssertTrue(clip.contains("AVPlayerItem(url: copy.url)"))
+        XCTAssertEqual(clip.components(separatedBy: "AVPlayerItem(").count, 2)
+        XCTAssertEqual(clip.components(separatedBy: "AVPlayer(").count, 2)
+        // The copy goes with the page, and when the lock comes on.
+        let evicts = try body("    func evict() {", in: clip)
+        for part in ["player.pause()", "player.replaceCurrentItem(with: nil)", "staged?.remove()", "staged = nil"] {
+            XCTAssertTrue(evicts.contains(part), part)
+        }
+        for start in ["    func letGoForPrivacyLock() {", "    func closed() {"] {
+            XCTAssertTrue(try body(start, in: model).contains("evict()"), start)
+        }
+        XCTAssertTrue(try body("    private func evict() {", in: model).contains("clip.evict()"))
+        XCTAssertTrue(try body("    func dismiss() {", in: model).contains("dropCopies()"))
         for case let url as URL in try XCTUnwrap(FileManager.default.enumerator(
             at: ios.appendingPathComponent("Yap"), includingPropertiesForKeys: nil)) where url.pathExtension == "swift" {
             let text = try String(contentsOf: url, encoding: .utf8)
@@ -679,9 +697,65 @@ final class YapSettingsFailClosedTests: XCTestCase {
         // Turned off by the user, it is off.
         var settings = store.loadSettings()
         settings.privacyLockEnabled = false
-        store.saveSettings(settings)
+        store.saveSettings(settings, explicitUnlock: true)
         XCTAssertFalse(store.loadPrivacyLockEnabled())
         XCTAssertTrue(store.isPrivacyLockConfirmedOff())
+    }
+
+    /// The file says that the lock is off and the copy in the defaults that it is on, or the other
+    /// way round. The settings that are read, changed and saved again say what the file does.
+    func testSavingAnotherSettingDoesNotSettleCopiesThatDoNotAgree() throws {
+        let on = try saved(locked: true), off = try saved(locked: false)
+        let word = YapVocabularyEntry(spokenForm: "yap", replacement: "Yap")
+        for (inFile, inDefaults) in [(off, on), (on, off), (off, Data("{".utf8))] {
+            try inFile.write(to: file)
+            defaults.set(inDefaults, forKey: Self.key)
+            XCTAssertFalse(store.isPrivacyLockConfirmedOff())
+            // As the sync does with the words a Mac sent.
+            var settings = store.loadSettings()
+            XCTAssertEqual(settings.privacyLockEnabled, inFile == on)
+            settings.vocabulary = [word]
+            settings.privacyLockEnabled = false
+            for _ in 0..<2 {
+                XCTAssertTrue(store.saveSettings(settings))
+                assertLocked("nobody turned it off")
+                XCTAssertEqual(store.loadSettings().vocabulary.map(\.id), [word.id], "the words are saved")
+                XCTAssertEqual(try Data(contentsOf: file), defaults.data(forKey: Self.key), "and both say the same")
+            }
+
+            // The user does.
+            XCTAssertTrue(store.saveSettings(settings, explicitUnlock: true))
+            XCTAssertTrue(store.isPrivacyLockConfirmedOff())
+            XCTAssertEqual(try Data(contentsOf: file), defaults.data(forKey: Self.key))
+            // And it stays off when something else is saved after that.
+            XCTAssertTrue(store.saveSettings(store.loadSettings()))
+            XCTAssertTrue(store.isPrivacyLockConfirmedOff())
+        }
+    }
+
+    /// Only the switch says that the user turned the lock off, and a save that had to wait for it.
+    func testOnlyTheSwitchTurnsTheLockOff() throws {
+        let ios = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        var saying: [String: Int] = [:]
+        for folder in ["Yap", "YapCore/Sources", "YapKeyboard", "Shared", "YapLiveActivity", "YapShareExtension"] {
+            let files = try XCTUnwrap(FileManager.default.enumerator(at: ios.appendingPathComponent(folder), includingPropertiesForKeys: nil))
+            for case let url as URL in files where url.pathExtension == "swift" {
+                let count = try String(contentsOf: url, encoding: .utf8).components(separatedBy: "explicitUnlock:").count - 1
+                if count > 0 { saying[url.lastPathComponent] = count }
+            }
+        }
+        XCTAssertEqual(saying, ["YapSharedStore.swift": 1, "YapDictationBridge.swift": 5])
+        let app = try String(contentsOf: ios.appendingPathComponent("Yap/Services/YapDictationBridge.swift"), encoding: .utf8)
+        XCTAssertEqual(app.components(separatedBy: "explicitUnlock: unlockWaitsToBeSaved").count - 1, 2)
+        XCTAssertEqual(app.components(separatedBy: "explicitUnlock: self.unlockWaitsToBeSaved").count - 1, 1)
+        let toggle = try XCTUnwrap(app.components(separatedBy: "    func setPrivacyLockEnabled(_ enabled: Bool) {").last?
+            .components(separatedBy: "\n    }\n").first)
+        XCTAssertTrue(toggle.contains("store.saveSettings(settings, explicitUnlock: true)"))
+        XCTAssertTrue(toggle.contains("store.saveSettings(next, explicitUnlock: !enabled)"))
+        XCTAssertEqual(app.components(separatedBy: "unlockWaitsToBeSaved = true").count - 1, 1)
+        XCTAssertEqual(app.components(separatedBy: "unlockWaitsToBeSaved = !enabled").count - 1, 1)
+        XCTAssertTrue(toggle.contains("unlockWaitsToBeSaved = true") && toggle.contains("unlockWaitsToBeSaved = !enabled"))
     }
 
     /// The app, the keyboard and the sandbox take the lock from what the store read.

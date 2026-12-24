@@ -557,6 +557,14 @@ final class YapCameraLensAndSyncTests: XCTestCase {
         XCTAssertTrue(decks.contains(".accessibilityIdentifier(\"camera_lens_dial\")"))
         XCTAssertEqual(decks.components(separatedBy: ".accessibilityIdentifier(\"camera_lens_picker\")").count - 1, 2)
         XCTAssertEqual(decks.components(separatedBy: ".yapCameraLens(option, isActive:").count - 1, 3)
+        // Those are Classic's. The themes have theirs from the two wrappers that name them.
+        let kit = code(try source("Yap/Views/YapCameraThemeKit.swift"))
+        XCTAssertEqual(kit.components(separatedBy: ".yapCameraLens(option, isActive:").count - 1, 2)
+        for housing in ["Plate", "LightMeter", "Grid", "Glass", "DataBack"] {
+            let deck = code(try source("Yap/Views/YapCamera\(housing)Deck.swift"))
+            XCTAssertTrue(deck.contains("YapCameraZoomControl(") || deck.contains("YapCameraLensKey("), housing)
+            XCTAssertFalse(deck.contains("actions.selectLens("), housing)
+        }
     }
 
     func testAClipTakesTheMicrophoneOnlyWhenNothingElseInYapHasIt() throws {
@@ -601,7 +609,7 @@ final class YapCameraLensAndSyncTests: XCTestCase {
         }
         // A clip is the meeting's it was begun in.
         XCTAssertTrue(camera.contains("let meetingId = model.activeMeeting?.id\n        YapHaptics.medium()"))
-        XCTAssertTrue(camera.contains("visual.capture(clip: clip, kind: kind, meetingId: meetingId)"))
+        XCTAssertTrue(camera.contains("visual.capture(clip: clip, kind: kind, meetingId: meetingId, look: look, permit: permit)"))
     }
 
     func testTheShutterSavesAtOnceAndASmallPillOffersUndo() throws {
@@ -613,8 +621,8 @@ final class YapCameraLensAndSyncTests: XCTestCase {
         XCTAssertFalse(camera.contains("reviewID"))
 
         // Saved as the shutter is pressed, with where it went.
-        let save = block(in: camera, from: "private func save(_ photoData: Data, flattensPage: Bool) {")
-        XCTAssertTrue(save.contains("photoData: photoData, kind: kind, flattensPage: flattensPage, undoFor: seconds"))
+        let save = block(in: camera, from: "private func save(_ photoData: Data, flattensPage: Bool, look: YapCaptureLook) {")
+        XCTAssertTrue(save.contains("photoData: photoData, kind: kind, flattensPage: flattensPage, look: look, undoFor: seconds"))
         XCTAssertTrue(save.contains("visual.captureDestinationLabel(for: kind)"))
         XCTAssertTrue(save.contains(".saved(id: moment.id, destination: destination)"))
 
@@ -630,12 +638,12 @@ final class YapCameraLensAndSyncTests: XCTestCase {
         // Its thumbnail opens the photo, where the caption, the cover switch, the text
         // and Delete are.
         XCTAssertTrue(camera.contains("onOpen: { open(saved.moment) }"))
-        XCTAssertTrue(camera.contains("YapVisualMomentDetailView(momentID: moment.id)"))
-        let detail = code(try source("Yap/Views/YapVisualMomentViews.swift"))
-        XCTAssertTrue(detail.contains("visual.toggleVoiceCaption(for: moment)"))
+        XCTAssertTrue(camera.contains(".yapMediaViewer($viewing.viewerRequest(\"camera\") { .single($0.id) }, model: model)"))
+        let detail = code(try source("Yap/Views/YapMomentInspector.swift"))
+        XCTAssertTrue(detail.contains("model.visual.toggleVoiceCaption(for: moment)"))
         XCTAssertTrue(detail.contains(".accessibilityIdentifier(\"visual_detail_voice_caption\")"))
         XCTAssertTrue(detail.contains(".accessibilityIdentifier(\"visual_detail_cover_toggle\")"))
-        XCTAssertTrue(detail.contains(".accessibilityIdentifier(\"visual_detail_delete\")"))
+        XCTAssertTrue(code(try source("Yap/Views/YapMediaViewerChrome.swift")).contains(".accessibilityIdentifier(\"visual_detail_delete\")"))
 
         // It goes away by itself, and the next photo or Undo cancels that.
         let show = block(in: camera, from: "private func show(_ notice: YapCaptureNotice, for seconds: TimeInterval) {")
@@ -651,15 +659,9 @@ final class YapCameraLensAndSyncTests: XCTestCase {
         XCTAssertTrue(undo.contains("YapHaptics.medium()"))
         XCTAssertTrue(undo.contains("show(.undone, for: YapCaptureUndo.undoneDuration)"))
 
-        // The pill at the top is for the Mac's session as well as this iPhone's meeting,
-        // and takes the Mac from where the line under "Saved" takes it: the camera never
-        // reads the Mac's session itself.
-        let recording = block(in: camera, from: "private var recordingPill: some View {")
-        XCTAssertTrue(recording.contains("model.activeMeeting"))
-        XCTAssertTrue(recording.contains("let context = recordingContext"))
-        XCTAssertTrue(recording.contains("let macMode = context.remoteMacMode"))
-        let context = block(in: camera, from: "private var recordingContext: YapCaptureDestination {")
-        XCTAssertTrue(context.contains("visual.captureDestination"))
+        // The viewfinder stays clear of a floating Mac/meeting status pill (the destination
+        // already rides on the "Saved" pill), and the camera never reads the Mac's session itself.
+        XCTAssertFalse(camera.contains("camera_recording_pill"))
         XCTAssertFalse(camera.contains("remoteMacSession"))
     }
 
@@ -684,13 +686,13 @@ final class YapCameraLensAndSyncTests: XCTestCase {
         XCTAssertTrue(label.contains("captureDestination.label(for: kind)"))
 
         let undo = block(in: service, from: "func undoCapture(_ moment: YapVisualMoment) -> Bool {")
-        XCTAssertTrue(undo.contains("guard delete(moment) else { return false }"))
+        XCTAssertTrue(undo.contains("guard remove(moment) else { return false }"))
         let calledOff = block(in: service, from: "private func cancelPhotoSave(of id: UUID) {")
         XCTAssertTrue(calledOff.contains("momentPhotoSaves.callOff(id)"))
         XCTAssertTrue(calledOff.contains("photoSaveTasks.removeValue(forKey: ticket)?.cancel()"))
         // Deleting is what takes it back from the Mac, so Delete anywhere does too. A
         // caption being dictated for the photo is dropped first.
-        let delete = block(in: service, from: "func delete(_ moment: YapVisualMoment) -> Bool {")
+        let delete = block(in: service, from: "private func remove(_ moment: YapVisualMoment) -> Bool {")
         XCTAssertTrue(delete.contains("cancelVoiceCaption()"))
         XCTAssertTrue(delete.contains("cancelPhotoSave(of: moment.id)"))
         // Which writes down that the Mac is to be asked before the photo goes.
@@ -1133,7 +1135,7 @@ final class YapCameraLensAndSyncTests: XCTestCase {
         XCTAssertTrue(strip.contains("YapDeckLegend(\"\\(photos.count)\""))
         XCTAssertTrue(strip.contains("viewingPhoto = moment"))
         XCTAssertTrue(strip.contains("YapLiveMeetingVisualTile("))
-        XCTAssertTrue(live.contains(".sheet(item: $viewingPhoto) { moment in\n            YapVisualMomentDetailView(momentID: moment.id)"))
+        XCTAssertTrue(live.contains(".yapMediaViewer($viewingPhoto.viewerRequest(\"live\") { moment in"))
         // Under what the tabs show, and over the transport.
         let workspace = block(in: live, from: "private func workspace(_ meeting: YapMeetingSession) -> some View {")
         let tabs = try XCTUnwrap(workspace.range(of: ".accessibilityIdentifier(\"live_meeting_tabs\")"))
@@ -1160,7 +1162,9 @@ final class YapCameraLensAndSyncTests: XCTestCase {
         XCTAssertTrue(configure.contains("let zoom = CGFloat(setup.defaultRawFactor)"))
         XCTAssertTrue(locked.contains("device.ramp(toVideoZoomFactor: clamped, withRate: 12)"))
         XCTAssertTrue(locked.contains("UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))"))
-        XCTAssertTrue(locked.contains(".accessibilityIdentifier(\"locked_camera_lens_picker\")"))
+        // The housings have the lenses, as in Yap's own camera.
+        XCTAssertTrue(locked.contains("selectLens: { camera.selectLens($0) }"))
+        XCTAssertTrue(locked.contains("lenses: camera.isBackCamera ? camera.zoomSetup.options : []"))
 
         // Photos only here too.
         XCTAssertTrue(locked.contains("session.automaticallyConfiguresApplicationAudioSession = false"))

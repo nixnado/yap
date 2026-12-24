@@ -35,28 +35,85 @@
 			</array>
 		</dict>
 	</array>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.yap-dictate.yapper</string>
+			<key>UTTypeDescription</key>
+			<string>Yapper ID</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>yapper</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Yapper ID</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.yap-dictate.yapper</string>
+			</array>
+		</dict>
+	</array>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<false/>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>tez</string>
+		<string>gpay</string>
+		<string>phonepe</string>
+		<string>paytmmp</string>
+		<string>bhim</string>
+		<string>credpay</string>
+		<string>amazonpay</string>
+		<string>upi</string>
+	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Ghost Mode asks people nearby who use Yap not to record you, and lets this iPhone notice when they ask the same. Yap uses Bluetooth for that and nothing else. It never sends your name or anything that says who you are.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_yap-sync._tcp</string>
+		<string>_yap-mesh._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Yap finds your Mac on your local network or nearby to sync dictations, vocabulary and snippets directly between your devices.</string>
+	<string>Yap finds your Mac and your contacts on your local network or nearby, to sync and to chat directly between devices.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Yap reads the meetings about to start to show you a short brief before each one. Your calendar is read on this iPhone, is never changed, and never leaves it.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Yap uses the camera to snap whiteboards, slides and moments you choose to capture. Text in a photo is read on your iPhone, and photos sync only with your own paired Mac. Silent Lip-Reading uses the front camera to follow your lips: that happens on this iPhone, and no picture or video of your face is saved or sent.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>With Save Snaps to Photos turned on, Yap adds the whiteboards, slides and moments you capture to your photo library. Yap never reads your library.</string>
+	<string>Yap adds the photos and clips you save to your photo library, and with Save Snaps to Photos turned on every snap you take. Yap never reads your library.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>With Save Snaps to Photos turned on, Yap saves whiteboards, slides and moments you capture to your photo library and can remove copies you undo or delete if you have granted library access. Yap only requests add-only permission.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Yap uses your microphone for dictation, Ambient listening, and meetings. Audio is processed on this iPhone or on your own paired Mac over your private network when Mac Compute is enabled, and is never sent to third-party servers.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>With Nod to Keep turned on, Yap reads the head motion of your AirPods while it asks whether to keep a moment, so you can nod yes or shake your head no. Nothing is recorded, and it never leaves this iPhone.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Yap can optionally use Apple's built-in on-device speech recognition as a local fallback.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Protect your Ambient transcripts and Quick Catch-Up summaries with Privacy Lock.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>With Places on, Yap notes when you arrive at or leave a place you have named, so your Ambient timeline can say where a moment happened. Only the place's name is kept, never your position. If Neighbourhood Names is on, a position blurred to about a kilometre is sent to Apple Maps to look up the name.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>With Places on, Yap notes arrivals and departures even when it is closed, so your Ambient timeline can say where a moment happened. Only the place's name is kept, never your position. If Neighbourhood Names is on, a position blurred to about a kilometre is sent to Apple Maps to look up the name.</string>
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>com.yap-dictate.activity.meeting-playback</string>
@@ -71,6 +128,8 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
+		<string>bluetooth-central</string>
+		<string>bluetooth-peripheral</string>
 		<string>processing</string>
 	</array>
 	<key>UILaunchScreen</key>

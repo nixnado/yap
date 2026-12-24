@@ -11,9 +11,11 @@ public enum YapSettingsScreen: String, CaseIterable, Sendable {
 
     // The pages with a route. The names are the routes' own, as in `yap://settings/<name>`.
     case sounds
+    case camera
     case keyboard
     case keyboardSandbox = "keyboard-sandbox"
     case keyboardThemes = "keyboard-themes"
+    case silentTyping = "silent-typing"
     case dictation
     case ambient
     case vibes
@@ -22,11 +24,14 @@ public enum YapSettingsScreen: String, CaseIterable, Sendable {
     case models
     case shortcuts
     case privacy
+    case yapperID = "yapper-id"
 
     // The pages without one.
     case alerts
     case vocabulary
     case learnedCorrections
+    /// How the keys and a swipe feel.
+    case keyboardHaptics
     case snippets
     /// Keyboard Studio, and the pages in it.
     case keyboardStudio
@@ -40,7 +45,7 @@ public enum YapSettingsScreen: String, CaseIterable, Sendable {
 
     public var hasRoute: Bool {
         switch self {
-        case .hub, .alerts, .vocabulary, .learnedCorrections, .snippets, .whatsNew, .setupGuide,
+        case .hub, .alerts, .vocabulary, .learnedCorrections, .snippets, .whatsNew, .setupGuide, .keyboardHaptics,
              .keyboardStudio, .studioKeycaps, .studioCanvas, .studioErgonomics, .studioCommandBar, .studioVoice:
             return false
         default: return true
@@ -83,13 +88,21 @@ public extension YapSettingsCatalog {
     internal static let targets: [String: YapSettingsTarget] = {
         let appearance = "Appearance", typing = "Typing & Autocorrect", touch = "Touch, Sound & Feedback"
         let layout = "Voice & Layout", delivery = "Output & Delivery", cleanup = "Formatting & Repair"
+        let shorthand = "Shorthand", eyesFree = "Eyes-Free & One-Handed", sensors = "Sensors (Beta)"
         let covers = "Day Covers & Visual Capture", audio = "Audio Intelligence"
+        let snaps = "Look & Snaps", codes = "QR & UPI"
         func key(_ name: String, _ section: String?) -> YapSettingsTarget {
             YapSettingsTarget(.keyboard, "keyboard_pref_\(name)", section: section)
+        }
+        func feel(_ name: String) -> YapSettingsTarget {
+            YapSettingsTarget(.keyboardHaptics, "keyboard_haptics_\(name)", section: "Keyboard Haptics")
         }
         // The heading is the page in the Studio, which says more than the one on that page.
         func studio(_ screen: YapSettingsScreen, _ name: String) -> YapSettingsTarget {
             YapSettingsTarget(screen, "studio_\(name)", section: studioPages[screen])
+        }
+        func silent(_ name: String, _ section: String) -> YapSettingsTarget {
+            YapSettingsTarget(.silentTyping, "silent_\(name)", section: section)
         }
         return [
             "page.keyboard": .init(.keyboard),
@@ -97,9 +110,11 @@ public extension YapSettingsCatalog {
             "page.ambient": .init(.ambient),
             "page.vibes": .init(.vibes),
             "page.privacy": .init(.privacy),
+            "people.yapperID": .init(.yapperID),
 
             "look.deck": .init(.hub, "settings_deck_style_picker", section: appearance),
             "look.set": .init(.hub, "settings_hardware_set", section: appearance),
+            "camera.theme": .init(.camera),
             "sound.effects": .init(.hub, "settings_sound_effects", section: "Sound Effects"),
             "sound.pack": .init(.sounds),
 
@@ -175,6 +190,31 @@ public extension YapSettingsCatalog {
             "studio.micCap": studio(.studioVoice, "mic_cap"),
             "studio.micShutter": studio(.studioVoice, "mic_shutter"),
 
+            "silent": .init(.silentTyping),
+            "silent.expand": silent("expand", shorthand),
+            "silent.stubs": silent("stubs", shorthand),
+            "silent.telegraph": silent("telegraph", shorthand),
+            "silent.initials": silent("initials", shorthand),
+            "silent.safetyChips": silent("safety_chips", shorthand),
+            "silent.gist": silent("gist", shorthand),
+            "silent.pocket": silent("pocket", eyesFree),
+            "silent.pocketKeep": silent("pocket_keep", eyesFree),
+            "silent.burst": silent("burst", eyesFree),
+            "silent.burstTicks": silent("burst_ticks", eyesFree),
+            "silent.replyPad": silent("reply_pad", eyesFree),
+            "silent.replyAmbient": silent("reply_ambient", eyesFree),
+            "silent.murmur": silent("murmur", sensors),
+            "silent.murmurInhale": silent("murmur_inhale", sensors),
+            "silent.lipTaps": silent("lip_taps", sensors),
+            "silent.glance": silent("glance", sensors),
+            "silent.backbeat": silent("backbeat", sensors),
+            "silent.backbeatSensitivity": silent("backbeat_sensitivity", sensors),
+            "silent.calibrate": silent("calibrate", sensors),
+            "silent.yourStubs": silent("your_stubs", "Reset"),
+            "silent.pocketDrafts": silent("pocket_drafts", "Reset"),
+            "silent.emptyPocket": silent("empty_pocket", "Reset"),
+            "silent.reset": silent("reset", "Reset"),
+
             "keyboard.sandbox": .init(.keyboardSandbox),
             "keyboard.mode": key("default_mode", nil),
             "keyboard.theme": .init(.keyboardThemes),
@@ -196,11 +236,21 @@ public extension YapSettingsCatalog {
             "keyboard.haptics.keys": key("haptic_keys", touch),
             "keyboard.haptics.modifiers": key("haptic_modifiers", touch),
             "keyboard.haptics.trackpad": key("haptic_trackpad", touch),
+            "keyboard.hapticTexture": feel("preset"),
+            "keyboard.feel.haptic": feel("strength"),
+            "keyboard.clickHaptics": feel("intensity"),
+            "keyboard.hapticSharpness": feel("sharpness"),
+            "keyboard.keyUpHaptics": feel("key_up"),
+            "keyboard.hapticWeight": feel("accent"),
+            "keyboard.swipeHaptics": feel("swipe"),
+            "keyboard.swipeCadence": feel("cadence"),
+            "keyboard.wordCommit": feel("word_commit"),
             "keyboard.callouts": key("callouts", touch),
             "keyboard.trackpad": key("trackpad", touch),
             "keyboard.gestures": key("gboard_gestures", touch),
             "keyboard.backspaceSensitivity": key("backspace_sensitivity", touch),
             "keyboard.ambientPredictions": key("ambient_predictions", typing),
+            "keyboard.followUps": key("follow_ups", typing),
             "keyboard.alternates": key("alternates", touch),
             "keyboard.slideChords": key("slide_chords", touch),
             "keyboard.voiceBridge": .init(.keyboard, "voice_bridge_toggle", section: layout),
@@ -226,7 +276,9 @@ public extension YapSettingsCatalog {
             "dictation.snippets": .init(.snippets, section: "Personalization"),
 
             "ambient.catchUp": .init(.ambient, "ambient_settings_catchup_window", section: "Capture & Catch-Up"),
+            "ambient.appleIntelligence": .init(.ambient, "ambient_settings_apple_intelligence", section: "Capture & Catch-Up"),
             "ambient.autoStart": .init(.ambient, "ambient_settings_auto_start", section: "Capture & Catch-Up"),
+            "ambient.trace": .init(.ambient, "ambient_settings_trace", section: "Ambient Trace"),
             "ambient.subtitles": .init(.ambient, "ambient_settings_subtitles", section: "Subtitles"),
             "ambient.flipToPause": .init(.ambient, "ambient_settings_flip_to_pause", section: "Capture & Catch-Up"),
             "ambient.mentionAlerts": .init(.alerts, "alerts_mention_toggle", section: "Alerts & Mentions"),
@@ -237,6 +289,7 @@ public extension YapSettingsCatalog {
             "meetings.stemPinch": .init(.ambient, "ambient_settings_stem_pinch", section: "AirPods"),
             // Only there while the switch is on, and right under it.
             "meetings.stemPinchMode": .init(.ambient, "ambient_settings_stem_pinch", section: "AirPods"),
+            "meetings.nodToKeep": .init(.ambient, "ambient_settings_nod_to_keep", section: "AirPods"),
             "ambient.autoResume": .init(.ambient, "ambient_settings_auto_resume", section: "Calls & Interruptions"),
             "ambient.mirrorMac": .init(.ambient, "ambient_settings_mac_mirror", section: "Paired Mac Continuity"),
 
@@ -244,6 +297,10 @@ public extension YapSettingsCatalog {
             "vibes.ocr": .init(.vibes, "vibes_settings_auto_ocr", section: covers),
             "vibes.syncPhotos": .init(.vibes, "vibes_settings_sync_media", section: covers),
             "vibes.saveToPhotos": .init(.vibes, "vibes_settings_save_to_photos", section: covers),
+            "vibes.dayLook": .init(.vibes, "vibes_settings_day_look", section: snaps),
+            "vibes.lookOffDocuments": .init(.vibes, "vibes_settings_look_off_documents", section: snaps),
+            "vibes.liveQR": .init(.vibes, "vibes_settings_live_qr", section: codes),
+            "vibes.defaultUPIApp": .init(.vibes, "vibes_settings_default_upi_app", section: codes),
             "vibes.sounds": .init(.vibes, "vibes_settings_sound_tagging", section: audio),
             "vibes.moods": .init(.vibes, "vibes_settings_mood_analysis", section: audio),
 
@@ -255,6 +312,7 @@ public extension YapSettingsCatalog {
             "mac.compute.eagerLoad": .init(.compute, "compute_skip_eager_load", section: "Streaming Offload"),
 
             "privacy.lock": .init(.privacy, "settings_privacy_lock"),
+            "privacy.ghost": .init(.privacy, "settings_ghost_mode", section: "Ghost Mode"),
             "privacy.diagnostics": .init(.privacy, "privacy_sync_diagnostics", section: "Diagnostics"),
             "privacy.shareLog": .init(.privacy, "privacy_share_diagnostics", section: "Diagnostics"),
             "privacy.export": .init(.privacy, "privacy_export", section: "Your Data"),

@@ -15,7 +15,8 @@ import Foundation
 // "Speaker 2" the moment it is written down, and goes over all of them once more when the
 // meeting stops (`refined()`): fragments of one voice are joined, a one-word stray is
 // given to whoever it sounds like, and the speakers are numbered in the order they first
-// spoke. Only the voiceprints are kept, and only while the meeting is being recorded.
+// spoke. Only the voiceprints are kept, and only while the meeting is being recorded, unless
+// the user turned on People & Voices: `YapPeopleStore`.
 
 // MARK: - Voiceprints
 
@@ -144,6 +145,8 @@ public struct YapMobileSpeakerClusterer: Sendable {
         var vector: [Float]
         var seconds: Double
         var cluster: Int
+        /// It is part of what its speaker sounds like, and not only counted with them.
+        var isAveraged: Bool
     }
 
     struct Cluster: Sendable {
@@ -247,19 +250,25 @@ public struct YapMobileSpeakerClusterer: Sendable {
         let canSeed = seconds >= config.minSeedSeconds
 
         var best: (index: Int, similarity: Float)?
-        for index in clusters.indices {
+        // A speaker with a count of 0 was forgotten, and their place is free.
+        for index in clusters.indices where clusters[index].count > 0 {
             let value = similarity(vector, toCluster: index)
             if best == nil || value > best!.similarity { best = (index, value) }
         }
 
         let chosen: Int
+        var isAveraged = true
         if let best, best.similarity >= config.joinSimilarity {
             chosen = best.index
             clusters[chosen].add(vector, weight: Self.weight(seconds))
-        } else if clusters.isEmpty || (canSeed && clusters.count < config.maxSpeakers) {
+        } else if best == nil || (canSeed && clusters.count(where: { $0.count > 0 }) < config.maxSpeakers) {
             // The first voice, or one that sounds like nobody so far.
-            clusters.append(Cluster(sum: [], weight: 0, count: 0))
-            chosen = clusters.count - 1
+            if let free = clusters.firstIndex(where: { $0.count == 0 }) {
+                chosen = free
+            } else {
+                clusters.append(Cluster(sum: [], weight: 0, count: 0))
+                chosen = clusters.count - 1
+            }
             clusters[chosen].add(vector, weight: Self.weight(seconds))
         } else if let best {
             // Too short to say, or the room is full: whoever it is most like. Between
@@ -272,11 +281,12 @@ public struct YapMobileSpeakerClusterer: Sendable {
                 chosen = best.index
             }
             clusters[chosen].count += 1
+            isAveraged = false
         } else {
             return nil
         }
 
-        observations.append(Observation(turnID: turnID, vector: vector, seconds: seconds, cluster: chosen))
+        observations.append(Observation(turnID: turnID, vector: vector, seconds: seconds, cluster: chosen, isAveraged: isAveraged))
         if observations.count > config.maxObservations {
             observations.removeFirst(observations.count - config.maxObservations)
         }
@@ -287,6 +297,28 @@ public struct YapMobileSpeakerClusterer: Sendable {
     /// Forgets one turn: it was deleted.
     public mutating func remove(turnID: UUID) {
         observations.removeAll { $0.turnID == turnID }
+    }
+
+    /// Forgets one turn and takes its voice out of what its speaker sounds like, worked out again
+    /// from the utterances that are left. Returns the speaker when none is: nothing is known of them
+    /// any more, and the next new voice gets their number.
+    mutating func forget(turnID: UUID) -> Int? {
+        guard let index = observations.first(where: { $0.turnID == turnID })?.cluster else { return nil }
+        remove(turnID: turnID)
+        var left = Cluster(sum: [], weight: 0, count: 0)
+        for observation in observations where observation.cluster == index && observation.isAveraged {
+            left.add(observation.vector, weight: Self.weight(observation.seconds))
+        }
+        guard left.count > 0 else {
+            // What was only counted with them has nobody to belong to.
+            observations.removeAll { $0.cluster == index }
+            clusters[index] = left
+            if lastCluster == index { lastCluster = nil }
+            return index
+        }
+        left.count += observations.count(where: { $0.cluster == index && !$0.isAveraged })
+        clusters[index] = left
+        return nil
     }
 
     /// Everything heard, gone over once more: speakers that turned out to be one voice
@@ -392,7 +424,8 @@ public struct YapMobileSpeakerClusterer: Sendable {
 
 /// The speakers of the meeting being recorded: which turn was whose, and what the user
 /// has called them so far. Lives for as long as the recording does, and is thrown away
-/// with every voiceprint in it once the meeting is saved.
+/// with every voiceprint in it once the meeting is saved. What a speaker sounded like is
+/// kept after that only for somebody who asked Yap to remember people (`YapPeopleStore`).
 public struct YapMeetingSpeakerSession: Sendable {
     public let meetingID: UUID
     public private(set) var clusterer: YapMobileSpeakerClusterer?
@@ -408,6 +441,8 @@ public struct YapMeetingSpeakerSession: Sendable {
     public var engine: YapSpeakerEngine? { clusterer?.engine }
     public var speakerCount: Int { clusterer?.speakerCount ?? 0 }
     public var hasVoiceprints: Bool { !(clusterer?.isEmpty ?? true) }
+    /// The turns whose voice is counted.
+    var measuredTurns: Set<UUID> { Set(clusterer?.observations.map(\.turnID) ?? []) }
 
     private func label(_ speaker: Int) -> String {
         names[speaker] ?? YapSpeakerLabel.generated(speaker)
@@ -449,6 +484,69 @@ public struct YapMeetingSpeakerSession: Sendable {
     /// the user does while it is being worked out can make it out of date.
     public func refinedAssignments() -> [YapMobileSpeakerClusterer.Assignment] {
         clusterer?.refined() ?? []
+    }
+
+    /// What each speaker sounded like, and which turns were theirs: what is kept of a meeting's
+    /// voices when the user has asked Yap to remember people. From the utterances long enough
+    /// to say something about a voice.
+    public func heardVoices(_ assignments: [YapMobileSpeakerClusterer.Assignment], heardAt: Date) -> [YapHeardVoice] {
+        guard let clusterer else { return [] }
+        let speakers = Dictionary(assignments.map { ($0.turnID, $0.speaker) }, uniquingKeysWith: { a, _ in a })
+        var sums: [Int: (cluster: YapMobileSpeakerClusterer.Cluster, turns: [UUID], seconds: Double)] = [:]
+        for observation in clusterer.observations {
+            guard let speaker = speakers[observation.turnID] else { continue }
+            var sum = sums[speaker] ?? (.init(sum: [], weight: 0, count: 0), [], 0)
+            sum.turns.append(observation.turnID)
+            sum.seconds += observation.seconds
+            if observation.seconds >= clusterer.config.minSeedSeconds {
+                sum.cluster.add(observation.vector, weight: observation.seconds)
+            }
+            sums[speaker] = sum
+        }
+        return sums.sorted { $0.key < $1.key }.compactMap { _, sum in
+            guard sum.cluster.count > 0 else { return nil }
+            return YapHeardVoice(
+                conversationID: meetingID, turnIDs: sum.turns, engine: clusterer.engine, vector: sum.cluster.centroid,
+                speechSeconds: sum.seconds, heardAt: heardAt
+            )
+        }
+    }
+
+    /// `refinedAssignments`, off the main thread, for the turns that are still there afterwards.
+    ///
+    /// The session is a value, and a turn can be taken out of it (`remove`) while this is away: it
+    /// is asked for again after every wait, and `nil` ends it.
+    ///
+    /// - Parameter current: the session as it is now.
+    @MainActor
+    public static func settledAssignments(
+        of current: @MainActor () async -> YapMeetingSpeakerSession?
+    ) async -> [YapMobileSpeakerClusterer.Assignment]? {
+        await settled(current) { $0.refinedAssignments() }
+    }
+
+    /// `heardVoices` in the same way: no voice is worked out with a turn that has been taken out.
+    @MainActor
+    public static func settledVoices(
+        _ assignments: [YapMobileSpeakerClusterer.Assignment], heardAt: Date,
+        of current: @MainActor () async -> YapMeetingSpeakerSession?
+    ) async -> [YapHeardVoice]? {
+        await settled(current) { $0.heardVoices(assignments, heardAt: heardAt) }
+    }
+
+    @MainActor
+    private static func settled<Result: Sendable>(
+        _ current: @MainActor () async -> YapMeetingSpeakerSession?,
+        _ work: @escaping @Sendable (YapMeetingSpeakerSession) -> Result
+    ) async -> Result? {
+        guard var session = await current() else { return nil }
+        while true {
+            let asked = session
+            let result = await Task.detached(priority: .userInitiated) { work(asked) }.value
+            guard let now = await current() else { return nil }
+            if now.measuredTurns == asked.measuredTurns { return result }
+            session = now
+        }
     }
 
     /// The names the turns should have now that the meeting is over, by turn. Only the

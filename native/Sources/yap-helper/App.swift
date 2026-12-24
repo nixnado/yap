@@ -69,7 +69,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             VoiceLearningPolicy.shared.setVaultOn(config.ambientEncryptWithSecureEnclave)
             tellAgentContextOfAmbientVault()
             BilingualSubtitles.engine.setLocked(.vault, config.ambientEncryptWithSecureEnclave)
+            store?.peopleVoices.gate.setVaultOn(config.ambientEncryptWithSecureEnclave)
+            tellSearchOfAmbientVault()
             BilingualSubtitles.configure(config)
+            // Held to the settings as they are the moment they change, however that came about.
+            if config != oldValue { store?.trace.apply(config) }
             if config.ambientEncryptWithSecureEnclave, !oldValue.ambientEncryptWithSecureEnclave { dropPendingEdit() }
         }
     }
@@ -80,10 +84,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private func dropPendingEdit() {
         learningLocks.noteLocked()
         editObserver.cancel()
+        systemPrivacyClosed()
+    }
+    /// Every lock and every Forget, for what macOS asks of Yap (`MacSystemActions.privacyEpoch`).
+    private let systemPrivacyEpoch = MacPrivacyEpoch()
+
+    /// Something was locked or forgotten: nothing a system feature began before this is used, and
+    /// what it still has under way ends. Any thread; on the main one it has ended on return.
+    private func systemPrivacyClosed() {
+        systemPrivacyEpoch.advance()
+        let end = { [weak self] in
+            guard let self else { return }
+            self.systemPacks.privacyClosed()
+            self.catchUpPrivacyClosed()
+            self.fileTranscriber.cancel()
+            self.hud.privacyClosed()
+            MainActor.assumeIsolated { self.ghost?.refresh() }
+        }
+        if Thread.isMainThread { end() } else { DispatchQueue.main.async(execute: end) }
+    }
+    /// Something was locked or forgotten: no Catch-Up made before it is kept or shown, not in a
+    /// panel that is pinned either, and no transcript, note or voice it was made of.
+    private func catchUpPrivacyClosed() {
+        quickRecapLiveTail?.clearCache()
+        remoteRecapSummarizer.clearCache()
+        quickRecapRecognizer.stop()
+        quickRecapController.privacyClosed()
     }
     /// The Ambient Vault switch as it is right now, for threads that cannot ask the main one.
     /// On until the config has been read, so nothing Ambient is taken before then.
     private let ambientVaultSwitch = PhoneSyncLiveFlag(true)
+    /// Keeps the search index up to date with what the store shows.
+    private var searchFeed: YapGlobalSearchFeed?
     /// The same switch with a memory: what was gathered for an iPhone before the vault came on is
     /// not handed over after it went off again. Closed until the config has been read.
     private let vaultShutter = PrivacyShutter(isPrivacyLocked: false)
@@ -111,6 +143,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
               self.ambientController.activeMutedPeers.isEmpty else { return false }
         return AmbientSearchStream.screenAllowed(excluded: self.config.ambientExcludedApps)
     }
+    /// Ambient is muted because of where this Mac is.
+    private var mutedByPlace = false
     private var meetingIPCServer: MeetingIPCServer?
     private var meetingStartedExternally = false
     private var meetingHUDMinimized = false
@@ -122,6 +156,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private let collab = CollabService()
     /// iPhone Sync (`_yap-sync._tcp`); nothing listens until `phoneSyncEnabled` is on.
     private var phoneSync: PhoneSyncService?
+    /// The one list of paired iPhones: read from the disk once, and told of every pairing.
+    private let pairedPhones = PhoneSyncDeviceStore()
     /// Moments pinned since Always-On Ambient was last switched on, for iPhone Remote's count.
     private var ambientMarkCount = 0
     /// Local event hooks (`~/.config/yap/hooks.json`). Only this daemon emits hook events.
@@ -167,6 +203,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private var fieldBeforeQuickCapture: RetainedCaretTarget?
     /// On-demand ASR of audio Ambient has not committed yet; idle until Quick Catch-Up opens.
     private var quickRecapLiveTail: QuickRecapLiveTailTranscriber?
+    /// Reads that audio while the dictation model is one that cannot.
+    private let quickRecapRecognizer = CatchUpBackupRecognizer()
+    /// What an iPhone's Catch-Up is written by. What it was told is not what the panel on this Mac shows.
+    private let remoteRecapSummarizer = QuickRecapSummarizer(localComplete: PhoneSyncRemoteRecapEngine.localComplete)
+    /// `Use Apple Intelligence` for Catch-Up as it is now, for threads that cannot ask the main one.
+    private let catchUpUsesApple = PhoneSyncLiveFlag(false)
     private let editObserver = EditObserver()
     /// Times each dictation from its start to its send. Nothing is recorded whenever no audio
     /// of a dictation is kept either: under Privacy Mute, with Ambient locked, with history off.
@@ -185,6 +227,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private var transcriber: Transcriber!
     private var dictationSpanStartUptime: TimeInterval?
     private var ttsSpanStartUptime: TimeInterval?
+    /// Since when a system pack has been speaking for Yap (`MacSystemActions.setReadBackActive`).
+    private var readBackSpanStartUptime: TimeInterval?
     private var narrationInterruption = NarrationInterruptionTracker()
     private var pendingDeliveryProbeTake: Int?
     private var loadTask: Task<Void, Error>?
@@ -300,6 +344,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private weak var toggleMeetingHUDMenuItem: NSMenuItem?
     private let speakerCollapseMigrationRunner = MeetingSpeakerCollapseMigrationRunner()
     private let nearbyAmbientToast = NearbyAmbientToastController()
+    /// Services, trackpad, hardware and widgets: whatever macOS itself offers Yap.
+    private let systemPacks = MacSystemPacks()
+    private let fileTranscriber = MacFileTranscriber()
+    /// The take a system button is held for.
+    private var systemTalkTake: Int?
     private var quickVoiceCheckRecorder: Recorder?
     private var quickVoiceCheckRequest: NearbyAmbientVoiceCheckRequest?
     private var quickVoiceCheckAutoStopWork: DispatchWorkItem?
@@ -407,10 +456,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         hud.onReplaySpeaker = { [weak self] in self?.replayLastNarration() }
         hud.onToggleSpeakerMusicMute = { [weak self] in self?.toggleSpeakerMusicMute() }
         hud.onSwitchToMeeting = { [weak self] in self?.switchHandsFreeToMeeting() }
-        hud.onCopyPromptText = { [weak self] text in
+        hud.onCopyPromptText = { [weak self] text, pass in
             guard let self else { return }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
+            guard NSPasteboard.general.replace(with: text, ifAllowedBy: pass) else {
+                self.flashTranscriptThrownAway()
+                return
+            }
             if self.config.hud {
                 self.hud.flash(symbol: "checkmark.circle.fill", "Copied", detail: "⌘V to paste", for: 1.5)
             }
@@ -529,6 +580,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             self.lylaAssistant?.playbackChanged()
             self.syncAmbientDictationFlag()
             if speaking {
+                self.systemPacks.stopSpeaking()
                 if self.readAloudActivityToken == nil {
                     self.readAloudActivityToken = ResourceUsageMonitor.shared.beginActivity(.readAloud)
                 }
@@ -563,6 +615,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         setupLearned()
 
         setupStoreAndWindow()
+        setupGhostMode()
+        setupTrace()
         setupHooksAndPanels()
         setupUpdater()
         tellAgentContextOfAmbientVault()
@@ -684,6 +738,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             self, selector: #selector(handleReopenNotification), name: Self.reopenNotification, object: nil)
         startMeetingIPCServer()
         meetingController.scanRecoverableSessions(autoQueueConfig: config)
+        systemPacks.install(makeSystemActions(), config: config)
         refresh()
 
         let launchedAsLoginItem =
@@ -701,6 +756,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             handoffAtLaunch = nil
             continueHandoff(handoff)
         }
+        if !linksAtLaunch.isEmpty {
+            let links = linksAtLaunch
+            linksAtLaunch = []
+            application(NSApp, open: links)
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -714,6 +774,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     func applicationWillTerminate(_ notification: Notification) {
         ResourceUsageMonitor.shared.stop()
+        store?.mesh?.stop()
+        systemPacks.shutdown()
+        fileTranscriber.cancel()
         BilingualSubtitles.engine.setTarget(nil)
         liveTyper.cancel()
         flushPendingNotesSave()
@@ -728,9 +791,98 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         ambientSearch?.stop()
         ambientController.stop()
         meetingController.stopForShutdown(
-            pendingExcludedSpanStart: dictationSpanStartUptime ?? ttsSpanStartUptime)
+            pendingExcludedSpanStart: dictationSpanStartUptime ?? ttsSpanStartUptime ?? readBackSpanStartUptime)
         speaker.shutdown()
+        store?.trace.engine?.stop()
+        store?.trace.places?.willSleep()
+        AmbientTraceStore.shared.flush()
         onUpdater { $0.installOnQuitIfReady() }
+    }
+
+    // MARK: Ambient Trace
+
+    /// Starts Trace, which does nothing until it is switched on but let go of what has had its time.
+    private func setupTrace() {
+        guard let trace = store?.trace else { return }
+        let identity = AmbientTraceEngine.Identity(
+            id: PhoneSyncNetwork.macID, name: PhoneSyncNetwork.macName, deviceClass: MacBattery.level == nil ? .mac : .macPortable)
+        let engine = AmbientTraceEngine(
+            environment: .live(ambientMuted: { [ambientController] in ambientController.isPrivacyMutedOrAboutToBe }),
+            store: .shared, identity: identity)
+        let places = AmbientTracePlaces(environment: .live(), store: .shared, identity: identity)
+        places.onPolicy = { [weak self, weak engine] policy in
+            engine?.setPausedByPlace(policy != .record)
+            let pausing = policy == .pause
+            guard let self else { return }
+            // Ambient is only let listen again by leaving if arriving is what muted it.
+            if pausing, !self.ambientController.isPrivacyMutedOrAboutToBe {
+                self.mutedByPlace = true
+                self.ambientController.setPrivacyMuted(true, durationSeconds: nil)
+            } else if !pausing, self.mutedByPlace {
+                self.mutedByPlace = false
+                self.ambientController.setPrivacyMuted(false, durationSeconds: nil)
+            }
+        }
+        trace.update = { [weak store] change in store?.updateConfig(change) }
+        trace.start(engine: engine, places: places, identity: identity, config: config)
+
+        func on(_ center: NotificationCenter, _ names: [Notification.Name], _ body: @escaping () -> Void) {
+            for name in names { center.addObserver(forName: name, object: nil, queue: .main) { _ in body() } }
+        }
+        let workspace = NSWorkspace.shared.notificationCenter
+        on(workspace, [NSWorkspace.didActivateApplicationNotification]) { [weak engine] in engine?.appActivated() }
+        on(workspace, [NSWorkspace.willSleepNotification]) { [weak places] in places?.willSleep() }
+        on(workspace, [NSWorkspace.didWakeNotification]) { [weak places] in places?.didWake() }
+        let away = [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification]
+        on(workspace, away) { [weak engine] in engine?.suspend() }
+        let back = [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification]
+        on(workspace, back) { [weak engine] in engine?.resume() }
+        on(DistributedNotificationCenter.default(), [Notification.Name("com.apple.screenIsLocked")]) { [weak engine, weak trace] in
+            engine?.suspend()
+            trace?.relock()
+        }
+        on(DistributedNotificationCenter.default(), [Notification.Name("com.apple.screenIsUnlocked")]) { [weak engine] in engine?.resume() }
+        on(.default, [.NSCalendarDayChanged]) { AmbientTraceStore.shared.prune() }
+    }
+
+    /// Trace for a paired iPhone.
+    private func phoneSyncTraceHost() -> PhoneSyncTraceHost {
+        PhoneSyncTraceHost(
+            store: .shared,
+            state: { [weak self] in
+                await MainActor.run {
+                    guard let self else { return PhoneSyncTraceHost.State() }
+                    return PhoneSyncTraceHost.State(
+                        enabled: self.config.traceEnabled, keepsDeviceEvents: self.config.tracePhoneEvents,
+                        vaultLocked: self.config.ambientEncryptWithSecureEnclave)
+                }
+            },
+            received: { [weak self] request, isNearby in
+                await MainActor.run {
+                    self?.store?.trace.somethingWasForgotten()
+                    if isNearby { self?.store?.trace.places?.adopt(from: request.events) }
+                }
+            })
+    }
+
+    // MARK: Yapper IDs (`yap://id/…` and `.yapper` files)
+
+    private var linksAtLaunch: [URL] = []
+
+    /// macOS hands over the links and files Yap says it opens (`InfoPlist.d`). A Yapper ID is all there
+    /// is: any app can open a `yap://` link, and none of them starts anything here.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let store, windowController != nil else {
+            linksAtLaunch += urls
+            return
+        }
+        // One at a time: each asks a question of its own.
+        guard let url = urls.first else { return }
+        guard store.yapper.open(url) else {
+            Log.info("links: one that Yap does not know was ignored")
+            return
+        }
+        openSettings(tab: .people)
     }
 
     // MARK: Same Place (Handoff from the iPhone)
@@ -824,8 +976,76 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
     }
 
+    private var tracesTimer: Timer?
+
+    /// Receipts older than thirty days, and whatever of a sealed conversation could not be cleared
+    /// away when it was sealed. Yap runs for weeks, so not only when it starts.
+    private func forgetOldTraces() {
+        let isVaultOn = config.ambientEncryptWithSecureEnclave
+        DispatchQueue.global(qos: .utility).async {
+            SyncProvenanceLedger().removeExpiredContent()
+            AmbientVoiceTraces.sweep(includingDeleted: isVaultOn)
+        }
+    }
+
+    private func setUpPeopleVoices(_ store: AppStore) {
+        let people = store.peopleVoices
+        people.gate.setVaultOn(config.ambientEncryptWithSecureEnclave)
+        // Before the page or a sheet has drawn itself again, nothing more is shared with another Mac.
+        let gate = people.gate
+        collab.voiceSharing.isShut = { gate.isShut }
+        gate.watch { [weak self] isShut in if isShut { self?.collab.cancelVoiceprintSync() } }
+        forgetOldTraces()
+        tracesTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in self?.forgetOldTraces() }
+        people.isBusyRecording = { [weak self] in
+            guard let self else { return false }
+            return self.meetingController.isRecording || !self.phase.isIdle
+        }
+        people.onChanged = { [weak self] in
+            guard let self else { return }
+            self.store?.reloadMeetings()
+            self.collab.refreshSelfVoiceCard()
+            self.refreshEnrolledSpeakerNamesIfStale(force: true)
+        }
+        people.onLearned = { [weak self] in
+            guard let self else { return }
+            let sensitivity = self.config.speakerMatchSensitivity
+            Task.detached(priority: .utility) { [weak self] in
+                guard MeetingStore.retroactivelyMatchSavedSessions(sensitivity: sensitivity).updatedSessions > 0 else { return }
+                await MainActor.run { [weak self] in
+                    self?.store?.meetingsRevision &+= 1
+                    self?.store?.reloadMeetings()
+                }
+            }
+        }
+        store.syncHistory.onChanged = { [weak self] in self?.reloadDataChangedOnDisk() }
+        store.yapper.isBusy = { [weak self] in
+            guard let self else { return true }
+            return self.meetingController.isRecording || !self.phase.isIdle
+        }
+        store.yapper.onQuestion = { [weak self] in self?.openSettings(tab: .people) }
+        store.yapper.onPresenceChanged = { [weak self] in self?.collab.presenceChanged() }
+        store.yapper.start()
+    }
+
+    /// `yap speakers`, `yap sync` and Sync History change files this app also keeps in memory.
+    private func reloadDataChangedOnDisk() {
+        applyConfig(Config.load(), persist: false)
+        learnedStore = LearnedStore.load()
+        learnedDidChange()
+        store?.reloadMeetings()
+    }
+
+    private func tellSearchOfAmbientVault() {
+        YapGlobalSearchIndex.shared.setVaultLocked(config.ambientEncryptWithSecureEnclave)
+    }
+
     private func setupStoreAndWindow() {
         let store = AppStore(config: config, state: state)
+        YapGlobalSearchIndex.shared.writesInBackground = true
+        tellSearchOfAmbientVault()
+        searchFeed = YapGlobalSearchFeed(store: store)
+        setUpPeopleVoices(store)
         store.onTogglePaused = { [weak self] paused in
             guard let self else { return }
             let previous = self.config.paused
@@ -862,6 +1082,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         store.onOpenKeyboardSettings = { [weak self] in self?.openKeyboardSettings() }
         store.onCopyText = { [weak self] text in self?.copyTextToClipboard(text) }
         store.onCheckForUpdates = { [weak self] in self?.onUpdater { $0.checkNow(userInitiated: true) } }
+        store.onUpdateNow = { [weak self] in self?.onUpdater { $0.checkAndInstall() } }
         store.onInstallUpdate = { [weak self] in self?.onUpdater { $0.installAvailableUpdate() } }
         store.onShowChangelog = { [weak self] in self?.showChangelog() }
         store.onOpenReleaseNotes = { [weak self] in self?.onUpdater { $0.openReleaseNotes() } }
@@ -1128,9 +1349,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
         store.onForgetAmbientMoment = { [weak self] id in
             self?.ambientSearch?.reset()
-            self?.quickRecapLiveTail?.clearCache()
+            self?.catchUpPrivacyClosed()
             self?.store?.withholdRelated([id])
             self?.ambientController.forgetSession(id: id) { [weak self] _ in
+                // One made while it was still being erased may have it in it.
+                self?.catchUpPrivacyClosed()
                 self?.store?.releaseRelated([id])
                 self?.store?.reloadMeetings()
                 self?.store?.reloadSyncedMedia()
@@ -1350,6 +1573,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenu.addItem(.separator())
+        let searchItem = NSMenuItem(title: "Search Everything…", action: #selector(searchEverything), keyEquivalent: "k")
+        searchItem.target = target
+        editMenu.addItem(searchItem)
         editItem.submenu = editMenu
         mainMenu.addItem(editItem)
 
@@ -1565,6 +1792,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             configureLyla()
         }
         if persist { config.save() }
+        systemPacks.configChanged(from: previous, to: normalized)
         meetingController.setStemPinchMode(normalized.activeStemPinchMode)
         if previous.meetingReminderSync != normalized.meetingReminderSync { configureReminderSync() }
         if previous.hooksEnabled != normalized.hooksEnabled || previous.history != normalized.history {
@@ -1583,6 +1811,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         {
             applyCollabConfig()
         }
+
+        syncCatchUpSettings()
 
         if previous.phoneSyncEnabled != normalized.phoneSyncEnabled {
             phoneSync?.apply(enabled: normalized.phoneSyncEnabled)
@@ -2053,6 +2283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         configureAmbientSearch()
         if paused {
             lylaAssistant?.reset()
+            systemPacks.stopSpeaking()
             take += 1
             pendingHandsFreeStop = false
             editObserver.cancel()
@@ -2082,14 +2313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             cancelVoiceSampleRecording(message: "Voice sample cancelled — you started dictating.")
         }
         hotkeyDownAt = Date()
-        LocalImageGenerator.recordDictationHotkeyActivity(held: true)
-        // Zero-latency dictation guarantee: pressing the hotkey cancels any pending or in-flight
-        // background Home cover render immediately so live typing never loses a millisecond.
-        homeCoverEvolutionWork?.cancel()
-        homeCoverEvolutionWork = nil
-        homeCoverRenderTask?.cancel()
-        homeCoverRenderTask = nil
-        Task { await LocalImageGenerator.shared.cancelActiveBackgroundCoverRender() }
+        yieldCoverRenderToDictation()
         isCleanTap = true
         // Tapping the hotkey again ends a hands-free or toggle take.
         if case .recording(_, handsFree: true) = phase {
@@ -2121,6 +2345,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         case .toggle:
             if !spec.isModifierOnly { toggleRecording() }
         }
+    }
+
+    /// Zero-latency dictation guarantee: pressing the hotkey cancels any pending or in-flight
+    /// background Home cover render immediately so live typing never loses a millisecond.
+    private func yieldCoverRenderToDictation() {
+        LocalImageGenerator.recordDictationHotkeyActivity(held: true)
+        homeCoverEvolutionWork?.cancel()
+        homeCoverEvolutionWork = nil
+        homeCoverRenderTask?.cancel()
+        homeCoverRenderTask = nil
+        Task { await LocalImageGenerator.shared.cancelActiveBackgroundCoverRender() }
     }
 
     private func hotkeyUp(_ spec: HotkeySpec) {
@@ -2289,10 +2524,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             parity: phoneSyncParityHost(),
             remote: phoneSyncRemoteHost(),
             selectionEnvironment: .live(),
+            trace: phoneSyncTraceHost(),
+            yapperID: store.yapper.host,
             // Settings → Models shows an iPhone's samples as they come in.
-            phoneTelemetryReceived: { _ in PhoneResourceTelemetryMonitor.shared.telemetryArrived() }
+            phoneTelemetryReceived: { _ in PhoneResourceTelemetryMonitor.shared.telemetryArrived() },
+            versionGate: .strict,
+            updates: PhoneSyncUpdateHost(
+                report: { [updater] in updater.report(peer: $0) }, checkAndInstall: { [updater] in updater.checkAndInstall(remotely: true) })
         )
-        let service = PhoneSyncService(host: host, model: store.phoneSync)
+        let service = PhoneSyncService(host: host, model: store.phoneSync, devices: pairedPhones)
         // Settings → Models names an iPhone from the paired iPhones there are right now,
         // so a rename or an unpairing shows at once and no name is kept with its samples.
         pairedPhoneNamesCancellable = store.phoneSync.$snapshot
@@ -2367,7 +2607,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     /// Voice isolation and cover art for a paired iPhone. The gate is read afresh for every
-    /// request and again before its answer. No hook may be fired: there is no switch for that.
+    /// request and again before its answer. The Ambient Vault and Privacy Mute hold back what reads
+    /// this Mac's own (`worksOnlyOnWhatWasSent`), never work on what the iPhone itself sent. No
+    /// hook may be fired: there is no switch for that.
     private func phoneSyncParityHost() -> PhoneSyncParityHost {
         let ambient = ambientController
         return .live(
@@ -2438,24 +2680,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     private func configureQuickRecap() {
+        let backup = quickRecapRecognizer
         let liveTail = QuickRecapLiveTailTranscriber(asr: { [weak self] samples in
             // Dictation owns the recognizer: a take in progress ends the live pass early.
             guard let self else { return nil }
+            let isFree: @Sendable () async -> Bool = { await MainActor.run { self.phase.isIdle } }
             let transcriber: Transcriber? = await MainActor.run {
                 self.state.modelReady && self.phase.isIdle ? self.transcriber : nil
             }
             guard let transcriber else { return nil }
-            return try? await transcriber.transcribeWithWordTimes(samples)
+            // A model that only takes dictation as it is spoken cannot read this, whatever it is
+            // doing. The one live meetings are previewed with can, in a process of its own.
+            if await transcriber.isStreamingOnly { return await backup.transcribe(samples, while: isFree) }
+            return try await transcriber.transcribeWithWordTimes(samples)
+        }, voices: { clips in
+            await CatchUpBackupRecognizer.voices(of: clips)
+        }, enrolled: {
+            (SpeakerVoiceprintStore.load(), Config.load().speakerMatchSensitivity)
         })
         quickRecapLiveTail = liveTail
-        quickRecapController.collectSnapshot = { [weak self] window, onTranscribingLiveAudio in
+        let summarizer = quickRecapController.summarizer
+        for summarizer in [summarizer, remoteRecapSummarizer] {
+            summarizer.use(apple: YapCatchUpAppleEngine(isWanted: { [catchUpUsesApple] in catchUpUsesApple.isOn }, pass: catchUpModelPass))
+        }
+        syncCatchUpSettings()
+        quickRecapController.collectSnapshot = { [weak self] window, onTranscribingLiveAudio, onCommitted in
             guard let self else {
                 return QuickRecapCollector.collect(
                     window: window, meetingsRoot: MeetingStore.rootDirectory,
                     syncedMediaRoot: PhoneSyncMedia.rootDirectory)
             }
             return await self.quickRecapSnapshot(
-                window: window, liveTail: liveTail, onTranscribing: onTranscribingLiveAudio)
+                window: window, liveTail: liveTail, onTranscribing: onTranscribingLiveAudio, onCommitted: onCommitted)
+        }
+        quickRecapController.onOpenTurn = { [weak self] turn in
+            guard let self, !turn.sessionId.isEmpty else { return }
+            if turn.isAmbient {
+                self.store?.openAmbientMoment(id: turn.sessionId, at: turn.sessionOffsetSeconds, focused: true)
+                self.windowController?.show(tab: .ambient)
+            } else if turn.isLiveMeeting {
+                self.store?.viewingLiveMeeting = true
+                self.windowController?.show(tab: .home)
+            } else {
+                self.store?.prepareMeetingJump(id: turn.sessionId, at: turn.sessionOffsetSeconds)
+                self.store?.openMeetingDetail(id: turn.sessionId)
+                self.windowController?.show(tab: .home)
+            }
         }
         quickRecapController.onSpeak = { [weak self] text in
             guard let self else { return }
@@ -2490,6 +2760,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
     }
 
+    /// Leave to show Apple's model what was said: none while Privacy Mute, the Ambient Vault or the
+    /// screen lock is on, and the first of them, or a Forget, takes it back.
+    private var catchUpModelPass: YapCatchUpAppleEngine.Pass {
+        let privacy: @Sendable () -> MacSystemPrivacy = { [ambientVaultSwitch, ambientController] in
+            MacSystemPrivacy(
+                privacyLocked: ambientController.isPrivacyMutedOrAboutToBe, vaultLocked: ambientVaultSwitch.isOn,
+                macLocked: MacSystemPrivacy.isMacLocked)
+        }
+        let epoch: @Sendable () -> UInt64 = { [systemPrivacyEpoch] in systemPrivacyEpoch.count }
+        return { MacPrivacyPass(privacy: privacy, epoch: epoch).map { pass in { pass.isValid } } }
+    }
+
+    /// Main thread. A card by an engine that was switched off is not shown again.
+    private func syncCatchUpSettings() {
+        let isOn = config.system.craft.appleIntelligenceForSummaries
+        guard catchUpUsesApple.isOn != isOn else { return }
+        catchUpUsesApple.set(isOn)
+        quickRecapController.summarizer.clearCache()
+        remoteRecapSummarizer.clearCache()
+    }
+
     /// Everything said in the last `window`, with whatever Ambient has heard and not committed
     /// yet recognized on the way. What Quick Catch-Up shows on this Mac and what iPhone Remote
     /// asks for are this one snapshot.
@@ -2502,9 +2793,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private func quickRecapSnapshot(
         window: QuickRecapWindow, liveTail: QuickRecapLiveTailTranscriber,
         onTranscribing: (@Sendable () -> Void)? = nil,
+        onCommitted: (@Sendable (QuickRecapActivitySnapshot) -> Void)? = nil,
+        tailBudgetSeconds: Double? = nil,
         withheldWhile vaultLocked: (@Sendable () async -> Bool)? = nil
     ) async -> QuickRecapActivitySnapshot {
         let ambientCtrl = ambientController
+        // What the others call the person at this Mac, so that a question put to them by name is seen.
+        let configured: [String] = await MainActor.run {
+            [self.config.resolvedCollabDisplayName] + self.config.ambientAlertNames.split(whereSeparator: { ",;\n".contains($0) }).map(String.init)
+        }
+        let listenerNames: @Sendable () -> [String] = {
+            var names: [String] = []
+            let enrolled = SpeakerVoiceprintStore.selfEntry(in: SpeakerVoiceprintStore.load())?.name
+            for name in configured + (enrolled.map { [$0] } ?? []) {
+                let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !clean.isEmpty, clean.count <= 40, !names.contains(where: { $0.caseInsensitiveCompare(clean) == .orderedSame }) { names.append(clean) }
+            }
+            return Array(names.prefix(4))
+        }
         let locked: @Sendable () async -> Bool = { await vaultLocked?() ?? false }
         // Locked on the way: what the tail was recognized as is not kept in memory either.
         let withheld: @Sendable () -> QuickRecapActivitySnapshot = {
@@ -2524,7 +2830,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                         let vaultEnabled = await MainActor.run { self.config.ambientEncryptWithSecureEnclave }
                         return await Task.detached(priority: .userInitiated) {
                             let liveAmbient = ambientCtrl.liveRecapInput()
-                            let snapshot = QuickRecapCollector.collect(
+                            var snapshot = QuickRecapCollector.collect(
                                 window: window,
                                 now: Date(),
                                 activeMeeting: liveMeeting,
@@ -2533,11 +2839,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                                 ambientVaultEnabled: vaultEnabled,
                                 syncedMediaRoot: PhoneSyncMedia.rootDirectory
                             )
+                            snapshot.listenerNames = listenerNames()
                             return (snapshot, liveAmbient)
                         }.value
                     }
                 },
-                onTranscribing: onTranscribing)
+                onTranscribing: onTranscribing, onCommitted: onCommitted, budgetSeconds: tailBudgetSeconds)
         }
         return snapshot
     }
@@ -2546,9 +2853,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     /// The meeting or Ambient session on this Mac, as a paired iPhone may watch and steer it.
     private func phoneSyncRemoteHost() -> PhoneSyncRemoteHost {
-        // Its own summarizer: the LLM is asked behind everything this Mac asks for itself, and
-        // what an iPhone was told is not what the panel on this Mac shows from its cache.
-        let summarizer = QuickRecapSummarizer(llmComplete: PhoneSyncRemoteRecapEngine.llmComplete)
+        let summarizer = remoteRecapSummarizer
         return PhoneSyncRemoteHost(
             session: { [weak self] in
                 guard let self else { return PhoneSyncRemoteSession() }
@@ -2698,7 +3003,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     /// What was said in the last `window`, for an iPhone. The vault is asked first and nothing
     /// is read while it is on: not the live meeting, not Ambient, not a saved session. It is
     /// asked again when the work is done, and a vault switched on in between means `locked`
-    /// and none of what was gathered.
+    /// and none of what was gathered. The same goes for Privacy Mute and for a Forget, which
+    /// leave the iPhone with nothing: what was read before them is not told after them.
     private func phoneSyncRemoteRecap(
         window: QuickRecapWindow, depth: PhoneSyncRemoteDepth, summarizer: QuickRecapSummarizer
     ) async -> PhoneSyncRemoteRecap {
@@ -2709,25 +3015,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             return ambientCtrl.liveRecapInput().isVaultLocked
         }
         let shutter = vaultShutter, ticket = shutter.beginRequest()
-        let recap: PhoneSyncRemoteRecap = await PhoneSyncRemoteRecapEngine.unlessLocked(vaultLocked, locked: .locked) {
-            switch depth {
-            case .live:
-                let liveMeeting = await MainActor.run { self.meetingController.liveRecapInput() }
-                let vaultEnabled = await MainActor.run { self.config.ambientEncryptWithSecureEnclave }
-                return await Task.detached(priority: .utility) {
-                    PhoneSyncRemoteRecapEngine.live(
-                        window: window, activeMeeting: liveMeeting, liveAmbient: ambientCtrl.liveRecapInput(),
-                        ambientVaultEnabled: vaultEnabled)
-                }.value
-            case .full:
-                guard let liveTail = await MainActor.run(body: { self.quickRecapLiveTail }) else { return .locked }
-                let snapshot = await self.quickRecapSnapshot(
-                    window: window, liveTail: liveTail, withheldWhile: vaultLocked)
-                return await PhoneSyncRemoteRecapEngine.full(
-                    snapshot, summarizer: summarizer, vaultLocked: vaultLocked)
+        let started = Date()
+        let told = await PhoneSyncRemoteRecapEngine.unlessWithdrawn(
+            PhoneSyncRemoteRecapEngine.pass(ambient: ambientCtrl, epoch: systemPrivacyEpoch)
+        ) { pass in
+            // Between the steps: nothing more is read or shown to a model once it is closed.
+            let isClosed: @Sendable () async -> Bool = {
+                guard pass.isValid else { return true }
+                return await vaultLocked()
+            }
+            return await PhoneSyncRemoteRecapEngine.unlessLocked(isClosed, locked: .locked) {
+                switch depth {
+                case .live:
+                    let liveMeeting = await MainActor.run { self.meetingController.liveRecapInput() }
+                    let vaultEnabled = await MainActor.run { self.config.ambientEncryptWithSecureEnclave }
+                    return await Task.detached(priority: .utility) {
+                        PhoneSyncRemoteRecapEngine.live(
+                            window: window, activeMeeting: liveMeeting, liveAmbient: ambientCtrl.liveRecapInput(),
+                            ambientVaultEnabled: vaultEnabled)
+                    }.value
+                case .full:
+                    guard let liveTail = await MainActor.run(body: { self.quickRecapLiveTail }) else { return .locked }
+                    let snapshot = await self.quickRecapSnapshot(
+                        window: window, liveTail: liveTail, tailBudgetSeconds: PhoneSyncRemoteRecapEngine.tailSeconds,
+                        withheldWhile: isClosed)
+                    let left = PhoneSyncRemoteRecapEngine.answerSeconds - Date().timeIntervalSince(started)
+                    return await PhoneSyncRemoteRecapEngine.full(
+                        snapshot, summarizer: summarizer, timeout: max(3, left), vaultLocked: isClosed)
+                }
             }
         }
-        return shutter.acceptResponse(ticket: ticket, value: recap) ?? .locked
+        return shutter.acceptResponse(ticket: ticket, value: told) ?? .locked
     }
 
     private func toggleQuickRecapFromHotkey() {
@@ -2771,6 +3089,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             DispatchQueue.main.async { [weak self] in self?.speaker.stop() }
             return true
         }
+        if readBackSpanStartUptime != nil {
+            DispatchQueue.main.async { [weak self] in self?.systemPacks.stopSpeaking() }
+            return true
+        }
         if hud.isShowingSpeakerReplay {
             DispatchQueue.main.async { [weak self] in self?.hud.hide() }
             return true
@@ -2804,6 +3126,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             hud.flash(symbol: "mic.slash.fill", "Microphone access needed")
             return
         }
+        systemPacks.stopSpeaking()
+        systemPacks.dictationWillBegin(config: config)
         if narrationInterruption.beginDictation(isSpeaking: speaker.isSpeaking, isPaused: speaker.isPaused) {
             speaker.setPaused(true, notify: false)
             syncTTSSpan()
@@ -4285,6 +4609,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     private func forgetLearned(id: String) {
+        systemPrivacyClosed()
         if let entry = learnedStore.entries.first(where: { $0.id == id }) {
             let learning = editLearning
             DispatchQueue.global(qos: .utility).async { learning.forget(heard: entry.heard, meant: entry.intended) }
@@ -4294,6 +4619,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     private func forgetAllLearned() {
+        systemPrivacyClosed()
         learnedStore.forgetAll()
         benchVocabulary.reset { done in
             if !done { Log.info("bench vocabulary: the file is in use, forgetting it will be tried again") }
@@ -4342,7 +4668,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             : (meetingController.isFinalizing ? "finalizing" : "idle")
         let ambSnap = ambientController.snapshot
         state.ambientEnabled = ambSnap.isEnabled
-        state.ambientPhase = ambSnap.isEnabled ? ambSnap.phase.label : nil
+        state.ambientPhase = ambSnap.isEnabled ? ambSnap.phase.savedLabel : nil
         state.ambientRoute = ambSnap.isEnabled && !ambSnap.routeReason.isEmpty ? ambSnap.routeReason : nil
         state.write()
         let icon: MenuBarIcon.State
@@ -4456,6 +4782,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
         updateStatusItems()
         menu.addItem(.separator())
+        addGhostMenuItems(to: menu)
 
         // Nearby Ambient self-mute block (directly under the status row, visually separate from
         // this Mac's own "Privacy Mute Ambient" control further down).
@@ -4625,6 +4952,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             menu.addItem(rewrite)
         }
 
+        if config.traceEnabled, let trace = store?.trace {
+            menu.addItem(.separator())
+            let root = menuItem(trace.statusLine, symbol: AmbientLedgerKind.activity.symbol)
+            let sub = NSMenu()
+            if trace.isPaused {
+                sub.addItem(menuItem("Resume Activity", symbol: "play.circle", action: #selector(resumeTraceFromMenu)))
+            } else {
+                sub.addItem(menuItem("Pause for 15 Minutes", symbol: "clock", action: #selector(pauseTrace15mFromMenu)))
+                sub.addItem(menuItem("Pause for 1 Hour", symbol: "clock", action: #selector(pauseTrace1hFromMenu)))
+                sub.addItem(menuItem("Pause Until Tomorrow", symbol: "moon", action: #selector(pauseTraceTomorrowFromMenu)))
+            }
+            // The app in front stays in front while Yap's menu is open.
+            if let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier, let name = app.localizedName,
+               id != Bundle.main.bundleIdentifier, !config.traceExcludedApps.contains(id)
+            {
+                sub.addItem(.separator())
+                let exclude = menuItem("Exclude \(Self.truncated(name, to: 30))", symbol: "eye.slash", action: #selector(excludeFromTraceFromMenu(_:)))
+                exclude.representedObject = id
+                sub.addItem(exclude)
+            }
+            root.submenu = sub
+            menu.addItem(root)
+        }
+
         if config.ambientEnabled {
             menu.addItem(.separator())
             let ambSnap = ambientController.snapshot
@@ -4697,6 +5048,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                     "Stop Reading\(readHotkeySuffix)",
                     symbol: "stop.circle.fill",
                     action: #selector(stopReading)))
+        } else if readBackSpanStartUptime != nil {
+            menu.addItem(
+                menuItem("Stop Reading\(readHotkeySuffix)", symbol: "stop.circle.fill", action: #selector(stopReading)))
         } else {
             let selectedText = ScreenContext.selectedText(timeout: 0.04) ?? ""
             let clipboardText = NSPasteboard.general.string(forType: .string)?
@@ -4844,11 +5198,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     @objc private func readClipboard() {
-        speaker.speak(textToNarrate(), mode: .smart, voice: SpeakOptions.fromConfig(config))
+        readAloud(textToNarrate(), mode: .smart)
     }
 
     @objc private func readClipboardVerbatim() {
-        speaker.speak(textToNarrate(), mode: .verbatim, voice: SpeakOptions.fromConfig(config))
+        readAloud(textToNarrate(), mode: .verbatim)
+    }
+
+    /// Text the user asked to hear, from the hotkey, the menu or a Service. Everything else that
+    /// speaks (LYLA, hooks, recaps, samples) goes to `speaker` itself.
+    private func readAloud(_ text: String, mode: Speaker.Mode) {
+        if systemPacks.readAloud(text) {
+            if speaker.isSpeaking { speaker.stop() }
+            return
+        }
+        speaker.speak(text, mode: mode, voice: SpeakOptions.fromConfig(config))
     }
 
     private func replayLastNarration() {
@@ -4858,6 +5222,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     @objc private func stopReading() {
         speaker.stop()
+        systemPacks.stopSpeaking()
     }
 
     @objc private func toggleReadingPauseFromMenu() {
@@ -4869,7 +5234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     private func toggleReadClipboardFromHotkey() {
-        guard !config.paused, phase.isIdle else { return }
+        guard !config.paused, phase.isIdle, !systemPacks.stopSpeaking() else { return }
         if speaker.isSpeaking {
             speaker.stop()
         } else {
@@ -4910,6 +5275,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
     }
 
+    /// A pack speaks with a voice that is not `speaker`'s. As with Read Aloud, the time is left out
+    /// of the meeting and of Ambient; and what their microphones hear is silence, so that no
+    /// recording ever holds that voice.
+    private func setReadBackActive(_ on: Bool) {
+        guard on != (readBackSpanStartUptime != nil) else { return }
+        meetingController.setReadBackActive(on)
+        ambientController.readBackGate.setReadBack(on)
+        if on {
+            readBackSpanStartUptime = ProcessInfo.processInfo.systemUptime
+        } else if let start = readBackSpanStartUptime {
+            readBackSpanStartUptime = nil
+            meetingController.recordExcludedSpan(
+                startUptime: start, endUptime: ProcessInfo.processInfo.systemUptime + CollabSourceZeroGate.readBackHoldSeconds)
+        }
+        syncAmbientDictationFlag()
+    }
+
     private func restoreNarrationAfterDictation() {
         let action = narrationInterruption.endDictation(isSpeaking: speaker.isSpeaking)
         let deferHUD = hud.isShowingOverlay || pendingDeliveryProbeTake == self.take
@@ -4927,6 +5309,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 hud.show(.speaking(paused: true, rate: speaker.playbackRate))
             }
         }
+    }
+
+    @objc private func pauseTrace15mFromMenu() { store?.trace.pause(for: 15 * 60) }
+    @objc private func pauseTrace1hFromMenu() { store?.trace.pause(for: 60 * 60) }
+    @objc private func pauseTraceTomorrowFromMenu() { store?.trace.pauseUntilTomorrow() }
+    @objc private func resumeTraceFromMenu() { store?.trace.resume() }
+    @objc private func excludeFromTraceFromMenu(_ sender: NSMenuItem) {
+        if let id = sender.representedObject as? String { store?.trace.excludeApp(id) }
     }
 
     @objc private func copyDictation(_ sender: NSMenuItem) {
@@ -5102,6 +5492,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         meetingController.onStemMark = { [weak self] in self?.addMeetingMoment(openComposer: false) }
         meetingController.onStateChange = { [weak self] in
             guard let self else { return }
+            // Not in the middle of what the meeting is doing.
+            DispatchQueue.main.async { MainActor.assumeIsolated { self.ghostRecordingChanged() } }
             self.refreshMeetingSearch()
             self.refresh()
             self.updateStatusItems()
@@ -5224,11 +5616,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     /// `SIGSTOP`/`SIGCONT` of its finalizer worker) instead of letting it read `phase` off-main.
     private func syncAmbientDictationFlag() {
         if !phase.isIdle { lylaAssistant?.reset() }
-        if !phase.isIdle || speaker.isSpeaking {
+        let busy = !phase.isIdle || speaker.isSpeaking || readBackSpanStartUptime != nil
+        if busy {
             ambientSearch?.reset()
             if config.meetingQuestionSearch != .off { meetingSearch.reset() }
         }
-        ambientController.setDictationOrTTSActive(!phase.isIdle || speaker.isSpeaking)
+        ambientController.setDictationOrTTSActive(busy)
     }
 
     private func configureLyla() {
@@ -5354,7 +5747,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         })
     }
 
+    private var ghost: GhostService?
+
+    /// Before Ambient is switched on, so that nothing is recorded that Ghost Mode has no say in.
+    @MainActor
+    private func setupGhostMode() {
+        let ghost = GhostService(
+            ambient: ambientController, meeting: meetingController,
+            transport: GhostService.makeTransport(isLocked: { [ambientController] in ambientController.isPrivacyMutedOrAboutToBe }),
+            tokenHashes: { [pairedPhones] in pairedPhones.devices.map(\.tokenHash) })
+        self.ghost = ghost
+        store?.ghost = ghost
+        store?.mesh?.follow(ghost)
+    }
+
+    @MainActor
+    private func ghostRecordingChanged() {
+        ghost?.recordingChanged(ambient: ambientController.snapshot, isMeetingRecording: meetingController.isRecording)
+    }
+
+    @objc private func setGhostModeFromMenu(_ sender: NSMenuItem) {
+        MainActor.assumeIsolated {
+            let duration = (sender.representedObject as? String).flatMap(GhostDuration.init)
+            ghost?.set(duration != nil, for: duration ?? .oneHour)
+        }
+    }
+
+    /// Under the status line: that nothing is recorded because of somebody nearby, and this Mac's
+    /// own switch once there is somebody to tell.
+    private func addGhostMenuItems(to menu: NSMenu) {
+        MainActor.assumeIsolated {
+            guard let ghost else { return }
+            if ghost.isPausedNearby {
+                let paused = menuItem(
+                    ghost.isMeetingPaused ? GhostCopy.meetingPaused : GhostCopy.ambientPaused, symbol: "eye.slash")
+                paused.isEnabled = false
+                menu.addItem(paused)
+                menu.addItem(.separator())
+            }
+            guard ghost.isOffered, ghost.canSwitch else { return }
+            let root = menuItem(GhostCopy.title, symbol: ghost.isOn ? "eye.slash.fill" : "eye.slash")
+            root.state = !ghost.isOn ? .off : ghost.reach == .ready ? .on : .mixed
+            if #available(macOS 14.4, *) { root.subtitle = ghost.status }
+            let sub = NSMenu()
+            for duration in GhostDuration.allCases {
+                let item = menuItem(duration.label, symbol: nil, action: #selector(setGhostModeFromMenu(_:)))
+                item.representedObject = duration.rawValue
+                sub.addItem(item)
+            }
+            if ghost.isOn || ghost.isTurningOn {
+                sub.addItem(.separator())
+                sub.addItem(menuItem("Turn Off", symbol: nil, action: #selector(setGhostModeFromMenu(_:))))
+            }
+            root.submenu = sub
+            menu.addItem(root)
+            menu.addItem(.separator())
+        }
+    }
+
     private func setupAmbientController() {
+        ambientController.onPrivacyClosing = { [weak self] in self?.systemPrivacyClosed() }
         syncAmbientDictationFlag()
         configureLyla()
         ambientController.onSnapshotChange = { [weak self] snapshot in
@@ -5369,7 +5821,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                     self.editObserver.cancel()
                 }
                 if self.store?.ambientSnapshot != snapshot {
+                    let wasMuted = self.store?.ambientSnapshot.isPrivacyMuted
                     self.store?.ambientSnapshot = snapshot
+                    if wasMuted != snapshot.isPrivacyMuted { self.store?.trace.engine?.privacyChanged() }
                 }
                 if self.store?.activeAmbientMutedPeers != snapshot.activeMutedPeerNames {
                     self.store?.activeAmbientMutedPeers = snapshot.activeMutedPeerNames
@@ -5378,6 +5832,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                     self.store?.activeAmbientMutedPeerSummaries = snapshot.activeMutedPeers
                 }
                 self.collab.setAmbientListening(snapshot.isActivelyListening)
+                MainActor.assumeIsolated { self.ghostRecordingChanged() }
                 self.refresh()
                 if snapshot.phase.isEffectivelyIdleForUpdate && snapshot.pendingSlicesCount == 0 {
                     self.onUpdater { $0.notifyIdle() }
@@ -5515,11 +5970,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     private func forgetAmbient(_ window: AmbientRecordingController.ForgetWindow, completion: ((Int) -> Void)? = nil) {
         ambientSearch?.reset()
-        quickRecapLiveTail?.clearCache()
+        catchUpPrivacyClosed()
         // Which moments it reaches is only known once it is done.
         store?.withholdRelated(nil)
         ambientController.forget(window) { [weak self] count in
             guard let self else { return }
+            self.catchUpPrivacyClosed()
             self.store?.releaseRelated(nil)
             self.store?.reloadMeetings()
             self.store?.reloadSyncedMedia()
@@ -5686,11 +6142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                     reply(MeetingIPCResponse(ok: data != nil, sessionId: nil,
                         message: data.flatMap { String(data: $0, encoding: .utf8) }, error: nil))
                 case "reload-data":
-                    // `yap speakers` and `yap sync` change files this app also keeps in memory.
-                    self.applyConfig(Config.load(), persist: false)
-                    self.learnedStore = LearnedStore.load()
-                    self.learnedDidChange()
-                    self.store?.reloadMeetings()
+                    self.reloadDataChangedOnDisk()
                     reply(MeetingIPCResponse(ok: true, sessionId: nil, message: "Reloaded.", error: nil))
                 case "ambient-status":
                     let snap = self.ambientController.snapshot
@@ -5699,7 +6151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                     reply(MeetingIPCResponse(
                         ok: true,
                         sessionId: snap.activeEpisodeId,
-                        message: "\(snap.isEnabled ? "on" : "off") (\(snap.phase.label)\(routePart)\(deferredPart))",
+                        message: "\(snap.isEnabled ? "on" : "off") (\(snap.phase.savedLabel)\(routePart)\(deferredPart))",
                         error: nil))
                 default:
                     reply(MeetingIPCResponse(
@@ -6067,9 +6519,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         meetingHUDMinimized = false
         meetingHUDExplicitlyShown = false
         meetingHUD.hide()
+        MainActor.assumeIsolated { ghost?.settleHold() }
         let queued = meetingController.stop(
             config: config,
-            pendingExcludedSpanStart: dictationSpanStartUptime ?? ttsSpanStartUptime,
+            pendingExcludedSpanStart: dictationSpanStartUptime ?? ttsSpanStartUptime ?? readBackSpanStartUptime,
             hasNotes: hasNotes,
             endRoomForAll: endRoomForAll)
         ambientController.setPausedForManualMeeting(false)
@@ -7073,6 +7526,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     private func startQuickVoiceCheck(request: NearbyAmbientVoiceCheckRequest) {
+        systemPacks.stopSpeaking()
         cancelQuickVoiceCheck()
         if let problem = voiceSampleBlocker() {
             store?.nearbyAmbientQuickVoiceCheckState = .failed(problem)
@@ -7199,6 +7653,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     private func startVoiceSampleRecorder(for target: VoiceSampleTarget, duration: TimeInterval = 10) -> Bool {
+        systemPacks.stopSpeaking()
         let rec = Recorder(learnsVoice: false)
         rec.keepsPrepared = false
         do {
@@ -7327,6 +7782,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         openSettings(tab: .settings)
     }
 
+    /// ⌘K, on whichever page. Opens the window first when it is closed.
+    @objc private func searchEverything() {
+        guard let store, !store.showOnboarding else { return }
+        if windowController?.isVisible == true, store.isMainWindowKey { return store.globalSearch.toggle() }
+        openSettings()
+        store.globalSearch.open()
+    }
+
     private func openSettings(tab: AppStore.Tab? = nil) {
         windowController?.show(tab: tab)
     }
@@ -7341,6 +7804,153 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             menuItem.state = showing && store?.selectedTab == tab ? .on : .off
         }
         return true
+    }
+
+    // MARK: - System packs
+
+    /// What macOS may ask of Yap, each with the checks of the control it stands in for.
+    private func makeSystemActions() -> MacSystemActions {
+        var actions = MacSystemActions()
+        actions.isRecordingMeeting = { [weak self] in self?.meetingController.isRecording ?? false }
+        actions.startMeeting = { [weak self] in
+            guard let self, !self.config.paused else { return false }
+            if self.meetingController.isRecording { return true }
+            guard case .success = self.startMeetingRecording(title: nil) else { return false }
+            self.playSound(.press)
+            return true
+        }
+        actions.stopMeeting = { [weak self] in
+            guard let self, self.meetingController.isRecording else { return }
+            self.playSound(.release)
+            self.stopMeetingRecording()
+        }
+        actions.markMoment = { [weak self] in
+            guard let self, self.meetingController.isRecording else { return false }
+            self.addMeetingMoment(openComposer: false)
+            return true
+        }
+        actions.pinNote = { [weak self] text in self?.pinNoteToMeeting(text) ?? false }
+        actions.pushToTalkDown = { [weak self] in self?.systemTalkDown() }
+        actions.pushToTalkUp = { [weak self] in self?.systemTalkUp() }
+        actions.setPrivacyMute = { [weak self] on in self?.ambientController.setPrivacyMuted(on, durationSeconds: nil) }
+        actions.openQuickCatchUp = { [weak self] in self?.toggleQuickRecapFromHotkey() }
+        actions.jogPlayback = { seconds in
+            guard let player = MeetingAudioPlayer.lastPlayed, player.isAvailable else { return false }
+            player.skip(by: seconds)
+            return true
+        }
+        actions.rewriteText = { text, bundleID in await SelectionRewriteCapsule.localRewrite(text, bundleID) }
+        actions.readAloud = { [weak self] text in
+            guard let self, !self.config.paused, self.phase.isIdle else { return }
+            self.readAloud(text, mode: .smart)
+        }
+        actions.searchMeetings = { [weak self] query in
+            self?.openActiveMeetingFromMenu()
+            self?.store?.viewingLiveMeeting = false
+            self?.store?.librarySearchRequest = query
+        }
+        actions.openMeeting = { [weak self] id in
+            guard let self, let store = self.store else { return }
+            if store.meetingSessions.first(where: { $0.id == id })?.isAmbient == true {
+                store.openAmbientMoment(id: id, focused: true, autoplay: false)
+                self.openSettings()
+                return
+            }
+            store.showingSpeakerProfiles = false
+            store.viewingLiveMeeting = false
+            store.selectMeeting(id: id)
+            self.openSettings(tab: .home)
+        }
+        actions.privacy = { [ambientVaultSwitch, ambientController] in
+            MacSystemPrivacy(
+                privacyLocked: ambientController.isPrivacyMutedOrAboutToBe, vaultLocked: ambientVaultSwitch.isOn,
+                macLocked: MacSystemPrivacy.isMacLocked)
+        }
+        actions.privacyEpoch = { [systemPrivacyEpoch] in systemPrivacyEpoch.count }
+        let pass = actions.privacyPass
+        actions.transcribeFile = { [weak self] url in self?.transcribeFileForUser(url, pass: pass()) }
+        actions.notify = { [weak self] symbol, title, detail in
+            guard let self, self.config.hud, self.phase.isIdle else { return }
+            self.hud.flash(symbol: symbol, title, detail: detail, for: 2.4)
+        }
+        actions.setReadBackActive = { [weak self] on in self?.setReadBackActive(on) }
+        return actions
+    }
+
+    /// A moment of its own at this second of the meeting, with `text` as its note.
+    private func pinNoteToMeeting(_ text: String) -> Bool {
+        let note = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !note.isEmpty, meetingController.isRecording, let sessionId = meetingController.activeSessionID else { return false }
+        if meetingMomentsSessionId != sessionId {
+            resetActiveMeetingMoments(
+                sessionId: sessionId, moments: MeetingStore.loadMoments(in: MeetingStore.sessionDirectory(id: sessionId)))
+        }
+        var moments = meetingMoments
+        let (moment, _) = MeetingStore.mergeOrAppendMoment(
+            timestamp: meetingController.currentSessionSeconds, userNote: note, into: &moments)
+        commitActiveMeetingMoments(moments, sessionId: sessionId, inserting: [moment.id])
+        // Without the text: a hook's output is kept in its run history, and this came out of another app.
+        hookEngine.emit(
+            .meetingMomentAdded(
+                meetingId: sessionId, momentId: moment.id, timestampSeconds: moment.timestampSeconds,
+                clockLabel: moment.clockLabel, userNote: nil, merged: false, isNoteUpdate: false))
+        return true
+    }
+
+    /// A button outside the keyboard is held: a take for as long as it is, in either hotkey mode.
+    private func systemTalkDown() {
+        guard !config.paused, !hotkeySuspended, phase.isIdle else { return }
+        if voiceSampleRecorder != nil {
+            cancelVoiceSampleRecording(message: "Voice sample cancelled — you started dictating.")
+        }
+        yieldCoverRenderToDictation()
+        beginRecording()
+        if case .recording = phase { systemTalkTake = take }
+    }
+
+    private func systemTalkUp() {
+        LocalImageGenerator.recordDictationHotkeyActivity(held: false)
+        let held = systemTalkTake
+        systemTalkTake = nil
+        guard held == take, case .recording(let since, _) = phase else { return }
+        if Date().timeIntervalSince(since) < Self.minimumHold { cancelRecording() } else { finishRecording() }
+    }
+
+    /// `pass` is nil while anything is locked.
+    private func transcribeFileForUser(_ url: URL, pass: MacPrivacyPass?) {
+        guard !config.paused, let pass else { return }
+        guard !fileTranscriber.isBusy else {
+            hud.flash(symbol: "waveform", "Already transcribing a file", for: 2)
+            return
+        }
+        if phase.isIdle { hud.flash(symbol: "waveform", "Transcribing…", detail: "The text will show up here", for: 2.6) }
+        fileTranscriber.transcribe(url, pass: pass) { [weak self] result in self?.showFileTranscript(result, pass: pass) }
+    }
+
+    /// Waits for a dictation to end: its indicator and its clipboard come first.
+    /// Asked every time: something can be locked or forgotten while it waits.
+    private func showFileTranscript(_ result: Result<String, MacFileTranscriber.Failure>, pass: MacPrivacyPass) {
+        guard phase.isIdle else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.showFileTranscript(result, pass: pass) }
+            return
+        }
+        switch pass.isValid ? result : .failure(.locked) {
+        case .success(let text) where config.autoCopyWhenNoField || !config.hud:
+            guard NSPasteboard.general.replace(with: text, ifAllowedBy: pass) else { return flashTranscriptThrownAway() }
+            if config.hud { hud.flash(symbol: "doc.on.clipboard.fill", "Transcript copied", detail: "⌘V to paste", for: 3) }
+        case .success(let text):
+            hud.showCopyPrompt(text: text, for: 30, pass: pass)
+        case .failure(.locked):
+            flashTranscriptThrownAway()
+        case .failure(.empty):
+            hud.flash(symbol: "waveform.slash", "No speech in that file", for: 2.6)
+        case .failure:
+            hud.flash(symbol: "exclamationmark.triangle.fill", "Could not transcribe that file", for: 2.6)
+        }
+    }
+
+    private func flashTranscriptThrownAway() {
+        hud.flash(symbol: "lock.fill", "Transcript thrown away", detail: "Something was locked or forgotten meanwhile", for: 2.6)
     }
 
     // MARK: - Home Day Cover Evolution (`B. Horizon`)

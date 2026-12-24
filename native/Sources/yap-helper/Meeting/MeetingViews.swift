@@ -348,7 +348,7 @@ struct HomeCompactAmbientBar: View {
         if case .finalizing(let n) = snapshot.phase { return "\(n) left" }
         if snapshot.isPrivacyMuted { return "Muted" }
         switch snapshot.phase {
-        case .pausedForManualMeeting, .pausedClamshell: return "Paused"
+        case .pausedForManualMeeting, .pausedClamshell, .pausedGhostNearby: return "Paused"
         case .sleeping: return "Sleeping"
         case .privacyMuted: return "Muted"
         default: break
@@ -568,6 +568,7 @@ struct HomeNotetakerView: View {
 
     var body: some View {
         canvasWithMeetingAlerts
+            .onChange(of: store.speakerEditorName, initial: true) { _, _ in takeSpeakerEditor() }
             .disabled(store.assigningSelfProfile)
             .overlay {
                 if store.assigningSelfProfile {
@@ -670,7 +671,7 @@ struct HomeNotetakerView: View {
         let computed: [(session: MeetingSessionRecord, match: MeetingStore.SearchMatch?)] = await Task.detached(
             priority: .userInitiated
         ) {
-            let ftsIds: Set<String>? = savedSessions.count > 15
+            let ftsIds: Set<String>? = savedSessions.count > 15 && MeetingSearchIndex.shared.index.isComplete
                 ? Set(MeetingSearchIndex.shared.search(query: libQuery, limit: 200))
                 : nil
             let q = libQuery.lowercased()
@@ -763,7 +764,7 @@ struct HomeNotetakerView: View {
 
     private var canvasWithMeetingAlerts: some View {
         canvasWithCoverLifecycle
-            .sheet(isPresented: $showVoiceprintSync) {
+            .sheet(isPresented: $showVoiceprintSync, onDismiss: { store.peopleVoices.gate.leave() }) {
                 VoiceprintSyncSheet(store: store) { showVoiceprintSync = false }
             }
             .onChange(of: store.selectedMeetingDocument?.id) { _, id in
@@ -817,6 +818,13 @@ struct HomeNotetakerView: View {
             }
             .task(id: librarySearchTaskKey) {
                 await runLibrarySearch()
+            }
+            .onChange(of: store.librarySearchRequest, initial: true) { _, request in
+                guard let request else { return }
+                librarySearchQuery = request
+                librarySearchOpen = true
+                // Asked for once: not again when this view is made anew.
+                DispatchQueue.main.async { store.librarySearchRequest = nil }
             }
             .alert(
                 "Leave or end this room?",
@@ -1147,7 +1155,7 @@ struct HomeNotetakerView: View {
                         HStack(spacing: 4) {
                             Image(systemName: "person.2")
                                 .font(.system(size: 10, weight: .semibold))
-                            Text("Speakers")
+                            Text("People")
                                 .font(.system(size: 10.5, weight: .medium))
                             if !store.speakerProfiles.isEmpty {
                                 Text("\(store.speakerProfiles.count)")
@@ -1157,7 +1165,7 @@ struct HomeNotetakerView: View {
                         }
                     }
                     .buttonStyle(ChipButtonStyle(selected: false))
-                    .help("View and edit saved speaker profiles & voiceprints")
+                    .help("People & Voices: who Yap knows, and the voices without a name")
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, embeddedInRightRail ? 10 : 0)
@@ -2760,6 +2768,11 @@ struct HomeNotetakerView: View {
                     .padding(.bottom, 8)
             }
 
+            MeetingNewVoicesLine(
+                store: store, meetingId: doc.id, endedAt: PageLoading.parseISO8601Date(doc.endedAt ?? doc.createdAt))
+                .padding(.horizontal, 12)
+                .padding(.bottom, 6)
+
             // Whiteboards, slides and photos the paired iPhone took for this meeting.
             let savedPhotos = store.meetingPhotos(for: doc.id)
             if !savedPhotos.isEmpty {
@@ -4069,7 +4082,7 @@ struct HomeNotetakerView: View {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 10.5, weight: .semibold))
                             .offset(y: -0.5)
-                        Text(profileReturnMeetingId != nil ? "Back to Meeting" : "Speakers")
+                        Text(profileReturnMeetingId != nil ? "Back to Meeting" : "People")
                             .onOneLine()
                             .font(.system(size: 11.5, weight: .medium))
                     }
@@ -4634,6 +4647,8 @@ struct HomeNotetakerView: View {
     }
 
     private func openSpeakerProfilesList(returnToMeetingId: String?) {
+        // From a meeting the list stays beside it. From anywhere else it is a page of its own.
+        guard returnToMeetingId != nil else { return store.openPeople() }
         editingSpeakerId = nil
         highlightedSuggestionIndex = -1
         profileReturnMeetingId = returnToMeetingId
@@ -4686,9 +4701,17 @@ struct HomeNotetakerView: View {
         if profileReturnMeetingId != nil {
             closeSpeakerProfiles()
         } else {
-            selectedProfileName = nil
-            isCreatingNewProfile = false
+            closeSpeakerProfiles()
+            store.openPeople()
         }
+    }
+
+    /// People & Voices asked for somebody's details.
+    private func takeSpeakerEditor() {
+        guard !libraryOnly, let name = store.speakerEditorName else { return }
+        store.speakerEditorName = nil
+        guard let entry = store.speakerProfiles.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else { return }
+        openSpeakerProfile(entry, returnToMeetingId: nil)
     }
 
     private func closeSpeakerProfiles() {
@@ -5168,6 +5191,9 @@ struct HomeNotetakerView: View {
             },
             onCopy: {
                 store.onCopyText?("\(spkLabel): \(seg.text)")
+            },
+            onBookmark: {
+                store.onToggleAmbientTurnBookmark?(doc.id, seg.id, seg.start, seg.end, seg.text, [spkLabel])
             }
         )
         }
@@ -5652,9 +5678,19 @@ private struct TranscriptTurnRowContainer: View {
     let onPlayFrom: () -> Void
     let onTogglePlayPause: () -> Void
     let onCopy: () -> Void
+    let onBookmark: () -> Void
 
     @State private var isHovered = false
     @State private var showingGuess = false
+
+    private var isAmbientSession: Bool { doc?.isAmbient == true }
+
+    /// Force Click. Not while the session is sealed or anything is locked.
+    private func bookmarkIfOpen() {
+        guard !seg.isProvisional, !seg.isPeerMuted,
+              TranscriptGate.shared.refusal(for: directory, isAmbient: isAmbientSession) == nil else { return }
+        onBookmark()
+    }
 
     /// Rename / filter / play / copy actions for this turn's speaker.
     @ViewBuilder
@@ -5855,6 +5891,14 @@ private struct TranscriptTurnRowContainer: View {
                     .opacity(isHovered ? 1 : 0)
                     .allowsHitTesting(isHovered)
                     .help("Copy turn")
+                    if let clip = TranscriptClip(
+                        turn: seg, speaker: spkLabel, clock: MeetingFormatting.clock(seg.start), session: directory,
+                        isAmbient: isAmbientSession, hasAudio: isAudioAvailable)
+                    {
+                        TranscriptDragHandle(clip: clip, onForceClick: bookmarkIfOpen)
+                            .opacity(isHovered ? 1 : 0)
+                            .allowsHitTesting(isHovered)
+                    }
                 }
                 .frame(minHeight: 16)
 
@@ -5875,7 +5919,9 @@ private struct TranscriptTurnRowContainer: View {
                         ? Color.primary.opacity(scheme == .dark ? 0.055 : 0.045)
                         : (isHovered ? Surface.wash(scheme) : Color.clear)
                 )
+                .allowsHitTesting(false)
         )
+        .background(ForceClickArea(action: bookmarkIfOpen))
         .onHover { hovering in
             isHovered = hovering
         }

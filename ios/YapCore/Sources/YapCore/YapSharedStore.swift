@@ -15,6 +15,10 @@ public enum YapDarwinNotification: String, CaseIterable, Sendable {
     case keyboardDeliveryAck = "com.yap-dictate.ios.darwin.keyboardDeliveryAck"
     /// The keyboard's own settings (`YapKeyboardPreferences`) were saved.
     case keyboardPreferencesChanged = "com.yap-dictate.ios.darwin.keyboardPreferencesChanged"
+    /// Yap Keyboard wrote in the notes. It says that much and nothing of what they say.
+    case notesChanged = "com.yap-dictate.ios.darwin.notesChanged"
+    /// Something was shared into Yap (`YapShareInboxStore`). It says that much and not what.
+    case shareInboxChanged = "com.yap-dictate.ios.darwin.shareInboxChanged"
 
     public var cfName: CFNotificationName {
         CFNotificationName(rawValue as CFString)
@@ -113,11 +117,13 @@ public final class YapSharedStore: @unchecked Sendable {
         case learnedCorrections = "yap.shared.learnedCorrections.v1"
         case vibes = "yap.shared.vibes.v1"
         case keyboardPresence = "yap.shared.keyboardPresence.v1"
+        case keyboardProgress = "yap.shared.keyboardProgress.v1"
         case keyboardDelivery = "yap.shared.keyboardDelivery.v1"
         case keyboardDeliveryAck = "yap.shared.keyboardDeliveryAck.v1"
         case dictationActivity = "yap.shared.dictationActivity.v1"
         case meetingActivity = "yap.shared.meetingActivity.v1"
         case ambientActivity = "yap.shared.ambientActivity.v1"
+        case ghostMode = "yap.shared.ghostMode.v1"
         case computePreference = "yap.shared.computePreference.v1"
         case onboarding = "yap.shared.onboarding.v1"
         case visualMoments = "yap.shared.visualMoments.v1"
@@ -131,6 +137,9 @@ public final class YapSharedStore: @unchecked Sendable {
 
     public let appGroupID: String
     public let isUsingAppGroupContainer: Bool
+    /// There is no App Group to be had. What is kept here is this process's own, and neither Yap
+    /// nor Yap Keyboard sees what the other keeps.
+    public let isUsingFallbackContainer: Bool
     public let containerURL: URL
 
     private let defaults: UserDefaults
@@ -148,6 +157,8 @@ public final class YapSharedStore: @unchecked Sendable {
     /// Privacy Lock went on and that could not be saved. It counts with the next save, even
     /// when the lock is off again by then.
     private var hasUncountedPrivacyLock = false
+    /// What the saved settings last said of Privacy Lock, and the very bytes that said it.
+    private var lastPrivacyLockReading: (copies: Set<Data?>, state: SavedPrivacyLockState)?
     /// The photo records as last read, and the state of their file then.
     private var visualMomentCache: (stamp: VisualMomentFileStamp, moments: [YapVisualMoment])?
 
@@ -178,11 +189,13 @@ public final class YapSharedStore: @unchecked Sendable {
         if let customContainerURL {
             self.containerURL = customContainerURL
             self.isUsingAppGroupContainer = false
+            self.isUsingFallbackContainer = false
         } else if let groupURL = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: appGroupID
         ) {
             self.containerURL = groupURL.appendingPathComponent("YapShared", isDirectory: true)
             self.isUsingAppGroupContainer = true
+            self.isUsingFallbackContainer = false
         } else {
             let appSupport = FileManager.default.urls(
                 for: .applicationSupportDirectory,
@@ -190,6 +203,7 @@ public final class YapSharedStore: @unchecked Sendable {
             ).first ?? FileManager.default.temporaryDirectory
             self.containerURL = appSupport.appendingPathComponent("YapSharedFallback", isDirectory: true)
             self.isUsingAppGroupContainer = false
+            self.isUsingFallbackContainer = true
         }
 
         if let customDefaults {
@@ -257,7 +271,9 @@ public final class YapSharedStore: @unchecked Sendable {
         rememberDeletedTurns(removed)
     }
 
-    public func deleteTurn(id: UUID) {
+    /// Returns what `deleteTurns(ids:)` does.
+    @discardableResult
+    public func deleteTurn(id: UUID) -> [UUID] {
         deleteTurns(ids: [id])
     }
 
@@ -266,8 +282,12 @@ public final class YapSharedStore: @unchecked Sendable {
     /// The other device's version of a deleted sentence goes with it, or what the user just
     /// deleted would come back in other words. One that is part of a meeting recorded here
     /// stays, as a turn of its own: it is in that meeting's transcript, which was not deleted.
-    public func deleteTurns(ids: [UUID]) {
-        guard !ids.isEmpty else { return }
+    ///
+    /// Returns every turn that is gone, `ids` and those other versions: whatever was made out of
+    /// any of them has to go too.
+    @discardableResult
+    public func deleteTurns(ids: [UUID]) -> [UUID] {
+        guard !ids.isEmpty else { return [] }
         var removing = Set(ids)
         let turns = loadTurns()
         let copies = turns.filter { turn in
@@ -282,6 +302,22 @@ public final class YapSharedStore: @unchecked Sendable {
             return kept
         })
         rememberDeletedTurns(ids + copies)
+        return ids + copies
+    }
+
+    /// Takes back turns a sync brought, and nothing else: they are gone, and no later sync brings
+    /// them back. What this iPhone heard of the same sentence was hidden behind them. It is the
+    /// user's own, so it stays, is not taken for deleted, and is shown again.
+    func takeBackSyncedTurns(ids: [UUID]) {
+        guard !ids.isEmpty else { return }
+        let gone = Set(ids)
+        saveTurns(loadTurns().compactMap { turn in
+            guard !gone.contains(turn.id) else { return nil }
+            var kept = turn
+            if let original = kept.duplicateOfTurnID, gone.contains(original) { kept.duplicateOfTurnID = nil }
+            return kept
+        })
+        rememberDeletedTurns(ids)
     }
 
     private func rememberDeletedTurns(_ ids: [UUID]) {
@@ -351,27 +387,53 @@ public final class YapSharedStore: @unchecked Sendable {
     /// `loadSettings()` has the lock off on a new install, and goes by the file when the copy in
     /// the defaults says something else. For what must not be written down while the lock is on,
     /// that is not good enough: here every copy there is has to be readable and has to say so,
-    /// and one has to exist. One that has the same key twice does not count as saying anything.
+    /// and the file has to be one of them. A copy in the defaults with no file is what is left of
+    /// settings that were lost, and may be older than the lock. One that has the same key twice
+    /// does not count as saying anything.
     public func isPrivacyLockConfirmedOff() -> Bool {
         if case .off = savedPrivacyLock() { return true }
         return false
+    }
+
+    /// `YapSettings.privacyLockGeneration` as it is saved, while Privacy Lock is confirmed to be off.
+    /// `nil` when it is on or there is no telling.
+    ///
+    /// The same number later on means that the lock has not been on in between, whichever process
+    /// asks and however often Yap was started since. One that cannot go up any more says nothing.
+    public var confirmedUnlockedGeneration: UInt64? {
+        guard case .off(let generation) = savedPrivacyLock(), generation < .max else { return nil }
+        return generation
     }
 
     /// What the saved settings say of Privacy Lock.
     enum SavedPrivacyLockState: Equatable {
         /// There are none yet.
         case neverSaved
-        /// Every copy says that it is off. The generation is the highest one saved.
+        /// The file says that it is off, and so does the copy in the defaults if there is one. The
+        /// generation is the highest one saved.
         case off(generation: UInt64)
         /// It is on, or there is no telling.
         case onOrUnknown
     }
 
-    func savedPrivacyLock() -> SavedPrivacyLockState {
-        lock.lock()
-        defer { lock.unlock() }
-        let copies = savedSettingsCopiesUnlocked()
+    func savedPrivacyLock() -> SavedPrivacyLockState { lock.withLock { savedPrivacyLockUnlocked() } }
+
+    private func savedPrivacyLockUnlocked() -> SavedPrivacyLockState {
+        let file = settingsFile()
+        let copies = savedSettingsCopiesUnlocked(file: file)
         guard !copies.isEmpty else { return .neverSaved }
+        // A copy in the defaults and no file: it was lost, or the disk would not take it. The next
+        // save that can be written puts it back, with the lock on unless the user turned it off.
+        if case .missing = file { return .onOrUnknown }
+        // The settings are read each time, whoever saved them. Working out what they say takes many
+        // times longer, and the camera asks between two frames: the same bytes say the same.
+        if let last = lastPrivacyLockReading, last.copies == copies { return last.state }
+        let state = Self.privacyLockState(in: copies, decoder: decoder)
+        lastPrivacyLockReading = (copies, state)
+        return state
+    }
+
+    private static func privacyLockState(in copies: Set<Data?>, decoder: JSONDecoder) -> SavedPrivacyLockState {
         var generation: UInt64 = 0
         for copy in copies {
             guard let data = copy, YapStrictJSON.hasOneReading(data),
@@ -385,10 +447,10 @@ public final class YapSharedStore: @unchecked Sendable {
 
     /// The settings file and its copy in the defaults, as they are: `nil` for one that is
     /// there and cannot be read.
-    private func savedSettingsCopiesUnlocked() -> Set<Data?> {
+    private func savedSettingsCopiesUnlocked(file: SettingsFile? = nil) -> Set<Data?> {
         // The two are the same bytes unless one of them could not be written: read once then.
         var copies: Set<Data?> = []
-        switch settingsFile() {
+        switch file ?? settingsFile() {
         case .data(let data): copies.insert(data)
         case .missing: break
         case .unreadable: copies.insert(nil)
@@ -446,33 +508,44 @@ public final class YapSharedStore: @unchecked Sendable {
     /// saved then but Privacy Lock being on, in the defaults: it has to hold once the link is gone.
     /// The other settings there stay the last ones saved, or whoever reads them would take what
     /// was refused for saved, and not try again.
+    ///
+    /// Saving any setting never turns Privacy Lock off. Where it is on in what is saved, or the
+    /// saved copies do not agree, it is saved as on, whatever `settings` say: they may have been
+    /// read from the copy that is wrong. Only `explicitUnlock` turns it off, which is for the user
+    /// having done so.
     @discardableResult
-    public func saveSettings(_ settings: YapSettings) -> Bool {
+    public func saveSettings(_ settings: YapSettings, explicitUnlock: Bool = false) -> Bool {
         let file: Int32
         do {
             // Before the lock in memory, so that nothing else here waits for the other process.
             file = try lockSettingsFile()
         } catch {
             guard settings.privacyLockEnabled else { return false }
-            lock.withLock {
+            let isKept = lock.withLock {
                 hasUncountedPrivacyLock = true
-                guard error as? YapDrawerStorageError == .unreadable else { return }
+                guard error as? YapDrawerStorageError == .unreadable else { return false }
                 // Not by `saveUnlocked`: the folder may be back by now, and nobody has its lock.
                 keepPrivacyLockOnUnlocked(
                     generation: nextPrivacyLockGenerationUnlocked(for: settings, lockFile: nil)
                 )
+                return true
             }
+            // The lock is on in that copy: whoever shows what it hides has to hear of it.
+            if isKept { notifier?.post(.storeUpdated) }
             return false
         }
         // Closing it is what lets go of the lock.
         defer { close(file) }
         let isSaved = lock.withLock {
             var next = settings
-            next.privacyLockGeneration = nextPrivacyLockGenerationUnlocked(for: settings, lockFile: file)
+            // Looked at with the other process kept out: it may have saved a lock just now.
+            if !explicitUnlock, savedPrivacyLockUnlocked() == .onOrUnknown { next.privacyLockEnabled = true }
+            next.privacyLockGeneration = nextPrivacyLockGenerationUnlocked(for: next, lockFile: file)
             // First, so that it is never behind what is saved.
             writeHighestGeneration(next.privacyLockGeneration, to: file)
             let isSaved = saveUnlocked(next, for: .settings, mirrorToDefaults: true)
-            // Not saved when the folder was replaced by a link since it was locked.
+            // Not saved when the folder was replaced by a link since it was locked. A lock that is
+            // only on because there was no telling is not left behind then: nobody chose it.
             hasUncountedPrivacyLock = !isSaved && (hasUncountedPrivacyLock || settings.privacyLockEnabled)
             if !isSaved, settings.privacyLockEnabled {
                 keepPrivacyLockOnUnlocked(generation: next.privacyLockGeneration)
@@ -480,6 +553,28 @@ public final class YapSharedStore: @unchecked Sendable {
             return isSaved
         }
         notifier?.post(.storeUpdated)
+        return isSaved
+    }
+
+    /// Writes the default settings down on a new install, where nothing has been saved yet.
+    ///
+    /// What asks for Privacy Lock to be confirmed off takes missing settings for a lock
+    /// (`isPrivacyLockConfirmedOff`), and somebody who never changed a setting has none. Only where
+    /// Yap never saved any: the lock file, which every save writes to, is not there or is empty.
+    /// Settings that were there and are gone stay missing, and count as locked.
+    @discardableResult
+    public func saveSettingsOnNewInstall() -> Bool {
+        guard savedPrivacyLock() == .neverSaved, let file = try? lockSettingsFile() else { return false }
+        defer { close(file) }
+        let isSaved = lock.withLock {
+            // Looked at again with the other process kept out: it may have saved a lock just now.
+            var info = stat()
+            guard fstat(file, &info) == 0, info.st_size == 0, !hasUncountedPrivacyLock,
+                  savedSettingsCopiesUnlocked().isEmpty else { return false }
+            writeHighestGeneration(0, to: file)
+            return saveUnlocked(YapSettings(), for: .settings, mirrorToDefaults: true)
+        }
+        if isSaved { notifier?.post(.storeUpdated) }
         return isSaved
     }
 
@@ -712,6 +807,22 @@ public final class YapSharedStore: @unchecked Sendable {
         removeUnlocked(for: .keyboardRequest)
     }
 
+    /// Says that Yap is at work on a dictation the keyboard waits for. The small file only: no
+    /// `UserDefaults`, no notification. The keyboard looks at it when it would give up.
+    public func saveKeyboardProgress(_ progress: YapKeyboardProgress) {
+        save(progress, for: .keyboardProgress, mirrorToDefaults: false)
+    }
+
+    public func loadKeyboardProgress() -> YapKeyboardProgress? {
+        load(YapKeyboardProgress.self, for: .keyboardProgress)
+    }
+
+    public func clearKeyboardProgress() {
+        lock.lock()
+        defer { lock.unlock() }
+        removeUnlocked(for: .keyboardProgress)
+    }
+
     // MARK: - Action Button Straight Into Yap Keyboard
 
     /// What Yap Keyboard last said about being on screen; `nil` when it never has.
@@ -828,12 +939,36 @@ public final class YapSharedStore: @unchecked Sendable {
         return wasActive != isListening
     }
 
+    // MARK: - Ghost Mode
+
+    /// Whether this iPhone is asking not to be recorded, and until when. Nothing else is saved of
+    /// Ghost Mode: not that somebody near was in it, either.
+    public func loadGhostState() -> YapGhostState? {
+        load(YapGhostState.self, for: .ghostMode)
+    }
+
+    /// Whether Ghost Mode is on, read afresh. Nil when something is saved and cannot be read: whoever would
+    /// be seen has to take that for on.
+    public func ghostModeIfKnown(at now: Date = Date()) -> Bool? {
+        lock.lock()
+        defer { lock.unlock() }
+        do {
+            guard let data = try readFile(named: fileURL(for: .ghostMode).lastPathComponent) else { return false }
+            return try decoder.decode(YapGhostState.self, from: data).isOn(at: now)
+        } catch { return nil }
+    }
+
+    public func saveGhostState(_ state: YapGhostState) {
+        save(state, for: .ghostMode, mirrorToDefaults: false)
+    }
+
     /// Whether the control of `kind` shows as on. An unknown kind is off.
     public func isControlActive(_ kind: String, now: Date = Date()) -> Bool {
         switch kind {
         case YapControlKind.dictate: return isDictationActive(now: now)
         case YapControlKind.meeting: return isMeetingActive(now: now)
         case YapControlKind.ambient: return isAmbientActive(now: now)
+        case YapControlKind.ghost: return loadGhostState()?.isOn(at: now) ?? false
         default: return false
         }
     }

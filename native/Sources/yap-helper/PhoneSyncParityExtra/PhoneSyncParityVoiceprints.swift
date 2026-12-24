@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 // Named voiceprints, both ways. The record and its merge are the same on the iPhone
@@ -24,6 +25,9 @@ struct YapVoiceprintSyncRecord: Codable, Equatable, Identifiable, Sendable {
     var syncVersion: Int
     /// The voiceprint was deleted. It stays deleted: enrolling the person again makes a new `id`.
     var isDeleted: Bool
+    /// The voice of the user of both devices: "You" on the iPhone, their own Voice ID on the Mac.
+    /// Left out for everybody else, and by a Yap from before 0.1.91.
+    var isSelfProfile: Bool?
 
     /// The record as it may be stored, or nil when it may not be: an identifier that is not one,
     /// anything but 256 finite numbers, a vector with no direction, or counts that make no sense.
@@ -39,6 +43,7 @@ struct YapVoiceprintSyncRecord: Codable, Equatable, Identifiable, Sendable {
         record.id = id
         record.displayName = name
         record.embedding = unit
+        if isSelfProfile != true { record.isSelfProfile = nil }
         return record
     }
 
@@ -46,7 +51,7 @@ struct YapVoiceprintSyncRecord: Codable, Equatable, Identifiable, Sendable {
     var tombstone: YapVoiceprintSyncRecord {
         YapVoiceprintSyncRecord(
             id: id, displayName: "", embedding: [], sampleCount: 0, updatedAt: updatedAt, syncVersion: syncVersion,
-            isDeleted: true)
+            isDeleted: true, isSelfProfile: isSelfProfile == true ? true : nil)
     }
 
     /// `vector` at length one, or nil unless it is 256 finite numbers that point somewhere. One
@@ -70,8 +75,10 @@ enum YapVoiceprintMerge {
     /// records of one version were changed apart, and are combined into the next version: the
     /// voices averaged by how many samples each was made from, under the newer name.
     static func merge(_ a: YapVoiceprintSyncRecord, _ b: YapVoiceprintSyncRecord) -> YapVoiceprintSyncRecord {
+        let isSelf: Bool? = a.isSelfProfile == true || b.isSelfProfile == true ? true : nil
         if a.isDeleted || b.isDeleted {
             var gone = (a.isDeleted ? a : b).tombstone
+            gone.isSelfProfile = isSelf
             gone.updatedAt = max(a.updatedAt, b.updatedAt)
             gone.syncVersion = max(a.syncVersion, b.syncVersion)
             return gone
@@ -80,6 +87,7 @@ enum YapVoiceprintMerge {
         if a == b { return a }
         let (newer, older) = precedes(a, b) ? (b, a) : (a, b)
         var merged = newer
+        merged.isSelfProfile = isSelf
         merged.syncVersion = min(YapVoiceprintSyncRecord.maxSyncVersion, newer.syncVersion + 1)
         guard newer.embedding != older.embedding, newer.embedding.count == older.embedding.count else {
             merged.sampleCount = max(newer.sampleCount, older.sampleCount)
@@ -144,6 +152,8 @@ enum YapVoiceprintMerge {
 struct PhoneSyncVoiceprintsRequest: Decodable, Sendable {
     var requestId: String?
     var records: [YapVoiceprintSyncRecord]
+    /// The iPhone knows `isSelfProfile` and asks whether this Mac does.
+    var selfProfiles: Bool?
 }
 
 /// Everything both sides know now, for the iPhone to keep as its own.
@@ -153,6 +163,8 @@ struct PhoneSyncVoiceprintsResponse: Codable, Equatable, Sendable {
     /// How many of the iPhone's records were not voiceprints, and were left out.
     var rejected: Int
     var serverTime: Double
+    /// True for an iPhone that asked: it can send its user's own voice.
+    var selfProfiles: Bool?
 }
 
 enum PhoneSyncVoiceprints {
@@ -178,7 +190,8 @@ extension PhoneSyncParityHandler {
             agreed.filter { !$0.isDeleted || !has.contains($0.id) }, to: PhoneSyncVoiceprints.maxRecords - deletions.count)
         return PhoneSyncVoiceprintsResponse(
             requestId: PhoneSyncParityText.id(request.requestId), records: (deletions + rest).sorted { $0.id < $1.id },
-            rejected: request.records.count - incoming.count, serverTime: now)
+            rejected: request.records.count - incoming.count, serverTime: now,
+            selfProfiles: request.selfProfiles == true ? true : nil)
     }
 }
 
@@ -201,10 +214,33 @@ struct PhoneSyncVoiceprintLedger {
         /// The store's own `updatedAt` for the profile when `record` was agreed. Nil when the
         /// record has no profile of its own here: it is then never taken for a deleted one.
         var profileUpdatedAt: String?
+        /// What the profile itself was then (`digest`): two changes can have the same date, which
+        /// counts whole seconds. Nil in a file from before this was noted.
+        var profileDigest: String?
+
+        /// Whether `profile` is still as it was when `record` was agreed.
+        func isAbout(_ profile: SpeakerVoiceprintStore.Entry) -> Bool {
+            guard profileUpdatedAt == profile.updatedAt else { return false }
+            // Also for a file from before records said whose voice is the user's own.
+            guard (record.isSelfProfile == true) == profile.isSelfProfile else { return false }
+            if let profileDigest { return profileDigest == PhoneSyncVoiceprintLedger.digest(profile) }
+            // It cannot be told, unless the voice is the very one that was sent.
+            return record.displayName == profile.name && record.embedding == YapVoiceprintSyncRecord.unit(profile.centroid)
+        }
+    }
+
+    /// Changes with everything a record has of a profile.
+    static func digest(_ profile: SpeakerVoiceprintStore.Entry) -> String {
+        var hash = SHA256()
+        hash.update(data: Data("\(profile.name.utf8.count) \(profile.name) \(profile.sampleCount)".utf8))
+        for value in profile.centroid { withUnsafeBytes(of: value.bitPattern.littleEndian) { hash.update(bufferPointer: $0) } }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     var root: URL = MeetingStore.rootDirectory
     var now: () -> Date = Date.init
+    /// What the user of this Mac is called when their voice comes from an iPhone, where it is "You".
+    var ownName: () -> String = { NSFullUserName() }
 
     private var url: URL { root.appendingPathComponent(Self.fileName) }
 
@@ -243,6 +279,13 @@ struct PhoneSyncVoiceprintLedger {
         return applied.map(\.record)
     }
 
+    /// Takes over what the profiles are now: a voice that has changed or gone here is not kept as it
+    /// was until an iPhone next asks.
+    func refresh() throws {
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        _ = try update(from: "") { $0 }
+    }
+
     private func readLedger() throws -> [Item] {
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }
         return try JSONDecoder().decode([Item].self, from: Data(contentsOf: url))
@@ -278,7 +321,7 @@ struct PhoneSyncVoiceprintLedger {
             items[id] = Item(record: gone, profileUpdatedAt: nil)
         }
         for profile in profiles where !Self.isCleared(profile) {
-            if let item = items[profile.id], item.profileUpdatedAt == profile.updatedAt || item.record.isDeleted { continue }
+            if let item = items[profile.id], item.record.isDeleted || item.isAbout(profile) { continue }
             let version = items[profile.id].map {
                 min(YapVoiceprintSyncRecord.maxSyncVersion, $0.record.syncVersion + 1)
             } ?? 1
@@ -286,16 +329,17 @@ struct PhoneSyncVoiceprintLedger {
             let record = YapVoiceprintSyncRecord(
                 id: profile.id, displayName: profile.name, embedding: profile.centroid,
                 sampleCount: min(YapVoiceprintSyncRecord.maxSampleCount, max(1, profile.sampleCount)),
-                updatedAt: min(changed, time), syncVersion: version, isDeleted: false)
+                updatedAt: min(changed, time), syncVersion: version, isDeleted: false,
+                isSelfProfile: profile.isSelfProfile ? true : nil)
             // A voice from another model (192 numbers, say) stays on this Mac.
             guard let valid = record.validated(now: time) else { continue }
-            items[profile.id] = Item(record: valid, profileUpdatedAt: profile.updatedAt)
+            items[profile.id] = Item(record: valid, profileUpdatedAt: profile.updatedAt, profileDigest: Self.digest(profile))
         }
         return items.values.sorted { $0.record.id < $1.record.id }
     }
 
     /// Puts what was agreed into the profiles. Your own Voice ID is never changed or deleted from
-    /// an iPhone.
+    /// an iPhone. One comes from an iPhone only while this Mac has none and none was deleted here.
     private func apply(
         _ merged: [YapVoiceprintSyncRecord], over local: [Item], profiles: [SpeakerVoiceprintStore.Entry],
         from peer: String, saving: Saving
@@ -305,6 +349,7 @@ struct PhoneSyncVoiceprintLedger {
         var entries = profiles
         var changed = false
         var kept: [Item] = []
+        let takesOwnVoice = !merged.contains { $0.isDeleted && $0.isSelfProfile == true }
         for record in merged {
             if let item = before[record.id], item.record == record {
                 kept.append(item)
@@ -332,6 +377,15 @@ struct PhoneSyncVoiceprintLedger {
                 kept.append(Item(record: gone, profileUpdatedAt: nil))
                 continue
             }
+            if record.isSelfProfile == true, index != nil || !takesOwnVoice || entries.contains(where: \.isSelfProfile) {
+                // Whose voice is "yours" on this Mac is only ever changed on this Mac.
+                kept.append(before[record.id] ?? Item(record: record, profileUpdatedAt: nil))
+                continue
+            }
+            var name = record.displayName
+            if record.isSelfProfile == true, ["you", "me"].contains(name.lowercased()) {
+                name = PhoneSyncParityText.line(ownName(), limit: YapVoiceprintSyncRecord.maxNameLength) ?? name
+            }
             // When the voice changed, not when it got here: a profile the ledger has no room for is
             // then as old at the next sync as it was at this one, and does not push out another.
             let changedAt = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: record.updatedAt))
@@ -340,7 +394,8 @@ struct PhoneSyncVoiceprintLedger {
                 syncedFrom: peer)
             if let index {
                 guard SpeakerVoiceprintStore.acceptsEmbedding(record.embedding, into: entries[index]) else {
-                    kept.append(Item(record: record, profileUpdatedAt: before[record.id]?.profileUpdatedAt))
+                    let item = before[record.id]
+                    kept.append(Item(record: record, profileUpdatedAt: item?.profileUpdatedAt, profileDigest: item?.profileDigest))
                     continue
                 }
                 var samples = entries[index].samples.filter { $0.id != sample.id }
@@ -351,7 +406,7 @@ struct PhoneSyncVoiceprintLedger {
                 entries[index].centroid = SpeakerVoiceprintStore.recomputeCentroid(from: samples)
                 entries[index].sampleCount = samples.count
                 entries[index].updatedAt = changedAt
-            } else if entries.contains(where: { $0.name.caseInsensitiveCompare(record.displayName) == .orderedSame }) {
+            } else if entries.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
                 // This Mac already knows somebody of that name. Theirs is kept beside it rather
                 // than mixed into a voice the user of this Mac enrolled.
                 kept.append(Item(record: record, profileUpdatedAt: nil))
@@ -359,12 +414,18 @@ struct PhoneSyncVoiceprintLedger {
             } else {
                 entries.append(
                     SpeakerVoiceprintStore.Entry(
-                        id: record.id, name: record.displayName, samples: [sample], updatedAt: changedAt))
+                        id: record.id, name: name, samples: [sample], updatedAt: changedAt,
+                        isSelf: record.isSelfProfile))
             }
             changed = true
             kept.append(Item(record: record, profileUpdatedAt: changedAt))
         }
         if changed {
+            // As they are read again: a save leaves out samples that do not fit.
+            let saved = Dictionary(SpeakerVoiceprintStore.asSaved(entries).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            for i in kept.indices where kept[i].profileUpdatedAt != nil && kept[i].record != before[kept[i].record.id]?.record {
+                if let entry = saved[kept[i].record.id], entry.updatedAt == kept[i].profileUpdatedAt { kept[i].profileDigest = Self.digest(entry) }
+            }
             try saving(profiles, entries) { try SpeakerVoiceprintStore.saveThrowing(entries, root: root) }
         }
         return kept

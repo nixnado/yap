@@ -1,3 +1,4 @@
+import Observation
 import SwiftUI
 import UIKit
 import YapCore
@@ -16,12 +17,72 @@ import YapCore
 //   Alabaster       the lenses on a frosted strip over the picture, surface pills, a
 //                   dot-matrix readout, the halo shutter, the last capture, Flip
 //
+// Those three are the Classic theme, which follows the hardware deck. The other themes
+// (`YapCameraThemeID`) have a file each: `YapCameraPlateDeck`, `YapCameraLightMeterDeck`,
+// `YapCameraGridDeck`, `YapCameraGlassDeck` and `YapCameraDataBackDeck`. All of them are given the
+// state and the actions below and nothing else, and put their faces on the controls in here and
+// in `YapCameraThemeKit`, so a tap does the same in every one.
+//
 // Nothing on them says that the camera is ready: that is what a camera is.
+//
+// A deck is drawn again when what it shows has changed, and not each time the screen round it is
+// (`YapCameraDeckView`). What moves many times a second is not in the state but behind it, the zoom
+// (`YapCameraZoomLevel`) and the microphone's level: whatever shows one of those is in a
+// `YapCameraZoomed` or a `YapCameraLevels`, and that alone is drawn again.
 
 // MARK: - State
 
+/// What a shutter's button tells the camera, whichever button it is.
+enum YapShutterEvent: Equatable {
+    case began
+    /// The finger is this many points above where it came down.
+    case moved(up: Double)
+    case ended
+    case cancelled
+}
+
+/// What a deck may show of it.
+struct YapCameraCraftState: Equatable {
+    var isNatural: Bool
+    var ratio: YapCameraAspectRatio
+    var hasRecipe: Bool
+    /// `nil` without a recipe, and under Privacy Lock.
+    var recipeName: String?
+
+    /// A photo taken now is not the camera's own.
+    var isAnythingOn: Bool { isNatural || hasRecipe || ratio != .native }
+}
+
+struct YapCameraCraftActions {
+    var toggleNatural: () -> Void
+    var setRatio: (YapCameraAspectRatio) -> Void
+    var openRecipes: () -> Void
+}
+
+/// The camera's zoom right now, as the device counts it. Apart from the camera: a pinch moves it with
+/// every frame of the screen, and only what shows it is drawn again.
+@Observable
+final class YapCameraZoomLevel: Equatable {
+    var raw: CGFloat
+
+    init(_ raw: CGFloat = 1) {
+        self.raw = raw
+    }
+
+    static func == (one: YapCameraZoomLevel, other: YapCameraZoomLevel) -> Bool { one === other }
+}
+
+/// Whatever goes by the zoom: `YapCameraDeckState.rawZoom` and what is worked out from it.
+struct YapCameraZoomed<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View { content() }
+}
+
 /// Everything a camera deck shows. Made by the camera screen from the camera itself.
-struct YapCameraDeckState {
+struct YapCameraDeckState: Equatable {
+    var theme: YapCameraThemeID = .classic
+    /// The colours of the theme's housing: the hardware deck itself for Classic.
     var deck: YapDeck
     var surface: YapCameraSurface
     /// Whether the next clip has sound, and whether that is the user's to say.
@@ -38,20 +99,61 @@ struct YapCameraDeckState {
     var isBackCamera: Bool
     var lenses: [YapCameraLensOption]
     var zoomSetup: YapCameraZoomSetup
-    var rawZoom: Double
-    /// `24 mm`, or `24 mm · 4K` for a clip.
-    var readout: String
+    /// Read inside a `YapCameraZoomed`, or the whole deck goes by it.
+    var zoom: YapCameraZoomLevel
     /// The newest photo or clip there is. `nil` under Privacy Lock.
     var last: YapVisualMoment?
+    /// Stands in for it on the stage of the theme picker in Settings. Nobody's photo.
+    var sampleLast: UIImage?
     /// Where its page grows out of its thumbnail.
-    var zoom: Namespace.ID
+    /// The set of thumbnails the last photo's is in, for its page to grow out of.
+    var zoomGroup = "last"
+    /// One of the decks in the theme picker. Several are there at a time and move, over a picture that
+    /// never stands still: whatever would blur that picture for each of them is drawn plain.
+    var isOnStage = false
     /// The system's own scanner for several pages can be used here.
     var canScanPages: Bool
-    /// The microphone's level, when Yap is listening: the strip of the sampler shows it.
-    var levels: [Double]
+    /// Yap is listening: the strip of the sampler shows the microphone's level (`YapCameraLevels`).
+    var isListening: Bool
+    /// What a clip is recorded as.
+    var videoQuality = YapCameraReadout.VideoQuality.hd1080
+    /// The looks, for a housing that has them. `nil` without any, and under Privacy Lock.
+    var look: YapCameraLookState?
+    /// Photos from the library can be brought in now.
+    var canImport = true
+    var isPrivacyLocked = false
+    /// Natural, the shape and the recipe, for a housing that has them. No name under Privacy Lock.
+    var craft: YapCameraCraftState?
+    /// The locked camera's. Scan and Pages are photos there, which Yap reads once it has them, so the
+    /// housing and its shutter stay whatever the surface is.
+    var shootsOnEverySurface = false
+    /// Pages is the one in use, and not Scan.
+    var isOnPages = false
+    /// The user's library is there to import from at all.
+    var hasLibrary = true
+    var hapticsEnabled = true
     /// The deck's width, and the room under it the home indicator needs.
     var width: CGFloat
     var bottomInset: CGFloat
+
+    var rawZoom: Double { Double(zoom.raw) }
+
+    /// `4K`, `HD`.
+    var quality: String { videoQuality.rawValue }
+
+    /// `24 mm`, `120 mm`: the lens the zoom is on, and how sharp a clip is while one runs.
+    var readout: String {
+        // The back camera before it is running, or with one lens and no stops, is on 1×.
+        var factor: Double? = isBackCamera ? 1 : nil
+        if isBackCamera, !lenses.isEmpty {
+            let raw = rawZoom
+            // On a stop it is that lens's own focal length; between two it follows the zoom.
+            let onStop = lenses.first { abs(raw - $0.rawZoomFactor) <= $0.rawZoomFactor * 0.01 }
+            factor = onStop?.displayFactor
+                ?? YapCameraLensPlanner.displayFactor(forRawZoom: raw, wideRawFactor: zoomSetup.wideRawFactor)
+        }
+        return YapCameraReadout.line(displayFactor: factor, isVideo: isRecording, videoQuality: videoQuality)
+    }
 
     var activeLensID: String? {
         zoomSetup.activeLensID(forRawZoom: rawZoom)
@@ -83,6 +185,36 @@ struct YapCameraDeckActions {
     var openLast: () -> Void
     /// Several pages of paper, with the system's own scanner.
     var scanPages: () -> Void
+    /// The look on or off, the strip of looks, and one look by its day (`nil` is Original).
+    var toggleLook: () -> Void = {}
+    var chooseLook: () -> Void = {}
+    var pickLook: (String?) -> Void = { _ in }
+    var importPhotos: () -> Void = {}
+    var craft: YapCameraCraftActions?
+}
+
+/// A deck that is left as it is while its state is the same.
+///
+/// It then has the actions of an earlier drawing of the screen. Those find what the screen keeps and
+/// observes as it is by now, but what its environment said then: whatever of that they go by is here too.
+struct YapCameraDeckView: View, Equatable {
+    // A value nobody changes, compared on whichever thread SwiftUI does.
+    nonisolated(unsafe) let state: YapCameraDeckState
+    let actions: YapCameraDeckActions
+    /// Nothing is taken unless Yap is in front.
+    nonisolated let scenePhase: ScenePhase
+
+    init(state: YapCameraDeckState, actions: YapCameraDeckActions, scenePhase: ScenePhase = .active) {
+        self.state = state
+        self.actions = actions
+        self.scenePhase = scenePhase
+    }
+
+    nonisolated static func == (one: YapCameraDeckView, other: YapCameraDeckView) -> Bool {
+        one.state == other.state && one.scenePhase == other.scenePhase
+    }
+
+    var body: some View { YapCameraDeck(state: state, actions: actions) }
 }
 
 /// The camera's bottom deck in the chosen housing.
@@ -92,13 +224,17 @@ struct YapCameraDeck: View {
 
     var body: some View {
         Group {
-            if state.surface == .scan {
+            if state.surface == .scan, !state.shootsOnEverySurface {
                 YapCameraScanDeck(state: state, actions: actions)
             } else {
-                switch state.deck.style {
-                case .monolith: YapCameraMonolithDeck(state: state, actions: actions)
-                case .teComposer: YapCameraTEDeck(state: state, actions: actions)
-                case .alabaster: YapCameraAlabasterDeck(state: state, actions: actions)
+                switch state.theme {
+                case .classic: classic
+                case .plate: YapCameraPlateDeck(state: state, actions: actions)
+                case .slipstream: YapCameraSlipstreamDeck(state: state, actions: actions)
+                case .lightMeter: YapCameraLightMeterDeck(state: state, actions: actions)
+                case .limeGrid: YapCameraGridDeck(state: state, actions: actions)
+                case .glass: YapCameraGlassDeck(state: state, actions: actions)
+                case .dataBack: YapCameraDataBackDeck(state: state, actions: actions)
                 }
             }
         }
@@ -116,12 +252,21 @@ struct YapCameraDeck: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("camera_deck")
     }
+
+    @ViewBuilder
+    private var classic: some View {
+        switch state.deck.style {
+        case .monolith: YapCameraMonolithDeck(state: state, actions: actions)
+        case .teComposer: YapCameraTEDeck(state: state, actions: actions)
+        case .alabaster: YapCameraAlabasterDeck(state: state, actions: actions)
+        }
+    }
 }
 
 // MARK: - Shared Pieces
 
 /// How long the clip has been recording, counted from when it began.
-private struct YapCameraClipClock<Content: View>: View {
+struct YapCameraClipClock<Content: View>: View {
     let since: Date?
     @ViewBuilder var content: (String) -> Content
 
@@ -138,11 +283,13 @@ private struct YapCameraClipClock<Content: View>: View {
 /// The shutter, whatever it looks like: a tap, a hold, and a slide up while it holds. Round it
 /// is the ring that fills as a clip runs, and on the ring, before one does, whether it will have
 /// sound.
-private struct YapCameraShutter<Label: View>: View {
+struct YapCameraShutter<Label: View>: View {
     let state: YapCameraDeckState
     let actions: YapCameraDeckActions
     /// The ring's width across, from the middle of its line.
     let ring: CGFloat
+    /// Off on a housing that has the switch for a clip's sound somewhere else.
+    var showsSound = true
     @ViewBuilder var label: Label
 
     /// The finger is down. iOS sets it back however the touch ends, also when it is taken away
@@ -199,8 +346,10 @@ private struct YapCameraShutter<Label: View>: View {
             .overlay {
                 // On the ring, low on the right: over it are the lenses of the dial, and the way
                 // the finger goes to lock a clip.
-                YapCameraSoundKey(state: state, action: actions.toggleSound)
-                    .offset(x: ring / 2 * 0.74, y: ring / 2 * 0.74)
+                if showsSound {
+                    YapCameraSoundKey(state: state, action: actions.toggleSound)
+                        .offset(x: ring / 2 * 0.74, y: ring / 2 * 0.74)
+                }
             }
     }
 }
@@ -237,7 +386,7 @@ private struct YapCameraSoundKey: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        YapCameraSoundSwitch(state: state, action: action) {
             Image(systemName: state.sound.symbolName)
                 .font(.system(size: 11, weight: .bold))
                 .foregroundStyle(state.sound.hasSound ? Color.black : Color.white)
@@ -248,6 +397,17 @@ private struct YapCameraSoundKey: View {
                 .padding(9)
                 .contentShape(Circle())
         }
+    }
+}
+
+/// The switch for a clip's sound, whatever it looks like.
+struct YapCameraSoundSwitch<Face: View>: View {
+    let state: YapCameraDeckState
+    let action: () -> Void
+    @ViewBuilder var face: Face
+
+    var body: some View {
+        Button(action: action) { face }
         .buttonStyle(YapDeckPressStyle())
         .disabled(!state.isOperable)
         // Settled once a clip runs, and still said.
@@ -260,91 +420,75 @@ private struct YapCameraSoundKey: View {
 }
 
 /// Capture, Scan and the system's page scanner, as the housings put them side by side.
-private struct YapCameraSurfaceKeys<Key: View>: View {
+struct YapCameraSurfaceKeys<Key: View>: View {
     let state: YapCameraDeckState
     let actions: YapCameraDeckActions
+    var spacing: CGFloat = 6
     /// A key's face: its title, its symbol, and whether it is the surface shown.
     @ViewBuilder var key: (String, String, Bool) -> Key
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: spacing) {
             ForEach(YapCameraSurface.allCases) { surface in
-                let isSelected = surface == state.surface
-                Button {
-                    actions.setSurface(surface)
-                } label: {
+                YapCameraSurfaceKey(state: state, actions: actions, surface: surface) { isSelected in
                     key(surface.title, surface.symbolName, isSelected)
                 }
-                .buttonStyle(YapDeckPressStyle())
-                .disabled(state.isRecording)
-                .accessibilityLabel(surface.title)
-                .accessibilityHint(surface == .capture ? "Takes photos and clips" : "Reads text and codes, and keeps nothing")
-                .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-                .accessibilityIdentifier("camera_surface_\(surface.rawValue)")
             }
             if state.canScanPages {
-                Button(action: actions.scanPages) {
-                    key("Pages", "doc.viewfinder", false)
+                YapCameraPagesKey(state: state, actions: actions) {
+                    key("Pages", "doc.viewfinder", state.isOnPages)
                 }
-                .buttonStyle(YapDeckPressStyle())
-                .disabled(state.isRecording)
-                .accessibilityLabel("Scan Pages")
-                .accessibilityHint("Scans several pages of paper")
-                .accessibilityIdentifier("camera_scan_pages")
             }
         }
     }
 }
 
-/// The last photo or clip taken, as a button that opens it. Empty until there is one.
-private struct YapCameraLastCapture<Shape: InsettableShape>: View {
+/// Snap or Scan.
+struct YapCameraSurfaceKey<Face: View>: View {
     let state: YapCameraDeckState
-    let action: () -> Void
-    let width: CGFloat
-    let height: CGFloat
-    let radius: CGFloat
-    let shape: Shape
+    let actions: YapCameraDeckActions
+    let surface: YapCameraSurface
+    @ViewBuilder var face: (Bool) -> Face
 
     var body: some View {
-        if let last = state.last {
-            Button(action: action) {
-                ZStack {
-                    if last.isLocked {
-                        // Never the thumbnail, which would still have the photo it was decoded for.
-                        YapLockedMomentFace(moment: last, glyph: 13)
-                            .frame(width: width, height: height)
-                            .transition(.identity)
-                    } else {
-                        YapDeckVisualThumb(moment: last, width: width, height: height, radius: radius, showsDuration: false)
-                            // Another photo, or this one with blocks, is another thumbnail.
-                            .id(last.imageFilename)
-                            .transition(.identity)
-                    }
-                }
-                .clipShape(shape)
-                .contentShape(shape)
-            }
-            .buttonStyle(YapDeckPressStyle())
-            .transition(.identity)
-            .yapMomentZoomSource("last-\(last.id)", in: state.zoom)
-            .accessibilityLabel(last.isVideo ? "Last Clip" : "Last Photo")
-            .accessibilityHint("Shows it, with its words, Redact, Lock and Delete")
-            .accessibilityIdentifier("camera_last_capture")
-        } else {
-            shape
-                .fill(state.deck.dark ? Color.white.opacity(0.05) : Color.black.opacity(0.06))
-                .frame(width: width, height: height)
-                .overlay(
-                    Image(systemName: "photo")
-                        .font(.system(size: min(width, height) * 0.3, weight: .medium))
-                        .foregroundStyle(state.deck.engrave.opacity(0.7))
-                )
-                .accessibilityHidden(true)
+        let isSelected = surface == state.surface && !state.isOnPages
+        Button {
+            actions.setSurface(surface)
+        } label: {
+            face(isSelected)
         }
+        .buttonStyle(YapDeckPressStyle())
+        .disabled(state.isRecording)
+        .accessibilityLabel(surface.title)
+        .accessibilityHint(hint)
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+        .accessibilityIdentifier("camera_surface_\(surface.rawValue)")
+    }
+
+    private var hint: String {
+        guard surface == .scan else { return "Takes photos and clips" }
+        return state.shootsOnEverySurface ? "Takes a page that Yap reads once you unlock" : "Reads text and codes, and keeps nothing"
     }
 }
 
-private extension View {
+/// The system's page scanner. For where it can be used: `canScanPages`.
+struct YapCameraPagesKey<Face: View>: View {
+    let state: YapCameraDeckState
+    let actions: YapCameraDeckActions
+    @ViewBuilder var face: Face
+
+    var body: some View {
+        Button(action: actions.scanPages) { face }
+            .buttonStyle(YapDeckPressStyle())
+            .disabled(state.isRecording)
+            .accessibilityLabel("Scan Pages")
+            .accessibilityHint("Scans several pages of paper")
+            .accessibilityAddTraits(state.isOnPages ? [.isSelected] : [])
+            .accessibilityIdentifier("camera_scan_pages")
+    }
+}
+
+extension View {
     func yapCameraLens(_ option: YapCameraLensOption, isActive: Bool, value: String) -> some View {
         accessibilityLabel("\(option.label) times zoom")
             .accessibilityValue(isActive ? value : "")
@@ -450,7 +594,7 @@ private struct YapCameraMonolithDeck: View {
                         key: YapDeckKey(
                             id: "camera_flip_button", label: "", symbol: "arrow.triangle.2.circlepath",
                             tint: state.isBackCamera ? nil : YapDeckInk.orange,
-                            isEnabled: state.isOperable && !state.isRecording,
+                            isEnabled: state.isOperable && !state.isRecording, hasHaptics: state.hapticsEnabled,
                             accessibilityLabel: state.isBackCamera ? "Switch to Front Camera" : "Switch to Back Camera",
                             action: actions.flip
                         ),
@@ -465,6 +609,7 @@ private struct YapCameraMonolithDeck: View {
         .padding(.horizontal, 14)
         .padding(.top, 14)
         .padding(.bottom, state.bottomInset + 6)
+        .yapCameraFlat(isOn: state.isOnStage)
         .background(
             UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous)
                 .fill(d.chassis)
@@ -512,13 +657,19 @@ private struct YapCameraLensDial: View {
     private static let turnThreshold = 3.0
 
     var body: some View {
-        let dial = state.dial
+        disc
+            .overlay { YapCameraZoomed { face } }
+            .overlay { shutter }
+            .opacity(state.isOperable ? 1 : 0.55)
+            .onChange(of: state.lenses) { _, _ in
+                turnedTo = nil
+            }
+    }
+
+    /// What stands still under the engraving.
+    private var disc: some View {
         let r = size / 2
-        let well = size * 80 / 170
-        let hub = size * 66 / 170
-        let index = turnedTo ?? dial.angle(forRawZoom: state.rawZoom)
-        let activeID = state.activeLensID
-        ZStack {
+        return ZStack {
             Circle().fill(Color.black)
                 .overlay(
                     Circle().strokeBorder(
@@ -541,6 +692,20 @@ private struct YapCameraLensDial: View {
                 for i in 0..<180 {
                     face.tick(Double(i) * 2, from: r - 5.5, to: r - 2.5, Color.white.opacity(i % 2 == 0 ? 0.13 : 0.05), width: 0.8)
                 }
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+
+    private var face: some View {
+        let dial = state.dial
+        let r = size / 2
+        let index = turnedTo ?? dial.angle(forRawZoom: state.rawZoom)
+        let activeID = state.activeLensID
+        return ZStack {
+            Canvas { ctx, canvas in
+                let face = YapDeckDial(ctx: ctx, centre: CGPoint(x: canvas.width / 2, y: canvas.height / 2))
                 for i in 0..<90 {
                     let a = Double(i) * 4 - 178
                     let near = dial.stops.contains { abs($0.angle - a) < 2.1 }
@@ -576,39 +741,38 @@ private struct YapCameraLensDial: View {
         }
         .accessibilityIdentifier("camera_lens_dial")
         .overlay { lensTargets(dial, radius: r) }
-        .overlay {
-            ZStack {
-                Circle().fill(Color.black).frame(width: well, height: well)
-                    .overlay(
-                        Circle().strokeBorder(
-                            LinearGradient(colors: [Color.black, Color.white.opacity(0.18)], startPoint: .top, endPoint: .bottom),
-                            lineWidth: 1)
-                    )
-                YapCameraShutter(state: state, actions: actions, ring: well - 3) {
-                    ZStack {
-                        Circle()
-                            .fill(RadialGradient(colors: [Color.white, Color(hex: 0xE6E6E2)], center: .center, startRadius: 6, endRadius: hub * 0.55))
-                            .frame(width: hub, height: hub)
-                            .shadow(color: Color.white.opacity(0.36), radius: 12)
-                            .scaleEffect(state.isBusy ? 0.9 : 1)
-                        if state.isRecording {
-                            RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-                                .fill(LinearGradient(colors: [Color(red: 1, green: 0.3, blue: 0.27), YapDeckInk.red], startPoint: .top, endPoint: .bottom))
-                                .frame(width: hub * 0.35, height: hub * 0.35)
-                                .transition(.scale(scale: 0.6).combined(with: .opacity))
-                        }
+    }
+
+    private var shutter: some View {
+        let well = size * 80 / 170
+        let hub = size * 66 / 170
+        return ZStack {
+            Circle().fill(Color.black).frame(width: well, height: well)
+                .overlay(
+                    Circle().strokeBorder(
+                        LinearGradient(colors: [Color.black, Color.white.opacity(0.18)], startPoint: .top, endPoint: .bottom),
+                        lineWidth: 1)
+                )
+            YapCameraShutter(state: state, actions: actions, ring: well - 3) {
+                ZStack {
+                    Circle()
+                        .fill(RadialGradient(colors: [Color.white, Color(hex: 0xE6E6E2)], center: .center, startRadius: 6, endRadius: hub * 0.55))
+                        .frame(width: hub, height: hub)
+                        .shadow(color: Color.white.opacity(0.36), radius: 12)
+                        .scaleEffect(state.isBusy ? 0.9 : 1)
+                    if state.isRecording {
+                        RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                            .fill(LinearGradient(colors: [Color(red: 1, green: 0.3, blue: 0.27), YapDeckInk.red], startPoint: .top, endPoint: .bottom))
+                            .frame(width: hub * 0.35, height: hub * 0.35)
+                            .transition(.scale(scale: 0.6).combined(with: .opacity))
                     }
-                    .frame(width: well, height: well)
-                    .contentShape(Circle())
                 }
+                .frame(width: well, height: well)
+                .contentShape(Circle())
             }
-            .animation(.spring(response: 0.28, dampingFraction: 0.8), value: state.isRecording)
-            .animation(.easeOut(duration: 0.12), value: state.isBusy)
         }
-        .opacity(state.isOperable ? 1 : 0.55)
-        .onChange(of: state.lenses) { _, _ in
-            turnedTo = nil
-        }
+        .animation(.spring(response: 0.28, dampingFraction: 0.8), value: state.isRecording)
+        .animation(.easeOut(duration: 0.12), value: state.isBusy)
     }
 
     /// Each lens as something VoiceOver and a test can find and press. A touch there is
@@ -662,7 +826,7 @@ private struct YapCameraLensDial: View {
                 guard next != previous else { return }
                 if dial.detent(from: previous, to: next) != nil {
                     // A lens went under the index.
-                    click.impactOccurred()
+                    if state.hapticsEnabled { click.impactOccurred() }
                     click.prepare()
                 }
                 turnedTo = next
@@ -692,7 +856,7 @@ private struct YapCameraLensDial: View {
 
     private func select(_ option: YapCameraLensOption) {
         guard state.isOperable else { return }
-        click.impactOccurred()
+        if state.hapticsEnabled { click.impactOccurred() }
         actions.selectLens(option)
     }
 
@@ -725,17 +889,21 @@ private struct YapCameraTEDeck: View {
                             }
                         }
                     } else {
-                        YapDeckLegend(state.zoomLabel, size: 13, color: YapDeckInk.glass)
+                        YapCameraZoomed { YapDeckLegend(state.zoomLabel, size: 13, color: YapDeckInk.glass) }
                             .accessibilityHidden(true)
                     }
-                    if state.levels.isEmpty {
-                        Spacer(minLength: 0)
+                    if state.isListening {
+                        YapCameraLevels { levels in
+                            YapDeckLevelBars(levels: levels, color: YapDeckInk.glass, barWidth: 1.5, gap: 1.5)
+                        }
+                        .frame(height: 14)
                     } else {
-                        YapDeckLevelBars(levels: state.levels, color: YapDeckInk.glass, barWidth: 1.5, gap: 1.5)
-                            .frame(height: 14)
+                        Spacer(minLength: 0)
                     }
-                    YapDeckLegend(state.readout, size: 13, color: YapDeckInk.glass.opacity(0.6), weight: .regular)
-                        .accessibilityIdentifier("camera_readout")
+                    YapCameraZoomed {
+                        YapDeckLegend(state.readout, size: 13, color: YapDeckInk.glass.opacity(0.6), weight: .regular)
+                            .accessibilityIdentifier("camera_readout")
+                    }
                 }
                 .padding(.horizontal, 13)
                 .frame(maxHeight: .infinity)
@@ -756,7 +924,7 @@ private struct YapCameraTEDeck: View {
             .padding(.top, 10)
             ZStack {
                 HStack(alignment: .center) {
-                    lensKeys
+                    YapCameraZoomed { lensKeys }
                     Spacer(minLength: 0)
                     VStack(spacing: 8) {
                         ZStack {
@@ -788,6 +956,7 @@ private struct YapCameraTEDeck: View {
         .padding(.horizontal, 16)
         .padding(.top, 12)
         .padding(.bottom, state.bottomInset + 8)
+        .yapCameraFlat(isOn: state.isOnStage)
         .background(
             UnevenRoundedRectangle(topLeadingRadius: 20, topTrailingRadius: 20, style: .continuous)
                 .fill(d.chassis)
@@ -822,7 +991,7 @@ private struct YapCameraTEDeck: View {
                         ForEach(state.lenses[start..<min(start + perRow, state.lenses.count)]) { option in
                             let isActive = option.id == activeID
                             Button {
-                                YapHaptics.light()
+                                if state.hapticsEnabled { YapHaptics.light() }
                                 actions.selectLens(option)
                             } label: {
                                 smallKey(on: isActive) {
@@ -921,7 +1090,7 @@ private struct YapCameraAlabasterDeck: View {
     var body: some View {
         VStack(spacing: 10) {
             if !state.lenses.isEmpty {
-                lensCapsule
+                YapCameraZoomed { lensCapsule }
             }
             VStack(spacing: 0) {
                 surfacePills
@@ -935,10 +1104,12 @@ private struct YapCameraAlabasterDeck: View {
                             } else {
                                 // One thing: how sharp a clip will be, or the lens a photo is
                                 // taken with.
-                                YapDeckRecessedPill(text: state.readout.components(separatedBy: " · ").last ?? state.readout)
-                                    .accessibilityElement(children: .ignore)
-                                    .accessibilityLabel(state.readout)
-                                    .accessibilityIdentifier("camera_readout")
+                                YapCameraZoomed {
+                                    YapDeckRecessedPill(text: state.readout.components(separatedBy: " · ").last ?? state.readout)
+                                        .accessibilityElement(children: .ignore)
+                                        .accessibilityLabel(state.readout)
+                                        .accessibilityIdentifier("camera_readout")
+                                }
                             }
                         }
                         Spacer(minLength: 0)
@@ -973,9 +1144,10 @@ private struct YapCameraAlabasterDeck: View {
             .padding(.horizontal, 16)
             .padding(.top, 14)
             .padding(.bottom, state.bottomInset + 8)
+            .yapCameraFlat(isOn: state.isOnStage)
             .background(
                 UnevenRoundedRectangle(topLeadingRadius: 30, topTrailingRadius: 30, style: .continuous)
-                    .fill(.regularMaterial)
+                    .fill(state.isOnStage ? AnyShapeStyle(Color(hex: 0xE4E4E2)) : AnyShapeStyle(.regularMaterial))
                     .overlay(
                         UnevenRoundedRectangle(topLeadingRadius: 30, topTrailingRadius: 30, style: .continuous)
                             .fill(LinearGradient(colors: [Color.white.opacity(0.78), Color(hex: 0xEDEDEB).opacity(0.86)], startPoint: .top, endPoint: .bottom))
@@ -1021,7 +1193,7 @@ private struct YapCameraAlabasterDeck: View {
             ForEach(state.lenses) { option in
                 let isActive = option.id == activeID
                 Button {
-                    YapHaptics.light()
+                    if state.hapticsEnabled { YapHaptics.light() }
                     actions.selectLens(option)
                 } label: {
                     Text(isActive ? state.zoomLabel : option.label + "×")
@@ -1043,7 +1215,7 @@ private struct YapCameraAlabasterDeck: View {
             }
         }
         .padding(4)
-        .background(.regularMaterial, in: Capsule())
+        .background(state.isOnStage ? AnyShapeStyle(Color(hex: 0xE4E4E2).opacity(0.9)) : AnyShapeStyle(.regularMaterial), in: Capsule())
         .background(Color.white.opacity(0.55), in: Capsule())
         .overlay(Capsule().strokeBorder(Color.white.opacity(0.8), lineWidth: 0.75))
         .shadow(color: .black.opacity(0.25), radius: 8, y: 3)

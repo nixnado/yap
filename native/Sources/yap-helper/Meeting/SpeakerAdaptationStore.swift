@@ -275,11 +275,12 @@ struct SpeakerAdaptationStore {
 
     // MARK: Forgetting and merging
 
-    /// Takes back all that these conversations taught.
-    func forget(sessionIds: Set<String>) {
+    /// Takes back all that these conversations taught, about everybody or about one person.
+    func forget(sessionIds: Set<String>, of profileId: String? = nil) {
         guard !sessionIds.isEmpty, FileManager.default.fileExists(atPath: url.path) else { return }
         change { profiles in
-            for i in profiles.indices where profiles[i].observations.contains(where: { sessionIds.contains($0.sessionId) }) {
+            for i in profiles.indices where (profileId == nil || profiles[i].id == profileId)
+                && profiles[i].observations.contains(where: { sessionIds.contains($0.sessionId) }) {
                 profiles[i].observations.removeAll { sessionIds.contains($0.sessionId) }
                 profiles[i].rebuild()
             }
@@ -433,10 +434,17 @@ struct SpeakerAdaptationStore {
             }
         }
         out.pauses = Array(out.pauses.sorted().prefix(500))
-        out.terms = terms.values.map { .init(text: $0.text, count: $0.count, heardConfidence: $0.heard / Double($0.count)) }
-            .sorted { $0.count != $1.count ? $0.count > $1.count : $0.text < $1.text }.prefix(80)
-            + phrases.filter { $0.value >= 3 }.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
-            .prefix(20).map { .init(text: $0.key, count: $0.value, heardConfidence: minTermConfidence, isPhrase: true) }
+        let topTerms: [SpeakerAdaptationProfile.Observation.TermCount] = terms.values
+            .map { .init(text: $0.text, count: $0.count, heardConfidence: $0.heard / Double($0.count)) }
+            .sorted { $0.count != $1.count ? $0.count > $1.count : $0.text < $1.text }
+            .prefix(80)
+            .map { $0 }
+        let topPhrases: [SpeakerAdaptationProfile.Observation.TermCount] = phrases
+            .filter { $0.value >= 3 }
+            .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+            .prefix(20)
+            .map { .init(text: $0.key, count: $0.value, heardConfidence: minTermConfidence, isPhrase: true) }
+        out.terms = topTerms + topPhrases
         return out
     }
 

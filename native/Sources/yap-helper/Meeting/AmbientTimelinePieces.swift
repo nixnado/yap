@@ -60,6 +60,18 @@ struct AmbientJumpTarget: Equatable {
     let openFocusedView: Bool
     /// Whether it plays from that time. When not, the playhead goes there and waits.
     var autoplay = true
+    /// The very turn, when it is known. Without it the one nearest to the time is marked.
+    var segmentId: String? = nil
+}
+
+/// Where the Ambient tab is to land when no moment was meant: a day, and a picture on it.
+struct AmbientDayJump: Equatable {
+    let id = UUID()
+    let date: Date
+    /// `DeckVisual.id`.
+    var visualID: String? = nil
+    /// The moment it was kept with.
+    var sessionID: String? = nil
 }
 
 /// Owns the timeline's audio player without republishing its 30 Hz clock to the whole page:
@@ -1359,6 +1371,9 @@ struct AmbientSeekStrip: View {
     /// Commit: seek there and play.
     let onSeek: (Double) -> Void
 
+    /// Where the drag in progress was last, to tell what it passes.
+    @State private var scrubbedTo: Double?
+
     private static let height: CGFloat = 18
     private static let stripHeight: CGFloat = 4
 
@@ -1440,9 +1455,19 @@ struct AmbientSeekStrip: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
-                        if abs(value.translation.width) > 2 { onScrub(time(at: value.location.x, width: width)) }
+                        guard abs(value.translation.width) > 2 else { return }
+                        let next = time(at: value.location.x, width: width)
+                        if let scrubbedTo {
+                            TrackpadHaptics.shared.scrubbed(
+                                from: scrubbedTo, to: next, over: TrackpadDetents(segments: segments, runs: runs))
+                        }
+                        scrubbedTo = next
+                        onScrub(next)
                     }
-                    .onEnded { value in onSeek(time(at: value.location.x, width: width)) }
+                    .onEnded { value in
+                        scrubbedTo = nil
+                        onSeek(time(at: value.location.x, width: width))
+                    }
             )
         }
         .frame(height: Self.height)

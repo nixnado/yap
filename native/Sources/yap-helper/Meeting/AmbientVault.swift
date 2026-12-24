@@ -618,14 +618,25 @@ enum AmbientVault {
     /// files kept, nothing half sealed. One already sealed keeps its sealed files, and whatever
     /// readable ones the caller had put beside them are for the caller to remove
     /// (`removeUnsealedArtifacts`). It never writes anything readable itself.
+    ///
+    /// The slides caught during it are sealed as well, or it throws and the folder is not sealed.
+    /// They are looked for in `slidesRoot`, by default only for a folder of this Mac's own meetings.
+    /// A picture there that cannot be placed stops it too, unless this recording `cannotOwnSlides`.
+    ///
+    /// - Parameter forgettingVoices: false leaves what it taught about voices to the caller, who
+    ///   seals many and calls `AmbientVoiceTraces.sweep` after the last.
     @discardableResult
     static func sealSession(
         in dir: URL,
         doc: MeetingTranscriptDocument? = nil,
         existingDEK: SymmetricKey? = nil,
-        backend: AmbientVaultKeyBackend = SecureEnclaveVaultBackend.shared
+        backend: AmbientVaultKeyBackend = SecureEnclaveVaultBackend.shared,
+        forgettingVoices: Bool = true,
+        slidesRoot: URL? = nil,
+        cannotOwnSlides: Bool = false
     ) throws -> SymmetricKey {
         let folder = try SessionFolder(dir)
+        let isInMeetings = dir.deletingLastPathComponent().standardizedFileURL == MeetingStore.rootDirectory.standardizedFileURL
         let loadedDoc = doc ?? MeetingStore.loadTranscript(in: dir)
         let existingSummary = MeetingStore.loadSummary(in: dir)
         let sessionId = loadedDoc?.id ?? existingSummary?.id ?? dir.lastPathComponent
@@ -668,6 +679,12 @@ enum AmbientVault {
                 try seal(folder.read(name), as: name)
             }
             if let envelope { try folder.write(encoder.encode(envelope), to: envelopeFileName) }
+            // With the envelope there no new slide is kept (`keepSlide`), and nothing readable has gone yet.
+            if isNewlySealed, let slides = slidesRoot ?? (isInMeetings ? AmbientLocalAttachmentStore.rootDirectory : nil) {
+                try AmbientLocalAttachmentStore.sealSlides(
+                    of: [sessionId, dir.lastPathComponent], cannotOwnSlides: cannotOwnSlides, root: slides,
+                    backend: backend)
+            }
             // Redacted summary.json: the timeline slot shows time & duration with zero leaked content.
             if let loadedDoc {
                 try MeetingStore.saveSummary(redactedSummaryRecord(for: loadedDoc, directoryPath: dir.path), in: dir)
@@ -688,9 +705,13 @@ enum AmbientVault {
         for name in plaintext {
             do { try folder.remove(name) } catch { allRemoved = false }
         }
-        if isNewlySealed, dir.deletingLastPathComponent().standardizedFileURL == MeetingStore.rootDirectory.standardizedFileURL {
-            // Its words were searchable while it was readable.
-            MeetingSearchIndex.shared.remove(id: sessionId)
+        if isNewlySealed, let index = MeetingSearchIndex.holding(dir.deletingLastPathComponent()) {
+            // Its words were searchable while it was readable, turn by turn, and so was what was seen,
+            // heard and saved in it. All of it is gone when this returns.
+            index.remove(ids: [sessionId, dir.lastPathComponent])
+        }
+        if isNewlySealed, forgettingVoices {
+            AmbientVoiceTraces.sweep(root: dir.deletingLastPathComponent(), also: [sessionId, dir.lastPathComponent])
         }
         guard allRemoved else { throw AmbientVaultError.plaintextNotRemoved }
         return dek
@@ -776,21 +797,38 @@ enum AmbientVault {
         )
     }
 
-    /// Zero-prompt bulk encryption of all completed, unencrypted Ambient moments on disk.
+    /// The trace that goes with the moments in `root`: Yap's own with Yap's own, else none.
+    private static func trace(for root: URL) -> AmbientTraceStore? {
+        root.standardizedFileURL == MeetingStore.rootDirectory.standardizedFileURL && !TestDataGuard.isRunningUnderXCTest
+            ? .shared : nil
+    }
+
+    /// Zero-prompt bulk encryption of all completed, unencrypted Ambient moments on disk, and of
+    /// the Ambient Trace beside them. The count is of moments.
     @discardableResult
     static func encryptAllPlaintextAmbientSessions(
         root: URL = MeetingStore.rootDirectory,
-        backend: AmbientVaultKeyBackend = SecureEnclaveVaultBackend.shared
+        backend: AmbientVaultKeyBackend = SecureEnclaveVaultBackend.shared, trace: AmbientTraceStore? = nil
     ) throws -> Int {
         // Ensure key exists once up front (propagates secureEnclaveUnavailable cleanly).
         _ = try backend.ensurePublicKey()
+        // A trace that cannot be sealed does not keep the moments readable, and is said at the end.
+        var traceFailure: Error?
+        do { try (trace ?? self.trace(for: root))?.encryptAll() } catch {
+            traceFailure = error
+            Log.info("vault: could not seal the trace (code=\(failureCode(error)))")
+        }
         let fm = FileManager.default
         guard let children = try? fm.contentsOfDirectory(
             at: root, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]
-        ) else { return 0 }
+        ) else {
+            if let traceFailure { throw traceFailure }
+            return 0
+        }
 
         var count = 0
         var failed = 0
+        defer { AmbientVoiceTraces.sweep(root: root, includingDeleted: true) }
         for dir in children {
             guard (try? dir.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
                   !MeetingStore.isSessionLocked(dir),
@@ -802,7 +840,7 @@ enum AmbientVault {
                   doc.status != .finalizing
             else { continue }
             do {
-                try sealSession(in: dir, doc: doc, existingDEK: nil, backend: backend)
+                try sealSession(in: dir, doc: doc, existingDEK: nil, backend: backend, forgettingVoices: false)
                 count += 1
             } catch {
                 failed += 1
@@ -810,6 +848,7 @@ enum AmbientVault {
             }
         }
         guard failed == 0 else { throw AmbientVaultError.sealingIncomplete(failed) }
+        if let traceFailure { throw traceFailure }
         return count
     }
 
@@ -858,8 +897,9 @@ enum AmbientVault {
     static func decryptAllEncryptedAmbientSessions(
         root: URL = MeetingStore.rootDirectory,
         reason: String = "Decrypt all locked Ambient moments",
-        backend: AmbientVaultKeyBackend = SecureEnclaveVaultBackend.shared
+        backend: AmbientVaultKeyBackend = SecureEnclaveVaultBackend.shared, trace: AmbientTraceStore? = nil
     ) throws -> Int {
+        try (trace ?? self.trace(for: root))?.decryptAll(reason: reason)
         let fm = FileManager.default
         guard let children = try? fm.contentsOfDirectory(
             at: root, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]

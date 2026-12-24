@@ -252,6 +252,129 @@ final class YapKeyboardTypingAPIHostedTests: XCTestCase {
         try image.pngData()?.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png"))
     }
 
+    // MARK: - Follow-Ups
+
+    /// Types with the deck's own keys, with the app calling back for each as a real one does.
+    private func write(_ text: String, _ host: Host) throws {
+        for letter in text {
+            try tap(host, typing: String(letter))
+            host.controller.textDidChange(nil)
+        }
+        XCTAssertEqual(field.text.lowercased(), text)
+    }
+
+    /// The app's own Send button: the field is empty, and the keyboard is only told that it changed.
+    private func send(_ host: Host) {
+        field.view.text = ""
+        host.controller.textDidChange(nil)
+    }
+
+    private func followUps(_ host: Host) -> [String] { host.session.followUps.chips.map(\.text) }
+
+    func testASentMessageBringsFollowUpsUntilTheNextLetter() throws {
+        try giveFullAccess()
+        let host = showKeyboard(), session = host.session
+        try write("on my way", host)
+        XCTAssertEqual(followUps(host), [])
+        send(host)
+        XCTAssertEqual(followUps(host), [], "not before the field has settled")
+        wait("the follow-ups are there") { !self.followUps(host).isEmpty }
+        XCTAssertEqual(followUps(host), ["See you soon!", "Need anything?", "Text me if anything changes"])
+        pump(0.15)
+        host.layOut()
+        try save(picture: host, "follow-ups-light")
+        host.container.overrideUserInterfaceStyle = .dark
+        pump(0.15)
+        host.layOut()
+        try save(picture: host, "follow-ups-dark")
+
+        session.followUpTapped(slot: 0)
+        XCTAssertEqual(field.text, "See you soon! ")
+        XCTAssertEqual(followUps(host), [])
+        host.controller.textDidChange(nil)
+        session.backspaceDown(now: YapKeyboardTypingSession.now())
+        session.backspaceUp(now: YapKeyboardTypingSession.now())
+        XCTAssertEqual(field.text, "", "one Backspace takes all of it out")
+        host.controller.textDidChange(nil)
+        pump(0.5)
+        XCTAssertEqual(followUps(host), [], "that was no send")
+
+        try write("on my way", host)
+        send(host)
+        wait("they are there again") { !self.followUps(host).isEmpty }
+        XCTAssertFalse(followUps(host).contains("See you soon!"), "it was taken back out")
+        try tap(host, typing: "h")
+        XCTAssertEqual(followUps(host), [], "in the same turn")
+    }
+
+    func testDictatedMessagesAreLearnedFromAndKept() throws {
+        try giveFullAccess()
+        let host = showKeyboard()
+        func say(_ words: String) throws {
+            let request = try dictate(host)
+            finish(words, host, request)
+            XCTAssertEqual(field.text, words + " ")
+            pump(0.4)
+            host.controller.textDidChange(nil)
+            send(host)
+            pump(0.5)
+        }
+        for _ in 0..<2 {
+            try say("The blue one.")
+            try say("In a medium please.")
+            host.session.followUps.forget()
+            host.controller.textDidChange(nil)
+        }
+        try say("The blue one.")
+        wait("what was said twice before") { self.followUps(host) == ["In a medium please."] }
+        XCTAssertFalse(host.viewModel.showsResultActions, "Undo makes room: the dictation is gone from the field")
+        host.controller.viewWillDisappear(false)
+        let file = YapFollowUpStore.storageURL(inContainer: store.containerURL)
+        wait("it is saved") { ((try? String(contentsOf: file, encoding: .utf8)) ?? "").contains("In a medium please.") }
+        XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("blue one"))
+    }
+
+    func testNoFollowUpsUnderPrivacyLockOrInAPrivateField() throws {
+        try giveFullAccess()
+        let host = showKeyboard()
+        try write("on my way", host)
+        send(host)
+        wait("they are there") { !self.followUps(host).isEmpty }
+        pump(0.15)
+        XCTAssertTrue(store.saveSettings(YapSettings(privacyLockEnabled: true)))
+        // The keyboard has not heard yet.
+        host.session.followUpTapped(slot: 0)
+        XCTAssertEqual(field.text, "")
+        XCTAssertEqual(followUps(host), [])
+        host.session.isPrivacyLocked = true
+        try write("on my way", host)
+        send(host)
+        pump(0.6)
+        XCTAssertEqual(followUps(host), [])
+
+        XCTAssertTrue(store.saveSettings(YapSettings(privacyLockEnabled: false), explicitUnlock: true))
+        host.session.isPrivacyLocked = false
+        host.controller.textDidChange(nil)
+        try write("on my way", host)
+        send(host)
+        wait("they are back") { !self.followUps(host).isEmpty }
+        field.isSecureTextEntry = true
+        host.controller.textDidChange(nil)
+        XCTAssertEqual(followUps(host), [])
+        XCTAssertFalse(host.session.followUps.isOpen)
+        field.isSecureTextEntry = false
+        field.returnKeyType = .search
+        host.controller.textDidChange(nil)
+        XCTAssertFalse(host.session.followUps.isOpen)
+        field.returnKeyType = .send
+        host.controller.textDidChange(nil)
+        XCTAssertTrue(host.session.followUps.isOpen)
+        XCTAssertTrue(host.session.followUps.returnSends)
+        store.updateKeyboardPreferences { $0.suggestsFollowUps = false }
+        host.viewModel.reloadKeyboardPreferences()
+        wait("the switch is off") { !host.session.followUps.isOpen }
+    }
+
     // MARK: - Live Ink
 
     func testADictationIsInTheFieldWhileItIsTakenAndUndoTakesItOut() throws {
@@ -398,7 +521,7 @@ final class YapKeyboardTypingAPIHostedTests: XCTestCase {
 
     /// The keyboard with "Copy Dictations to Clipboard" on, and how often it copied.
     private func showCopyingKeyboard() -> (Host, () -> Int) {
-        XCTAssertTrue(store.saveSettings(YapSettings(privacyLockEnabled: false, autoCopyDictations: true)))
+        XCTAssertTrue(store.saveSettings(YapSettings(privacyLockEnabled: false, autoCopyDictations: true), explicitUnlock: true))
         let host = showKeyboard()
         var copies = 0
         host.viewModel.onOwnCopy = { copies += 1 }
@@ -818,9 +941,9 @@ final class YapKeyboardTypingAPIHostedTests: XCTestCase {
             host.controller.viewWillDisappear(false)
             XCTAssertTrue(session.isPrivacyLocked, "it counts as on while the keyboard is away")
             XCTAssertNil(session.incomingChip)
-            XCTAssertTrue(store.saveSettings(YapSettings(privacyLockEnabled: false)))
+            XCTAssertTrue(store.saveSettings(YapSettings(privacyLockEnabled: false), explicitUnlock: true))
             let left = try leave()
-            XCTAssertTrue(store.saveSettings(YapSettings(privacyLockEnabled: isOn)))
+            XCTAssertTrue(store.saveSettings(YapSettings(privacyLockEnabled: isOn), explicitUnlock: !isOn))
             clipboard.count += 1
             let (looks, detections) = (clipboard.looks, clipboard.detections)
 
@@ -847,7 +970,7 @@ final class YapKeyboardTypingAPIHostedTests: XCTestCase {
                 XCTAssertEqual(clipboard.looks, looks)
                 XCTAssertEqual(clipboard.detections, detections)
                 XCTAssertNil(session.incomingChip)
-                XCTAssertTrue(store.saveSettings(YapSettings(privacyLockEnabled: false)))
+                XCTAssertTrue(store.saveSettings(YapSettings(privacyLockEnabled: false), explicitUnlock: true))
                 XCTAssertNil(store.loadIncomingChipPayload(), "what Yap left goes with the lock")
             } else {
                 XCTAssertGreaterThan(clipboard.detections, detections)
@@ -887,7 +1010,7 @@ final class YapKeyboardTypingAPIHostedTests: XCTestCase {
                 let (host, copies) = showCopyingKeyboard()
                 let request = try isDirect ? nil : dictate(host)
                 host.controller.viewWillDisappear(false)
-                XCTAssertTrue(store.saveSettings(YapSettings(privacyLockEnabled: isOn, autoCopyDictations: false)))
+                XCTAssertTrue(store.saveSettings(YapSettings(privacyLockEnabled: isOn, autoCopyDictations: false), explicitUnlock: !isOn))
                 if let request {
                     store.saveKeyboardSession(YapKeyboardSessionState(
                         status: .completed, finalText: "On my way", finalTextId: UUID(), requestId: request
@@ -1001,7 +1124,7 @@ final class YapKeyboardTypingAPIHostedTests: XCTestCase {
         XCTAssertEqual(names(), [])
 
         host.controller.viewWillDisappear(false)
-        XCTAssertTrue(store.saveSettings(YapSettings(privacyLockEnabled: false)))
+        XCTAssertTrue(store.saveSettings(YapSettings(privacyLockEnabled: false), explicitUnlock: true))
         host.controller.viewWillAppear(false)
         XCTAssertEqual(waiting.count, 0)
         wait("the lock is known to be off") { waiting.count == 1 }
@@ -1407,7 +1530,7 @@ final class YapKeyboardTypingAPIHostedTests: XCTestCase {
         pump(0.1)
         XCTAssertEqual(grid.shelf.emoji.count, 12)
         XCTAssertEqual(try place(picker, 1, 16), shown)
-        XCTAssertEqual(grid.contentOffset.y, smileys + 60 + 44)
+        XCTAssertEqual(grid.contentOffset.y, smileys + 60 + grid.metrics.side)
         XCTAssertEqual(picker.bar.category, .smileys)
         // To the very end.
         grid.contentOffset.y = grid.contentSize.height - grid.bounds.height
@@ -1418,7 +1541,7 @@ final class YapKeyboardTypingAPIHostedTests: XCTestCase {
         let host = showKeyboard(), picker = try openEmoji(host), grid = picker.grid, bar = picker.bar
         pump(0.1)
         XCTAssertEqual(bar.category, .smileys, "there is nothing of the user's yet")
-        XCTAssertGreaterThanOrEqual(bar.bounds.width / 10, 36, "room for ten")
+        XCTAssertGreaterThanOrEqual(bar.bounds.width / 10, 30, "room for ten between ABC and Delete")
         func finger(on section: Int) -> Finger {
             let finger = Finger()
             finger.point = CGPoint(x: bar.bounds.width * (CGFloat(section) + 0.5) / 10, y: 15)
@@ -1460,12 +1583,75 @@ final class YapKeyboardTypingAPIHostedTests: XCTestCase {
         // Every tab says what it is.
         let labels = bar.subviews.filter(\.isAccessibilityElement).compactMap(\.accessibilityLabel)
         XCTAssertEqual(labels, YapEmojiCategory.allCases.map(\.title))
-        // From the pill to the letters.
-        XCTAssertEqual(picker.pill.accessibilityIdentifier, "yap_keyboard_emoji_search_begin")
-        XCTAssertFalse(picker.pill.isHidden)
-        picker.pill.sendActions(for: .touchUpInside)
+        // From the pill on the bar to the letters.
+        host.session.beginEmojiSearch()
         XCTAssertTrue(host.session.isSearchingEmoji)
         XCTAssertNil(host.session.drawers.open)
+    }
+
+    /// Four whole rows of emoji over the letters, the first of them under its name and not under
+    /// anything else. Nothing stands over the grid but the one bar the keyboard always has.
+    func testTheEmojiHaveFourWholeRowsUnderOneBar() throws {
+        for text in YapEmojiFavourites.starters + ["🍕", "🐙", "🎈"] { try YapEmojiRecentsStore(store: store).record(text) }
+        for (width, rows) in [(CGFloat(402), 4), (390, 4), (375, 4), (440, 4)] {
+            let host = showKeyboard()
+            host.layOut(width: width)
+            let height = host.container.bounds.height
+            let picker = try openEmoji(host), grid = picker.grid
+            host.layOut(width: width)
+            pump(0.1)
+            wait("they are read") { grid.shelf.isOwn && !grid.shelf.emoji.isEmpty }
+            grid.layoutIfNeeded()
+            let frame = grid.convert(grid.bounds, to: host.container)
+            XCTAssertEqual(host.container.bounds.height, height, "no taller than the keys")
+            XCTAssertGreaterThanOrEqual(frame.height, 170, "\(width)")
+            XCTAssertLessThanOrEqual(frame.minY, 40, "\(width): one bar over it")
+            XCTAssertLessThanOrEqual(height - frame.maxY, 36, "\(width): one bar under it")
+            XCTAssertEqual(grid.contentOffset.y, 0)
+            XCTAssertEqual(grid.metrics.header(of: 0).minY, 0)
+            let whole = (0..<rows).allSatisfy { row in
+                grid.bounds.contains(grid.metrics.frame(of: row * grid.metrics.columns, in: 1).offsetBy(dx: 0, dy: -grid.metrics.header(of: 1).minY))
+            }
+            XCTAssertTrue(whole, "\(width): \(rows) rows in \(frame.height)")
+            for cell in grid.visibleCells {
+                XCTAssertGreaterThanOrEqual(cell.frame.minY, YapEmojiGrid.headerHeight, "never under the top")
+                XCTAssertEqual(cell.frame, cell.frame.integral, "on whole points, or it is not sharp")
+            }
+            if width == 402 { try save(picture: host, "emoji-rows") }
+            host.session.drawers.close()
+            pump(0.3)
+        }
+    }
+
+    /// From iOS 26 on the system blurs what is near the edges of a scroll view. On a strip as low
+    /// as the search's that is every emoji in it.
+    func testNothingThatScrollsInTheKeyboardIsBlurredAtItsEdges() throws {
+        guard #available(iOS 26.0, *) else { throw XCTSkip("There is no such blur before iOS 26") }
+        let host = showKeyboard()
+        func assertSharp(_ what: String) {
+            pump(0.1)
+            host.layOut()
+            pump(0.1)
+            let scrolls = views(UIScrollView.self, in: host.container)
+            XCTAssertFalse(scrolls.isEmpty, what)
+            for scroll in scrolls {
+                for effect in [scroll.topEdgeEffect, scroll.bottomEdgeEffect, scroll.leftEdgeEffect, scroll.rightEdgeEffect] {
+                    XCTAssertTrue(effect.isHidden, "\(what): \(type(of: scroll)) \(scroll.frame)")
+                }
+            }
+        }
+        host.session.drawers.hasStorage = true
+        for drawer in [YapKeyboardDrawer.emoji, .kaomoji] {
+            host.session.drawers.show(drawer)
+            assertSharp(drawer.rawValue)
+        }
+        host.session.drawers.show(.emoji)
+        host.session.beginEmojiSearch()
+        assertSharp("search")
+        // And the letters it is typed on are there, every one of them.
+        let deck = host.surface.deck
+        XCTAssertFalse(deck.isHidden)
+        for letter in "qwertyuiopasdfghjklzxcvbnm" { XCTAssertNotNil(deck.snapshot.key(typing: String(letter)), "\(letter)") }
     }
 
     func testALongPressOffersTonesAndAPinAndTheFingerMaySlideToThem() throws {
@@ -1527,7 +1713,7 @@ final class YapKeyboardTypingAPIHostedTests: XCTestCase {
         try hold(wave)
         XCTAssertNotNil(button("Unpin"))
         picker.holdEnded(at: wave)
-        picker.landed(at: CGPoint(x: 4, y: picker.bounds.maxY - 4))
+        picker.landed(at: CGPoint(x: 4, y: grid.frame.maxY - 4))
         XCTAssertNil(picker.popover)
         XCTAssertFalse(grid.collectionView(grid, shouldHighlightItemAt: IndexPath(item: 3, section: 2)))
         picker.landed(at: other)
@@ -1563,6 +1749,11 @@ final class YapKeyboardTypingAPIHostedTests: XCTestCase {
             picker.holdBegan(at: point)
             let popover = try XCTUnwrap(picker.popover)
             XCTAssertTrue(picker.bounds.contains(popover.frame), "\(path): \(popover.frame)")
+            // ABC and Delete are in front of the drawer.
+            for x in [0, picker.bar.frame.maxX] {
+                let key = CGRect(x: x, y: picker.bar.frame.minY, width: picker.bar.frame.minX, height: picker.bar.frame.height)
+                XCTAssertFalse(popover.frame.intersects(key), "\(path): \(popover.frame)")
+            }
             picker.dismiss(isAnimated: false)
         }
     }
@@ -1574,32 +1765,30 @@ final class YapKeyboardTypingAPIHostedTests: XCTestCase {
         window.isHidden = false
         window.addSubview(picker)
         let look = YapEmojiPickerLook(
-            label: .black, secondaryLabel: .darkGray, pill: .lightGray, pillLabel: .black, plate: .white, plateLabel: .black,
+            label: .black, secondaryLabel: .darkGray, plate: .white, plateLabel: .black,
             panel: .white, accent: .systemOrange
         )
         let model = YapKeyboardDrawerModel(store: nil)
         model.show(.emoji)
         let shelf = model.emojiShelf
-        for (canSearch, isCompact, size) in [
-            (true, true, CGSize(width: 750, height: 128)), (true, true, CGSize(width: 480, height: 110)),
-            (false, true, CGSize(width: 750, height: 128)), (true, false, CGSize(width: 320, height: 170)),
-            (false, false, CGSize(width: 402, height: 180))
+        // Over the letters, and over the voice-only keyboard's own keys.
+        for (coversLetters, isCompact, size) in [
+            (true, true, CGSize(width: 750, height: 165)), (true, true, CGSize(width: 480, height: 165)),
+            (false, true, CGSize(width: 750, height: 128)), (true, false, CGSize(width: 320, height: 211)),
+            (true, false, CGSize(width: 375, height: 211)), (false, false, CGSize(width: 402, height: 180))
         ] {
             picker.frame = CGRect(origin: .zero, size: size)
             picker.show(YapEmojiPickerView.Content(
                 shelf: shelf, tones: YapEmojiSkinTones(), pinned: [], canPin: true, isPrivacyLocked: false, category: .people,
-                jump: Int(size.width + size.height), isJumpAnimated: false, canSearch: canSearch, isCompact: isCompact, look: look
+                jump: Int(size.width + size.height), isJumpAnimated: false, isCompact: isCompact, barEnds: coversLetters ? 49 : nil, look: look
             ))
             picker.layoutIfNeeded()
             picker.grid.layoutIfNeeded()
-            let label = "\(canSearch) \(isCompact) \(size)"
-            let parts = [picker.bar.frame, picker.grid.frame] + (canSearch ? [picker.pill.frame] : [])
-            for part in parts { XCTAssertTrue(picker.bounds.contains(part), "\(label): \(part)") }
+            let label = "\(coversLetters) \(isCompact) \(size)"
+            for part in [picker.bar.frame, picker.grid.frame] { XCTAssertTrue(picker.bounds.contains(part), "\(label): \(part)") }
             XCTAssertFalse(picker.bar.frame.intersects(picker.grid.frame), label)
-            if canSearch { XCTAssertFalse(picker.pill.frame.intersects(picker.bar.frame), label) }
-            XCTAssertEqual(picker.pill.isHidden, !canSearch, label)
-            XCTAssertGreaterThanOrEqual(picker.grid.frame.height, isCompact ? 76 : 88, "\(label): two rows")
-            XCTAssertGreaterThanOrEqual(picker.bar.bounds.width / 10, 30, label)
+            XCTAssertGreaterThanOrEqual(picker.grid.frame.height, coversLetters ? (isCompact ? 132 : 175) : 96, label)
+            XCTAssertGreaterThanOrEqual(picker.bar.bounds.width / 10, size.width < 375 ? 22 : 27, label)
             XCTAssertEqual(picker.grid.contentOffset.y, picker.grid.metrics.header(of: 2).minY, accuracy: 0.5, label)
             let point = try place(picker, 2, 0)
             picker.landed(at: point)
@@ -1613,13 +1802,13 @@ final class YapKeyboardTypingAPIHostedTests: XCTestCase {
                     picker.layer.render(in: context.cgContext)
                 }
                 try image.pngData()?.write(
-                    to: URL(fileURLWithPath: folder).appendingPathComponent("emoji-fit-\(canSearch)-\(Int(size.width)).png")
+                    to: URL(fileURLWithPath: folder).appendingPathComponent("emoji-fit-\(coversLetters)-\(Int(size.width)).png")
                 )
             }
             picker.dismiss(isAnimated: false)
         }
         // It is turned, and turned back: the same section is at the top.
-        for size in [CGSize(width: 750, height: 128), CGSize(width: 402, height: 180)] {
+        for size in [CGSize(width: 750, height: 165), CGSize(width: 402, height: 211)] {
             picker.frame = CGRect(origin: .zero, size: size)
             picker.layoutIfNeeded()
             picker.grid.layoutIfNeeded()
@@ -1729,5 +1918,184 @@ final class YapKeyboardTypingAPIHostedTests: XCTestCase {
             end(feedback)
             XCTAssertFalse(feedback.holdsHapticEngine)
         }
+    }
+
+    // MARK: - How Keys and Swipes Feel
+
+    /// A finger on the way through `word`, at the pace of one that swipes, some 500 points a
+    /// second. Ends still down.
+    private func swipe(_ host: Host, _ word: String) throws -> Finger {
+        let deck = host.surface.deck
+        let geometry = try XCTUnwrap(YapGlideKeyboardGeometry(snapshot: deck.snapshot))
+        let finger = Finger()
+        let letters = geometry.idealPath(for: word)
+        var path = Array(letters.prefix(1))
+        for (from, to) in zip(letters, letters.dropFirst()) {
+            let steps = max(1, Int(hypot(to.x - from.x, to.y - from.y) / 6))
+            path += (1...steps).map { step in
+                let share = CGFloat(step) / CGFloat(steps)
+                return CGPoint(x: from.x + (to.x - from.x) * share, y: from.y + (to.y - from.y) * share)
+            }
+        }
+        for (index, point) in path.enumerated() {
+            finger.point = point
+            finger.time = YapKeyboardTypingSession.now()
+            if index == 0 { deck.touchesBegan([finger], with: nil) } else { deck.touchesMoved([finger], with: nil) }
+            pump(0.012)
+        }
+        finger.time = YapKeyboardTypingSession.now()
+        return finger
+    }
+
+    private func feel(_ host: Host) -> () -> [YapHapticTap] {
+        final class Log { var taps: [YapHapticTap] = [] }
+        let log = Log()
+        host.session.feedback.onFeel = { log.taps.append($0) }
+        return {
+            defer { log.taps = [] }
+            return log.taps
+        }
+    }
+
+    func testAKeyIsFeltAsItsThemeGoingDownAndComingUp() throws {
+        let host = showKeyboard { $0.themeID = .bramsOrange }
+        let felt = feel(host), deck = host.surface.deck, theme = host.session.feedback.felt
+        XCTAssertEqual(theme.click, YapKeyboardTheme.haptics(for: .bramsOrange).click)
+        for (id, kind) in [(YapKeyID.space, YapKeyFeedbackKind.space), (.delete, .delete), (.shift, .modifier)] {
+            let key = try XCTUnwrap(deck.snapshot.key(id))
+            let finger = Finger()
+            finger.point = CGPoint(x: key.visualFrame.midX, y: key.visualFrame.midY)
+            finger.time = YapKeyboardTypingSession.now()
+            deck.touchesBegan([finger], with: nil)
+            XCTAssertEqual(felt(), [try XCTUnwrap(theme.keyDown(kind))], "\(kind)")
+            pump(0.06)
+            finger.time = YapKeyboardTypingSession.now()
+            deck.touchesEnded([finger], with: nil)
+            XCTAssertEqual(felt(), [try XCTUnwrap(theme.keyUp(kind))], "\(kind)")
+        }
+        // Another theme, and it is another key.
+        host.session.settings.themeID = .matchaBotanical
+        try tap(host, typing: "a")
+        XCTAssertEqual(felt(), [try XCTUnwrap(host.session.feedback.felt.keyDown(.character))])
+        XCTAssertNotEqual(host.session.feedback.felt.click, theme.click)
+        host.session.settings.hapticFeedbackEnabled = false
+        try tap(host, typing: "a ")
+        XCTAssertEqual(felt(), [])
+        XCTAssertFalse(host.session.feedback.holdsTypingEngine)
+    }
+
+    func testASwipeIsFeltOnTheWayAndOnceAsItsWordGoesIn() throws {
+        let host = showKeyboard { $0.themeID = .bramsOrange }
+        let felt = feel(host), deck = host.surface.deck, feedback = host.session.feedback
+        var finger = try swipe(host, "hello")
+        XCTAssertTrue(feedback.followsGlide)
+        let way = felt()
+        XCTAssertGreaterThan(way.count, 2, "the key it landed on, and some on the way")
+        deck.touchesEnded([finger], with: nil)
+        XCTAssertEqual(felt().map(\.intensity), [feedback.felt.swipe.wordCommitIntensity])
+        XCTAssertFalse(feedback.followsGlide)
+        XCTAssertTrue(field.text.lowercased().contains("hello"), field.text)
+
+        // Cancelled, or the keyboard goes away: no word, and nothing more is felt.
+        finger = try swipe(host, "world")
+        _ = felt()
+        deck.touchesCancelled([finger], with: nil)
+        XCTAssertFalse(feedback.followsGlide)
+        XCTAssertEqual(felt(), [])
+
+        // Its own switch, and the keys are felt all the same.
+        host.session.settings.haptics.swipe.enabled = false
+        finger = try swipe(host, "world")
+        XCTAssertFalse(feedback.followsGlide)
+        deck.touchesEnded([finger], with: nil)
+        XCTAssertEqual(felt(), [try XCTUnwrap(feedback.felt.keyDown(.character))], "the key it landed on")
+
+        // Turned off under a moving finger.
+        host.session.settings.haptics.swipe.enabled = true
+        finger = try swipe(host, "world")
+        XCTAssertTrue(feedback.followsGlide)
+        feedback.settings.hapticFeedbackEnabled = false
+        XCTAssertFalse(feedback.followsGlide)
+        feedback.settings.hapticFeedbackEnabled = true
+        _ = felt()
+        deck.touchesEnded([finger], with: nil)
+        XCTAssertEqual(felt(), [])
+
+        finger = try swipe(host, "hello")
+        XCTAssertTrue(feedback.followsGlide)
+        host.controller.viewWillDisappear(false)
+        XCTAssertFalse(feedback.followsGlide)
+        XCTAssertFalse(feedback.holdsTypingEngine)
+    }
+
+    /// Haptic Strength is saved with the settings' tuning. The keyboard goes by it as it comes up,
+    /// and when it is changed while the keyboard is up.
+    func testHapticStrengthReachesTheKeyboard() throws {
+        var state = YapSettingsState(settings: store.loadSettings(), keyboard: .default, tuning: nil)
+        state.hapticStrength = .whisper
+        XCTAssertTrue(store.saveSettingsTuning(state.tuning))
+        let host = showKeyboard { $0.themeID = .bramsOrange }
+        let theme = YapKeyboardTheme.haptics(for: .bramsOrange).click.intensity
+        wait("the theme is turned down") { host.session.feedback.felt.click.intensity < theme }
+        let felt = feel(host)
+        try tap(host, typing: "a")
+        let tap = try XCTUnwrap(felt().first)
+        XCTAssertEqual(tap.intensity, theme * 0.7, accuracy: 0.001)
+
+        state.hapticStrength = .off
+        XCTAssertTrue(store.saveSettingsTuning(state.tuning))
+        host.session.studio.reload()
+        wait("and off") { host.session.feedback.felt.route == .silent }
+        try self.tap(host, typing: "a")
+        XCTAssertEqual(felt(), [])
+    }
+
+    // MARK: - The Pad in Keyboard Haptics
+
+    /// A swipe over the pad is the pad's: the way back to the last page waits for its finger to
+    /// lift, and for none that landed beside it.
+    func testTheWayBackWaitsForTheSwipesOfThePad() throws {
+        let page = UIViewController(), list = UIScrollView(), pad = YapSwipeKeepingView(), beside = UIView()
+        let navigation = UINavigationController(rootViewController: UIViewController())
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = navigation
+        window.isHidden = false
+        defer { window.isHidden = true }
+        navigation.pushViewController(page, animated: false)
+        list.frame = page.view.bounds
+        pad.frame = CGRect(x: 60, y: 120, width: 258, height: 172)
+        beside.frame = CGRect(x: 60, y: 400, width: 258, height: 172)
+        page.view.addSubview(list)
+        list.addSubview(pad)
+        list.addSubview(beside)
+        window.layoutIfNeeded()
+
+        var ways = [try XCTUnwrap(navigation.interactivePopGestureRecognizer), list.panGestureRecognizer]
+        if #available(iOS 26.0, *) { ways.append(try XCTUnwrap(navigation.interactiveContentPopGestureRecognizer)) }
+        let keeper = pad.keeper
+        XCTAssertTrue(pad.gestureRecognizers?.contains(keeper) == true)
+        XCTAssertTrue(keeper.delegate === pad)
+        for way in ways {
+            XCTAssertEqual(keeper.delegate?.gestureRecognizer?(keeper, shouldBeRequiredToFailBy: way), true, "\(way)")
+            XCTAssertFalse(pad.gestureRecognizerShouldBegin(way))
+            XCTAssertFalse(keeper.canBePrevented(by: way))
+            XCTAssertTrue(way.isEnabled, "it goes on working beside the pad")
+        }
+        // Neither a pan beside the pad nor a tap around it is held up.
+        let other = UIPanGestureRecognizer(), press = UITapGestureRecognizer()
+        beside.addGestureRecognizer(other)
+        page.view.addGestureRecognizer(press)
+        for one in [other, press] {
+            XCTAssertEqual(keeper.delegate?.gestureRecognizer?(keeper, shouldBeRequiredToFailBy: one), false)
+        }
+        // The pad still gets every touch, and at once.
+        XCTAssertFalse(keeper.cancelsTouchesInView || keeper.delaysTouchesBegan || keeper.delaysTouchesEnded)
+        XCTAssertTrue(pad.gestureRecognizerShouldBegin(keeper))
+        // It has the finger as it lands. One that only began to follow it later would be too late.
+        let finger = Finger()
+        keeper.touchesBegan([finger], with: UIEvent())
+        XCTAssertTrue(keeper.finger === finger)
+        keeper.reset()
+        XCTAssertNil(keeper.finger, "ready for the next one")
     }
 }

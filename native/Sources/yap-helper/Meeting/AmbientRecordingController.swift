@@ -23,6 +23,8 @@ final class AmbientRecordingController: @unchecked Sendable {
         case idleListening
         case capturingEpisode(sessionId: String)
         case privacyMuted(until: Date?)
+        /// Somebody nearby is in Ghost Mode. Only ever for the screen: see `savedLabel`.
+        case pausedGhostNearby
         case pausedClamshell
         case pausedForManualMeeting
         case sleeping
@@ -31,7 +33,7 @@ final class AmbientRecordingController: @unchecked Sendable {
 
         var isEffectivelyIdleForUpdate: Bool {
             switch self {
-            case .off, .idleListening, .privacyMuted, .pausedClamshell, .sleeping: return true
+            case .off, .idleListening, .privacyMuted, .pausedGhostNearby, .pausedClamshell, .sleeping: return true
             case .capturingEpisode, .pausedForManualMeeting, .finalizing: return false
             }
         }
@@ -46,6 +48,7 @@ final class AmbientRecordingController: @unchecked Sendable {
                     return "Privacy muted until \(until.formatted(date: .omitted, time: .shortened))"
                 }
                 return "Privacy muted"
+            case .pausedGhostNearby: return GhostCopy.ambientPaused
             case .pausedClamshell: return "Paused (clamshell Bluetooth protection)"
             case .pausedForManualMeeting: return "Paused during meeting"
             case .sleeping: return "Sleeping"
@@ -53,6 +56,10 @@ final class AmbientRecordingController: @unchecked Sendable {
                 return n == 1 ? "Finalizing last clip…" : "Finalizing \(n) clips…"
             }
         }
+
+        /// For `state.json`, the command line and everything else that is kept or read by others:
+        /// that somebody in Ghost Mode was near is not for them.
+        var savedLabel: String { self == .pausedGhostNearby ? "Paused" : label }
     }
 
     /// Result of finalizing one sealed slice (surfaced in logs and `Snapshot` diagnostics).
@@ -131,7 +138,7 @@ final class AmbientRecordingController: @unchecked Sendable {
             switch phase {
             case .idleListening, .capturingEpisode:
                 return true
-            case .off, .privacyMuted, .pausedClamshell, .pausedForManualMeeting, .sleeping, .finalizing:
+            case .off, .privacyMuted, .pausedGhostNearby, .pausedClamshell, .pausedForManualMeeting, .sleeping, .finalizing:
                 return false
             }
         }
@@ -256,6 +263,21 @@ final class AmbientRecordingController: @unchecked Sendable {
         var until: Date?
     }
     private var privacyMuteUntil: Date?
+    /// Somebody nearby is in Ghost Mode, and the microphone is closed for it.
+    private var ghostHeld = false
+    /// Whether that is so is still being found out: nothing is handed out meanwhile.
+    private var ghostHolding = false
+    /// What was heard from `cutoff` until the microphone closed is not to be kept, however late it
+    /// is transcribed. In memory only, as is everything here about Ghost Mode.
+    private var ghostWindows: [(cutoff: Date, openedAt: Date)] = []
+    /// How long after its last sound a slice waits before it is transcribed, so that a window finds
+    /// it in memory and nothing that was learned from it has to be taken back. Zero while nobody
+    /// can be noticed.
+    private var ghostSettleSeconds: Double = 0
+    private var ghostSettleScheduled = false
+    /// While the rest of an open slice is being sealed for a window: when that ends. The clock the
+    /// machine counts by is a chunk or so off, and would have the last words of it cut again.
+    private var ghostSealEnd: Date?
     private var pausedForManualMeeting = false
     private var isSleeping = false
     private var currentRoute: AmbientAudioRouter.RouteDecision = .unavailable(reason: "")
@@ -315,6 +337,9 @@ final class AmbientRecordingController: @unchecked Sendable {
         var ephemeralScreen: EphemeralScreenTerms? = nil
         /// Wall-clock UNIX timestamp (seconds) corresponding to sample 0 of this slice.
         var sliceWallClockStart: Double = Date().timeIntervalSince1970
+        /// The same, for Ghost Mode: counted back from the moment it was sealed, so that sound that
+        /// went missing earlier in the episode does not make it seem older than it is.
+        var heardFrom = Date()
         /// When the slice was sealed and queued (backlog diagnostics).
         var enqueuedAt: Date = Date()
     }
@@ -348,6 +373,8 @@ final class AmbientRecordingController: @unchecked Sendable {
     private final class EpisodeState: @unchecked Sendable {
         let token: UUID
         let createdAt: Date
+        /// Where its clock begins on the slice machine's.
+        let startSample: Int64
         let stitcher = CrossSliceSpeakerStitcher(stableSpeakerLabels: true, quarantinesFragments: true)
         let io = EpisodeIO()
         /// Pre-generated so snapshots can be built before the folder exists on disk.
@@ -384,8 +411,14 @@ final class AmbientRecordingController: @unchecked Sendable {
         /// Explicit Save / Unsave from the UI; nil = keep what's on disk.
         var pinnedOverride: Bool?
         var pinOnCommit = false
-        /// Episode-relative spans when dictation / TTS was active during capture.
+        /// Episode-relative spans when dictation / TTS was active during capture. One from before the
+        /// episode is negative: the pre-roll may still have the last of it.
         var excludedSpans: [(start: Double, end: Double)] = []
+        /// Where the kept audio has what was not for it. What was heard before such a span ended is
+        /// taken out of the capture buffer up to `readBackHoldSeconds` after it.
+        var excludedAudioSpans: [[Double]] {
+            excludedSpans.map { [max(0, $0.start), $0.end + CollabSourceZeroGate.readBackHoldSeconds] }.filter { $0[1] > 0 }
+        }
         /// An early (first-minute) LLM title has been requested for this episode.
         var earlyTitleRequested = false
         var closedAt: Date?
@@ -396,9 +429,10 @@ final class AmbientRecordingController: @unchecked Sendable {
         /// first-slice commit; backfilled in `cues.json` once `sessionId` is minted.
         var pendingCueIds: [String] = []
 
-        init(token: UUID, createdAt: Date) {
+        init(token: UUID, createdAt: Date, startSample: Int64) {
             self.token = token
             self.createdAt = createdAt
+            self.startSample = startSample
         }
 
         var defaultTitle: String {
@@ -442,7 +476,7 @@ final class AmbientRecordingController: @unchecked Sendable {
         let title: String
         let captureMode: MeetingCaptureMode
         let languageMode: MeetingLanguageMode
-        let persist: PersistPlan
+        var persist: PersistPlan
         let budgetBytes: Int64
         let maxAudioDays: Int?
         let roomAlerts: Bool
@@ -550,6 +584,15 @@ final class AmbientRecordingController: @unchecked Sendable {
     /// and read lock-free-ish from `workQueue` and the finalizer threads.
     private let dictationLock = NSLock()
     private var dictationOrTTSActive = false
+    /// workQueue: the last stretches that were dictation or Yap speaking, on the slice machine's
+    /// clock and whether or not an episode was open. Audio can change episodes after it was heard (the
+    /// tail of a rollover, the pre-roll of an onset), and takes these along: `carryExclusionsLocked`.
+    private var recentExclusions: [(start: Int64, end: Int64)] = []
+    /// When a new episode is started. Tests cannot wait for 3 hours.
+    var episodeCapSeconds = AmbientEpisodeSpool.maxSpoolSeconds
+
+    /// Closed while Yap reads in the user's own voice: nothing of that is kept, not even unheard.
+    let readBackGate = CollabSourceZeroGate()
 
     var isDictationOrTTSActive: Bool {
         dictationLock.lock(); defer { dictationLock.unlock() }
@@ -593,6 +636,9 @@ final class AmbientRecordingController: @unchecked Sendable {
     /// (Fast / Balanced tier, not dictating) so long conversations get a real title early.
     var onEpisodeEarlyTitle: ((MeetingTranscriptDocument) -> Void)?
     var onAmbientAlert: ((AmbientAlertEvent) -> Void)?
+    /// A Privacy Mute or a Forget was asked for: at the click, on the caller's thread, before any of
+    /// it is done. Set once, at launch.
+    var onPrivacyClosing: (@Sendable () -> Void)?
     /// After a Forget (window or single moment) finishes: what was erased, as identifiers only.
     var onForgotten: ((ForgetReceipt) -> Void)?
     var onOpenLoopsUpdated: (([AmbientOpenLoop]) -> Void)?
@@ -629,12 +675,19 @@ final class AmbientRecordingController: @unchecked Sendable {
         snapshotLock.withLock { pendingPrivacyMutes > 0 || currentSnapshot.isPrivacyMuted }
     }
 
+    /// Forgets asked for whose files are not all gone yet. Guarded by `snapshotLock`.
+    private var pendingForgets = 0
+
+    /// Something is being forgotten right now, and may still be on the disk.
+    var isForgetting: Bool { snapshotLock.withLock { pendingForgets > 0 } }
+
     /// Runs `mute` on `workQueue`, counted as pending from now until its snapshot is out.
     private func enqueuePrivacyMute(_ mute: @escaping () -> Void) {
         snapshotLock.withLock {
             pendingPrivacyMutes += 1
             privacyMutesAsked += 1
         }
+        onPrivacyClosing?()
         workQueue.async { [self] in
             mute()
             snapshotLock.withLock { pendingPrivacyMutes -= 1 }
@@ -646,7 +699,7 @@ final class AmbientRecordingController: @unchecked Sendable {
     func listeningNow() -> Listening {
         workQueue.sync { [self] in
             let microphone: Listening.Microphone
-            if pausedForManualMeeting || isSleeping {
+            if pausedForManualMeeting || isSleeping || ghostHeld {
                 microphone = .waiting
             } else if halCapture != nil || micCapture != nil || (!hardwareEnabled && isEnabled && !privacyMuted) {
                 microphone = .open
@@ -1031,7 +1084,8 @@ final class AmbientRecordingController: @unchecked Sendable {
                     }
                     doc = persistMergedIO(plan, io: io).doc
                 }
-                if enrollVoiceprint, let doc, !doc.mixedVoiceIDs.contains(speakerId) {
+                // Nor is a voice learned from it: the Voice IDs are not in the vault.
+                if enrollVoiceprint, !plan.encryptWithVault, io.vaultDEK == nil, let doc, !doc.mixedVoiceIDs.contains(speakerId) {
                     MeetingStore.enrollRenamedSpeakerVoiceprint(
                         name: clean, embedding: embedding, markAsSelf: markAsSelf,
                         sourceLabel: doc.title, meetingId: sessionId, speakerId: speakerId, root: root)
@@ -1194,6 +1248,8 @@ final class AmbientRecordingController: @unchecked Sendable {
 
     /// Permanently forgets one ambient moment: its folder, open loops, and room cues heard during it.
     func forgetSession(id: String, completion: ((Bool) -> Void)? = nil) {
+        snapshotLock.withLock { pendingForgets += 1 }
+        onPrivacyClosing?()
         workQueue.async { [self] in
             let storage = self.storage
             var span: ClosedRange<Date>? = nil
@@ -1241,6 +1297,7 @@ final class AmbientRecordingController: @unchecked Sendable {
                     sessionIds: [id], loopIds: Array(loopsBefore.subtracting(result.loops.map(\.id))),
                     window: "moment", at: Date())
                 let media = result.media
+                snapshotLock.withLock { pendingForgets -= 1 }
                 DispatchQueue.main.async {
                     loopsCb?(result.loops)
                     cuesCb?(result.cues)
@@ -1310,7 +1367,7 @@ final class AmbientRecordingController: @unchecked Sendable {
             AmbientAgentContextBridge.clear(at: storage.agentContextURL)
         } else {
             privacyMuteUntil = nil
-            if isEnabled && !pausedForManualMeeting && !isSleeping {
+            if isEnabled && !ghostHeld && !pausedForManualMeeting && !isSleeping {
                 applyCurrentRouteLocked()
             }
         }
@@ -1327,7 +1384,7 @@ final class AmbientRecordingController: @unchecked Sendable {
                 roomAwareness.reset()
                 screenCollector.clear()
                 AmbientAgentContextBridge.clear(at: storage.agentContextURL)
-            } else if isEnabled && !privacyMuted && !isSleeping {
+            } else if isEnabled && !privacyMuted && !ghostHeld && !isSleeping {
                 applyCurrentRouteLocked()
             }
             publishSnapshotLocked()
@@ -1337,6 +1394,155 @@ final class AmbientRecordingController: @unchecked Sendable {
             workQueue.sync(execute: apply)
         } else {
             workQueue.async(execute: apply)
+        }
+    }
+
+    // MARK: - Ghost Mode Nearby
+
+    /// Whether somebody in Ghost Mode would be noticed at all. While they would, a slice waits for
+    /// `GhostWindowEngine.reach` before anything is made of it.
+    func setGhostWatched(_ isWatched: Bool, settleSeconds: Double = GhostWindowEngine.reach) {
+        workQueue.async { [self] in
+            ghostSettleSeconds = isWatched ? settleSeconds : 0
+            drainFinalizeQueueLocked()
+        }
+    }
+
+    /// Somebody's beacon is being read. Capture goes on in memory.
+    func holdWindow() {
+        workQueue.async { [self] in ghostHolding = true }
+    }
+
+    func releaseWindow() {
+        workQueue.async { [self] in ghostHolding = false }
+    }
+
+    /// Takes back what this Mac heard from `cutoff` on, whoever said it, and closes the microphone.
+    /// By time and nothing else: nobody is recognised, and nothing kept about anybody is touched.
+    /// Not written to the log.
+    func dropWindow(from cutoff: Date) {
+        workQueue.async { [self] in
+            let now = Date()
+            ghostHolding = false
+            ghostHeld = true
+            ghostWindows.append((cutoff, now))
+            ghostWindows.removeFirst(max(0, ghostWindows.count - 16))
+            stateMachine.trimTail(seconds: now.timeIntervalSince(cutoff))
+
+            var emptied: Set<UUID> = []
+            pendingFinalizeSlices = pendingFinalizeSlices.compactMap { job in
+                guard let cut = ghostCutLocked(job) else { return job }
+                guard let slice = job.slice.cut(atSeconds: cut) else {
+                    if let ep = episodes[job.episodeToken] { ep.pendingJobs = max(0, ep.pendingJobs - 1) }
+                    emptied.insert(job.episodeToken)
+                    return nil
+                }
+                var kept = job
+                kept.slice = slice
+                // What is left of the audio is all there is, and these are its words as well.
+                kept.excludedSpans = job.excludedSpans.filter { ($0.first ?? 0) < cut }
+                return kept
+            }
+            // Before the episode is closed, which finishes it from what is in memory.
+            scrubCommittedLocked(from: cutoff)
+            // The rest of the open slice is sealed, and the microphone closed, as for a mute.
+            ghostSealEnd = cutoff
+            teardownCaptureLocked(flushOpenSlice: true)
+            ghostSealEnd = nil
+            _ = micRing.drain(into: &scratchDrain)
+            _ = sysRing.drain(into: &scratchDrain)
+            scratchDrain.removeAll()
+            roomAwareness.reset()
+            screenCollector.clear()
+            let cues = AmbientTimelineStore.pruneCues(since: cutoff, in: storage.cuesURL)
+            let cuesCb = onCuesUpdated
+            DispatchQueue.main.async { cuesCb?(cues) }
+            emptied.forEach(finalizeEpisodeIfDrained)
+            publishSnapshotLocked()
+        }
+    }
+
+    /// Nobody near is in it any more. A mute, a meeting and sleep hold on.
+    func endWindow() {
+        workQueue.async { [self] in
+            guard ghostHeld else { return }
+            ghostHeld = false
+            if isEnabled && !privacyMuted && !pausedForManualMeeting && !isSleeping {
+                if hardwareEnabled { currentRoute = router.currentDecision() }
+                applyCurrentRouteLocked()
+            }
+            publishSnapshotLocked()
+        }
+    }
+
+    /// Where in a slice begins what is not to be kept. Nil when all of it is.
+    private func ghostCutLocked(_ job: PendingSliceJob) -> Double? {
+        let start = job.heardFrom
+        let end = start.addingTimeInterval(Double(job.slice.primarySamples.count) / SealedAudioSlice.sampleRate)
+        return ghostWindows.filter { end.timeIntervalSince($0.cutoff) > 0.001 && start < $0.openedAt }
+            .map { max(0, $0.cutoff.timeIntervalSince(start)) }.min()
+    }
+
+    /// Whether a window could still reach into this slice. Asked again once none can.
+    private func waitsForGhostLocked(_ job: PendingSliceJob) -> Bool {
+        guard ghostSettleSeconds > 0 else { return false }
+        let end = job.heardFrom.addingTimeInterval(Double(job.slice.primarySamples.count) / SealedAudioSlice.sampleRate)
+        let wait = min(ghostSettleSeconds, ghostSettleSeconds - Date().timeIntervalSince(end))
+        guard wait > 0 else { return false }
+        if !ghostSettleScheduled {
+            ghostSettleScheduled = true
+            workQueue.asyncAfter(deadline: .now() + wait + 0.05) { [weak self] in
+                self?.ghostSettleScheduled = false
+                self?.drainFinalizeQueueLocked()
+            }
+        }
+        return true
+    }
+
+    /// A window may have opened between the commit in memory and this write.
+    private func withoutGhostWindowsLocked(_ plan: CommitPlan, _ job: PendingSliceJob) -> (CommitPlan, PendingSliceJob) {
+        guard let cut = ghostCutLocked(job) else { return (plan, job) }
+        var (plan, job) = (plan, job)
+        job.slice = job.slice.cut(atSeconds: cut) ?? job.slice.withAudio(primary: [], secondary: nil)
+        if let persist = persistPlanLocked(plan.episode, merges: plan.persist.merges) { plan.persist = persist }
+        return (plan, job)
+    }
+
+    /// Slices wait for `ghostSettleSeconds`, so nothing that was written down is this recent. Should
+    /// it be all the same, it goes from the transcript and from its audio.
+    private func scrubCommittedLocked(from cutoff: Date) {
+        for ep in Array(episodes.values) where !isForgotten(ep.token) && ep.sessionId != nil {
+            let from = max(0, cutoff.timeIntervalSince(ep.createdAt))
+            guard ep.durationSeconds > from else { continue }
+            ep.stitcher.scrubWindow(from: from)
+            ep.durationSeconds = from
+            for index in ep.sliceDiagnostics.indices { ep.sliceDiagnostics[index].dropTextHashes() }
+            guard let plan = persistPlanLocked(ep), let sid = ep.sessionId else { continue }
+            let io = ep.io
+            let updatedCb = onEpisodeUpdated
+            let loopsCb = onOpenLoopsUpdated
+            ioQueue.async { [self] in
+                guard io.materialized, !isForgottenFromIO(ep.token),
+                      FileManager.default.fileExists(atPath: plan.dir.path) else { return }
+                let persisted = persistMergedIO(plan, io: io)
+                let spans = [(start: from, end: from + 3600)]
+                if let spool = io.spool, spool.scrubSpans(spans) {
+                    if let waveform = spool.waveformCache() { WaveformCache.save(waveform, in: plan.dir) }
+                    _ = MeetingStorageTier.writeCompactAAC(
+                        streamingFromWAVChunksIn: spool.micDirectory,
+                        mixingWith: spool.hasSystemChannel ? spool.sysDirectory : nil,
+                        to: plan.dir.appendingPathComponent("audio.m4a"), gain: io.gain)
+                } else {
+                    AmbientEpisodeArchiver.scrubArchivedAudio(in: plan.dir, spans: spans)
+                }
+                if io.vaultDEK != nil, persisted.sealFailure == nil { _ = resealIO(io, dir: plan.dir, doc: persisted.doc) }
+                AmbientAgentContextBridge.clear(at: storage.agentContextURL)
+                let loops = AmbientOpenLoopStore.prune(since: cutoff, in: storage.loopsURL)
+                DispatchQueue.main.async {
+                    loopsCb?(loops)
+                    updatedCb?(sid)
+                }
+            }
         }
     }
 
@@ -1353,12 +1559,12 @@ final class AmbientRecordingController: @unchecked Sendable {
         workQueue.async { [self] in
             guard isSleeping else { return }
             isSleeping = false
-            guard isEnabled && !privacyMuted && !pausedForManualMeeting else {
+            guard isEnabled && !privacyMuted && !ghostHeld && !pausedForManualMeeting else {
                 publishSnapshotLocked()
                 return
             }
             workQueue.asyncAfter(deadline: .now() + 2.0) { [weak self] in
-                guard let self, self.isEnabled, !self.privacyMuted, !self.pausedForManualMeeting, !self.isSleeping else { return }
+                guard let self, self.isEnabled, !self.privacyMuted, !self.ghostHeld, !self.pausedForManualMeeting, !self.isSleeping else { return }
                 self.applyCurrentRouteLocked()
                 self.publishSnapshotLocked()
             }
@@ -1370,6 +1576,8 @@ final class AmbientRecordingController: @unchecked Sendable {
     /// Time windows match any episode whose span **overlaps** the window (`end >= cutoff`).
     func forget(_ window: ForgetWindow, completion: ((Int) -> Void)? = nil) {
         BilingualSubtitles.engine.beginForgetting()
+        snapshotLock.withLock { pendingForgets += 1 }
+        onPrivacyClosing?()
         workQueue.async { [self] in
             let storage = self.storage
             onAssistantReset?()
@@ -1466,11 +1674,15 @@ final class AmbientRecordingController: @unchecked Sendable {
                 BilingualSubtitles.engine.endForgetting(idsToScrub)
                 let loopsBefore = Set(AmbientOpenLoopStore.load(from: storage.loopsURL).map(\.id))
                 let updatedLoops = AmbientOpenLoopStore.prune(sessionIds: idsToScrub, since: cutoff, in: storage.loopsURL)
+                let goneLoops = loopsBefore.subtracting(updatedLoops.map(\.id))
                 let receipt = ForgetReceipt(
-                    sessionIds: Array(idsToScrub), loopIds: Array(loopsBefore.subtracting(updatedLoops.map(\.id))),
-                    window: window.rawValue, at: Date())
+                    sessionIds: Array(idsToScrub), loopIds: Array(goneLoops), window: window.rawValue, at: Date())
+                let cuesBefore = Set(AmbientTimelineStore.loadCues(from: storage.cuesURL).map(\.id))
                 let updatedCues = AmbientTimelineStore.pruneCues(
                     sessionIds: idsToScrub, since: cueSince, in: storage.cuesURL)
+                // Those that name no session did not leave the search index with one.
+                MeetingSearchIndex.holding(storage.meetingsRoot)?.index.removeForgottenSync(
+                    cues: cuesBefore.subtracting(updatedCues.map(\.id)), loops: goneLoops)
                 // Photos a paired iPhone sent for those episodes, or in that time, go with them.
                 var media = PhoneSyncMediaFiles.prune(
                     sessionIds: idsToScrub, since: mediaSince, environment: storage.mediaEnvironment)
@@ -1481,12 +1693,14 @@ final class AmbientRecordingController: @unchecked Sendable {
                     media.removedCount += AmbientLocalAttachmentStore.prune(
                         within: AmbientTimelineStore.photoSpan(around: span), root: storage.attachmentsRoot)
                 }
-                // Files dropped, snapped or grabbed on this Mac in that time go as well.
+                // Files dropped, snapped or grabbed on this Mac in that time go as well, and any slides
+                // caught in it. Forgetting an episode names no time, and a meeting's slides are not in it.
                 media.removedCount += AmbientLocalAttachmentStore.prune(
-                    sessionIds: idsToScrub, since: mediaSince, root: storage.attachmentsRoot)
+                    sessionIds: idsToScrub, since: mediaSince, slidesSince: .at(cutoff), root: storage.attachmentsRoot)
                 // A commit that was already queued here may have rewritten recent.md.
                 AmbientAgentContextBridge.clear(at: storage.agentContextURL)
                 Log.info("ambient: privacy forget (\(window.rawValue)) permanently scrubbed \(scrubbedCount) episode(s)")
+                snapshotLock.withLock { pendingForgets -= 1 }
                 DispatchQueue.main.async {
                     loopsCb?(updatedLoops)
                     cuesCb?(updatedCues)
@@ -1876,6 +2090,8 @@ final class AmbientRecordingController: @unchecked Sendable {
                         sessionIds: Set(deletedIds), root: storage.attachmentsRoot)
                 }
 
+                // What was erased is out of the search index, and off the disk, before this says so.
+                YapGlobalSearchIndex.shared.waitForWrites()
                 Log.info("ambient: retroactive peer erase (\(Int(clampedSeconds)) s) removed \(finalErased) segment(s)")
                 let resultCount = finalErased
                 let notifyIds = Array(Set(touchedIds))
@@ -1908,7 +2124,7 @@ final class AmbientRecordingController: @unchecked Sendable {
         // Note: Silero Core ML is NOT eagerly loaded at startup (~15–20 MB idle RAM saved;
         // Stage-1 raw-rate SIMD pre-gate + Stage-2 DSP gate handle live speech onset at ~0.002% CPU).
         evaluateResourceTierLocked(force: true)
-        if !privacyMuted && !pausedForManualMeeting && !isSleeping {
+        if !privacyMuted && !ghostHeld && !pausedForManualMeeting && !isSleeping {
             currentRoute = router.currentDecision()
             applyCurrentRouteLocked()
         }
@@ -1972,7 +2188,7 @@ final class AmbientRecordingController: @unchecked Sendable {
     private func handleRouteChangeLocked(_ decision: AmbientAudioRouter.RouteDecision) {
         onAssistantReset?()
         currentRoute = decision
-        guard isEnabled, !privacyMuted, !pausedForManualMeeting, !isSleeping else {
+        guard isEnabled, !privacyMuted, !ghostHeld, !pausedForManualMeeting, !isSleeping else {
             publishSnapshotLocked()
             return
         }
@@ -2008,7 +2224,7 @@ final class AmbientRecordingController: @unchecked Sendable {
         let hal = AmbientHALCapture(preferredInputDeviceID: deviceID, desiredBufferFrames: 4096)
         hal.onGateAwake = { [weak self] _ in
             self?.workQueue.async { [weak self] in
-                guard let self, self.isEnabled, !self.privacyMuted, !self.pausedForManualMeeting, !self.isSleeping else { return }
+                guard let self, self.isEnabled, !self.privacyMuted, !self.ghostHeld, !self.pausedForManualMeeting, !self.isSleeping else { return }
                 self.startDrainTimerLocked()
                 self.drainTickLocked()
             }
@@ -2081,7 +2297,7 @@ final class AmbientRecordingController: @unchecked Sendable {
     }
 
     private func housekeepingTickLocked() {
-        guard isEnabled, !privacyMuted, !pausedForManualMeeting, !isSleeping else { return }
+        guard isEnabled, !privacyMuted, !ghostHeld, !pausedForManualMeeting, !isSleeping else { return }
         updateDemandGatedSystemTapLocked()
         evaluateResourceTierLocked()
         notePresenceLocked()
@@ -2141,7 +2357,7 @@ final class AmbientRecordingController: @unchecked Sendable {
     }
 
     private func drainTickLocked() {
-        guard isEnabled, !privacyMuted, !pausedForManualMeeting, !isSleeping else { return }
+        guard isEnabled, !privacyMuted, !ghostHeld, !pausedForManualMeeting, !isSleeping else { return }
 
         // Demand-gated system audio tap check + resource tier every ~2 s when actively draining.
         tapCheckTicks += 1
@@ -2193,16 +2409,19 @@ final class AmbientRecordingController: @unchecked Sendable {
         let suppressOnset = isDictationOrTTSActive
 
         while scratchMic16.count >= chunkN {
-            let micChunk = Array(scratchMic16.prefix(chunkN))
+            var micChunk = Array(scratchMic16.prefix(chunkN))
             scratchMic16.removeFirst(chunkN)
+            readBackGate.apply(&micChunk)
 
-            let sysChunk: [Float]?
+            var sysChunk: [Float]?
             if tapCaptureStorage != nil, scratchSys16.count >= chunkN {
                 sysChunk = Array(scratchSys16.prefix(chunkN))
                 scratchSys16.removeFirst(chunkN)
             } else {
                 sysChunk = nil
             }
+
+            if sysChunk != nil { readBackGate.applyRoomPause(&sysChunk!) }
 
             let dMic = gateMic.analyzeDSP(micChunk)
             levelMeter.note(micChunk, voice: gateMic.voice, noiseRMS: gateMic.noiseRMS)
@@ -2259,7 +2478,7 @@ final class AmbientRecordingController: @unchecked Sendable {
         // Live room alerts are noise while the Mac itself is playing audio (speakers bleed
         // into the mic), so they're suppressed while the system tap is open.
         let systemAudioPlaying = tapCaptureStorage != nil || otherAppOutputtingAudio
-        if let onAssistantMic, isEnabled, !privacyMuted, !isSleeping, !pausedForManualMeeting {
+        if let onAssistantMic, isEnabled, !privacyMuted, !ghostHeld, !isSleeping, !pausedForManualMeeting {
             let blocked = !captured.isFinite || systemAudioPlaying || sysSpeech == true || !activeMutedPeers.isEmpty
             onAssistantMic(blocked ? [] : micChunk, micSpeech, blocked, suppressOnset, captured)
         }
@@ -2278,6 +2497,7 @@ final class AmbientRecordingController: @unchecked Sendable {
             }
         }
 
+        if suppressOnset { noteExclusionLocked(samples: micChunk.count) }
         var speech = micSpeech
         if suppressOnset && stateMachine.state == .idle {
             speech = false
@@ -2304,9 +2524,13 @@ final class AmbientRecordingController: @unchecked Sendable {
         if wasIdle && stateMachine.state == .active {
             if let idx = activeEpisodeIndex, idx != stateMachine.episodeIndex {
                 closeActiveEpisodeLocked()
+            } else if let ep = activeEpisode, ep.queuedEndSeconds == 0, ep.startSample != stateMachine.currentEpisodeStartSample {
+                // Nothing came of it, and the machine began anew without a new number: another clock.
+                closeActiveEpisodeLocked()
             }
             let ep = ensureActiveEpisodeLocked(createdAt: Date().addingTimeInterval(-stateMachine.episodeElapsedSeconds))
             attachRecentIdleSoundCuesToActiveEpisodeLocked(ep)
+            carryExclusionsLocked(to: ep)
             capturingStartedAt = Date()
             publishSnapshotLocked()
         }
@@ -2394,10 +2618,37 @@ final class AmbientRecordingController: @unchecked Sendable {
         }
     }
 
+    /// workQueue, before the chunk is ingested.
+    private func noteExclusionLocked(samples: Int) {
+        let start = stateMachine.currentCursorSamples, end = start + Int64(samples)
+        // Nothing older than the open slice, or than any pre-roll, can still be kept.
+        let minuteAgo = start - 60 * 16_000
+        let oldest = (stateMachine.state == .active ? min(stateMachine.currentSliceStartSample, minuteAgo) : minuteAgo)
+            - Int64(CollabSourceZeroGate.readBackHoldSeconds * 16_000)
+        recentExclusions.removeAll { $0.end < oldest }
+        if let last = recentExclusions.last, last.end >= start {
+            recentExclusions[recentExclusions.count - 1].end = end
+        } else {
+            recentExclusions.append((start, end))
+        }
+    }
+
+    /// workQueue: gives `ep` the excluded stretches it does not have yet, on its own clock.
+    private func carryExclusionsLocked(to ep: EpisodeState) {
+        let episodeStart = stateMachine.currentEpisodeStartSample
+        for span in recentExclusions {
+            let start = Double(span.start - episodeStart) / 16_000, end = Double(span.end - episodeStart) / 16_000
+            let known = ep.excludedSpans.last?.end ?? -.infinity
+            guard end > known, end + CollabSourceZeroGate.readBackHoldSeconds > 0 else { continue }
+            recordExcludedSpan(ep, start: max(start, known), end: end)
+        }
+    }
+
     private func updateDemandGatedSystemTapLocked() {
         guard #available(macOS 14.2, *) else { return }
         let userExcluded = Set(config.ambientExcludedApps.filter { !$0.isEmpty })
-        let excluded = CoreAudioProcessTapCapture.excludedMediaBundleIDs.union(userExcluded)
+        let excluded = CoreAudioProcessTapCapture.excludedMediaBundleIDs
+            .union(AudioCaptureProfileResolver.withServices(userExcluded.sorted()))
         let otherAudioActive = CoreAudioProcessTapCapture.isAnyOtherProcessOutputtingAudio(excludingBundleIDs: excluded)
         otherAppOutputtingAudio = otherAudioActive
         if tapCaptureStorage != nil {
@@ -2452,9 +2703,11 @@ final class AmbientRecordingController: @unchecked Sendable {
     @discardableResult
     private func ensureActiveEpisodeLocked(createdAt: Date) -> EpisodeState {
         if let ep = activeEpisode { return ep }
-        let ep = EpisodeState(token: UUID(), createdAt: createdAt)
+        let ep = EpisodeState(
+            token: UUID(), createdAt: createdAt, startSample: stateMachine.currentEpisodeStartSample)
         episodes[ep.token] = ep
         activeEpisode = ep
+        carryExclusionsLocked(to: ep)
         return ep
     }
 
@@ -2573,6 +2826,13 @@ final class AmbientRecordingController: @unchecked Sendable {
         if !attended { ep.presence.unattended.append([relStart, relEnd]) }
         let sliceWallStart = slice.wallClockStart
             ?? (ep.createdAt.timeIntervalSince1970 + relStart)
+        let length = Double(slice.primarySamples.count) / SealedAudioSlice.sampleRate
+        let age = Double(
+            stateMachine.currentCursorSamples - stateMachine.currentEpisodeStartSample - slice.episodeRelativeStartSample
+        ) / SealedAudioSlice.sampleRate
+        let heardFrom = ghostSealEnd?.addingTimeInterval(-length)
+            // A slice that did not come from the machine has no place on its clock.
+            ?? (age >= length - 0.001 ? Date().addingTimeInterval(-age) : Date(timeIntervalSince1970: sliceWallStart))
         let job = PendingSliceJob(
             episodeToken: ep.token,
             captureMode: tapCaptureStorage != nil ? .dualChannel : .singleMic,
@@ -2587,17 +2847,23 @@ final class AmbientRecordingController: @unchecked Sendable {
             ephemeralScreen: (config.screenContext && !privacyMuted && hardwareEnabled)
                 ? screenCollector.snapshot()
                 : nil,
-            sliceWallClockStart: sliceWallStart
+            sliceWallClockStart: sliceWallStart,
+            heardFrom: heardFrom
         )
         pendingFinalizeSlices.append(job)
         ep.pendingJobs += 1
         ep.queuedEndSeconds = max(ep.queuedEndSeconds, relEnd)
 
         // Disk safety: cap one episode's spool at ~3 h, then start a fresh episode.
-        if relEnd >= AmbientEpisodeSpool.maxSpoolSeconds {
+        if relEnd >= episodeCapSeconds {
             Log.info("ambient: episode reached the 3 h spool cap; starting a new episode")
             stateMachine.breakEpisode()
             closeActiveEpisodeLocked()
+            // The end of this slice goes on as the beginning of the next one. Its episode opens now:
+            // what is dictated before that slice is sealed has to be written down somewhere.
+            if stateMachine.state == .active {
+                ensureActiveEpisodeLocked(createdAt: Date().addingTimeInterval(-stateMachine.episodeElapsedSeconds))
+            }
         }
 
         // Respect the resource governor before dispatching heavy off-ANE work.
@@ -2674,6 +2940,7 @@ final class AmbientRecordingController: @unchecked Sendable {
     private func drainFinalizeQueueLocked() {
         guard !isDrainingFinalizeQueue, !drainGapPending, !pendingFinalizeSlices.isEmpty else { return }
         guard !shouldDeferFinalization() else { return }
+        guard !waitsForGhostLocked(pendingFinalizeSlices[0]) else { return }
         isDrainingFinalizeQueue = true
         let job = pendingFinalizeSlices.removeFirst()
         inFlightFinalizeJob = job
@@ -3127,6 +3394,16 @@ final class AmbientRecordingController: @unchecked Sendable {
         guard !isForgotten(job.episodeToken), let ep = episodes[job.episodeToken] else {
             return nil
         }
+        var (job, sliceDoc, auxEmbeddings) = (job, sliceDoc, auxEmbeddings)
+        if let cut = ghostCutLocked(job) {
+            let hadWords = !sliceDoc.segments.isEmpty
+            guard let slice = job.slice.cut(atSeconds: cut) else { return nil }
+            job.slice = slice
+            sliceDoc.dropWindow(from: cut)
+            auxEmbeddings = [:]
+            // Nothing is left to make an episode of.
+            if hadWords, sliceDoc.segments.isEmpty, ep.sessionId == nil { return nil }
+        }
         var isFirstMaterializedCommit = false
         if ep.sessionId == nil {
             isFirstMaterializedCommit = true
@@ -3271,7 +3548,8 @@ final class AmbientRecordingController: @unchecked Sendable {
                 isVaultLocked: false,
                 hasActiveLockedEpisode: false,
                 activeDocument: doc,
-                activeDraftStartedAt: draftStart
+                activeDraftStartedAt: draftStart,
+                isTailWithheld: isEnabled && !mutedPeerRegistry.activeMutedPeers().isEmpty
             )
         }
         if DispatchQueue.getSpecific(key: Self.workQueueKey) != nil {
@@ -3300,7 +3578,7 @@ final class AmbientRecordingController: @unchecked Sendable {
     private func liveAudioTailLocked(maxTailSeconds: Double, now: Date) -> LiveAmbientAudioTail? {
         // Privacy guards first: no audio leaves the pipeline in any of these states.
         let vaultLocked = vaultRequired
-        guard isEnabled, !privacyMuted, !vaultLocked, maxTailSeconds > 0 else { return nil }
+        guard isEnabled, !privacyMuted, !ghostHolding, !vaultLocked, maxTailSeconds > 0 else { return nil }
         guard mutedPeerRegistry.activeMutedPeers().isEmpty else { return nil }
 
         let rate = SealedAudioSlice.sampleRate
@@ -3412,6 +3690,7 @@ final class AmbientRecordingController: @unchecked Sendable {
         doc.ambientClockVersion = MeetingTranscriptDocument.currentAmbientClockVersion
         doc.moodScanVersion = ep.moodScanVersion
         doc.ambientPresence = ep.presence
+        doc.excludedAudioSpans = ep.excludedAudioSpans
         let present = Set(doc.speakers.map(\.id))
         doc.speakerRenames = ep.speakerRenames.filter { present.contains($0.key) }
         doc.speakerMatchDecisions = Dictionary(
@@ -3656,7 +3935,10 @@ final class AmbientRecordingController: @unchecked Sendable {
         // and the call still fails (a readable file that would not go).
         let key = io.vaultDEK ?? (AmbientVault.isSessionEncrypted(in: dir) ? nil : SymmetricKey(size: .bits256))
         do {
-            io.vaultDEK = try AmbientVault.sealSession(in: dir, doc: doc, existingDEK: key, backend: vaultBackend)
+            // Slides are caught in meetings alone (`MeetingCaptureSignal`), never in an episode. One that
+            // cannot be placed is another recording's, and no reason to lose this one.
+            io.vaultDEK = try AmbientVault.sealSession(
+                in: dir, doc: doc, existingDEK: key, backend: vaultBackend, cannotOwnSlides: true)
             io.holdsPreVaultTranscript = false
             return nil
         } catch {
@@ -3843,6 +4125,7 @@ final class AmbientRecordingController: @unchecked Sendable {
     private func performCommitIO(
         _ plan: CommitPlan, job: PendingSliceJob, transcriptionError: String? = nil
     ) -> SliceOutcome {
+        let (plan, job) = workQueue.sync { withoutGhostWindowsLocked(plan, job) }
         let fm = FileManager.default
         let ep = plan.episode
         let io = ep.io
@@ -4007,7 +4290,7 @@ final class AmbientRecordingController: @unchecked Sendable {
     /// refresh `waveform.json`, and rebuild `audio.m4a` (every commit up to 15 min of audio, then
     /// at most every 5 min; always at close).
     private func spoolSliceIO(_ io: EpisodeIO, slice: SealedAudioSlice, dir: URL) {
-        guard let spool = io.spool, !io.audioDisabled else { return }
+        guard let spool = io.spool, !io.audioDisabled, !slice.primarySamples.isEmpty else { return }
         if let free = AmbientEpisodeSpool.availableCapacity(at: dir), free < AmbientEpisodeSpool.minimumFreeBytes {
             io.audioDisabled = true
             Log.info("ambient: < 1 GB free; keeping transcript only for \(dir.lastPathComponent)")
@@ -4482,6 +4765,9 @@ final class AmbientRecordingController: @unchecked Sendable {
         } else if pausedForManualMeeting {
             phase = .pausedForManualMeeting
             reason = "Paused while manual meeting is recording"
+        } else if ghostHeld {
+            phase = .pausedGhostNearby
+            reason = "Microphone stopped"
         } else if case .pauseToProtectBluetooth(let r) = currentRoute {
             phase = .pausedClamshell
             reason = r

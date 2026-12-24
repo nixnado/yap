@@ -229,9 +229,12 @@ struct PhoneSyncMediaRequest: Decodable, Sendable {
     /// `image/jpeg` or `image/png`.
     var mimeType: String
     var imageBase64: String
+    /// The look to draw it in. Left out by an iPhone that has none.
+    var look: YapLookRecipe?
 
     enum CodingKeys: String, CodingKey {
         case id, momentId, capturedAt, kind, dateKey, meetingId, caption, ocrText, useAsDayCover, mimeType, imageBase64
+        case look
     }
 
     init(from decoder: Decoder) throws {
@@ -253,6 +256,8 @@ struct PhoneSyncMediaRequest: Decodable, Sendable {
         useAsDayCover = (try? c.decodeIfPresent(Bool.self, forKey: .useAsDayCover)) ?? false
         mimeType = try c.decode(String.self, forKey: .mimeType)
         imageBase64 = try c.decode(String.self, forKey: .imageBase64)
+        // One that cannot be read does not cost the photo.
+        look = try? c.decodeIfPresent(YapLookRecipe.self, forKey: .look)
     }
 }
 
@@ -317,6 +322,8 @@ struct PhoneSyncMediaRecord: Codable, Equatable, Sendable {
     /// The Ambient moment such a photo is also kept with. Nil while that moment has no
     /// identifier yet, and when the photo was taken with Ambient on and no moment open.
     var ambientSessionId: String?
+    /// The look the photo is drawn in. Its file is as it was sent, whatever this says.
+    var look: YapLookRecipe?
 }
 
 extension PhoneSyncMediaRecord {
@@ -361,6 +368,7 @@ struct PhoneSyncMediaUpload: Sendable {
     var useAsDayCover: Bool
     var format: PhoneSyncArtwork.Format
     var image: Data
+    var look: YapLookRecipe?
 
     var wantsDayCover: Bool { kind == .dayCover || useAsDayCover }
 
@@ -413,7 +421,7 @@ struct PhoneSyncMediaUpload: Sendable {
             capturedAt: min(captured, now), kind: kind, dateKey: dateKey, meetingId: meetingId,
             caption: PhoneSyncMedia.text(body.caption, limit: PhoneSyncMedia.captionLength),
             ocrText: PhoneSyncMedia.text(body.ocrText, limit: PhoneSyncMedia.ocrLength),
-            useAsDayCover: body.useAsDayCover, format: format, image: image))
+            useAsDayCover: body.useAsDayCover, format: format, image: image, look: body.look))
     }
 }
 
@@ -743,6 +751,10 @@ enum PhoneSyncMediaFiles {
             unlink(directory.appendingPathComponent("\(record.id).json").path)
             unlink(directory.appendingPathComponent(record.fileName).path)
             MediaMomentFiles.removeHidden(of: record.id, in: directory)
+            // Its caption and the words read in it were searchable.
+            if environment.root.standardizedFileURL == PhoneSyncMedia.rootDirectory.standardizedFileURL {
+                YapGlobalSearchIndex.shared.removeVisualsSync(ids: [record.id])
+            }
             let wasCover = record.dayCoverFileName.map {
                 PhoneSyncMediaDayCover.withdraw(fileName: $0, dayKey: record.dateKey, environment: environment)
             } ?? false
@@ -892,7 +904,8 @@ enum PhoneSyncMediaFiles {
     ///
     /// A picture that belongs to a meeting and to Ambient is not removed while its meeting is
     /// still on this Mac: Ambient lets go of it (its sidecar no longer says it is Ambient's) and
-    /// the meeting keeps the file. An `ambientPhoto` is Ambient's by what it is, so it goes.
+    /// the meeting keeps the file. The day cover made from it was Ambient's, and is withdrawn. An
+    /// `ambientPhoto` is Ambient's by what it is, so it goes.
     ///
     /// A whiteboard that is only a meeting's and a picture chosen as a day's cover are neither,
     /// so they stay unless their own session is one being forgotten.
@@ -930,8 +943,18 @@ enum PhoneSyncMediaFiles {
                     var kept = record
                     kept.alsoAttachedToAmbient = nil
                     kept.ambientSessionId = nil
+                    if record.dayCoverFileName != nil {
+                        kept.dayCoverFileName = nil
+                        kept.useAsDayCover = false
+                    }
                     if rewrite(kept, in: directory) {
                         pruned.detachedCount += 1
+                        if let cover = record.dayCoverFileName,
+                           PhoneSyncMediaDayCover.withdraw(
+                               fileName: cover, dayKey: record.dateKey, environment: environment)
+                        {
+                            changedDays.insert(record.dateKey)
+                        }
                         continue
                     }
                     // It could not be made the meeting's alone. Forget is kept: it goes.
@@ -960,8 +983,8 @@ enum PhoneSyncMediaFiles {
     ///
     /// A picture that is Ambient's as well stays for Ambient: its sidecar now says it is kept
     /// with Ambient (with the moment it named, if any) and nothing of the meeting. The day cover
-    /// made from it is withdrawn either way: it was made as a meeting's, and a cover that says
-    /// so is one the Ambient Vault would not withhold.
+    /// made from it is withdrawn either way: it was made of the deleted meeting's photo, and one
+    /// an earlier build made does not say it is Ambient's, so the vault would not withhold it.
     @discardableResult
     static func pruneMeeting(id: String, environment: PhoneSyncMediaEnvironment) -> Pruned {
         guard PhoneSyncMedia.sessionComponent(id) != nil,
@@ -1749,6 +1772,9 @@ final class PhoneSyncMediaStore: @unchecked Sendable {
         set { lock.withLock { provider = newValue } }
     }
 
+    /// Told once of each new photo, by its id. Not of a newer version of one that is here.
+    var onKept: ((_ id: String, _ device: PhoneSyncDevice) -> Void)?
+
     /// Uploads being handled or waiting their turn.
     var uploadsInFlight: Int { lock.withLock { inFlight } }
 
@@ -1895,9 +1921,12 @@ final class PhoneSyncMediaStore: @unchecked Sendable {
                 cover = PhoneSyncMediaDayCover.apply(
                     image: upload.image, id: upload.id, dayKey: dateKey, caption: upload.caption,
                     capturedAt: upload.capturedAt,
-                    fromAmbient: upload.kind == .ambientPhoto || target.attachment == .ambient,
-                    // The moment the vault asks about: the Ambient one when the photo names one.
-                    ambientSessionId: target.ambientSessionId ?? target.sessionId, environment: environment, now: now)
+                    // A meeting's photo that is Ambient's as well makes an Ambient cover.
+                    fromAmbient: upload.kind == .ambientPhoto || target.attachment == .ambient || target.alsoAmbient,
+                    // The moment the vault asks about, or none until it has an identifier
+                    // (`setAmbientSession`): never the meeting the photo is kept with.
+                    ambientSessionId: target.ambientSession,
+                    environment: environment, now: now)
             }
             let fresh = snapshot.current()
             let current = PhoneSyncMediaTarget.resolve(upload, environment: fresh)
@@ -1933,7 +1962,8 @@ final class PhoneSyncMediaStore: @unchecked Sendable {
             sessionId: target.sessionId, useAsDayCover: upload.wantsDayCover, mimeType: upload.format.contentType,
             fileName: fileName, bytes: shown.count, deviceId: device.deviceId, dayCoverFileName: cover?.applied.fileName,
             // Said only of a photo that belongs to both: every other sidecar is as it always was.
-            alsoAttachedToAmbient: target.alsoAmbient ? true : nil, ambientSessionId: target.ambientSessionId)
+            alsoAttachedToAmbient: target.alsoAmbient ? true : nil, ambientSessionId: target.ambientSessionId,
+            look: upload.look)
         // The sidecar, the versions it replaces and the quota are one change to the folder:
         // a first slice's photos being given their session, or a Forget, waits for all of it.
         var protectionChanged = false
@@ -1997,6 +2027,7 @@ final class PhoneSyncMediaStore: @unchecked Sendable {
         // What an earlier version said of the photo is no longer so: told first, and gone.
         for earlier in replaced where PhoneSyncMediaFiles.isAmbientCapture(earlier) { environment.mediaChanged(earlier) }
         environment.mediaChanged(record)
+        if replaced.isEmpty { onKept?(record.id, device) }
         return .json(200, PhoneSyncMediaResponse(
             id: upload.echoedID, saved: true, attachedTo: target.attachment.rawValue, sessionId: record.sessionId,
             artworkId: cover?.applied.artworkId, artworkEtag: cover?.applied.artworkEtag, dayCoverUpdated: cover != nil,

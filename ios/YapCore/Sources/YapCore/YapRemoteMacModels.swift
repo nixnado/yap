@@ -7,6 +7,7 @@ import Foundation
 //
 //   GET  /v1/remote/status?windowMinutes=5&includeCatchUp=true  → YapRemoteMacStatus
 //   POST /v1/remote/action          YapRemoteMacActionRequest → YapRemoteMacActionResponse
+//   GET  /v1/remote/selection       → YapReachSelectionResponse, the text selected there
 //
 // And a dictation no longer has to be finished before a Mac hears it. The audio goes over in
 // short pieces while the user is still talking, and the Mac answers each with the words so
@@ -91,6 +92,11 @@ public struct YapRemoteMacStatus: Codable, Equatable, Sendable {
     public var catchUpBullets: [String] {
         didSet { dropWordsIfHidden() }
     }
+    /// The same as a card, with who said what and what it was made of. From a Mac that has it, and
+    /// with the same rules as the bullets.
+    public var catchUp: YapCatchUpDigest? {
+        didSet { dropWordsIfHidden() }
+    }
     /// The Mac's clock when it answered, in seconds since 1970.
     public var updatedAt: Double
 
@@ -106,6 +112,7 @@ public struct YapRemoteMacStatus: Codable, Equatable, Sendable {
         recentLine: String? = nil,
         catchUpWindowMinutes: Int? = nil,
         catchUpBullets: [String] = [],
+        catchUp: YapCatchUpDigest? = nil,
         updatedAt: Double = 0
     ) {
         self.macId = macId
@@ -122,6 +129,7 @@ public struct YapRemoteMacStatus: Codable, Equatable, Sendable {
         self.recentLine = hidden ? nil : Self.clean(recentLine)
         self.catchUpWindowMinutes = catchUpWindowMinutes
         self.catchUpBullets = hidden ? [] : Self.clean(catchUpBullets)
+        self.catchUp = hidden ? nil : catchUp
         self.updatedAt = updatedAt
     }
 
@@ -150,6 +158,7 @@ public struct YapRemoteMacStatus: Codable, Equatable, Sendable {
             recentLine: readsWords ? (try? c.decodeIfPresent(String.self, forKey: .recentLine)) : nil,
             catchUpWindowMinutes: try? c.decodeIfPresent(Int.self, forKey: .catchUpWindowMinutes),
             catchUpBullets: readsWords ? ((try? c.decodeIfPresent([String].self, forKey: .catchUpBullets)) ?? []) : [],
+            catchUp: readsWords ? (try? c.decodeIfPresent(YapCatchUpDigest.self, forKey: .catchUp)) : nil,
             updatedAt: (try? c.decodeIfPresent(Double.self, forKey: .updatedAt)) ?? 0
         )
     }
@@ -174,12 +183,13 @@ public struct YapRemoteMacStatus: Codable, Equatable, Sendable {
         try c.encodeIfPresent(hidden ? nil : recentLine, forKey: .recentLine)
         try c.encodeIfPresent(catchUpWindowMinutes, forKey: .catchUpWindowMinutes)
         try c.encode(hidden ? [] : catchUpBullets, forKey: .catchUpBullets)
+        try c.encodeIfPresent(hidden ? nil : catchUp, forKey: .catchUp)
         try c.encode(updatedAt, forKey: .updatedAt)
     }
 
     private enum CodingKeys: String, CodingKey {
         case macId, macName, mode, isPaused, startedAt, markCount, vaultLocked, privacyRedacted, recentLine
-        case catchUpWindowMinutes, catchUpBullets, updatedAt
+        case catchUpWindowMinutes, catchUpBullets, catchUp, updatedAt
     }
 
     // MARK: Privacy Lock
@@ -246,6 +256,7 @@ public struct YapRemoteMacStatus: Codable, Equatable, Sendable {
         guard vaultLocked || isPrivacyRedacted else { return }
         if recentLine != nil { recentLine = nil }
         if !catchUpBullets.isEmpty { catchUpBullets = [] }
+        if catchUp != nil { catchUp = nil }
     }
 
     /// "Meeting", "Meeting · Paused", "Ambient".
@@ -620,13 +631,18 @@ public struct YapComputeStreamFinishRequest: Codable, Equatable, Sendable {
     public var applyPolish: Bool
     /// A BCP 47 tag, when the user chose a language. `nil`: the Mac decides.
     public var language: String?
+    /// How long this iPhone still waits. A Mac that knows it leaves out a polish that would come
+    /// too late.
+    public var budgetMs: Int?
 
     public init(
         sessionId: String,
         mode: YapComputeStreamMode = .dictation,
         applyPolish: Bool = true,
-        language: String? = nil
+        language: String? = nil,
+        budgetMs: Int? = nil
     ) {
+        self.budgetMs = budgetMs
         self.sessionId = sessionId
         self.mode = mode
         self.applyPolish = applyPolish
@@ -647,14 +663,18 @@ public struct YapComputeStreamFinishResponse: Codable, Equatable, Sendable {
     /// The model that had the last word.
     public var modelUsed: String?
     public var elapsedMs: Int?
+    /// Where the Mac's time went. `nil` from one that does not say.
+    public var timingsMs: YapComputeTimings?
 
     public init(
         sessionId: String,
         rawText: String,
         polishedText: String? = nil,
         modelUsed: String? = nil,
-        elapsedMs: Int? = nil
+        elapsedMs: Int? = nil,
+        timingsMs: YapComputeTimings? = nil
     ) {
+        self.timingsMs = timingsMs
         self.sessionId = sessionId
         self.rawText = rawText
         self.polishedText = polishedText
@@ -686,6 +706,7 @@ public struct YapComputeStreamFinishResponse: Codable, Equatable, Sendable {
         polishedText = polished
         modelUsed = try? c.decodeIfPresent(String.self, forKey: .modelUsed)
         elapsedMs = YapComputeStreamWire.wholeMilliseconds(c, .elapsedMs)
+        timingsMs = try? c.decodeIfPresent(YapComputeTimings.self, forKey: .timingsMs)
     }
 
     /// The Mac polished, and something came of it.

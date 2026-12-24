@@ -10,10 +10,11 @@ import Foundation
 ///
 /// Each of the 31 settings in `YapKeyboardPreferences` has a field of its own here, and
 /// `init(preferences:)` copies it as it was set: nothing is folded into anything else. What
-/// the Customization Studio changes comes along whole, as `customization`. It lives in YapCore, next to the preferences, so that mapping is unit tested; the
+/// the Customization Studio changes comes along whole, as `customization`, and how the keys feel
+/// as `haptics`. It lives in YapCore, next to the preferences, so that mapping is unit tested; the
 /// keyboard extension and the in-app sandbox both read it from there.
 ///
-/// The haptics are four of them: the master switch and the three kinds it stands over. What
+/// The haptic switches are four of them: the master switch and the three kinds it stands over. What
 /// is felt is `effectiveKeyPressHaptics`, `effectiveModifierHaptics` and
 /// `effectiveTrackpadHaptics`, and those are what the feedback code asks.
 ///
@@ -41,6 +42,8 @@ public struct YapKeyboardRuntimeSettings: Equatable, Sendable {
     /// Finish sentences with what was heard and dictated lately:
     /// `YapSentencePredictionEngine.useAmbientContextForPredictions`.
     public var useAmbientContextForPredictions: Bool
+    /// Offer what to say next right after a message was sent: `YapFollowUpModel`.
+    public var suggestsFollowUps: Bool
 
     // MARK: Touch, sound and feedback
 
@@ -110,6 +113,12 @@ public struct YapKeyboardRuntimeSettings: Equatable, Sendable {
 
     public var customization: YapKeyboardCustomization
 
+    // MARK: Haptic feel
+
+    /// How the keys and a swipe feel where they are felt at all. Ask
+    /// `YapKeyboardTheme.resolvedHaptics(for:settings:profile:conditions:)` what to play.
+    public var haptics: YapKeyboardHapticCustomization
+
     public init(
         autoCapitalization: Bool = true,
         autoCorrection: Bool = true,
@@ -120,6 +129,7 @@ public struct YapKeyboardRuntimeSettings: Equatable, Sendable {
         doubleSpacePeriod: Bool = true,
         adaptiveHitboxes: Bool = true,
         useAmbientContextForPredictions: Bool = true,
+        suggestsFollowUps: Bool = true,
         keyboardClicks: Bool = true,
         hapticFeedbackEnabled: Bool = true,
         keyPressHaptics: Bool = true,
@@ -142,7 +152,8 @@ public struct YapKeyboardRuntimeSettings: Equatable, Sendable {
         themeAppearance: YapKeyboardThemeAppearance = YapKeyboardThemeAppearance.defaultAppearance,
         blendWithBottomDock: Bool = true,
         glideTrailColor: YapGlideTrailColor = .themeAccent,
-        customization: YapKeyboardCustomization = .default
+        customization: YapKeyboardCustomization = .default,
+        haptics: YapKeyboardHapticCustomization = .default
     ) {
         self.autoCapitalization = autoCapitalization
         self.autoCorrection = autoCorrection
@@ -153,6 +164,7 @@ public struct YapKeyboardRuntimeSettings: Equatable, Sendable {
         self.doubleSpacePeriod = doubleSpacePeriod
         self.adaptiveHitboxes = adaptiveHitboxes
         self.useAmbientContextForPredictions = useAmbientContextForPredictions
+        self.suggestsFollowUps = suggestsFollowUps
         self.keyboardClicks = keyboardClicks
         self.hapticFeedbackEnabled = hapticFeedbackEnabled
         self.keyPressHaptics = keyPressHaptics
@@ -176,6 +188,7 @@ public struct YapKeyboardRuntimeSettings: Equatable, Sendable {
         self.blendWithBottomDock = blendWithBottomDock
         self.glideTrailColor = glideTrailColor
         self.customization = customization
+        self.haptics = haptics
     }
 
     public static let `default` = YapKeyboardRuntimeSettings()
@@ -205,12 +218,12 @@ public struct YapKeyboardRuntimeSettings: Equatable, Sendable {
 
 public extension YapKeyboardRuntimeSettings {
     /// What the keyboard does for these preferences: every setting on Settings → Keyboard,
-    /// one for one, 31 settings into 31 fields.
+    /// one for one, 32 settings into 32 fields.
     ///
     ///   Typing & Autocorrect      autoCapitalization, autoCorrection, checkSpelling,
     ///                             predictiveTextBar, enableCapsLock, smartPunctuation,
     ///                             periodShortcut, adaptiveHitboxes,
-    ///                             useAmbientContextForPredictions
+    ///                             useAmbientContextForPredictions, suggestsFollowUps
     ///   Touch, Sound & Feedback   keyboardClicks, hapticFeedbackEnabled, hapticKeyPress,
     ///                             hapticModifiers, hapticTrackpad, keyPressCallouts,
     ///                             spacebarTrackpad, longPressAlternates, slideChords,
@@ -235,6 +248,7 @@ public extension YapKeyboardRuntimeSettings {
             doubleSpacePeriod: preferences.periodShortcut,
             adaptiveHitboxes: preferences.adaptiveHitboxes,
             useAmbientContextForPredictions: preferences.useAmbientContextForPredictions,
+            suggestsFollowUps: preferences.suggestsFollowUps,
             keyboardClicks: preferences.keyboardClicks,
             hapticFeedbackEnabled: preferences.hapticFeedbackEnabled,
             keyPressHaptics: preferences.hapticKeyPress,
@@ -257,7 +271,8 @@ public extension YapKeyboardRuntimeSettings {
             themeAppearance: preferences.themeAppearance,
             blendWithBottomDock: preferences.blendWithBottomDock,
             glideTrailColor: preferences.glideTrailColor,
-            customization: preferences.customization
+            customization: preferences.customization,
+            haptics: preferences.haptics
         )
     }
 }

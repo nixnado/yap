@@ -69,6 +69,8 @@ struct YapAmbientDeckData {
     var mac: YapPairedMacLiveStatus?
     /// Paused by Flip to Pause, and not because the microphone is gone.
     var isFlipPaused = false
+    /// Why is said under the deck (`YapGhostPausedBanner`).
+    var isGhostPaused = false
 
     /// The microphone's level is this iPhone's own: a Mac does not send its.
     var showsLevel: Bool {
@@ -101,7 +103,8 @@ struct YapAmbientDeckData {
         switch phase {
         case .standby: return "Nothing heard yet today"
         case .meeting(let isPaused): return isPaused ? "Meeting paused" : "Recording meeting"
-        case .listening, .paused: return "Listening for the first words"
+        case .listening: return "Listening for the first words"
+        case .paused: return "Paused"
         }
     }
 
@@ -109,6 +112,7 @@ struct YapAmbientDeckData {
     /// paused, and for a Mac, which does not say.
     var pauseReason: String? {
         guard mac == nil, phase == .paused else { return nil }
+        if isGhostPaused { return "Paused" }
         guard isFlipPaused else { return "Paused · the microphone is in use elsewhere" }
         // Turned back over with the lock on, it stays paused: say what for.
         return isLocked ? "Paused until Privacy Lock is off" : "Paused · this iPhone was turned face down"
@@ -122,15 +126,17 @@ struct YapAmbientDeckData {
 
     @MainActor
     init(model: YapAppModel, visual: YapVisualCaptureService, now: Date = Date()) {
-        let isLocked = model.settings.privacyLockEnabled
+        // As the timeline under it has it (`AmbientTabView`).
+        let isLocked = model.settings.privacyLockEnabled || visual.isPrivacyLocked
         self.isLocked = isLocked
         if model.activeMeeting != nil {
-            phase = .meeting(isPaused: model.isMeetingPaused)
+            phase = .meeting(isPaused: model.isMeetingHeld)
             since = model.activeMeeting?.startedAt
         } else if model.isAmbientListening {
             phase = model.isAmbientPaused ? .paused : .listening
             since = model.ambientListeningSince
             isFlipPaused = !model.speechService.isAmbientCapturePaused && model.isAmbientFlipPaused
+            isGhostPaused = !model.speechService.isAmbientCapturePaused && model.isGhostPaused
         } else {
             phase = .standby
             since = nil
@@ -437,6 +443,8 @@ struct YapAmbientDeckView: View {
     /// How tall the console came out, without its lip.
     let onHeight: (CGFloat) -> Void
 
+    @Environment(\.yapIsDeckShown) private var isShown
+
     @EnvironmentObject private var model: YapAppModel
     @ObservedObject private var visual = YapVisualCaptureService.shared
 
@@ -468,6 +476,9 @@ struct YapAmbientDeckView: View {
         }
         .onAppear { YapDeckMeter.shared.watch() }
         .onDisappear { YapDeckMeter.shared.unwatch() }
+        // The bar it has gone under is the page's by now, and glass: a dark deck would stand behind it.
+        .opacity(isShown ? 1 : 0)
+        .animation(.easeInOut(duration: 0.2), value: isShown)
         .animation(.snappy(duration: 0.22), value: data.phase)
         .animation(.snappy(duration: 0.22), value: data.isLocked)
         .animation(.snappy(duration: 0.22), value: data.mac?.state)
@@ -799,6 +810,7 @@ private struct YapAmbientPane: View {
                 actions.openVisual(moment)
             } label: {
                 YapDeckVisualThumb(moment: moment, width: 40, height: 40, radius: 6, showsDuration: false)
+                    .yapMediaZoomSource(moment.id, group: "deck", cornerRadius: 6)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
@@ -1061,7 +1073,7 @@ private struct YapAmbientDeckSwitcher: View {
     private var mac: YapPairedMacLiveStatus? { model.ambientDeckMac }
 
     private var iPhoneState: String {
-        if model.activeMeeting != nil { return model.isMeetingPaused ? "Paused" : "Recording" }
+        if model.activeMeeting != nil { return model.isMeetingHeld ? "Paused" : "Recording" }
         guard model.isAmbientListening else { return "Standby" }
         return model.isAmbientPaused ? "Paused" : "Listening"
     }

@@ -1,4 +1,5 @@
 import CryptoKit
+import Network
 import XCTest
 
 @testable import yap_helper
@@ -465,6 +466,69 @@ final class PassE3WiringTests: XCTestCase {
         XCTAssertEqual(over.status, 413)
     }
 
+    func testAMeetingsVoicesAreGivenAsLongAsTheIPhoneWaits() {
+        func seconds(_ path: String) -> TimeInterval { YapPhoneSyncServer.responseTimeout(for: path) }
+        XCTAssertEqual(seconds("/v1/compute/isolate-voice"), 600, "YapMacParityEndpoint.isolateVoice.timeout")
+        for path in [
+            PhoneSyncParityExtraRoute.coverArt.rawValue, PhoneSyncComputeRoute.transcribe, PhoneSyncComputeRoute.polish,
+            PhoneSyncComputeRoute.meetingTitle, PhoneSyncComputeRoute.streamChunk, PhoneSyncComputeRoute.streamFinish,
+            PhoneSyncRemoteRoute.status, PhoneSyncPairV2.finishPath,
+        ] {
+            XCTAssertEqual(seconds(path), 120, path)
+        }
+        for path in ["/v1/sync", "/v1/pair", "/v1/ping", "/v1/media", "/v1/compute/isolate-voice/", "/v1/compute/mood-ribbon"] {
+            XCTAssertEqual(seconds(path), 30, path)
+        }
+    }
+
+    /// Ten minutes is a long time to hold the slot for an iPhone that went away.
+    func testAnIPhoneThatHangsUpStopsTheWorkOnItsMeetingsVoices() async throws {
+        let began = expectation(description: "the work began")
+        let stopped = expectation(description: "the work was stopped")
+        var parity = PhoneSyncParityHost()
+        parity.gate = { .open }
+        parity.log = { _ in }
+        parity.isolateVoice = { _ in
+            began.fulfill()
+            do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch {
+                stopped.fulfill()
+                throw error
+            }
+            throw PhoneSyncParityFailure.unavailable
+        }
+        let rig = try rig(parity: parity)
+        let server = YapPhoneSyncServer(
+            engine: rig.engine, preferredPort: 0, advertise: false, addresses: { PhoneSyncNetwork.Addresses() })
+        server.start()
+        defer { server.stop() }
+        var bound: UInt16?
+        for _ in 0..<400 where bound == nil {
+            if server.status.isRunning { bound = server.status.port }
+            if bound == nil { try await Task.sleep(nanoseconds: 15_000_000) }
+        }
+        let port = try XCTUnwrap(bound.flatMap(NWEndpoint.Port.init(rawValue:)), "server did not start: \(server.status)")
+
+        let clip = Self.wav(bytes: PhoneSyncProtocol.maxBodyBytes)
+        let body = Data(#"{"format":"wav","audioBase64":""#.utf8) + clip.base64EncodedData() + Data(#""}"#.utf8)
+        let head = "POST \(PhoneSyncParityExtraRoute.isolateVoice.rawValue) HTTP/1.1\r\nHost: x\r\n"
+            + "Authorization: Bearer \(rig.token)\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\n\r\n"
+        // As the iPhone sends it: the whole request, and its side left open.
+        let caller = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
+        caller.start(queue: DispatchQueue(label: "yap.e3.caller"))
+        caller.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in })
+        await fulfillment(of: [began], timeout: 20)
+        XCTAssertEqual(server.heldLargeBodies, 1)
+        XCTAssertFalse(rig.engine.computeJobs.isIdle)
+
+        caller.cancel()
+        await fulfillment(of: [stopped], timeout: 20)
+        for _ in 0..<400 where server.heldLargeBodies > 0 || !rig.engine.computeJobs.isIdle {
+            try await Task.sleep(nanoseconds: 15_000_000)
+        }
+        XCTAssertEqual(server.heldLargeBodies, 0, "and there is room for the next one")
+        XCTAssertTrue(rig.engine.computeJobs.isIdle)
+    }
+
     func testOnlyWhatAnIPhoneUsesIsServedAndOnlyThroughTheGate() async throws {
         let rig = try rig(parity: PhoneSyncParityHost())
         let closed = try await ask(rig, .isolateVoice, Data("{}".utf8))
@@ -477,5 +541,41 @@ final class PassE3WiringTests: XCTestCase {
         let stranger = PhoneSyncHTTPRequest(method: "POST", path: PhoneSyncParityExtraRoute.isolateVoice.rawValue)
         XCTAssertEqual(rig.engine.bodyLimit(for: stranger), PhoneSyncProtocol.maxBodyBytes)
         XCTAssertEqual(rig.engine.refusalBeforeBody(for: stranger)?.status, 401)
+    }
+
+    func testVoiceprintsSyncGoesThroughSealedEngineAndRespectsTheGate() async throws {
+        // Gated by default (closed): returns 403 even for a paired iPhone.
+        let closedRig = try rig(parity: PhoneSyncParityHost())
+        let closed = try await ask(closedRig, .voiceprints, Data(#"{"records":[]}"#.utf8))
+        XCTAssertEqual(closed.status, 403)
+
+        // Unpaired caller gets 401 and the default small body limit.
+        let stranger = PhoneSyncHTTPRequest(method: "POST", path: PhoneSyncParityExtraRoute.voiceprints.rawValue)
+        XCTAssertEqual(closedRig.engine.bodyLimit(for: stranger), PhoneSyncProtocol.maxBodyBytes)
+        XCTAssertEqual(closedRig.engine.refusalBeforeBody(for: stranger)?.status, 401)
+
+        // Open gate: sealed request succeeds with 200 and gets the 4 MB route body limit.
+        let meetingsRoot = tmp.appendingPathComponent("voiceprints-root", isDirectory: true)
+        try FileManager.default.createDirectory(at: meetingsRoot, withIntermediateDirectories: true)
+        var parity = PhoneSyncParityHost()
+        parity.gate = { .open }
+        parity.log = { _ in }
+        parity.updateVoiceprints = { peer, merge in
+            try PhoneSyncVoiceprintLedger(root: meetingsRoot).update(from: peer, merge)
+        }
+        let openRig = try rig(parity: parity)
+        let paired = PhoneSyncHTTPRequest(
+            method: "POST",
+            path: PhoneSyncParityExtraRoute.voiceprints.rawValue,
+            headers: ["authorization": "Bearer \(openRig.token)"]
+        )
+        XCTAssertEqual(openRig.engine.bodyLimit(for: paired), PhoneSyncParityExtraRoute.voiceprints.maxBodyBytes)
+        XCTAssertEqual(PhoneSyncParityExtraRoute.voiceprints.maxBodyBytes, 4 * 1024 * 1024)
+
+        let ok = try await ask(openRig, .voiceprints, Data(#"{"records":[],"selfProfiles":true}"#.utf8))
+        XCTAssertEqual(ok.status, 200)
+        let reply = try JSONDecoder().decode(PhoneSyncVoiceprintsResponse.self, from: ok.body)
+        XCTAssertTrue(reply.records.isEmpty)
+        XCTAssertEqual(reply.selfProfiles, true)
     }
 }

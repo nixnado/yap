@@ -9,15 +9,15 @@ import Foundation
 /// anchor a link scrolls to, so it stays the same when a section moves to another page.
 enum MacSettingsSection: String, CaseIterable, Identifiable, Sendable {
     // Shortcuts
-    case hotkey, meetingShortcuts, actionShortcuts
+    case hotkey, meetingShortcuts, actionShortcuts, hardwareTriggers
     // Dictation
     case text, cleanup, translation, accuracy, voicecommands, autosend
     // Vocabulary
     case learned, vocabulary, replacements, snippets
     // Meetings
-    case meetings, meetingSpeakers, meetingNotes, vibesMood, meetingStorage, meetingAdvanced
+    case meetings, recordedApps, meetingSpeakers, meetingNotes, vibesMood, meetingStorage, meetingSurfaces, meetingAdvanced
     // Ambient
-    case ambient, subtitles, ambientPrivacy, ambientNotices, ambientPower
+    case ambient, subtitles, trace, ambientPrivacy, ambientNotices, ambientPower
     // Read Aloud & LYLA
     case tts, lyla
     // iPhone & Nearby
@@ -35,11 +35,11 @@ enum MacSettingsSection: String, CaseIterable, Identifiable, Sendable {
 
     var category: AppStore.SettingsCategory {
         switch self {
-        case .hotkey, .meetingShortcuts, .actionShortcuts: return .shortcuts
+        case .hotkey, .meetingShortcuts, .actionShortcuts, .hardwareTriggers: return .shortcuts
         case .text, .cleanup, .translation, .accuracy, .voicecommands, .autosend: return .dictation
         case .learned, .vocabulary, .replacements, .snippets: return .vocabulary
-        case .meetings, .meetingSpeakers, .meetingNotes, .vibesMood, .meetingStorage, .meetingAdvanced: return .meetings
-        case .ambient, .subtitles, .ambientPrivacy, .ambientNotices, .ambientPower: return .ambient
+        case .meetings, .recordedApps, .meetingSpeakers, .meetingNotes, .vibesMood, .meetingStorage, .meetingSurfaces, .meetingAdvanced: return .meetings
+        case .ambient, .subtitles, .trace, .ambientPrivacy, .ambientNotices, .ambientPower: return .ambient
         case .tts, .lyla: return .voice
         case .iphone, .nearby: return .devices
         case .ai, .agentContext: return .agents
@@ -137,8 +137,11 @@ enum MacSettingsCatalog {
         Entry("hotkey-read", .actionShortcuts, "Read clipboard shortcut", "read clipboard narration tts speak aloud voice keybind shortcut"),
         Entry("hotkey-speak-image", .actionShortcuts, "Speak-an-Image shortcut", "speak image art flux klein visual picture overlay keybind shortcut"),
         Entry("hotkey-catchup", .actionShortcuts, "Quick Catch-Up shortcut", "catch up catchup recap summary summarize window minutes keybind shortcut"),
+        Entry("catchup-apple-intelligence", .actionShortcuts, "Use Apple Intelligence", "catch up catchup recap summary summarize foundation models system language model on device local ai opt out engine"),
         Entry("hotkey-rewrite", .actionShortcuts, "Rewrite Selection shortcut", "rewrite selection selected text polish improve local ai preview replace keybind shortcut"),
         Entry("hotkey-scan", .actionShortcuts, "Scan to Cursor shortcut", "scan text camera ocr continuity camera iphone paper insert cursor caret keybind shortcut"),
+        Entry("hardware-triggers", .hardwareTriggers, "Foot pedals, clickers & MIDI", "foot pedal clicker footswitch midi controller knob dial jog stream deck hardware button usb hid trigger push to talk presenter"),
+        Entry("hardware-hid", .hardwareTriggers, "Listen to USB pedals and dials", "usb hid device pedal dial deck input monitoring keyboard keypad"),
         // Dictation
         Entry("dictation-deliver", .text, "Deliver text & auto-copy", "paste clipboard auto copy when no text field is focused"),
         Entry("dictation-live-typing", .text, "Type as you speak & liquid ink shimmer", "live typing type as you speak stream real time realtime shimmer liquid ink animation caret glow cursor"),
@@ -148,6 +151,7 @@ enum MacSettingsCatalog {
         Entry("dictation-format", .cleanup, "Tidy up what I say", "format formatting filler words scratch that new line lists"),
         Entry("dictation-digits", .cleanup, "Write amounts and dates as digits", "numbers digits dates currency dollars percent itn inverse text normalization"),
         Entry("dictation-polish", .cleanup, "Polish & format with local AI", "local ai polish llm lfm2.5 rewrite format"),
+        Entry("dictation-system-model", .cleanup, "Use Apple Intelligence until it’s ready", "apple intelligence foundation models system language model bridge polish cold loading download local ai"),
         Entry("dictation-translate", .translation, "Translate my dictations", "translation translate language offline pack hindi spanish french english canary bilingual speak paste"),
         Entry("dictation-screen", .accuracy, "Use what’s on screen", "screen context names terms spelling"),
         Entry("dictation-learn", .accuracy, "Learn from my corrections", "learn edits corrections fixes"),
@@ -164,6 +168,8 @@ enum MacSettingsCatalog {
         Entry("meetings-exclude", .meetings, "Keep my dictations out of transcripts", "exclude dictation meeting"),
         Entry("meetings-mic", .meetings, "Move to a better microphone automatically", "auto mic switch microphone"),
         Entry("meetings-stem", .meetings, "AirPods Stem Pinch", "airpods stem squeeze pinch mute mark moment double headphones"),
+        Entry("recording-calls", .recordedApps, "Record only the call during a call", "process audio tap profile zoom teams facetime browser meet system audio call only other sounds music"),
+        Entry("recording-apps", .recordedApps, "Apps left out of recordings", "exclude app excluded apps mute while recording silence spotify system audio slides privacy"),
         Entry("meetings-settings", .meetingSpeakers, "Meetings & diarization", "meeting diarization nemotron wespeaker speaker models download"),
         Entry("meetings-sensitivity", .meetingSpeakers, "Speaker auto-identification sensitivity", "voice id voiceprint sensitivity strict balanced relaxed confidence unsure names"),
         Entry("meetings-brief", .meetingNotes, "Write a brief when a meeting ends", "brief summary decisions action items questions"),
@@ -173,12 +179,17 @@ enum MacSettingsCatalog {
         Entry("vibes-mood", .vibesMood, "Mood analysis & rescan", "vibes mood model sensevoice emotion download rescan scan meetings analysis retag"),
         Entry("meetings-storage", .meetingStorage, "Audio storage limit", "storage budget disk space gb recordings"),
         Entry("meetings-retention", .meetingStorage, "Keep meeting audio", "retention days forever delete recordings playback"),
+        Entry("meetings-spotlight", .meetingSurfaces, "Show meetings in Spotlight", "spotlight search index macos find titles siri shortcuts"),
+        Entry("meetings-folder", .meetingSurfaces, "Keep copies in a Yap Meetings folder", "finder folder mirror copy export markdown files m4a quick look plain"),
         Entry("meetings-embedder", .meetingAdvanced, "Speaker matching in long meetings", "cam++ campplus wespeaker embedder advanced"),
         Entry("meetings-denoise", .meetingAdvanced, "Clean noisy room audio", "noise denoise localvqe echo reverb hum advanced"),
         Entry("meetings-music", .meetingAdvanced, "Leave music out of transcripts", "music singing suppression"),
         // Ambient
         Entry("ambient-recording", .ambient, "Always-On Ambient Recording", "ambient always on listening background capture conversations timeline airpods"),
         Entry("ambient-subtitles", .subtitles, "Offline subtitles", "bilingual subtitles translation translate language captions foreign meetings pack"),
+        Entry("ambient-trace", .trace, "Ambient Trace", "activity trace recall app window document title topic website exclude strict timeline what was i doing"),
+        Entry("ambient-trace-places", .trace, "Named places & this Mac’s desk", "places location where office home neighbourhood neighborhood arrive leave desk"),
+        Entry("ambient-trace-keep", .trace, "Keep or forget trace", "retention days session forget delete erase history activity places"),
         Entry("ambient-privacy", .ambientPrivacy, "Ambient privacy controls", "privacy lock mute snooze forget erase delete pause last 15 minutes hour episode"),
         Entry("ambient-vault", .ambientPrivacy, "Encrypt Ambient moments with Touch ID", "vault privacy lock encryption encrypted secure enclave touchid locked decrypt security"),
         Entry("ambient-presence", .ambientPrivacy, "Let nearby Yappers know when Ambient is listening", "presence broadcast nearby privacy wifi"),
@@ -190,9 +201,10 @@ enum MacSettingsCatalog {
         // Read Aloud & LYLA
         Entry("models-tts", .tts, "Read Aloud Voice", "model lyla narration caramel voice automatic tone and pauses phonon tts engine emotion language"),
         Entry("models-music", .tts, "Background music for long narration", "model music level volume narration read aloud ducking"),
+        Entry("models-personal-voice", .tts, "Read Aloud in my Personal Voice", "personal voice own voice read back accessibility speech narration"),
         Entry("lyla", .lyla, "LYLA assistant (Beta)", "ambient hey lyla hands-free hands free dictate wake word send message read screen narration custom commands semantic exact phrase trigger threshold script shortcut shell computer control"),
         // iPhone & Nearby
-        Entry("general-iphone", .iphone, "iPhone Sync", "iphone ios phone sync pair pairing code pin tailscale wifi bonjour devices unpair dictations vocabulary snippets"),
+        Entry("general-iphone", .iphone, "iPhone Sync", "iphone ios phone sync pair pairing code pin tailscale wifi bonjour devices unpair dictations vocabulary snippets sync history revert undo"),
         Entry("general-iphone-paste", .iphone, "Allow iPhone Action Button auto-paste", "iphone action button auto-paste autopaste paste"),
         Entry("general-iphone-compute", .iphone, "Allow iPhone compute offload", "mac compute offload iphone remote ios phone transcription transcribe polish speech models local llm mac studio macbook"),
         Entry("meetings-nearby", .nearby, "Nearby Yappers & Voice ID sync", "meetings nearby yappers collab collaborative multi-mic multi mic voice id voiceprint sync trusted mac pairing code local network bonjour other macs auto-sync speakers shared rooms"),
@@ -206,6 +218,7 @@ enum MacSettingsCatalog {
         Entry("general-stats", .homeHeader, "Home stats header style", "stats summary header layout timeline figures cadence sentence waveform heatmap rhythm telemetry chapters tokens appearance home ribbon"),
         Entry("vibes-layout", .vibesLayout, "Voice Vibes layout style", "vibes mood emotion layout style almanac portrait field instrument journal poster orbit spotlight appearance"),
         Entry("general-feedback", .feedback, "Show floating indicators", "feedback hud floating pill indicator chip"),
+        Entry("general-trackpad", .feedback, "Trackpad feedback & Force Click", "trackpad haptic haptics force touch force click detents tap scrub bookmark"),
         // Models
         Entry("models-storage", .storage, "Model storage & tiers", "storage tier disk space free reclaim trim delete core essentials smart expressive full studio pack model manager"),
         Entry("models-speed", .model, "Speed & Accuracy models", "model instant fast light accurate fluid speech pro mini parakeet streaming download latency wer advanced individual"),
@@ -215,6 +228,7 @@ enum MacSettingsCatalog {
         // General
         Entry("general-updates", .updates, "Software updates", "check for update install updates automatically release notes automatic version changelog change log what’s new whats new"),
         Entry("general-history", .history, "Keep a history", "history dictations saved privacy recordings"),
+        Entry("general-ghost", .history, "Ghost Mode", "ghost bluetooth nearby announce do not record me stop recording people around privacy"),
         Entry("general-app", .app, "App, login & files", "start login config json log data folder walkthrough onboarding"),
     ]
 
