@@ -132,12 +132,14 @@ struct SettingsTabView: View {
             ShortcutsWidgetsGuideView()
         case .privacy:
             PrivacySettingsView()
+        case .privacyLock:
+            YapPrivacyLockDetailView()
         case .sounds:
             SoundPackSettingsView()
         case .camera:
             YapCameraThemeSettingsView()
         case .yapperID:
-            YapYapperIDView(yapper: model.yapper)
+            YapYapperIDView(yapper: model.yapper, autoSync: model.yapperSync)
         }
     }
 

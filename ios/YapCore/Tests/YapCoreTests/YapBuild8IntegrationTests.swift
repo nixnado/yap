@@ -2625,7 +2625,14 @@ final class YapBuild8IntegrationTests: XCTestCase {
         let manager = code(try source("Yap/Services/YapSyncManager.swift"))
         let open = block(in: manager, from: "func openThinClientStream(mode: YapComputeStreamMode) -> YapThinClientStreamHandle? {")
         XCTAssertTrue(open.contains("guard let macID = plan.streamingMacID, thinClientBackoff.allows(macID: macID),"))
-        XCTAssertTrue(open.contains("transport: .remoteMac(mac, api: api)"))
+        // Ambient Listening and meetings are held back by the lock whatever is allowed, both as the
+        // stream is opened and before every piece of it.
+        XCTAssertTrue(open.contains("let plan = thinClientPlan(for: mode)"))
+        XCTAssertTrue(open.contains("transport: .remoteMac(mac, api: api, maySend: { reader.gate.allows(mac, streaming: mode) })"))
+        let plan = block(in: manager, from: "func thinClientPlan(for mode: YapComputeStreamMode) -> YapThinClientPlan {")
+        XCTAssertTrue(plan.contains("pairedMacs.filter { gate.allows($0, streaming: mode) }"))
+        XCTAssertTrue(block(in: manager, from: "func offloadDictation(").contains("gate: { reader.gate }"))
+        XCTAssertTrue(block(in: manager, from: "func setPrivacyLocked(_ isLocked: Bool) {").contains("gateReader.tell(isLocked)"))
         let ended = block(in: manager, from: "func thinClientStreamEnded(macID: UUID, failure: YapComputeFailure?) {")
         XCTAssertTrue(ended.contains("thinClientBackoff.noteFailure(failure, macID: macID)"))
         // What a Mac can do is checked again while it keeps answering, so a dictation
@@ -2650,9 +2657,9 @@ final class YapBuild8IntegrationTests: XCTestCase {
         }
         // Yap, Yap Keyboard, the widget extension, the tests, since Build 9 the locked camera
         // extension, and the share extension, Debug and Release.
-        XCTAssertEqual(values(of: "MARKETING_VERSION"), Array(repeating: "0.1.87", count: 12))
-        XCTAssertEqual(values(of: "CURRENT_PROJECT_VERSION"), Array(repeating: "24", count: 12))
-        XCTAssertEqual(YapChangelog.latest?.label, "0.1.87 (24)")
+        XCTAssertEqual(values(of: "MARKETING_VERSION"), Array(repeating: "0.1.88", count: 12))
+        XCTAssertEqual(values(of: "CURRENT_PROJECT_VERSION"), Array(repeating: "25", count: 12))
+        XCTAssertEqual(YapChangelog.latest?.label, "0.1.88 (25)")
 
         // Each target by its name, Debug and Release: none is left a build behind.
         for target in ["Yap", "YapKeyboard", "YapLiveActivity", "YapShareExtension", "YapLockedCameraCapture", "YapCoreTests"] {
@@ -2672,8 +2679,8 @@ final class YapBuild8IntegrationTests: XCTestCase {
                 let close = try XCTUnwrap(project.range(of: "\n\t\t};", range: start.upperBound..<project.endIndex))
                 let settings = String(project[start.upperBound..<close.lowerBound])
                 XCTAssertTrue(settings.contains("isa = XCBuildConfiguration;"), "\(target) \(id)")
-                XCTAssertTrue(settings.contains("MARKETING_VERSION = 0.1.87;"), "\(target) \(id)")
-                XCTAssertTrue(settings.contains("CURRENT_PROJECT_VERSION = 24;"), "\(target) \(id)")
+                XCTAssertTrue(settings.contains("MARKETING_VERSION = 0.1.88;"), "\(target) \(id)")
+                XCTAssertTrue(settings.contains("CURRENT_PROJECT_VERSION = 25;"), "\(target) \(id)")
             }
         }
         XCTAssertFalse(project.contains("CURRENT_PROJECT_VERSION = 8;"))
@@ -2777,7 +2784,7 @@ final class YapBuild8IntegrationTests: XCTestCase {
         // Meetings first, then Ambient, and the keyboard is a page of Settings, not a tab.
         // Dictation is the second half of the Meetings tab.
         let root = code(try source("Yap/Views/YapRootView.swift"))
-        let tags = [".tag(YapTab.meetings)", ".tag(YapTab.ambient)", ".tag(YapTab.vibes)", ".tag(YapTab.settings)"]
+        let tags = [".tag(YapTab.meetings)", ".tag(YapTab.ambient)", ".tag(YapTab.chats)", ".tag(YapTab.vibes)", ".tag(YapTab.settings)"]
         let positions = try tags.map { try XCTUnwrap(root.range(of: $0)).lowerBound }
         XCTAssertEqual(positions, positions.sorted())
         XCTAssertFalse(root.contains("YapTab.keyboard"))

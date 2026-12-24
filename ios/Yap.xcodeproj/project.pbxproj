@@ -70,6 +70,8 @@
 		B8B0A2000000000000000006 /* ModelStorageSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8B0A1000000000000000006 /* ModelStorageSettingsView.swift */; };
 		B8B0A2000000000000000007 /* ShortcutsWidgetsGuideView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8B0A1000000000000000007 /* ShortcutsWidgetsGuideView.swift */; };
 		B8B0A2000000000000000008 /* PrivacySettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8B0A1000000000000000008 /* PrivacySettingsView.swift */; };
+		5EC0A2000000000000000001 /* ComputeServerViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EC0A1000000000000000001 /* ComputeServerViews.swift */; };
+		5EC0A2000000000000000002 /* YapPrivacyLockDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EC0A1000000000000000002 /* YapPrivacyLockDetailView.swift */; };
 		6057A2000000000000000002 /* YapGhostViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6057A1000000000000000002 /* YapGhostViews.swift */; };
 		B8B0A2000000000000000009 /* RemoteMacSessionBanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8B0A1000000000000000009 /* RemoteMacSessionBanner.swift */; };
 		5CF0940CEF7A149E7C6E3985 /* YapTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7983520F16C604C1A98BFB93 /* YapTheme.swift */; };
@@ -267,11 +269,37 @@
 		5EA2CA200000000000000001 /* YapGlobalSearchModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA2CA100000000000000001 /* YapGlobalSearchModel.swift */; };
 		5EA2CA200000000000000002 /* YapGlobalSearchSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA2CA100000000000000002 /* YapGlobalSearchSheet.swift */; };
 		5EA2CA200000000000000003 /* YapGlobalSearchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA2CA100000000000000003 /* YapGlobalSearchTests.swift */; };
+		DA7A42000000000000000002 /* YapAmbientJournalTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA7A41000000000000000002 /* YapAmbientJournalTests.swift */; };
 		5EA2CA200000000000000004 /* YapSearchExtensionLeakTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EA2CA100000000000000004 /* YapSearchExtensionLeakTests.swift */; };
 		5EA2CA400000000000000001 /* YapSearch in Frameworks */ = {isa = PBXBuildFile; productRef = 5EA2CA300000000000000001 /* YapSearch */; };
 		5EA2CA400000000000000002 /* YapSearch in Frameworks */ = {isa = PBXBuildFile; productRef = 5EA2CA300000000000000002 /* YapSearch */; };
-		4E5AA2000000000000000001 /* YapMeshService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000001 /* YapMeshService.swift */; };
-		4E5AA2000000000000000002 /* YapMeshRehearsalView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000002 /* YapMeshRehearsalView.swift */; };
+		4E5AA20000000000000000A0 /* YapChatSamples.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA10000000000000000A0 /* YapChatSamples.swift */; };
+		4E5AA2000000000000000020 /* YapChatsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000020 /* YapChatsModel.swift */; };
+		4E5AA2000000000000000021 /* YapChatThreadModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000021 /* YapChatThreadModel.swift */; };
+		4E5AA2000000000000000022 /* YapChatNotifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000022 /* YapChatNotifier.swift */; };
+		4E5AA2000000000000000023 /* YapChatVoiceService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000023 /* YapChatVoiceService.swift */; };
+		4E5AA2000000000000000024 /* YapChatMediaService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000024 /* YapChatMediaService.swift */; };
+		4E5AA2000000000000000025 /* YapChatDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000025 /* YapChatDesign.swift */; };
+		4E5AA2000000000000000026 /* YapChatsTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000026 /* YapChatsTabView.swift */; };
+		4E5AA2000000000000000027 /* YapChatListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000027 /* YapChatListView.swift */; };
+		4E5AA2000000000000000028 /* YapChatRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000028 /* YapChatRowView.swift */; };
+		4E5AA2000000000000000029 /* YapChatThreadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000029 /* YapChatThreadView.swift */; };
+		4E5AA200000000000000002A /* YapChatBubbleViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA100000000000000002A /* YapChatBubbleViews.swift */; };
+		4E5AA200000000000000002B /* YapChatComposerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA100000000000000002B /* YapChatComposerView.swift */; };
+		4E5AA200000000000000002C /* YapChatVoiceRecorderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA100000000000000002C /* YapChatVoiceRecorderView.swift */; };
+		4E5AA200000000000000002D /* YapChatAttachSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA100000000000000002D /* YapChatAttachSheet.swift */; };
+		4E5AA200000000000000002E /* YapChatSendPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA100000000000000002E /* YapChatSendPreview.swift */; };
+		4E5AA200000000000000002F /* YapChatInfoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA100000000000000002F /* YapChatInfoView.swift */; };
+		4E5AA2000000000000000030 /* YapChatCodesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000030 /* YapChatCodesView.swift */; };
+		4E5AA2000000000000000031 /* YapChatNewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000031 /* YapChatNewView.swift */; };
+		4E5AA2000000000000000032 /* YapMeshBlobTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000032 /* YapMeshBlobTests.swift */; };
+		4E5AA2000000000000000033 /* YapMeshOwnershipTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000033 /* YapMeshOwnershipTests.swift */; };
+		4E5AA2000000000000000034 /* YapMeshEditDeleteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000034 /* YapMeshEditDeleteTests.swift */; };
+		4E5AA2000000000000000035 /* YapChatVoiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000035 /* YapChatVoiceTests.swift */; };
+		4E5AA2000000000000000036 /* YapChatAttributionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000036 /* YapChatAttributionTests.swift */; };
+		4E5AA2000000000000000037 /* YapChatNotifierTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000037 /* YapChatNotifierTests.swift */; };
+		4E5AA2000000000000000038 /* YapChatsModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000038 /* YapChatsModelTests.swift */; };
+		4E5AA2000000000000000039 /* YapChatSourceAuditTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000039 /* YapChatSourceAuditTests.swift */; };
 		4E5AA2000000000000000003 /* YapMeshBench.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000003 /* YapMeshBench.swift */; };
 		4E5AA2000000000000000004 /* YapMeshVectorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000004 /* YapMeshVectorTests.swift */; };
 		4E5AA2000000000000000005 /* YapMeshRatchetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000005 /* YapMeshRatchetTests.swift */; };
@@ -282,6 +310,7 @@
 		4E5AA200000000000000000A /* YapMeshLockTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA100000000000000000A /* YapMeshLockTests.swift */; };
 		4E5AA200000000000000000B /* YapMeshPresenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA100000000000000000B /* YapMeshPresenceTests.swift */; };
 		4E5AA200000000000000000C /* YapMeshStorageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA100000000000000000C /* YapMeshStorageTests.swift */; };
+		FACE00000000000000000002 /* YapperPhotoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FACE00000000000000000001 /* YapperPhotoTests.swift */; };
 		4E5AA200000000000000000D /* YapMeshExtensionLeakTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA100000000000000000D /* YapMeshExtensionLeakTests.swift */; };
 		4E5AA4000000000000000001 /* YapMesh in Frameworks */ = {isa = PBXBuildFile; productRef = 4E5AA3000000000000000001 /* YapMesh */; };
 		4E5AA4000000000000000002 /* YapMesh in Frameworks */ = {isa = PBXBuildFile; productRef = 4E5AA3000000000000000002 /* YapMesh */; };
@@ -401,6 +430,7 @@
 		6057A2000000000000000004 /* YapGhostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6057A1000000000000000004 /* YapGhostTests.swift */; };
 		7ACEA2000000000000000003 /* YapTraceService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7ACEA1000000000000000003 /* YapTraceService.swift */; };
 		7ACEA2000000000000000004 /* AmbientTraceRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7ACEA1000000000000000004 /* AmbientTraceRows.swift */; };
+		DA7A42000000000000000001 /* AmbientDayNavigator.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA7A41000000000000000001 /* AmbientDayNavigator.swift */; };
 		7ACEA2000000000000000005 /* TraceSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7ACEA1000000000000000005 /* TraceSettingsView.swift */; };
 		7ACEA2000000000000000006 /* TracePlacesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7ACEA1000000000000000006 /* TracePlacesView.swift */; };
 		7ACEA2000000000000000007 /* YapTraceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7ACEA1000000000000000007 /* YapTraceTests.swift */; };
@@ -539,9 +569,35 @@
 		5EA2CA100000000000000001 /* YapGlobalSearchModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapGlobalSearchModel.swift"; path = "Yap/Services/YapGlobalSearchModel.swift"; sourceTree = "<group>"; };
 		5EA2CA100000000000000002 /* YapGlobalSearchSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapGlobalSearchSheet.swift"; path = "Yap/Views/YapGlobalSearchSheet.swift"; sourceTree = "<group>"; };
 		5EA2CA100000000000000003 /* YapGlobalSearchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapGlobalSearchTests.swift"; path = "YapCore/Tests/YapCoreTests/YapGlobalSearchTests.swift"; sourceTree = "<group>"; };
+		DA7A41000000000000000002 /* YapAmbientJournalTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapAmbientJournalTests.swift"; path = "YapCore/Tests/YapCoreTests/YapAmbientJournalTests.swift"; sourceTree = "<group>"; };
 		5EA2CA100000000000000004 /* YapSearchExtensionLeakTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapSearchExtensionLeakTests.swift"; path = "YapCore/Tests/YapCoreTests/YapSearchExtensionLeakTests.swift"; sourceTree = "<group>"; };
-		4E5AA1000000000000000001 /* YapMeshService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapMeshService.swift"; path = "Yap/Services/YapMeshService.swift"; sourceTree = "<group>"; };
-		4E5AA1000000000000000002 /* YapMeshRehearsalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapMeshRehearsalView.swift"; path = "Yap/Views/YapMeshRehearsalView.swift"; sourceTree = "<group>"; };
+		4E5AA10000000000000000A0 /* YapChatSamples.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapChatSamples.swift"; path = "Yap/Services/YapChatSamples.swift"; sourceTree = "<group>"; };
+		4E5AA1000000000000000020 /* YapChatsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapChatsModel.swift"; path = "Yap/Services/YapChatsModel.swift"; sourceTree = "<group>"; };
+		4E5AA1000000000000000021 /* YapChatThreadModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapChatThreadModel.swift"; path = "Yap/Services/YapChatThreadModel.swift"; sourceTree = "<group>"; };
+		4E5AA1000000000000000022 /* YapChatNotifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapChatNotifier.swift"; path = "Yap/Services/YapChatNotifier.swift"; sourceTree = "<group>"; };
+		4E5AA1000000000000000023 /* YapChatVoiceService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapChatVoiceService.swift"; path = "Yap/Services/YapChatVoiceService.swift"; sourceTree = "<group>"; };
+		4E5AA1000000000000000024 /* YapChatMediaService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapChatMediaService.swift"; path = "Yap/Services/YapChatMediaService.swift"; sourceTree = "<group>"; };
+		4E5AA1000000000000000025 /* YapChatDesign.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapChatDesign.swift"; path = "Yap/Views/YapChatDesign.swift"; sourceTree = "<group>"; };
+		4E5AA1000000000000000026 /* YapChatsTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapChatsTabView.swift"; path = "Yap/Views/YapChatsTabView.swift"; sourceTree = "<group>"; };
+		4E5AA1000000000000000027 /* YapChatListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapChatListView.swift"; path = "Yap/Views/YapChatListView.swift"; sourceTree = "<group>"; };
+		4E5AA1000000000000000028 /* YapChatRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapChatRowView.swift"; path = "Yap/Views/YapChatRowView.swift"; sourceTree = "<group>"; };
+		4E5AA1000000000000000029 /* YapChatThreadView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapChatThreadView.swift"; path = "Yap/Views/YapChatThreadView.swift"; sourceTree = "<group>"; };
+		4E5AA100000000000000002A /* YapChatBubbleViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapChatBubbleViews.swift"; path = "Yap/Views/YapChatBubbleViews.swift"; sourceTree = "<group>"; };
+		4E5AA100000000000000002B /* YapChatComposerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapChatComposerView.swift"; path = "Yap/Views/YapChatComposerView.swift"; sourceTree = "<group>"; };
+		4E5AA100000000000000002C /* YapChatVoiceRecorderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapChatVoiceRecorderView.swift"; path = "Yap/Views/YapChatVoiceRecorderView.swift"; sourceTree = "<group>"; };
+		4E5AA100000000000000002D /* YapChatAttachSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapChatAttachSheet.swift"; path = "Yap/Views/YapChatAttachSheet.swift"; sourceTree = "<group>"; };
+		4E5AA100000000000000002E /* YapChatSendPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapChatSendPreview.swift"; path = "Yap/Views/YapChatSendPreview.swift"; sourceTree = "<group>"; };
+		4E5AA100000000000000002F /* YapChatInfoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapChatInfoView.swift"; path = "Yap/Views/YapChatInfoView.swift"; sourceTree = "<group>"; };
+		4E5AA1000000000000000030 /* YapChatCodesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapChatCodesView.swift"; path = "Yap/Views/YapChatCodesView.swift"; sourceTree = "<group>"; };
+		4E5AA1000000000000000031 /* YapChatNewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapChatNewView.swift"; path = "Yap/Views/YapChatNewView.swift"; sourceTree = "<group>"; };
+		4E5AA1000000000000000032 /* YapMeshBlobTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapMeshBlobTests.swift"; path = "YapCore/Tests/YapCoreTests/YapMeshBlobTests.swift"; sourceTree = "<group>"; };
+		4E5AA1000000000000000033 /* YapMeshOwnershipTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapMeshOwnershipTests.swift"; path = "YapCore/Tests/YapCoreTests/YapMeshOwnershipTests.swift"; sourceTree = "<group>"; };
+		4E5AA1000000000000000034 /* YapMeshEditDeleteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapMeshEditDeleteTests.swift"; path = "YapCore/Tests/YapCoreTests/YapMeshEditDeleteTests.swift"; sourceTree = "<group>"; };
+		4E5AA1000000000000000035 /* YapChatVoiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapChatVoiceTests.swift"; path = "YapCore/Tests/YapCoreTests/YapChatVoiceTests.swift"; sourceTree = "<group>"; };
+		4E5AA1000000000000000036 /* YapChatAttributionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapChatAttributionTests.swift"; path = "YapCore/Tests/YapCoreTests/YapChatAttributionTests.swift"; sourceTree = "<group>"; };
+		4E5AA1000000000000000037 /* YapChatNotifierTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapChatNotifierTests.swift"; path = "YapCore/Tests/YapCoreTests/YapChatNotifierTests.swift"; sourceTree = "<group>"; };
+		4E5AA1000000000000000038 /* YapChatsModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapChatsModelTests.swift"; path = "YapCore/Tests/YapCoreTests/YapChatsModelTests.swift"; sourceTree = "<group>"; };
+		4E5AA1000000000000000039 /* YapChatSourceAuditTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapChatSourceAuditTests.swift"; path = "YapCore/Tests/YapCoreTests/YapChatSourceAuditTests.swift"; sourceTree = "<group>"; };
 		4E5AA1000000000000000003 /* YapMeshBench.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapMeshBench.swift"; path = "YapCore/Tests/YapCoreTests/YapMeshBench.swift"; sourceTree = "<group>"; };
 		4E5AA1000000000000000004 /* YapMeshVectorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapMeshVectorTests.swift"; path = "YapCore/Tests/YapCoreTests/YapMeshVectorTests.swift"; sourceTree = "<group>"; };
 		4E5AA1000000000000000005 /* YapMeshRatchetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapMeshRatchetTests.swift"; path = "YapCore/Tests/YapCoreTests/YapMeshRatchetTests.swift"; sourceTree = "<group>"; };
@@ -552,6 +608,7 @@
 		4E5AA100000000000000000A /* YapMeshLockTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapMeshLockTests.swift"; path = "YapCore/Tests/YapCoreTests/YapMeshLockTests.swift"; sourceTree = "<group>"; };
 		4E5AA100000000000000000B /* YapMeshPresenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapMeshPresenceTests.swift"; path = "YapCore/Tests/YapCoreTests/YapMeshPresenceTests.swift"; sourceTree = "<group>"; };
 		4E5AA100000000000000000C /* YapMeshStorageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapMeshStorageTests.swift"; path = "YapCore/Tests/YapCoreTests/YapMeshStorageTests.swift"; sourceTree = "<group>"; };
+		FACE00000000000000000001 /* YapperPhotoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapperPhotoTests.swift"; path = "YapCore/Tests/YapCoreTests/YapperPhotoTests.swift"; sourceTree = "<group>"; };
 		4E5AA100000000000000000D /* YapMeshExtensionLeakTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapMeshExtensionLeakTests.swift"; path = "YapCore/Tests/YapCoreTests/YapMeshExtensionLeakTests.swift"; sourceTree = "<group>"; };
 		5E3AA1000000000000000002 /* YapSemanticSearchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapSemanticSearchTests.swift"; path = "YapCore/Tests/YapCoreTests/YapSemanticSearchTests.swift"; sourceTree = "<group>"; };
 		DA10A1000000000000000002 /* YapMeetingArtworkGenerator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapMeetingArtworkGenerator.swift"; path = "Yap/Services/YapMeetingArtworkGenerator.swift"; sourceTree = "<group>"; };
@@ -584,6 +641,8 @@
 		B8B0A1000000000000000007 /* ShortcutsWidgetsGuideView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ShortcutsWidgetsGuideView.swift"; path = "Yap/Views/ShortcutsWidgetsGuideView.swift"; sourceTree = "<group>"; };
 		4B7AB6A82C405647D9EC9869 /* YapChangelogView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapChangelogView.swift"; path = "Yap/Views/YapChangelogView.swift"; sourceTree = "<group>"; };
 		B8B0A1000000000000000008 /* PrivacySettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PrivacySettingsView.swift"; path = "Yap/Views/PrivacySettingsView.swift"; sourceTree = "<group>"; };
+		5EC0A1000000000000000001 /* ComputeServerViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ComputeServerViews.swift"; path = "Yap/Views/ComputeServerViews.swift"; sourceTree = "<group>"; };
+		5EC0A1000000000000000002 /* YapPrivacyLockDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapPrivacyLockDetailView.swift"; path = "Yap/Views/YapPrivacyLockDetailView.swift"; sourceTree = "<group>"; };
 		6057A1000000000000000002 /* YapGhostViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapGhostViews.swift"; path = "Yap/Views/YapGhostViews.swift"; sourceTree = "<group>"; };
 		B8B0A1000000000000000009 /* RemoteMacSessionBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RemoteMacSessionBanner.swift"; path = "Yap/Views/RemoteMacSessionBanner.swift"; sourceTree = "<group>"; };
 		7983520F16C604C1A98BFB93 /* YapTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapTheme.swift"; path = "Shared/YapTheme.swift"; sourceTree = "<group>"; };
@@ -854,6 +913,7 @@
 		6057A1000000000000000004 /* YapGhostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapGhostTests.swift"; path = "YapCore/Tests/YapCoreTests/YapGhostTests.swift"; sourceTree = "<group>"; };
 		7ACEA1000000000000000003 /* YapTraceService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapTraceService.swift"; path = "Yap/Services/YapTraceService.swift"; sourceTree = "<group>"; };
 		7ACEA1000000000000000004 /* AmbientTraceRows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AmbientTraceRows.swift"; path = "Yap/Views/AmbientTraceRows.swift"; sourceTree = "<group>"; };
+		DA7A41000000000000000001 /* AmbientDayNavigator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AmbientDayNavigator.swift"; path = "Yap/Views/AmbientDayNavigator.swift"; sourceTree = "<group>"; };
 		7ACEA1000000000000000005 /* TraceSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TraceSettingsView.swift"; path = "Yap/Views/TraceSettingsView.swift"; sourceTree = "<group>"; };
 		7ACEA1000000000000000006 /* TracePlacesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TracePlacesView.swift"; path = "Yap/Views/TracePlacesView.swift"; sourceTree = "<group>"; };
 		7ACEA1000000000000000007 /* YapTraceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapTraceTests.swift"; path = "YapCore/Tests/YapCoreTests/YapTraceTests.swift"; sourceTree = "<group>"; };
@@ -991,9 +1051,27 @@
 				7ACEA1000000000000000006 /* TracePlacesView.swift */,
 				7ACEA1000000000000000005 /* TraceSettingsView.swift */,
 				7ACEA1000000000000000004 /* AmbientTraceRows.swift */,
+				DA7A41000000000000000001 /* AmbientDayNavigator.swift */,
 				7ACEA1000000000000000003 /* YapTraceService.swift */,
-				4E5AA1000000000000000001 /* YapMeshService.swift */,
-				4E5AA1000000000000000002 /* YapMeshRehearsalView.swift */,
+				4E5AA10000000000000000A0 /* YapChatSamples.swift */,
+				4E5AA1000000000000000020 /* YapChatsModel.swift */,
+				4E5AA1000000000000000021 /* YapChatThreadModel.swift */,
+				4E5AA1000000000000000022 /* YapChatNotifier.swift */,
+				4E5AA1000000000000000023 /* YapChatVoiceService.swift */,
+				4E5AA1000000000000000024 /* YapChatMediaService.swift */,
+				4E5AA1000000000000000025 /* YapChatDesign.swift */,
+				4E5AA1000000000000000026 /* YapChatsTabView.swift */,
+				4E5AA1000000000000000027 /* YapChatListView.swift */,
+				4E5AA1000000000000000028 /* YapChatRowView.swift */,
+				4E5AA1000000000000000029 /* YapChatThreadView.swift */,
+				4E5AA100000000000000002A /* YapChatBubbleViews.swift */,
+				4E5AA100000000000000002B /* YapChatComposerView.swift */,
+				4E5AA100000000000000002C /* YapChatVoiceRecorderView.swift */,
+				4E5AA100000000000000002D /* YapChatAttachSheet.swift */,
+				4E5AA100000000000000002E /* YapChatSendPreview.swift */,
+				4E5AA100000000000000002F /* YapChatInfoView.swift */,
+				4E5AA1000000000000000030 /* YapChatCodesView.swift */,
+				4E5AA1000000000000000031 /* YapChatNewView.swift */,
 				C5A7E1000000000000000001 /* YapTimelineGapHairlineView.swift */,
 				D9B1A1000000000000000006 /* QuickCatchUpSheetView.swift */,
 				D9B1A1000000000000000007 /* YapEditorialLibraryModel.swift */,
@@ -1025,6 +1103,8 @@
 				B8B0A1000000000000000007 /* ShortcutsWidgetsGuideView.swift */,
 				4B7AB6A82C405647D9EC9869 /* YapChangelogView.swift */,
 				B8B0A1000000000000000008 /* PrivacySettingsView.swift */,
+				5EC0A1000000000000000001 /* ComputeServerViews.swift */,
+				5EC0A1000000000000000002 /* YapPrivacyLockDetailView.swift */,
 				6057A1000000000000000002 /* YapGhostViews.swift */,
 				B8B0A1000000000000000009 /* RemoteMacSessionBanner.swift */,
 				7004E8EAC00E785DB07FA246 /* YapSyncManager.swift */,
@@ -1342,6 +1422,7 @@
 				6057A1000000000000000007 /* YapGhostRadioTests.swift */,
 				6057A1000000000000000004 /* YapGhostTests.swift */,
 				5EA2CA100000000000000003 /* YapGlobalSearchTests.swift */,
+				DA7A41000000000000000002 /* YapAmbientJournalTests.swift */,
 				5EA2CA100000000000000004 /* YapSearchExtensionLeakTests.swift */,
 				4E5AA1000000000000000003 /* YapMeshBench.swift */,
 				4E5AA1000000000000000004 /* YapMeshVectorTests.swift */,
@@ -1353,7 +1434,16 @@
 				4E5AA100000000000000000A /* YapMeshLockTests.swift */,
 				4E5AA100000000000000000B /* YapMeshPresenceTests.swift */,
 				4E5AA100000000000000000C /* YapMeshStorageTests.swift */,
+				FACE00000000000000000001 /* YapperPhotoTests.swift */,
 				4E5AA100000000000000000D /* YapMeshExtensionLeakTests.swift */,
+				4E5AA1000000000000000032 /* YapMeshBlobTests.swift */,
+				4E5AA1000000000000000033 /* YapMeshOwnershipTests.swift */,
+				4E5AA1000000000000000034 /* YapMeshEditDeleteTests.swift */,
+				4E5AA1000000000000000035 /* YapChatVoiceTests.swift */,
+				4E5AA1000000000000000036 /* YapChatAttributionTests.swift */,
+				4E5AA1000000000000000037 /* YapChatNotifierTests.swift */,
+				4E5AA1000000000000000038 /* YapChatsModelTests.swift */,
+				4E5AA1000000000000000039 /* YapChatSourceAuditTests.swift */,
 				7ACEA1000000000000000001 /* YapTraceContractTests.swift */,
 				DC12A100000000000000000B /* YapHardwareDeckTests.swift */,
 				DC12B1000000000000000001 /* YapAmbientDeckDeviceTests.swift */,
@@ -1708,9 +1798,27 @@
 				7ACEA2000000000000000006 /* TracePlacesView.swift in Sources */,
 				7ACEA2000000000000000005 /* TraceSettingsView.swift in Sources */,
 				7ACEA2000000000000000004 /* AmbientTraceRows.swift in Sources */,
+				DA7A42000000000000000001 /* AmbientDayNavigator.swift in Sources */,
 				7ACEA2000000000000000003 /* YapTraceService.swift in Sources */,
-				4E5AA2000000000000000001 /* YapMeshService.swift in Sources */,
-				4E5AA2000000000000000002 /* YapMeshRehearsalView.swift in Sources */,
+				4E5AA20000000000000000A0 /* YapChatSamples.swift in Sources */,
+				4E5AA2000000000000000020 /* YapChatsModel.swift in Sources */,
+				4E5AA2000000000000000021 /* YapChatThreadModel.swift in Sources */,
+				4E5AA2000000000000000022 /* YapChatNotifier.swift in Sources */,
+				4E5AA2000000000000000023 /* YapChatVoiceService.swift in Sources */,
+				4E5AA2000000000000000024 /* YapChatMediaService.swift in Sources */,
+				4E5AA2000000000000000025 /* YapChatDesign.swift in Sources */,
+				4E5AA2000000000000000026 /* YapChatsTabView.swift in Sources */,
+				4E5AA2000000000000000027 /* YapChatListView.swift in Sources */,
+				4E5AA2000000000000000028 /* YapChatRowView.swift in Sources */,
+				4E5AA2000000000000000029 /* YapChatThreadView.swift in Sources */,
+				4E5AA200000000000000002A /* YapChatBubbleViews.swift in Sources */,
+				4E5AA200000000000000002B /* YapChatComposerView.swift in Sources */,
+				4E5AA200000000000000002C /* YapChatVoiceRecorderView.swift in Sources */,
+				4E5AA200000000000000002D /* YapChatAttachSheet.swift in Sources */,
+				4E5AA200000000000000002E /* YapChatSendPreview.swift in Sources */,
+				4E5AA200000000000000002F /* YapChatInfoView.swift in Sources */,
+				4E5AA2000000000000000030 /* YapChatCodesView.swift in Sources */,
+				4E5AA2000000000000000031 /* YapChatNewView.swift in Sources */,
 				C5A7E2000000000000000001 /* YapTimelineGapHairlineView.swift in Sources */,
 				D9B1A2000000000000000006 /* QuickCatchUpSheetView.swift in Sources */,
 				D9B1A2000000000000000007 /* YapEditorialLibraryModel.swift in Sources */,
@@ -1741,6 +1849,8 @@
 				B8B0A2000000000000000006 /* ModelStorageSettingsView.swift in Sources */,
 				B8B0A2000000000000000007 /* ShortcutsWidgetsGuideView.swift in Sources */,
 				B8B0A2000000000000000008 /* PrivacySettingsView.swift in Sources */,
+				5EC0A2000000000000000001 /* ComputeServerViews.swift in Sources */,
+				5EC0A2000000000000000002 /* YapPrivacyLockDetailView.swift in Sources */,
 				6057A2000000000000000002 /* YapGhostViews.swift in Sources */,
 				B8B0A2000000000000000009 /* RemoteMacSessionBanner.swift in Sources */,
 				316BB36EE886677C30C2B7C0 /* YapSyncManager.swift in Sources */,
@@ -2052,6 +2162,7 @@
 				6057A2000000000000000007 /* YapGhostRadioTests.swift in Sources */,
 				6057A2000000000000000004 /* YapGhostTests.swift in Sources */,
 				5EA2CA200000000000000003 /* YapGlobalSearchTests.swift in Sources */,
+				DA7A42000000000000000002 /* YapAmbientJournalTests.swift in Sources */,
 				5EA2CA200000000000000004 /* YapSearchExtensionLeakTests.swift in Sources */,
 				4E5AA2000000000000000003 /* YapMeshBench.swift in Sources */,
 				4E5AA2000000000000000004 /* YapMeshVectorTests.swift in Sources */,
@@ -2063,7 +2174,16 @@
 				4E5AA200000000000000000A /* YapMeshLockTests.swift in Sources */,
 				4E5AA200000000000000000B /* YapMeshPresenceTests.swift in Sources */,
 				4E5AA200000000000000000C /* YapMeshStorageTests.swift in Sources */,
+				FACE00000000000000000002 /* YapperPhotoTests.swift in Sources */,
 				4E5AA200000000000000000D /* YapMeshExtensionLeakTests.swift in Sources */,
+				4E5AA2000000000000000032 /* YapMeshBlobTests.swift in Sources */,
+				4E5AA2000000000000000033 /* YapMeshOwnershipTests.swift in Sources */,
+				4E5AA2000000000000000034 /* YapMeshEditDeleteTests.swift in Sources */,
+				4E5AA2000000000000000035 /* YapChatVoiceTests.swift in Sources */,
+				4E5AA2000000000000000036 /* YapChatAttributionTests.swift in Sources */,
+				4E5AA2000000000000000037 /* YapChatNotifierTests.swift in Sources */,
+				4E5AA2000000000000000038 /* YapChatsModelTests.swift in Sources */,
+				4E5AA2000000000000000039 /* YapChatSourceAuditTests.swift in Sources */,
 				7ACEA2000000000000000001 /* YapTraceContractTests.swift in Sources */,
 				DC12A200000000000000000B /* YapHardwareDeckTests.swift in Sources */,
 				DC12B2000000000000000001 /* YapAmbientDeckDeviceTests.swift in Sources */,
@@ -2227,7 +2347,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Yap/Yap.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 24;
+				CURRENT_PROJECT_VERSION = 25;
 				DEVELOPMENT_TEAM = R9QFK9NM3Y;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Yap/Info.plist;
@@ -2236,7 +2356,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.1.87;
+				MARKETING_VERSION = 0.1.88;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.yap-dictate.ios";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -2252,7 +2372,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Yap/Yap.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 24;
+				CURRENT_PROJECT_VERSION = 25;
 				DEVELOPMENT_TEAM = R9QFK9NM3Y;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Yap/Info.plist;
@@ -2261,7 +2381,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.1.87;
+				MARKETING_VERSION = 0.1.88;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.yap-dictate.ios";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -2276,7 +2396,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = YapKeyboard/YapKeyboard.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 24;
+				CURRENT_PROJECT_VERSION = 25;
 				DEVELOPMENT_TEAM = R9QFK9NM3Y;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = YapKeyboard/Info.plist;
@@ -2286,7 +2406,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.87;
+				MARKETING_VERSION = 0.1.88;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.yap-dictate.ios.keyboard";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -2302,7 +2422,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = YapKeyboard/YapKeyboard.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 24;
+				CURRENT_PROJECT_VERSION = 25;
 				DEVELOPMENT_TEAM = R9QFK9NM3Y;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = YapKeyboard/Info.plist;
@@ -2312,7 +2432,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.87;
+				MARKETING_VERSION = 0.1.88;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.yap-dictate.ios.keyboard";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -2326,7 +2446,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 24;
+				CURRENT_PROJECT_VERSION = 25;
 				DEVELOPMENT_TEAM = R9QFK9NM3Y;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -2335,7 +2455,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.1.87;
+				MARKETING_VERSION = 0.1.88;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.yap-dictate.ios.tests";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
@@ -2347,7 +2467,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 24;
+				CURRENT_PROJECT_VERSION = 25;
 				DEVELOPMENT_TEAM = R9QFK9NM3Y;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -2356,7 +2476,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.1.87;
+				MARKETING_VERSION = 0.1.88;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.yap-dictate.ios.tests";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
@@ -2370,7 +2490,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = YapLiveActivity/YapLiveActivity.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 24;
+				CURRENT_PROJECT_VERSION = 25;
 				DEVELOPMENT_TEAM = R9QFK9NM3Y;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = YapLiveActivity/Info.plist;
@@ -2380,7 +2500,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.87;
+				MARKETING_VERSION = 0.1.88;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.yap-dictate.ios.widgets";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -2396,7 +2516,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = YapLiveActivity/YapLiveActivity.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 24;
+				CURRENT_PROJECT_VERSION = 25;
 				DEVELOPMENT_TEAM = R9QFK9NM3Y;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = YapLiveActivity/Info.plist;
@@ -2406,7 +2526,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.87;
+				MARKETING_VERSION = 0.1.88;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.yap-dictate.ios.widgets";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -2422,7 +2542,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = YapLockedCameraCapture/YapLockedCameraCapture.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 24;
+				CURRENT_PROJECT_VERSION = 25;
 				DEVELOPMENT_TEAM = R9QFK9NM3Y;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = YapLockedCameraCapture/Info.plist;
@@ -2432,7 +2552,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.87;
+				MARKETING_VERSION = 0.1.88;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.yap-dictate.ios.locked-camera";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -2448,7 +2568,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = YapLockedCameraCapture/YapLockedCameraCapture.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 24;
+				CURRENT_PROJECT_VERSION = 25;
 				DEVELOPMENT_TEAM = R9QFK9NM3Y;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = YapLockedCameraCapture/Info.plist;
@@ -2458,7 +2578,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.87;
+				MARKETING_VERSION = 0.1.88;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.yap-dictate.ios.locked-camera";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -2474,7 +2594,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = YapShareExtension/YapShareExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 24;
+				CURRENT_PROJECT_VERSION = 25;
 				DEVELOPMENT_TEAM = R9QFK9NM3Y;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = YapShareExtension/Info.plist;
@@ -2484,7 +2604,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.87;
+				MARKETING_VERSION = 0.1.88;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.yap-dictate.ios.share";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -2500,7 +2620,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = YapShareExtension/YapShareExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 24;
+				CURRENT_PROJECT_VERSION = 25;
 				DEVELOPMENT_TEAM = R9QFK9NM3Y;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = YapShareExtension/Info.plist;
@@ -2510,7 +2630,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.87;
+				MARKETING_VERSION = 0.1.88;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.yap-dictate.ios.share";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;

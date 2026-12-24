@@ -8,6 +8,8 @@ struct YapperPage: View {
     @ObservedObject var store: AppStore
     @ObservedObject var desk: YapperDesk
     @ObservedObject var yapper: YapperModel
+    /// Which iPhones are paired, and how.
+    @ObservedObject var phoneSync: PhoneSyncModel
     let people: [QuickSortDesk.Person]
     let onBack: () -> Void
 
@@ -40,6 +42,7 @@ struct YapperPage: View {
                 if let contact = openContactId.flatMap({ snapshot.book.contact($0) }) {
                     YapperContactPage(store: store, yapper: yapper, contact: contact, people: people) { openContactId = nil }
                 } else if let card = snapshot.card, let share = snapshot.share {
+                    if let phone = desk.other(among: phoneSync.snapshot.devices), let theirs = phone.card { conflict(phone.name, theirs) }
                     mine(card, share)
                     contacts
                     teams
@@ -55,7 +58,10 @@ struct YapperPage: View {
             .frame(maxWidth: 720)
             .frame(maxWidth: .infinity)
         }
-        .onAppear { yapper.reload() }
+        .onAppear {
+            yapper.reload()
+            desk.ask()
+        }
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .edit: YapperEditSheet(yapper: yapper)
@@ -82,7 +88,42 @@ struct YapperPage: View {
                     Button("Create My Yapper ID", action: create).buttonStyle(MatteButtonStyle(prominent: true))
                 }
                 Button("Restore from a Recovery Kit…") { sheet = .restore }.buttonStyle(QuietButtonStyle()).font(.system(size: 11.5))
-                PeopleNote(symbol: "iphone", text: "Have one on your iPhone? There, open Settings → My Yapper ID → Use on My Mac.")
+                phoneNote
+            }
+        }
+    }
+
+    @ViewBuilder private var phoneNote: some View {
+        let phones = phoneSync.snapshot
+        let note = YapperPhoneNote.of(phones.devices, isRunning: phones.isRunning, phones: desk.phones, snapshot: snapshot)
+        HStack(spacing: 8) {
+            if case .coming = note { ProgressView().controlSize(.small) }
+            PeopleNote(symbol: "iphone", text: note?.text ?? "Have one on your iPhone? Pair it with this Mac, and your ID comes here by itself.")
+            Spacer(minLength: 4)
+            switch note {
+            case nil: Button("Pair iPhone…", action: openPairing).buttonStyle(MatteButtonStyle())
+            case .pairAgain: Button("Pair Again…", action: openPairing).buttonStyle(MatteButtonStyle())
+            // Only when there is one to get.
+            case .deleted(_, true): Button("Sync from iPhone") { desk.useThePhones() }.buttonStyle(MatteButtonStyle())
+            default: EmptyView()
+            }
+        }
+    }
+
+    /// Settings → iPhone & Nearby, where the code to type into the iPhone is shown.
+    private func openPairing() {
+        store.selectedSettingsCategory = .devices
+        store.selectedTab = .settings
+    }
+
+    /// Chosen on the iPhone, which is the one that can ask, and confirmed here with the same four digits.
+    private func conflict(_ name: String, _ theirs: YapperCard) -> some View {
+        PeopleCard {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("\(name) Has a Different ID").font(.system(size: 12.5, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                YapperCardLine(card: theirs, detail: "On \(name)")
+                Text("Nothing was changed. To choose the one to keep, open Settings → My Yapper ID on \(name). This Mac asks you before anything is replaced.")
+                    .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -108,7 +149,7 @@ struct YapperPage: View {
                 }
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 10) {
-                        YapperMonogram(card: card, size: 40)
+                        YapperAvatarView(yapper: yapper, card: card, avatar: snapshot.avatar, size: 48)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(card.name).font(.system(size: 15, weight: .semibold)).lineLimit(2)
                             if !card.tagline.isEmpty { Text(card.tagline).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(2) }
@@ -116,7 +157,7 @@ struct YapperPage: View {
                         Spacer(minLength: 4)
                         YapperBadgeView(badge: card.badge, size: 32)
                     }
-                    Text("Let them scan this with Yap on an iPhone. It holds your name and your keys, never a photo or your voice.")
+                    Text("Let them scan this with Yap on an iPhone. It holds your name and your keys, never your photo or your voice.")
                         .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 8) {
                         ShareLink(item: YapperCardFile(share: share), preview: SharePreview("\(card.name)’s Yapper ID")) { Text("AirDrop…") }
@@ -157,7 +198,7 @@ struct YapperPage: View {
                 }
                 ForEach(snapshot.book.sorted) { contact in
                     Button { openContactId = contact.id } label: {
-                        YapperCardLine(card: contact.card, detail: contact.trust.label).contentShape(Rectangle())
+                        YapperCardLine(yapper: yapper, contact: contact, detail: contact.trust.label).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -237,12 +278,21 @@ struct YapperPage: View {
                     Spacer()
                     Button("Delete…") { isErasing = true }.buttonStyle(QuietButtonStyle()).font(.system(size: 11.5))
                 }
+                let phones = phoneSync.snapshot
+                if let note = YapperPhoneNote.of(phones.devices, isRunning: phones.isRunning, phones: [:], snapshot: snapshot),
+                   case .pairAgain = note {
+                    HStack(spacing: 8) {
+                        PeopleNote(symbol: "iphone", text: note.text)
+                        Spacer(minLength: 4)
+                        Button("Pair Again…", action: openPairing).buttonStyle(MatteButtonStyle())
+                    }
+                }
             }
         }
         .confirmationDialog("Delete Your Yapper ID?", isPresented: $isErasing) {
             Button("Delete ID, Contacts & Teams", role: .destructive) { yapper.attempt { try $0.erase() } }
         } message: {
-            Text("It is deleted from this Mac. Without a recovery kit or your iPhone nobody can bring it back.")
+            Text("It is deleted from this Mac only. Without a recovery kit or your iPhone nobody can bring it back.")
         }
     }
 }
@@ -280,26 +330,86 @@ struct YapperBadgeView: View {
 }
 
 struct YapperMonogram: View {
-    let card: YapperCard
+    let text: String
+    let color: Int
     var size: CGFloat = 30
 
     var body: some View {
-        Text(card.monogram)
+        Text(text)
             .font(.system(size: size * 0.38, weight: .bold))
-            .foregroundStyle(YapperCard.tint(card.color))
+            .foregroundStyle(YapperCard.tint(color))
             .frame(width: size, height: size)
-            .background(YapperCard.tint(card.color).opacity(0.18), in: Circle())
+            .background(YapperCard.tint(color).opacity(0.18), in: Circle())
             .accessibilityHidden(true)
     }
 }
 
-struct YapperCardLine: View {
+/// A photo, or the monogram when there is none to show.
+struct YapperFace: View {
+    let monogram: YapperMonogram
+    let picture: CGImage?
+
+    var body: some View {
+        if let picture {
+            Image(decorative: picture, scale: 1)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fill)
+                .frame(width: monogram.size, height: monogram.size)
+                .clipShape(Circle())
+                .overlay { Circle().strokeBorder(.primary.opacity(0.08)) }
+        } else {
+            monogram
+        }
+    }
+}
+
+/// Somebody as they are shown everywhere: their monogram while the photo is read, while photos are
+/// hidden, and when they have none.
+struct YapperAvatarView: View {
+    @ObservedObject var yapper: YapperModel
     let card: YapperCard
+    let avatar: YapperAvatar?
+    var size: CGFloat = 30
+
+    private struct Wanted: Equatable {
+        let avatar: YapperAvatar?
+        let round: Int
+    }
+
+    var body: some View {
+        YapperFace(monogram: YapperMonogram(text: card.monogram, color: card.color, size: size), picture: yapper.picture(of: avatar))
+            .task(id: Wanted(avatar: avatar, round: yapper.pictureRound)) { await yapper.loadPicture(of: avatar) }
+    }
+}
+
+struct YapperCardLine: View {
+    let yapper: YapperModel?
+    let card: YapperCard
+    let avatar: YapperAvatar?
     var detail: String?
+
+    init(yapper: YapperModel, contact: YapperContact, detail: String? = nil) {
+        self.yapper = yapper
+        card = contact.card
+        avatar = contact.avatar
+        self.detail = detail
+    }
+
+    init(card: YapperCard, detail: String? = nil) {
+        yapper = nil
+        self.card = card
+        avatar = nil
+        self.detail = detail
+    }
 
     var body: some View {
         HStack(spacing: 10) {
-            YapperMonogram(card: card)
+            if let yapper {
+                YapperAvatarView(yapper: yapper, card: card, avatar: avatar)
+            } else {
+                YapperMonogram(text: card.monogram, color: card.color)
+            }
             VStack(alignment: .leading, spacing: 1) {
                 Text(card.name).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
                 if let detail { Text(detail).font(.system(size: 11)).foregroundStyle(.secondary) }
@@ -320,7 +430,7 @@ struct YapperHubCard: View {
         PeopleCard {
             HStack(spacing: 11) {
                 if let card = yapper.snapshot.card {
-                    YapperMonogram(card: card, size: 34)
+                    YapperAvatarView(yapper: yapper, card: card, avatar: yapper.snapshot.avatar, size: 34)
                 } else {
                     Image(systemName: "person.text.rectangle").font(.system(size: 15)).foregroundStyle(.secondary).frame(width: 34, height: 34)
                 }

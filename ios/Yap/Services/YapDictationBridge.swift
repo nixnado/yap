@@ -8,13 +8,15 @@ import YapCore
 import YapSearch
 import YapTelemetry
 
-/// The four tabs, in tab bar order: Meetings, Ambient, Vibes, Settings. Yap opens on
+/// The tabs, in tab bar order: Meetings, Ambient, Chats, Vibes, Settings. Yap opens on
 /// Meetings. Dictation, which used to be a tab of its own (raw value `0`), is the second
 /// half of the Meetings tab (`YapMeetingsSegment.dictation`). The keyboard's page, which
 /// used to be a tab too (raw value `2`), is in Settings (`YapSettingsRoute.keyboard`).
 enum YapTab: Int, Hashable, CaseIterable {
     case meetings = 0
     case ambient = 1
+    /// Only for somebody with a Yapper ID (`YapChatsModel.isTabShown`).
+    case chats = 5
     case vibes = 4
     case settings = 3
 }
@@ -76,6 +78,8 @@ enum YapSettingsRoute: String, Hashable, CaseIterable {
     case models
     case shortcuts
     case privacy
+    /// What Privacy Lock does, and what it lets through. Reached through `privacy`.
+    case privacyLock = "privacy-lock"
     case sounds
     /// The camera's themes.
     case camera
@@ -87,6 +91,7 @@ enum YapSettingsRoute: String, Hashable, CaseIterable {
         switch self {
         case .keyboardSandbox, .keyboardThemes: return [.keyboard, self]
         case .silentTyping: return [.keyboard, self]
+        case .privacyLock: return [.privacy, self]
         default: return [self]
         }
     }
@@ -147,6 +152,8 @@ final class YapAppModel: ObservableObject {
     @Published var meetingsNavigation = YapTabNavigation<YapMeetingsRoute>()
     /// What is pushed in the Ambient tab. A link to that tab empties it (`showAmbientTab`).
     @Published var ambientNavigation = YapTabNavigation<VibeRoute>()
+    /// What is pushed in the Chats tab. Emptied by Privacy Lock.
+    @Published var chatsNavigation = YapTabNavigation<YapChatsRoute>()
     /// The action items ticked off, and titles and notes given to meetings from the Mac.
     @Published private(set) var meetingAnnotations = YapMeetingAnnotations()
     /// Meetings a paired Mac would have sent, for looking at the library with. Only ever
@@ -154,6 +161,8 @@ final class YapAppModel: ObservableObject {
     @Published private(set) var sampleMacMeetings: [YapVibesMeeting] = []
     /// What is pushed in the Settings tab, the page on screen last.
     @Published var settingsPath: [YapSettingsRoute] = []
+    /// A QR code of `yap server pair` was opened: Compute & Streaming shows what it says.
+    @Published var serverPairing: YapServerPairingLink?
     @Published var history: [YapDictationItem] = []
     @Published var turns: [YapTranscriptTurn] = []
     @Published var meetings: [YapMeetingSession] = []
@@ -318,7 +327,7 @@ final class YapAppModel: ObservableObject {
 
     // Marked Moments (Ambient & Meetings)
     @Published private(set) var bookmarks: [YapMomentBookmark] = []
-    /// When nothing was recorded, and why, for the timelines (`YapTimelineGapHairlineView`).
+    /// When nothing was recorded, and why, for the timelines (`YapAmbientInterlude`).
     @Published private(set) var timelineGaps: [YapTimelineGapSpan] = []
     /// Sound-alikes learned on the Mac and synced here, without the forgotten ones.
     @Published private(set) var learnedCorrections: [YapLearnedCorrection] = []
@@ -538,8 +547,10 @@ final class YapAppModel: ObservableObject {
     /// My Yapper ID, and the lock it asks from any thread.
     let yapper: YapperModel
     let yapperLock: YapYapperLock
-    /// Chats with devices nearby. Nil unless Yap was started to rehearse them.
-    private(set) lazy var mesh = YapMeshService.rehearsal(store: store, lock: yapperLock, yapper: yapper, ghost: ghost)
+    /// Keeps it the same on the paired Macs.
+    let yapperSync: YapperAutoSync
+    /// Chats with devices nearby. Opens nothing before somebody comes to the tab, or has left Nearby on.
+    private(set) lazy var chats = YapChatsModel(app: self)
     /// The meetings a title is being worked out for.
     @Published private(set) var namingMeetingIDs: Set<UUID> = []
     /// Meetings Yap has tried to name by itself since it was opened. Once each.
@@ -586,7 +597,9 @@ final class YapAppModel: ObservableObject {
         self.people = people
         let yapperLock = YapYapperLock(store: store)
         self.yapperLock = yapperLock
-        self.yapper = .app(lock: yapperLock)
+        let yapper = YapperModel.app(lock: yapperLock)
+        self.yapper = yapper
+        self.yapperSync = .app(yapper, lock: yapperLock)
         self.search = YapGlobalSearchModel(store: store)
         let sync = YapSyncManager(store: store, versions: .standard)
         sync.journal = people.journal
@@ -618,7 +631,7 @@ final class YapAppModel: ObservableObject {
         YapOfflineTranslationService.shared.setPrivacyLocked(loadedSettings.privacyLockEnabled)
         sync.setPrivacyLocked(loadedSettings.privacyLockEnabled)
         yapperLock.say(loadedSettings.privacyLockEnabled)
-        yapper.setLocked(loadedSettings.privacyLockEnabled)
+        yapper.setLocked(yapperLock.isLocked)
 
         // A fresh launch is never a warm bridge, whatever an earlier process left behind.
         store.clearBridgeStatus()
@@ -692,6 +705,12 @@ final class YapAppModel: ObservableObject {
         sync.isAutoSyncEnabled = { [weak self] in
             self?.settings.autoSyncEnabled ?? true
         }
+        sync.computeGateInMemory = { [weak self] in
+            guard let settings = self?.settings else { return .closed }
+            return YapComputeLockGate(
+                isLocked: settings.privacyLockEnabled, allowsPairedMacs: settings.lockAllowsPairedMacs,
+                allowsComputeServers: settings.lockAllowsComputeServers)
+        }
         sync.extraHost = { [weak self] in
             guard let self else { return "" }
             // The new primary's, even while Settings could not be saved with it.
@@ -718,6 +737,7 @@ final class YapAppModel: ObservableObject {
         // Or their name would go on being put to what is said in Ambient Listening.
         people.onVoicesForgotten = { [weak self] in self?.forgetAmbientVoices() }
         people.onVoicesChanged = { [weak self] asked in self?.sync.requestVoiceSync(always: asked) }
+        setupYapperSync()
         sync.onVoicesDue = { [weak people] mac, client, isCurrent in
             await people?.syncVoices(with: mac, over: client, isCurrent: isCurrent)
         }
@@ -1312,6 +1332,7 @@ final class YapAppModel: ObservableObject {
     // place in Yap (`YapWidgetLink.destination(for:)`). And `yap://notes`, the wall of notes.
     // `yap://id/…`, the same card as `https://yap.raj.how/id#…`, and a `.yapper` file are somebody's
     // Yapper ID (`openYapperID`).
+    // `yap://pair-server?…` is the QR code of `yap server pair`: it fills in Add Linux Server.
     // From Spotlight: `yap://meeting/<uuid>?t=<seconds>`, and `yap://moment/<uuid>`.
 
     func handleIncomingURL(_ url: URL) {
@@ -1381,6 +1402,12 @@ final class YapAppModel: ObservableObject {
             // `yap://settings/compute`, `yap://settings/mac-sync`, `yap://settings/shortcuts`…
             let name = url.pathComponents.first(where: { $0 != "/" }) ?? ""
             openSettings(YapSettingsRoute(linkName: name))
+        case YapServerPairingLink.host:
+            // Anybody can make such a link. Nothing is contacted before Pair is tapped, and nothing
+            // is paired before both ends are said to show the same number.
+            guard let link = YapServerPairingLink(url) else { break }
+            openSettings(.compute)
+            serverPairing = link
         case "camera":
             YapVisualCaptureService.shared.openCamera(from: .link)
         case YapLipReadLink.host:
@@ -1882,7 +1909,7 @@ final class YapAppModel: ObservableObject {
         // The Mac ran the whole pipeline: nothing is left for this iPhone's models to do,
         // unless the dictation is to be translated, which only happens here.
         let translation = YapOfflineTranslationService.shared
-        if let remote, !translation.dictation.isEnabled {
+        if let remote, !remote.needsLocalFormatting, !translation.dictation.isEnabled {
             deliverRemoteDictation(
                 remote,
                 usedEngine: usedEngine,
@@ -1907,13 +1934,19 @@ final class YapAppModel: ObservableObject {
             options.smartRewriteEnabled = false
             yapLog(.app, "polish.skipped", ["why": "mac_miss", "waited_ms": Int(macMiss * 1000)])
         }
+        // A Linux server heard it, and that is all: the user's own words are only known here.
+        var spoken = rawText
+        if let remote, remote.needsLocalFormatting {
+            (spoken, options) = YapDictationPipeline.continuing(
+                rawText: remote.rawText, polishedText: remote.polishApplied ? remote.formattedText : nil, options: options)
+        }
         let id = UUID()
-        let task = Task { @MainActor [weak self] in
+        let task = Task { @MainActor [weak self, spoken, options] in
             var result: YapDictationResult
-            if let remote {
+            if let remote, !remote.needsLocalFormatting {
                 result = Self.result(of: remote)
             } else {
-                result = await YapNeuralPipeline.finish(rawText, options: options, source: context.source.rawValue)
+                result = await YapNeuralPipeline.finish(spoken, options: options, source: context.source.rawValue)
             }
             // Here, in the app, before the text goes anywhere: the keyboard is handed words
             // that are ready to type. As they were said when there is no pack for them.
@@ -2231,6 +2264,17 @@ final class YapAppModel: ObservableObject {
     func copyToClipboard(_ text: String) {
         UIPasteboard.general.string = text
         YapHaptics.light()
+    }
+
+    /// Copy, of something Privacy Lock hides. A menu that was opened before the lock came on is still
+    /// there after it, so the saved settings are read again. Returns whether it was copied.
+    func copyUnlessLocked(_ text: String) -> Bool {
+        guard !isPrivacyLockOnOrUnknown else {
+            YapVisualCaptureService.shared.refreshPrivacyLock()
+            return false
+        }
+        copyToClipboard(text)
+        return true
     }
 
     /// A finished dictation, copied without anybody pressing Copy. It stays on this iPhone:
@@ -4053,17 +4097,22 @@ final class YapAppModel: ObservableObject {
     }
 
     private func macTitle(for excerpt: String, meeting id: UUID) async -> String? {
-        let route = sync.computeRoute
-        guard !settings.privacyLockEnabled, route.usesMac else { return nil }
+        let route = sync.route(for: .meetingTitle)
+        guard mayAskForTitles, route.usesMac else { return nil }
         let compute = sync.compute
         let request = Task { [weak self] in
             await compute.meetingTitle(transcript: excerpt, route: route) { [weak self] in
-                await self?.settings.privacyLockEnabled == false
+                await self?.mayAskForTitles ?? false
             }
         }
         macTitleRequests[id] = request
         defer { macTitleRequests[id] = nil }
         return await request.value
+    }
+
+    /// Privacy Lock is off here and in what is saved, which another process may have changed.
+    private var mayAskForTitles: Bool {
+        !settings.privacyLockEnabled && !store.loadPrivacyLockEnabled() && !store.isPrivacyLockOnOrUnknown
     }
 
     /// Saves a meeting's notes. The meeting being recorded keeps them as it goes.
@@ -5740,6 +5789,7 @@ final class YapAppModel: ObservableObject {
         if !wasUnlocked, !settings.privacyLockEnabled, store.loadSettings().privacyLockEnabled { adoptStoredSettings() }
         // They go by what is saved, and may have been asked before this was.
         if wasUnlocked, !settings.privacyLockEnabled {
+            setYapperLocked(false)
             people.reload()
             people.reloadSyncs(quietly: true)
         }

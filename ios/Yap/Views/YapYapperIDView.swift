@@ -7,9 +7,10 @@ struct YapYapperIDView: View {
     @EnvironmentObject private var model: YapAppModel
     @EnvironmentObject private var sync: YapSyncManager
     @ObservedObject var yapper: YapperModel
+    @ObservedObject var autoSync: YapperAutoSync
 
     private enum Sheet: String, Identifiable {
-        case edit, kit, restore, mac, team
+        case edit, kit, restore, mac, pair, team
         var id: String { rawValue }
     }
 
@@ -27,8 +28,10 @@ struct YapYapperIDView: View {
             } else {
                 Form {
                     messages
+                    conflict
                     if let card = snapshot.card, let share = snapshot.share {
                         mine(card, share)
+                        chats
                         contacts
                         teams
                         visibility
@@ -46,6 +49,7 @@ struct YapYapperIDView: View {
             // Asked again: when the lock went off, saving that may have taken a second try.
             model.setYapperLocked(model.settings.privacyLockEnabled)
             yapper.reload()
+            autoSync.request()
         }
         .onChange(of: yapper.isLocked) { _, locked in
             guard locked else { return }
@@ -54,12 +58,15 @@ struct YapYapperIDView: View {
             isErasing = false
             name = ""
         }
-        .sheet(item: $sheet) { sheet in
+        .sheet(item: $sheet, onDismiss: { yapper.dropDraft(); autoSync.request() }) { sheet in
             switch sheet {
-            case .edit: YapYapperEditView(yapper: yapper)
+            case .edit: YapYapperEditView(yapper: yapper, isLocked: { model.yapperLock.isLocked })
             case .kit: YapYapperKitView(yapper: yapper)
             case .restore: YapYapperRestoreView(yapper: yapper, isLocked: { model.yapperLock.isLocked })
-            case .mac: YapYapperHandoffView(yapper: yapper, macs: handoffMacs, isLocked: model.yapperLock)
+            case .mac:
+                YapYapperHandoffView(yapper: yapper, macs: handoffMacs, isLocked: model.yapperLock) { autoSync.settled(with: $0) }
+            // It syncs the ID as soon as the Mac is paired: nothing else has to be opened.
+            case .pair: PairMacSheet().environmentObject(sync)
             case .team: YapYapperTeamView(yapper: yapper, team: nil)
             }
         }
@@ -70,6 +77,37 @@ struct YapYapperIDView: View {
     }
 
     private var handoffMacs: [YapPairedMac] { sync.pairedMacs.filter(YapperHandoffClient.canHandOff) }
+    /// A Mac that was paired before pairings were encrypted from the start, the primary before any other. An
+    /// ID never goes over one of those.
+    private var oldPairing: YapPairedMac? {
+        let old = sync.pairedMacs.filter { !YapperHandoffClient.canHandOff(to: $0) }
+        return old.first(where: \.isPrimarySync) ?? old.first
+    }
+
+    /// Said, and not left out: with the button simply gone nobody can tell why.
+    @ViewBuilder private var pairAgain: some View {
+        if let mac = oldPairing {
+            Section {
+                Button("Pair \(mac.macName) Again…") { sheet = .pair }.accessibilityIdentifier("yapper_pair_again")
+            } footer: {
+                Text("This pairing is from before Yap could sync your Yapper ID encrypted. Pair once more, and your ID, contacts and teams stay the same on both by themselves.")
+            }
+        }
+    }
+
+    @ViewBuilder private var conflict: some View {
+        if case .differs(let theirs, let macID, let mac) = autoSync.status, let mine = snapshot.card,
+           theirs.identityKey != mine.identityKey, handoffMacs.contains(where: { $0.id == macID }) {
+            Section {
+                YapYapperContactLine(yapper: yapper, card: theirs, avatar: nil)
+                Button("Choose Which to Keep…") { sheet = .mac }.accessibilityIdentifier("yapper_conflict_choose")
+            } header: {
+                Text("\(mac) Has a Different ID")
+            } footer: {
+                Text("Nothing was changed. You approve it on your Mac before either one is replaced.")
+            }
+        }
+    }
 
     @ViewBuilder private var messages: some View {
         if let problem = yapper.problem {
@@ -102,11 +140,23 @@ struct YapYapperIDView: View {
                     ? "This iPhone still has the ID you had before. It is used again."
                     : "A card you hand to people you meet. No account and no server: it is made on this iPhone and stays with you.")
             }
+            pairAgain
             Section {
+                if autoSync.status == .asking {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("Looking on your Mac…").foregroundStyle(.secondary)
+                    }
+                    .accessibilityIdentifier("yapper_looking")
+                }
                 if !handoffMacs.isEmpty {
                     Button("Use the One on My Mac…") { sheet = .mac }.accessibilityIdentifier("yapper_from_mac")
                 }
                 Button("Restore from a Recovery Kit…") { sheet = .restore }.accessibilityIdentifier("yapper_restore")
+            } footer: {
+                if snapshot.wasErased, !handoffMacs.isEmpty {
+                    Text("You deleted your ID on this iPhone, so the one on your Mac doesn’t come back by itself.")
+                }
             }
         }
     }
@@ -115,7 +165,7 @@ struct YapYapperIDView: View {
 
     @ViewBuilder private func mine(_ card: YapperCard, _ share: YapperShare) -> some View {
         Section {
-            YapYapperCardView(card: card, share: share)
+            YapYapperCardView(yapper: yapper, card: card, share: share)
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
         }
@@ -138,7 +188,21 @@ struct YapYapperIDView: View {
             Button { sheet = .edit } label: { Label("Edit", systemImage: "pencil") }
                 .accessibilityIdentifier("yapper_edit")
         } footer: {
-            Text("Holds your name and your keys. Never a photo or your voice. Whoever gets it can pass it on.")
+            Text("Holds your name and your keys. Never your photo or your voice. Whoever gets it can pass it on.")
+        }
+    }
+
+    // MARK: Chats
+
+    private var chats: some View {
+        Section {
+            Button {
+                model.chats.wake()
+                model.selectedTab = .chats
+            } label: { Label("Open Chats", systemImage: "bubble.left.and.bubble.right") }
+                .accessibilityIdentifier("yapper_open_chats")
+        } footer: {
+            Text("You can chat with your contacts now. Look for Chats below.")
         }
     }
 
@@ -148,7 +212,7 @@ struct YapYapperIDView: View {
         Section {
             ForEach(snapshot.book.sorted) { contact in
                 NavigationLink { YapYapperContactView(yapper: yapper, people: model.people, contactID: contact.id) } label: {
-                    YapYapperContactRow(contact: contact)
+                    YapYapperContactRow(yapper: yapper, contact: contact)
                 }
                 .accessibilityIdentifier("yapper_contact")
             }
@@ -202,15 +266,14 @@ struct YapYapperIDView: View {
         } header: {
             Text("Nearby")
         } footer: {
-            Text(model.mesh == nil
-                ? "For when Yap can find people nearby. This iPhone doesn’t announce you to anybody yet. With Privacy Lock on you’re always a Ghost."
-                : "Who can tell that you’re near while Find Contacts Nearby is on in a chat. With Privacy Lock on you’re always a Ghost.")
+            Text("Who can tell that you’re near, once you turn on Nearby in Chats. As a Ghost nobody can, and messages wait. With Privacy Lock on you’re always a Ghost.")
         }
     }
 
     // MARK: Not losing it
 
-    private var safekeeping: some View {
+    @ViewBuilder private var safekeeping: some View {
+        pairAgain
         Section {
             Button("Make a Recovery Kit…") { sheet = .kit }.accessibilityIdentifier("yapper_kit")
             if !handoffMacs.isEmpty {
@@ -222,7 +285,7 @@ struct YapYapperIDView: View {
                 .confirmationDialog("Delete Your Yapper ID?", isPresented: $isErasing, titleVisibility: .visible) {
                     Button("Delete ID, Contacts & Teams", role: .destructive) { yapper.attempt { try $0.erase() } }
                 } message: {
-                    Text("It is deleted from this iPhone. Without a recovery kit or your Mac nobody can bring it back, and your contacts have to add you again.")
+                    Text("It is deleted from this iPhone only. Without a recovery kit or your Mac nobody can bring it back, and your contacts have to add you again.")
                 }
         } header: {
             Text("Keep It Safe")
@@ -250,8 +313,10 @@ struct YapYapperLockedView: View {
 // MARK: - Pieces
 
 extension YapperCard {
-    var tint: Color {
-        let value = YapperCard.palette[color]
+    var tint: Color { Self.tint(color) }
+
+    static func tint(_ color: Int) -> Color {
+        let value = palette[color]
         return Color(
             red: Double(value >> 16 & 0xFF) / 255, green: Double(value >> 8 & 0xFF) / 255, blue: Double(value & 0xFF) / 255)
     }
@@ -280,28 +345,71 @@ struct YapYapperBadgeView: View {
 }
 
 struct YapYapperMonogram: View {
-    let card: YapperCard
+    let text: String
+    let color: Int
     var size: CGFloat = 40
 
     var body: some View {
-        Text(card.monogram)
+        let tint = YapperCard.tint(color)
+        Text(text)
             .font(.system(size: size * 0.38, weight: .bold))
-            .foregroundStyle(card.tint)
+            .foregroundStyle(tint)
             .frame(width: size, height: size)
-            .background(card.tint.opacity(0.18), in: Circle())
+            .background(tint.opacity(0.18), in: Circle())
             .accessibilityHidden(true)
+    }
+}
+
+/// A photo, or the monogram when there is none to show.
+struct YapYapperFace: View {
+    let monogram: YapYapperMonogram
+    let picture: CGImage?
+
+    var body: some View {
+        if let picture {
+            Image(decorative: picture, scale: 1)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fill)
+                .frame(width: monogram.size, height: monogram.size)
+                .clipShape(Circle())
+                .overlay { Circle().strokeBorder(Color.primary.opacity(0.08)) }
+        } else {
+            monogram
+        }
+    }
+}
+
+/// Somebody as they are shown everywhere: their monogram while the photo is read, and when they have none.
+struct YapYapperAvatarView: View {
+    @ObservedObject var yapper: YapperModel
+    let card: YapperCard
+    let avatar: YapperAvatar?
+    var size: CGFloat = 40
+
+    private struct Wanted: Equatable {
+        let avatar: YapperAvatar?
+        let round: Int
+    }
+
+    var body: some View {
+        YapYapperFace(
+            monogram: YapYapperMonogram(text: card.monogram, color: card.color, size: size), picture: yapper.picture(of: avatar))
+            .task(id: Wanted(avatar: avatar, round: yapper.pictureRound)) { await yapper.loadPicture(of: avatar) }
     }
 }
 
 /// A card as it is held out to somebody: always dark on white, or a camera cannot read it.
 struct YapYapperCardView: View {
+    /// Watched here: another photo changes neither the card nor what is shared.
+    @ObservedObject var yapper: YapperModel
     let card: YapperCard
     let share: YapperShare
 
     var body: some View {
         VStack(spacing: 14) {
             HStack(spacing: 12) {
-                YapYapperMonogram(card: card, size: 46)
+                YapYapperAvatarView(yapper: yapper, card: card, avatar: yapper.snapshot.avatar, size: 56)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(card.name).font(.yap(19, .bold, relativeTo: .title3, limit: 1.3)).lineLimit(2)
                         .accessibilityIdentifier("yapper_card_name")
@@ -332,11 +440,12 @@ struct YapYapperCardView: View {
 }
 
 struct YapYapperContactRow: View {
+    let yapper: YapperModel
     let contact: YapperContact
 
     var body: some View {
         HStack(spacing: 12) {
-            YapYapperMonogram(card: contact.card)
+            YapYapperAvatarView(yapper: yapper, card: contact.card, avatar: contact.avatar)
             VStack(alignment: .leading, spacing: 2) {
                 Text(contact.name).lineLimit(1)
                 Text(contact.trust.label).font(.footnote).foregroundStyle(.secondary)
@@ -355,7 +464,7 @@ struct YapYapperQuestionView: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            YapYapperMonogram(card: question.card, size: 72)
+            YapYapperMonogram(text: question.card.monogram, color: question.card.color, size: 72)
             Text("Add \(question.card.name)?").font(.yap(22, .bold, relativeTo: .title2, limit: 1.3)).multilineTextAlignment(.center)
             if !question.card.tagline.isEmpty { Text(question.card.tagline).foregroundStyle(.secondary) }
             YapYapperBadgeView(badge: question.card.badge, size: 52)
