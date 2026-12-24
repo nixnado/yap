@@ -207,4 +207,22 @@ class YapRepositoryTest {
         repo.mergeSyncResponse(YapSyncResponse(dictations = listOf(YapSyncDictationWire(item.id, "gone", "gone", now / 1000.0, "app", 1))))
         assertEquals(emptyList<YapDictationItem>(), repo.history.value)
     }
+
+    // ---------- pairing ----------
+
+    @Test fun aPairingIsHeldToEncryptionInTheSameWrite() {
+        assertTrue(repository().savePairing { it.copy(host = "mac.local", token = "t", sealedKey = "k", identityKey = "i") })
+        val kept = repository().syncState.value
+        assertTrue(kept.isSealed)
+        assertEquals("i", kept.identityKey)
+    }
+
+    @Test fun aPairingThatCantBeWrittenDownIsntMade() {
+        val repo = repository()
+        repo.updateSyncState { it.copy(identityKey = "i") }
+        File(folder.root, "sync.json.tmp").mkdir()
+        assertFalse(repo.savePairing { it.copy(host = "mac.local", token = "t", sealedKey = "k") })
+        assertFalse(repo.syncState.value.isPaired)
+        assertEquals("i", repo.syncState.value.identityKey)
+    }
 }

@@ -9,6 +9,7 @@ import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.Proxy
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.UnknownHostException
@@ -98,6 +99,8 @@ internal class LanHttp(
             }
         }
         try {
+            // Another thread may hang up: whatever this one is waiting for then fails.
+            if (request.call?.connected { conn.disconnect() } == false) throw SocketException("hung up")
             if (request.method != "GET") conn.outputStream.use { it.write(request.body) }
             val status = conn.responseCode
             val body = (if (status in 200..299) conn.inputStream else conn.errorStream)?.use { it.readBytes() } ?: ByteArray(0)
@@ -108,6 +111,7 @@ internal class LanHttp(
         } catch (e: SocketTimeoutException) {
             throw IllegalStateException("Timed out reaching your Mac — check that both devices are on the same Wi-Fi or Tailscale.", e)
         } finally {
+            request.call?.over()
             conn.disconnect()
         }
     }

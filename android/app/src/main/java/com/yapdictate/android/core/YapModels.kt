@@ -304,6 +304,8 @@ data class YapSyncState(
     val token: String? = null,
     /** Names the pairing's key once the Mac has proved it encrypts: from then on, nothing else will do. */
     val sealedKey: String? = null,
+    /** This phone's own key for pairing, the same for every Mac. */
+    val identityKey: String? = null,
     val lastSyncedAtSeconds: Double? = null,
     val lastErrorMessage: String? = null,
     val deletedDictationIds: List<String> = emptyList()

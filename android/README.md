@@ -45,7 +45,7 @@ The note card is a real text field inside the keyboard's own window. A keyboard'
 
 `SealedSyncTest` holds it to the vectors in `src/test/resources/sealed_sync_vectors.txt`, printed by `scripts/phone-sync-e2ee-vectors.mjs`. If those have to change, the wire format did.
 
-Pairing itself is not encrypted, on Android or iPhone: the PIN and the new token cross the network once. Pair on a network you trust. Yap only connects to addresses on your own network or Tailscale, and refuses public ones.
+Pairing is encrypted too (`core/SealedPairing.kt`, a port of `YapPhoneSyncPairV2.swift`): the PIN is never sent, and both devices show a four-digit number to compare. A Mac from before 0.1.88 can't do that. Yap then asks before it pairs the old way, where the PIN and the new token cross the network once. Yap only connects to addresses on your own network or Tailscale, and refuses public ones.
 
 ## Speech and privacy
 

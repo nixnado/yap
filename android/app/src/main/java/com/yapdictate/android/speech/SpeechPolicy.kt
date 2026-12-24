@@ -77,6 +77,7 @@ data class SpeechPolicy(
         }
         val ways = buildList {
             if (problem.lasting) add("get offline speech in Yap Settings → On-device AI & Voices") else add("try again in a moment")
+            if (problem == LocalSpeechProblem.Busy) add("restart your phone if it keeps happening")
             if (macCanHelp) add("pair your Mac")
             if (!privateField) add("allow cloud recognition in Dictation & Formatting")
         }

@@ -329,6 +329,18 @@ class YapRepository internal constructor(private val dir: File, private val now:
         saved.token != token || saved.sealedKey == keyName
     }
 
+    /**
+     * Changes the pairing, and makes sure that it's written down. False if it couldn't be: it's then as
+     * it was before, since a pairing that forgets it's encrypted mustn't be used.
+     */
+    fun savePairing(transform: (YapSyncState) -> YapSyncState): Boolean = synchronized(lock) {
+        val before = _syncState.value
+        updateSyncState(transform)
+        if (readJson<YapSyncState>(syncFile) == _syncState.value) return true
+        updateSyncState { before }
+        false
+    }
+
     /** All of it in one go: nothing you change meanwhile falls between the parts. */
     fun mergeSyncResponse(response: YapSyncResponse): Unit = synchronized(lock) {
         val deletedIds = _syncState.value.deletedDictationIds.toSet()
