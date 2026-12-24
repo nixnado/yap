@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -118,6 +119,9 @@ fun YapOrb(
     level: Float,
     modifier: Modifier = Modifier,
     size: Dp = 196.dp,
+    icon: ImageVector = Icons.Rounded.Mic,
+    start: String = "Start dictation",
+    stop: String = "Stop dictation",
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -250,8 +254,8 @@ fun YapOrb(
         ) { m ->
             val iconSize = size * 0.3f
             when (m) {
-                OrbMode.Idle -> Icon(Icons.Rounded.Mic, "Start dictation", Modifier.size(iconSize), tint = onBody)
-                OrbMode.Listening -> Icon(Icons.Rounded.GraphicEq, "Stop dictation", Modifier.size(iconSize), tint = onBody)
+                OrbMode.Idle -> Icon(icon, start, Modifier.size(iconSize), tint = onBody)
+                OrbMode.Listening -> Icon(Icons.Rounded.GraphicEq, stop, Modifier.size(iconSize), tint = onBody)
                 OrbMode.Thinking -> LoadingIndicator(Modifier.size(iconSize * 1.3f), color = onBody)
                 OrbMode.Done -> Icon(Icons.Rounded.Check, "Done", Modifier.size(iconSize), tint = onBody)
                 OrbMode.Error -> Icon(Icons.Rounded.ErrorOutline, "Error", Modifier.size(iconSize), tint = onBody)

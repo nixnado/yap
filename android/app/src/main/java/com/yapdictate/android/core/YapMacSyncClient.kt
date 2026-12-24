@@ -116,6 +116,7 @@ data class YapSyncPayload(
     val dictations: List<YapSyncDictationWire> = emptyList(),
     val vocabulary: List<YapSyncVocabularyWire> = emptyList(),
     val snippets: List<YapSyncSnippetWire> = emptyList(),
+    /** Always empty: a Mac makes no use of what a phone heard, so it stays on this one. */
     val ambientTurns: List<YapSyncAmbientTurnWire> = emptyList()
 )
 
@@ -514,15 +515,6 @@ class YapMacSyncClient(
                             expansion = it.expansion,
                             updatedAt = it.updatedAtSeconds,
                             deleted = it.isDeleted
-                        )
-                    },
-                    ambientTurns = repository.turns.value.map {
-                        YapSyncAmbientTurnWire(
-                            id = it.id,
-                            speaker = it.speaker,
-                            text = it.text,
-                            timestamp = it.timestampMillis / 1000.0,
-                            source = it.source.wireValue
                         )
                     }
                 )

@@ -64,7 +64,7 @@ class YapQuickTileService : TileService() {
 
 /**
  * Ambient capture: keeps a speech session open in a microphone foreground service and writes
- * each finished utterance into the Catch-Up timeline.
+ * each finished utterance onto the Ambient page.
  */
 class YapAmbientService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -226,7 +226,7 @@ class YapAmbientService : Service() {
                         // ever would only look like listening.
                         val local = (st as? DictationState.Error)?.local
                         if (local != null && (local.lasting || ++refusals >= MAX_REFUSALS)) {
-                            tell("Catch-Up stopped listening", st.message)
+                            tell("Ambient stopped listening", st.message)
                             yap.emit(st.message)
                             stopSelf()
                             return@collectLatest
@@ -264,7 +264,7 @@ class YapAmbientService : Service() {
     private fun buildNotification(meeting: Boolean, text: String): Notification {
         val open = PendingIntent.getActivity(
             this, 1,
-            Intent(this, MainActivity::class.java).putExtra(MainActivity.TabKey.name, MainActivity.TAB_CATCH_UP),
+            Intent(this, MainActivity::class.java).putExtra(MainActivity.TabKey.name, MainActivity.TAB_AMBIENT),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val stop = PendingIntent.getService(
@@ -274,7 +274,7 @@ class YapAmbientService : Service() {
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_yap_wave)
             .setContentTitle(if (paused) "Paused" else if (meeting) "Yap is capturing this meeting" else "Yap is listening")
-            .setContentText(if (paused) "Turn the phone face up to keep listening" else text.ifBlank { "Catch-Up builds as people talk" })
+            .setContentText(if (paused) "Turn the phone face up to keep listening" else text.ifBlank { "Tap to read along or catch up" })
             .setOngoing(true)
             .setContentIntent(open)
             .addAction(0, "Stop", stop)
@@ -304,7 +304,7 @@ class YapAmbientService : Service() {
             }
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 val open = openApp(context, Intent().putExtra(MainActivity.EXTRA_REQUEST_MIC, true))
-                context.tell("Yap needs the microphone", "Tap here and allow it, then tap Start listening.", open)
+                context.tell("Yap needs the microphone", "Tap here and allow it, then tap the ear.", open)
                 return false
             }
             return try {
@@ -330,14 +330,14 @@ class YapAmbientService : Service() {
         private fun startFromApp(context: Context) {
             // Opening Yap may be refused as well, and then silently, so the notification says it too.
             val open = openApp(context, Intent().putExtra(MainActivity.EXTRA_CAPTURE_REFUSED, true))
-            context.tell("Open Yap to start listening", "Android only allows the microphone while Yap is on screen. Tap here, then tap Start listening.", open)
+            context.tell("Open Yap to start listening", "Android only allows the microphone while Yap is on screen. Tap here, then tap the ear.", open)
         }
 
-        /** Brings Yap up on Catch-Up. Capture itself waits for a tap there: any app can send this. */
+        /** Brings Yap up on Ambient. Capture itself waits for a tap there: any app can send this. */
         private fun openApp(context: Context, extras: Intent): Intent {
             val open = Intent(context, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                .putExtra(MainActivity.TabKey.name, MainActivity.TAB_CATCH_UP)
+                .putExtra(MainActivity.TabKey.name, MainActivity.TAB_AMBIENT)
                 .putExtras(extras)
             runCatching { context.startActivity(open) }.onFailure { Log.w(TAG, "couldn't open Yap", it) }
             return open

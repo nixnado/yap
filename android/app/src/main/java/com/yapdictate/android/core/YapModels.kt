@@ -160,6 +160,10 @@ data class YapTranscriptTurn(
     val speakerKey: String? = null,
 )
 
+/** A stretch of time you had Yap forget. */
+@Serializable
+data class ForgottenSpan(val from: Long, val to: Long)
+
 @Serializable
 data class YapMomentBookmark(
     val id: String = UUID.randomUUID().toString().uppercase(),

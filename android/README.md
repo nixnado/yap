@@ -1,6 +1,6 @@
 # Yap for Android
 
-Dictation, a full keyboard, notes, home screen widgets, Catch-Up and Mac pairing, in Kotlin and Jetpack Compose with Material 3. It talks to Yap on the Mac with the same `/v1/ping`, `/v1/pair`, `/v1/sync` and `/v1/paste` calls as the iPhone app, encrypted the same way when the Mac can.
+Dictation, a full keyboard, notes, home screen widgets, Ambient with Catch-Up, and Mac pairing, in Kotlin and Jetpack Compose with Material 3. It talks to Yap on the Mac with the same `/v1/ping`, `/v1/pair`, `/v1/sync` and `/v1/paste` calls as the iPhone app, encrypted the same way when the Mac can.
 
 Built for and tested on a Pixel 9 Pro with Android 17. It should install on any arm64 phone with Android 10 or later, but nothing else has been tried.
 
@@ -25,7 +25,7 @@ The first build downloads the speaker recognition library and model (70 MB) from
 | `notes/` | The note editor, used by the keyboard's note card and the Notes tab |
 | `people/` | A person's badge and colours, shared by the keyboard and the People tab |
 | `speech/` | Microphone, recognition, telling speakers apart |
-| `service/` | Catch-Up listening in the background, haptics |
+| `service/` | Ambient listening in the background, haptics |
 | `meeting/` | One meeting shared by two phones |
 | `gestures/` | Raise to talk, flip to pause |
 | `core/` | Settings, history, and sync with the Mac |
@@ -39,6 +39,12 @@ The first build downloads the speaker recognition library and model (70 MB) from
 The note card is a real text field inside the keyboard's own window. A keyboard's window can't have the focus, so `NoteCard` tells the field it does and catches its request for an input connection, and `YapInputMethodService.getCurrentInputConnection()` hands that out in place of the app's. Everything the keyboard can do to an app, it does to the note.
 
 `core/NoteText.kt` holds the rules for formatting as plain functions over text and marks. Lists are characters in the text (`• `, `☐ `, `1. `), so they survive being copied anywhere. Notes stay on the phone in `yap_store/notes.json`; they aren't synced with the Mac.
+
+## Ambient
+
+One page that reads down to now: what's being said, and everything before it. `core/AmbientTalk.kt` cuts what was heard into talks wherever there were five minutes of silence, and runs one voice's words together. About a day of talk is kept, in `yap_store/turns.json`. It stays on the phone: a Mac makes no use of what a phone heard, so a sync doesn't send it. Forgetting a talk also notes when it was, so that a Mac's lines from that time don't come back with the next sync.
+
+Catch-Up is a button on that page. Tap it, or hold it and slide to how far back to go, which counts from the last thing said. It shows quotes at once, and Gemini Nano's summary takes their place if it's ready. Every line Nano writes has to share words with something that was said, and leads to it; the rest are dropped (`YapQuickRecapEngine.understand`).
 
 ## People
 

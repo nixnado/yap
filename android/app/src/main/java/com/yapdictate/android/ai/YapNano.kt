@@ -19,10 +19,10 @@ import com.google.mlkit.genai.rewriting.Rewriter
 import com.google.mlkit.genai.rewriting.RewriterOptions
 import com.google.mlkit.genai.rewriting.Rewriting
 import com.google.mlkit.genai.rewriting.RewritingRequest
-import com.yapdictate.android.core.YapCatchUpSummary
-import com.yapdictate.android.core.YapCatchUpWindow
+import com.yapdictate.android.core.CatchUpLine
 import com.yapdictate.android.core.YapQuickRecapEngine
 import com.yapdictate.android.core.YapTranscriptTurn
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -190,30 +190,33 @@ object YapNano {
             "transcript. Never invent names, dates, or numbers. Be brief and concrete."
     )
 
+    /** What Gemini Nano made of a talk. [from] is the first line it read: a long talk doesn't all fit. */
+    class Written(val title: String?, val lines: List<CatchUpLine>, val from: YapTranscriptTurn)
+
+    /** The most of a talk it's given at once. */
+    private const val ROOM = 9_000
+
     /**
-     * Abstractive Catch-Up with Gemini Nano. Lines are tagged so the UI can colour decisions,
-     * actions and open questions. Falls back to null (caller keeps the extractive summary).
+     * Sums up what was said, or null if Nano isn't ready, takes too long or answers with nothing
+     * that can be traced back to [read] (see [YapQuickRecapEngine.toRead]).
      */
-    suspend fun catchUp(
-        turns: List<YapTranscriptTurn>,
-        window: YapCatchUpWindow,
-        nowMillis: Long = System.currentTimeMillis(),
-    ): YapCatchUpSummary? {
-        if (!isReady) return null
-        val filtered = YapQuickRecapEngine.filterAndDeduplicate(turns, window, nowMillis)
-        if (filtered.isEmpty()) return null
-        val transcript = filtered.joinToString("\n") { "${it.speaker}: ${it.text.trim()}" }.takeLast(6_000)
+    suspend fun catchUp(read: List<YapTranscriptTurn>): Written? {
+        if (!isReady || YapQuickRecapEngine.isThin(read)) return null
+        var room = ROOM
+        val fits = read.takeLastWhile { room -= it.speaker.length + it.text.length + 8; room >= 0 }
+        if (fits.isEmpty()) return null
+        val transcript = fits.mapIndexed { i, it -> "[${i + 1}] ${it.speaker}: ${it.text.trim()}" }.joinToString("\n")
         val prompt = """
-            Transcript from the last ${window.displayTitle}:
+            Transcript, with numbered lines:
             $transcript
 
             Reply in exactly this format, with no other text:
-            Headline: <at most 8 words>
-            - Decision: <what was decided>
-            - Action: <who will do what>
-            - Question: <what is still open>
-            - Context: <other key point>
-            Use 2 to 4 bullet lines and only the kinds that actually occur. Each bullet under 20 words.
+            Headline: <what it was about, at most 7 words>
+            - Decision: <what was decided> [line number]
+            - Action: <who will do what> [line number]
+            - Question: <what is still open> [line number]
+            - Context: <other key point> [line number]
+            Use 2 to 5 bullet lines and only the kinds that actually occur. Each bullet under 20 words.
         """.trimIndent()
 
         val text = withTimeoutOrNull(25_000) {
@@ -225,29 +228,9 @@ object YapNano {
                         maxOutputTokens = 256
                     }
                 ).candidates.firstOrNull()?.text
-            }.onFailure { Log.w(TAG, "catch-up failed", it) }.getOrNull()
+            }.onFailure { if (it is CancellationException) throw it; Log.w(TAG, "catch-up failed", it) }.getOrNull()
         } ?: return null
-
-        var headline: String? = null
-        val bullets = ArrayList<String>()
-        for (raw in text.lines()) {
-            val line = raw.trim().trimStart('-', '•', '*', ' ')
-            if (line.isBlank()) continue
-            when {
-                line.startsWith("Headline:", ignoreCase = true) -> headline = line.substringAfter(':').trim()
-                line.startsWith("Decision:", ignoreCase = true) -> bullets += "Decision: " + line.substringAfter(':').trim()
-                line.startsWith("Action:", ignoreCase = true) -> bullets += "Action: " + line.substringAfter(':').trim()
-                line.startsWith("Question:", ignoreCase = true) -> bullets += "Open Q: " + line.substringAfter(':').trim()
-                line.startsWith("Context:", ignoreCase = true) -> bullets += line.substringAfter(':').trim()
-            }
-        }
-        if (bullets.isEmpty()) return null
-
-        val base = YapQuickRecapEngine.summarize(turns, window, nowMillis)
-        return base.copy(
-            headline = headline?.takeIf { it.isNotBlank() } ?: base.headline,
-            bullets = bullets.take(4),
-            engineDescription = "Gemini Nano · on-device",
-        )
+        val (title, lines) = YapQuickRecapEngine.understand(text, fits)
+        return if (lines.isEmpty()) null else Written(title, lines, fits.first())
     }
 }

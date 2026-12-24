@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.util.concurrent.Executors
 
 /**
  * Shared local JSON repository accessed directly by the main Compose app, YapKeyboard IME,
@@ -35,6 +36,8 @@ class YapRepository internal constructor(private val dir: File, private val now:
     private val historyFile = File(dir, "history.json")
     private val turnsFile = File(dir, "turns.json")
     private val bookmarksFile = File(dir, "bookmarks.json")
+    private val forgottenFile = File(dir, "forgotten.json")
+    private val turnsWriter = Executors.newSingleThreadExecutor { Thread(it, "yap-turns").apply { isDaemon = true } }
     private val settingsFile = File(dir, "settings.json")
     private val syncFile = File(dir, "sync.json")
     private val clipboardFile = File(dir, "clipboard.json")
@@ -50,6 +53,8 @@ class YapRepository internal constructor(private val dir: File, private val now:
 
     private val _bookmarks = MutableStateFlow(readJson<List<YapMomentBookmark>>(bookmarksFile) ?: emptyList())
     val bookmarks: StateFlow<List<YapMomentBookmark>> = _bookmarks.asStateFlow()
+
+    private val _forgotten = MutableStateFlow(readJson<List<ForgottenSpan>>(forgottenFile) ?: emptyList())
 
     private val _settings = MutableStateFlow(readJson<YapSettings>(settingsFile) ?: YapSettings())
     val settings: StateFlow<YapSettings> = _settings.asStateFlow()
@@ -94,7 +99,12 @@ class YapRepository internal constructor(private val dir: File, private val now:
     val isMeetingOpen: Boolean
         get() = _isAmbientListening.value && _activeMeetingStartedAt.value != null && !_settings.value.privacyLockEnabled
 
+    private val _ambientSince = MutableStateFlow<Long?>(null)
+    /** When it began listening, or null while it isn't. */
+    val ambientSince: StateFlow<Long?> = _ambientSince.asStateFlow()
+
     fun setAmbientState(listening: Boolean, meetingStartedAt: Long? = _activeMeetingStartedAt.value) {
+        if (listening != _isAmbientListening.value) _ambientSince.value = if (listening) now() else null
         _isAmbientListening.value = listening
         _activeMeetingStartedAt.value = meetingStartedAt
     }
@@ -231,12 +241,12 @@ class YapRepository internal constructor(private val dir: File, private val now:
             timestampMillis = timestampMillis,
             speakerKey = speakerKey,
         )
-        _turns.change(turnsFile) { turns -> (turns + turn).sortedBy { it.timestampMillis }.takeLast(500) }
+        changeTurns { turns -> (turns + turn).sortedBy { it.timestampMillis }.takeLast(TURNS_KEPT) }
         return turn
     }
 
     fun updateTurn(id: String, transform: (YapTranscriptTurn) -> YapTranscriptTurn) {
-        _turns.change(turnsFile) { turns -> turns.map { if (it.id == id) transform(it) else it } }
+        changeTurns { turns -> turns.map { if (it.id == id) transform(it) else it } }
     }
 
     fun addBookmark(note: String = ""): YapMomentBookmark {
@@ -256,7 +266,7 @@ class YapRepository internal constructor(private val dir: File, private val now:
 
     /** Rename a voice everywhere it appears (by cluster key, or by its old label for older turns). */
     fun renameSpeaker(key: String?, oldName: String, newName: String) {
-        _turns.change(turnsFile) { turns ->
+        changeTurns { turns ->
             turns.map { if ((key != null && it.speakerKey == key) || (key == null && it.speaker == oldName)) it.copy(speaker = newName) else it }
         }
     }
@@ -265,14 +275,44 @@ class YapRepository internal constructor(private val dir: File, private val now:
     fun mergeSpeakers(fromKeys: List<String>, toKey: String, toName: String) {
         if (fromKeys.isEmpty()) return
         val keys = fromKeys.toSet()
-        _turns.change(turnsFile) { turns ->
+        changeTurns { turns ->
             turns.map { if (it.speakerKey in keys || it.speakerKey == toKey) it.copy(speakerKey = toKey, speaker = toName) else it }
         }
     }
 
-    fun clearTimeline(): Unit = synchronized(lock) {
-        _turns.change(turnsFile) { emptyList() }
-        _bookmarks.change(bookmarksFile) { emptyList() }
+    /** Everything that was heard is forgotten, and what a Mac heard up to now doesn't come back with a sync. */
+    fun clearTimeline() = forgetTalk(0, maxOf(now(), _turns.value.maxOfOrNull { it.timestampMillis } ?: 0, _bookmarks.value.maxOfOrNull { it.timestampMillis } ?: 0))
+
+    /** Forgets what was said and marked between these two moments. Off the disk too, by the time it returns. */
+    fun forgetTalk(fromMillis: Long, toMillis: Long) {
+        synchronized(lock) {
+            _forgotten.change(forgottenFile) { spans ->
+                // One that covers others takes their place.
+                (spans.filterNot { it.from >= fromMillis && it.to <= toMillis } + ForgottenSpan(fromMillis, toMillis)).takeLast(200)
+            }
+            changeTurns { turns -> turns.filterNot { it.timestampMillis in fromMillis..toMillis } }
+            _bookmarks.change(bookmarksFile) { marks -> marks.filterNot { it.timestampMillis in fromMillis..toMillis } }
+        }
+        flushTurns()
+    }
+
+    private var turnsWaiting = false
+
+    /**
+     * What was heard is a long file by the end of a day, and gets another line every few seconds. It's
+     * written by a thread of its own, so nothing on screen waits for it, and once for several changes.
+     */
+    private fun changeTurns(transform: (List<YapTranscriptTurn>) -> List<YapTranscriptTurn>): Unit = synchronized(lock) {
+        _turns.value = transform(_turns.value)
+        if (!turnsWaiting) {
+            turnsWaiting = true
+            turnsWriter.execute { writeJson(turnsFile, synchronized(lock) { turnsWaiting = false; _turns.value }) }
+        }
+    }
+
+    /** Waits until what was heard is on the disk. Not to be called while holding [lock]. */
+    internal fun flushTurns() {
+        turnsWriter.submit {}.get()
     }
 
     fun seedSampleConversation() {
@@ -307,7 +347,7 @@ class YapRepository internal constructor(private val dir: File, private val now:
                 soundTags = listOf(YapSoundTag.FOCUS)
             )
         )
-        _turns.change(turnsFile) { turns -> (turns + sample).sortedBy { it.timestampMillis }.takeLast(500) }
+        changeTurns { turns -> (turns + sample).sortedBy { it.timestampMillis }.takeLast(TURNS_KEPT) }
     }
 
     fun updateSettings(transform: (YapSettings) -> YapSettings): Unit = synchronized(lock) {
@@ -369,8 +409,10 @@ class YapRepository internal constructor(private val dir: File, private val now:
 
         // 2. Union ambient turns by ID
         val turnMap = _turns.value.associateBy { it.id }.toMutableMap()
+        val forgotten = _forgotten.value
         for (remote in response.ambientTurns) {
-            if (!turnMap.containsKey(remote.id)) {
+            val at = (remote.timestamp * 1000.0).toLong()
+            if (!turnMap.containsKey(remote.id) && forgotten.none { at in it.from..it.to }) {
                 turnMap[remote.id] = YapTranscriptTurn(
                     id = remote.id,
                     speaker = remote.speaker,
@@ -381,8 +423,8 @@ class YapRepository internal constructor(private val dir: File, private val now:
                 )
             }
         }
-        val mergedTurns = turnMap.values.sortedBy { it.timestampMillis }.takeLast(500)
-        _turns.change(turnsFile) { mergedTurns }
+        val mergedTurns = turnMap.values.sortedBy { it.timestampMillis }.takeLast(TURNS_KEPT)
+        changeTurns { mergedTurns }
 
         // 3. Last-write-wins vocabulary & snippets
         updateSettings { current ->
@@ -469,6 +511,8 @@ class YapRepository internal constructor(private val dir: File, private val now:
     companion object {
         /** How often expired clips are looked for while Yap is running. */
         const val CLIPBOARD_SWEEP_MS = 10 * 60_000L
+        /** Lines of talk that are kept, about a day's worth. The oldest go first. */
+        const val TURNS_KEPT = 4_000
         private const val CLOCK_SLACK_MS = 60_000L
     }
 }

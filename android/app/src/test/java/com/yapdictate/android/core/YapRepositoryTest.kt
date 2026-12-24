@@ -182,6 +182,7 @@ class YapRepositoryTest {
         }.forEach { it.join() }
         broke.get()?.let { throw it }
 
+        repo.flushTurns()
         // In memory, and read back from the disk by the next Yap to start.
         for (seen in listOf(repo, repository())) {
             val dictations = seen.history.value.map { it.formattedText }.toSet()
@@ -206,6 +207,46 @@ class YapRepositoryTest {
         repo.deleteDictation(item.id)
         repo.mergeSyncResponse(YapSyncResponse(dictations = listOf(YapSyncDictationWire(item.id, "gone", "gone", now / 1000.0, "app", 1))))
         assertEquals(emptyList<YapDictationItem>(), repo.history.value)
+    }
+
+    // ---------- what was heard ----------
+
+    private fun YapRepository.heard() = turns.value.map { it.text }
+    private fun fromMac(vararg at: Long) = YapSyncResponse(ambientTurns = at.map { YapSyncAmbientTurnWire("MAC-$it", "Sam", "mac $it", it / 1000.0, "ambient") })
+
+    @Test fun aForgottenTalkIsGoneFromTheDiskAndStaysGone() {
+        val repo = repository()
+        repo.addTurn("before", timestampMillis = now)
+        repo.addTurn("private", timestampMillis = now + 1_000)
+        repo.mergeSyncResponse(fromMac(now + 2_000))
+        repo.addTurn("after", timestampMillis = now + 9_000)
+        repo.forgetTalk(now + 1_000, now + 2_000)
+        assertEquals(listOf("before", "after"), repo.heard())
+        assertFalse("private" in File(folder.root, "turns.json").readText())
+        // The Mac still has its line, and sends it again to a Yap that has been restarted since.
+        val later = repository()
+        later.mergeSyncResponse(fromMac(now + 2_000, now + 3_000))
+        assertEquals(listOf("before", "mac ${now + 3_000}", "after"), later.heard())
+    }
+
+    @Test fun forgettingEverythingTakesMarksToo() {
+        val repo = repository()
+        // One from a clock that was fast.
+        repo.addTurn("said", timestampMillis = now + 5_000)
+        repo.addBookmark()
+        repo.clearTimeline()
+        assertEquals("[]", File(folder.root, "turns.json").readText())
+        assertEquals("[]", File(folder.root, "bookmarks.json").readText())
+        repo.mergeSyncResponse(fromMac(now + 5_000, now + 6_000))
+        assertEquals(1, repo.heard().size)
+    }
+
+    @Test fun aDaysTalkIsKeptAndTheOldestGoesFirst() {
+        val repo = repository()
+        repeat(YapRepository.TURNS_KEPT + 3) { repo.addTurn("$it", timestampMillis = now + it) }
+        repo.flushTurns()
+        assertEquals("3", repo.heard().first())
+        assertEquals(YapRepository.TURNS_KEPT, repository().turns.value.size)
     }
 
     /** Notifications stay up while it's locked, and are all still there when it comes off. */

@@ -7,6 +7,11 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
+enum class CatchUpKind(val label: String) { DECISION("Decided"), ACTION("To do"), QUESTION("Still open"), POINT("Said") }
+
+/** One line of a Catch-Up, and what was said that it comes from. */
+data class CatchUpLine(val kind: CatchUpKind, val text: String, val from: YapTranscriptTurn)
+
 /**
  * 5 / 10 / 15 minute Quick Catch-Up extractive summarizer ported from YapCore's YapQuickRecapEngine.
  */
@@ -69,6 +74,24 @@ object YapQuickRecapEngine {
         val speakerWord = if (speakersOrdered.size == 1) "1 speaker" else "${speakersOrdered.size} speakers"
         val headline = "$contextLabel · $turnWord across $speakerWord"
 
+        val bullets = best(filtered).map { formatBullet(it) }
+
+        return YapCatchUpSummary(
+            window = window,
+            generatedAtMillis = nowMillis,
+            headline = headline,
+            bullets = bullets,
+            turnCount = filtered.size,
+            speakerCount = speakersOrdered.size,
+            speakers = speakersOrdered,
+            timeSpanDescription = formatTimeSpan(filtered, window),
+            engineDescription = "On-device extractive",
+            isPrivacyLocked = false
+        )
+    }
+
+    /** The few that say the most, in the order they were said. */
+    private fun best(filtered: List<YapTranscriptTurn>): List<YapTranscriptTurn> {
         val total = max(1, filtered.size)
         val scored = filtered.mapIndexed { idx, turn ->
             var score = 1.0
@@ -93,26 +116,76 @@ object YapQuickRecapEngine {
         }
 
         val targetCount = if (filtered.size == 1) 1 else min(4, max(2, (filtered.size + 1) / 2 + 1))
-        val selected = scored
+        return scored
             .sortedWith(compareByDescending<Triple<Int, YapTranscriptTurn, Double>> { it.third }.thenByDescending { it.first })
             .take(targetCount)
             .sortedBy { it.first }
+            .map { it.second }
+    }
 
-        val bullets = selected.map { formatBullet(it.second) }
+    // ---------- Catch-Up on the Ambient page ----------
 
-        return YapCatchUpSummary(
-            window = window,
-            generatedAtMillis = nowMillis,
-            headline = headline,
-            bullets = bullets,
-            turnCount = filtered.size,
-            speakerCount = speakersOrdered.size,
-            speakers = speakersOrdered,
-            timeSpanDescription = formatTimeSpan(filtered, window),
-            engineDescription = "On-device extractive",
-            isPrivacyLocked = false
+    /** [lines] without what was heard twice, each voice's words run together. */
+    fun toRead(lines: List<YapTranscriptTurn>): List<YapTranscriptTurn> = AmbientTalk.flow(dedupe(lines)).map { it.turn }
+
+    /** What mattered most in [read], word for word. */
+    fun quotes(read: List<YapTranscriptTurn>): List<CatchUpLine> = best(read).map {
+        CatchUpLine(
+            when {
+                YapSoundTag.DECISION in it.soundTags -> CatchUpKind.DECISION
+                YapSoundTag.ACTION_ITEM in it.soundTags -> CatchUpKind.ACTION
+                YapSoundTag.QUESTION in it.soundTags || it.text.trim().endsWith("?") -> CatchUpKind.QUESTION
+                else -> CatchUpKind.POINT
+            },
+            shorten(it.text.trim().replace("\n", " ")), it
         )
     }
+
+    /** Too little to sum up. A model given this few words makes things up. */
+    fun isThin(read: List<YapTranscriptTurn>): Boolean = read.sumOf { words(it.text).size } < MIN_WORDS
+
+    /**
+     * Reads what a model wrote back: a title, and lines that each name the numbered line of [read]
+     * they came from. One whose number is missing or wrong goes with the line that shares the most
+     * words with it, and one that shares none with anything that was said is left out.
+     */
+    fun understand(written: String, read: List<YapTranscriptTurn>): Pair<String?, List<CatchUpLine>> {
+        var title: String? = null
+        val lines = ArrayList<CatchUpLine>()
+        for (raw in written.lines()) {
+            val line = raw.trim().trimStart('-', '•', '*', ' ')
+            val said = line.substringAfter(':', "").trim()
+            if (said.isEmpty()) continue
+            val kind = when (line.substringBefore(':').trim().trim('*').lowercase(Locale.ROOT)) {
+                "headline" -> { title = said.trim('*', ' ', '"').trimEnd('.').ifEmpty { null }; continue }
+                "decision" -> CatchUpKind.DECISION
+                "action" -> CatchUpKind.ACTION
+                "question" -> CatchUpKind.QUESTION
+                "context" -> CatchUpKind.POINT
+                else -> continue
+            }
+            val text = said.replace(source, "").replace(Regex("\\s+"), " ").trim().trim('*', ' ')
+            if (text.isEmpty()) continue
+            val named = source.find(said)?.groupValues?.get(1)?.toIntOrNull()?.let { read.getOrNull(it - 1) }
+            val about = words(text).toSet()
+            fun shared(turn: YapTranscriptTurn) = about.count { it in words(turn.text) || it in words(turn.speaker) }
+            val from = named?.takeIf { shared(it) > 0 } ?: read.maxByOrNull { shared(it) }?.takeIf { shared(it) > 0 } ?: continue
+            lines += CatchUpLine(kind, text, from)
+        }
+        return title to lines.take(MAX_LINES)
+    }
+
+    private val source = Regex("""\s*(?:\[\s*(?:lines?\s*)?|\(\s*lines?\s*)(\d+)[^\])]*[\])]""", RegexOption.IGNORE_CASE)
+    private val small = setOf(
+        "the", "and", "that", "this", "with", "for", "was", "were", "are", "will", "would", "have", "has", "had", "they", "them", "their", "there",
+        "about", "what", "who", "when", "how", "not", "but", "you", "your", "from", "into", "speaker", "should", "could", "can", "does", "did", "its"
+    )
+    private const val MIN_WORDS = 12
+    private const val MAX_LINES = 5
+
+    /** The words that say something. */
+    private fun words(text: String): List<String> =
+        text.lowercase(Locale.ROOT).split(Regex("[^\\p{L}\\p{N}]+")).filter { (it.length > 2 || it.any(Char::isDigit)) && it !in small }
 
     fun filterAndDeduplicate(
         turns: List<YapTranscriptTurn>,
@@ -123,11 +196,14 @@ object YapQuickRecapEngine {
         val inWindow = turns
             .filter { it.timestampMillis >= cutoff && it.timestampMillis <= nowMillis + 2_000L }
             .sortedBy { it.timestampMillis }
+        return dedupe(inWindow)
+    }
 
+    private fun dedupe(turns: List<YapTranscriptTurn>): List<YapTranscriptTurn> {
         val result = mutableListOf<YapTranscriptTurn>()
         val seen = mutableListOf<Triple<String, String, Long>>()
 
-        for (turn in inWindow) {
+        for (turn in turns) {
             val trimmed = turn.text.trim()
             if (trimmed.isEmpty()) continue
             val normalized = normalizeForDedup(trimmed)
@@ -162,19 +238,20 @@ object YapQuickRecapEngine {
 
     private fun formatBullet(turn: YapTranscriptTurn): String {
         val clean = turn.text.trim().replace("\n", " ")
-        val shortened = if (clean.length > 135) {
-            val cut = clean.take(132)
-            val space = cut.lastIndexOf(' ')
-            (if (space > 0) cut.take(space) else cut) + "…"
-        } else {
-            clean
-        }
+        val shortened = shorten(clean)
         return when {
             YapSoundTag.DECISION in turn.soundTags -> "Decision (${turn.speaker}): $shortened"
             YapSoundTag.ACTION_ITEM in turn.soundTags -> "Action (${turn.speaker}): $shortened"
             YapSoundTag.QUESTION in turn.soundTags || shortened.endsWith("?") -> "Open Q (${turn.speaker}): $shortened"
             else -> "${turn.speaker}: $shortened"
         }
+    }
+
+    private fun shorten(text: String): String {
+        if (text.length <= 135) return text
+        val cut = text.take(132)
+        val space = cut.lastIndexOf(' ')
+        return (if (space > 0) cut.take(space) else cut) + "…"
     }
 
     private fun formatTimeSpan(turns: List<YapTranscriptTurn>, window: YapCatchUpWindow): String {

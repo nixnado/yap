@@ -12,6 +12,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -43,12 +44,12 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.StickyNote2
 import androidx.compose.material.icons.automirrored.rounded.StickyNote2
-import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Hearing
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Mic
@@ -94,7 +95,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.Lifecycle
 import com.yapdictate.android.gestures.YapGestures
 import kotlinx.coroutines.CompletableDeferred
-import com.yapdictate.android.ui.screens.CatchUpScreen
+import com.yapdictate.android.ui.screens.AmbientScreen
 import com.yapdictate.android.ui.screens.DictateScreen
 import com.yapdictate.android.ui.screens.HistoryScreen
 import com.yapdictate.android.ui.screens.NotesScreen
@@ -108,7 +109,7 @@ enum class YapTab(val label: String, val icon: ImageVector, val selectedIcon: Im
     People("People", Icons.Outlined.Group, Icons.Rounded.Group),
     Notes("Notes", Icons.AutoMirrored.Outlined.StickyNote2, Icons.AutoMirrored.Rounded.StickyNote2),
     History("History", Icons.Outlined.History, Icons.Rounded.History),
-    CatchUp("Catch-Up", Icons.Outlined.AutoAwesome, Icons.Rounded.AutoAwesome),
+    Ambient("Ambient", Icons.Outlined.Hearing, Icons.Rounded.Hearing),
     Settings("Settings", Icons.Outlined.Tune, Icons.Rounded.Tune),
 }
 
@@ -125,6 +126,8 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         val TabKey = ActionParameters.Key<String>("yap.tab")
+        /** The Ambient page, and the same with Catch-Up open on it. */
+        const val TAB_AMBIENT = "ambient"
         const val TAB_CATCH_UP = "catchup"
         const val EXTRA_REQUEST_MIC = "yap.requestMic"
         const val EXTRA_NOTE = "yap.note"
@@ -285,12 +288,16 @@ class MainActivity : ComponentActivity() {
         fromPerson = false
     }
 
+    /** Catch-Up was asked for from outside, and opens once the Ambient page is there. */
+    var openCatchUp by mutableStateOf(false)
+
     /** Something to say as soon as there's a screen to say it on. */
     var notice by mutableStateOf<String?>(null)
 
     private fun handleIntent(intent: Intent?) {
-        if (intent?.getStringExtra(TabKey.name) == TAB_CATCH_UP) tab = YapTab.CatchUp
-        if (intent?.data?.host == "catchup") tab = YapTab.CatchUp
+        val page = intent?.getStringExtra(TabKey.name) ?: intent?.data?.host
+        if (page == TAB_AMBIENT || page == TAB_CATCH_UP) tab = YapTab.Ambient
+        if (page == TAB_CATCH_UP) openCatchUp = true
         intent?.getStringExtra(EXTRA_NOTE)?.let {
             tab = YapTab.Notes
             openNote = it
@@ -301,7 +308,7 @@ class MainActivity : ComponentActivity() {
         }
         if (intent?.getBooleanExtra(EXTRA_REQUEST_MIC, false) == true) requestMic()
         if (intent?.getBooleanExtra(EXTRA_CAPTURE_REFUSED, false) == true) {
-            notice = "Android only allows the microphone while Yap is on screen. Tap Start listening."
+            notice = "Android only allows the microphone while Yap is on screen. Tap the ear to start."
         }
     }
 
@@ -365,6 +372,10 @@ private fun YapRoot(
     val docked = !inNote && !inPerson && !typing
     LaunchedEffect(tab) { dock.folded = false }
 
+    // While Ambient listens, its page is another colour, and what thins out at the edges goes with it.
+    val listening by activity.yap.repository.isAmbientListening.collectAsState()
+    val ground by animateColorAsState(if (tab == YapTab.Ambient && listening && !locked) colors.primaryContainer else colors.surface, tween(420), label = "ground")
+
     val edges = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
     val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
     val way = LocalLayoutDirection.current
@@ -395,7 +406,7 @@ private fun YapRoot(
                         YapTab.Notes -> NotesScreen(activity, snackbar, activity.openNote, onOpen = activity::noteOpened)
                         YapTab.People -> PeopleScreen(activity, snackbar, activity.openPerson, resumeTick, onOpen = { activity.openPerson = it })
                         YapTab.History -> HistoryScreen(activity, snackbar)
-                        YapTab.CatchUp -> CatchUpScreen(activity)
+                        YapTab.Ambient -> AmbientScreen(activity)
                         YapTab.Settings -> SettingsScreen(activity, setup, resumeTick)
                     }
                 }
@@ -407,13 +418,14 @@ private fun YapRoot(
             val veil by animateFloatAsState(if (inNote || inPerson) 0f else 1f, shade, label = "veil")
             Box(
                 Modifier.fillMaxWidth().height(edges.calculateTopPadding() + 8.dp).graphicsLayer { alpha = veil }
-                    .background(Brush.verticalGradient(0f to colors.surface.copy(alpha = 0.94f), 0.55f to colors.surface.copy(alpha = 0.75f), 1f to colors.surface.copy(alpha = 0f)))
+                    .background(Brush.verticalGradient(0f to ground.copy(alpha = 0.94f), 0.55f to ground.copy(alpha = 0.75f), 1f to ground.copy(alpha = 0f)))
             )
 
-            val under by animateFloatAsState(if (docked && !dock.folded) 1f else 0f, shade, label = "under")
+            // Ambient has buttons of its own down there, and does this behind them.
+            val under by animateFloatAsState(if (docked && !dock.folded && (tab != YapTab.Ambient || locked)) 1f else 0f, shade, label = "under")
             Box(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(edges.calculateBottomPadding() + DockRoom + 12.dp).graphicsLayer { alpha = under }
-                    .background(Brush.verticalGradient(0f to colors.surface.copy(alpha = 0f), 0.5f to colors.surface.copy(alpha = 0.7f), 1f to colors.surface.copy(alpha = 0.94f)))
+                    .background(Brush.verticalGradient(0f to ground.copy(alpha = 0f), 0.5f to ground.copy(alpha = 0.7f), 1f to ground.copy(alpha = 0.94f)))
             )
 
             val clear by animateDpAsState(if (docked) DockRoom else if (inNote || inPerson) 60.dp else 8.dp, label = "clear")

@@ -358,7 +358,7 @@ private fun SettingsHub(
                 YapSegmentedSwitchRow(
                     index = 1, count = 2,
                     title = "Privacy Lock",
-                    subtitle = "Hide Catch-Up, your people and their messages, and stop all listening",
+                    subtitle = "Hide Ambient, your people and their messages, and stop all listening",
                     checked = settings.privacyLockEnabled,
                     onCheckedChange = { v -> repo.updateSettings { it.copy(privacyLockEnabled = v) } },
                 )
@@ -463,7 +463,7 @@ private fun DictationSection(activity: MainActivity) {
         }
         YapSegmentedSwitchRow(
             1, 2, "Flip to pause",
-            "Turn the phone face down to pause Catch-Up, face up to resume",
+            "Turn the phone face down to pause Ambient, face up to resume",
             settings.flipToPause,
         ) { v ->
             repo.updateSettings { it.copy(flipToPause = v) }
@@ -512,7 +512,7 @@ private fun SpeechPrivacySection(activity: MainActivity) {
             text = {
                 Text(
                     "When this phone can't recognize speech itself, Yap would use Android's default recognizer. " +
-                        "It may send the audio of what you say, and of people near you during Catch-Up, to Google.\n\n" +
+                        "It may send the audio of what you say, and of people near you while Ambient listens, to Google.\n\n" +
                         "To stay offline, download your language in On-device AI & Voices, or pair your Mac."
                 )
             },
@@ -677,8 +677,8 @@ private fun VoicesSection() {
             colors = yapSegmentedItemColors(),
         ) {
             Text(
-                if (voices.isEmpty()) "Name a speaker in Catch-Up and Yap will recognise their voice on-device from then on."
-                else "Recognised automatically in Catch-Up. Voice prints never leave your phone.",
+                if (voices.isEmpty()) "Name a voice in Ambient and Yap will recognise it on-device from then on."
+                else "Recognised automatically in Ambient. Voice prints never leave your phone.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
