@@ -142,7 +142,7 @@ class YapChats(private val context: Context, private val repository: YapReposito
     }
 
     /** Opens the chat itself if there's a way to, or else its app. */
-    fun open(chat: ChatLink, from: android.app.Activity): Boolean {
+    fun open(chat: ChatLink, from: Context): Boolean {
         val chatItself = ways[chat.app to chat.key]?.open
         if (chatItself != null) {
             val sent = runCatching {

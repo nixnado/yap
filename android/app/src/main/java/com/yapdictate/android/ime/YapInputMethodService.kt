@@ -2,6 +2,7 @@ package com.yapdictate.android.ime
 
 import com.yapdictate.android.service.YapHaptic
 import com.yapdictate.android.core.YapPerson
+import com.yapdictate.android.core.ChatLink
 import com.yapdictate.android.core.SentWatch
 import com.yapdictate.android.core.Guess
 import android.os.SystemClock
@@ -21,6 +22,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -185,9 +188,86 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
         if (who != null) yap.people.used(who.id)
     }
 
+    /** Says who it is if that was the question, brings up what you've said to each other, or shows everyone. */
     fun tapPeople() {
         val who = asking
-        if (who != null) pickPerson(who) else toggleDrawer(KeyboardDrawer.People)
+        if (who != null) pickPerson(who) else if (chatOpen) closeChat() else if (canChat(person)) openChat() else toggleDrawer(KeyboardDrawer.People)
+    }
+
+    // ---- a conversation over the app: see ChatOver ----
+
+    var chatOpen by mutableStateOf(false)
+        private set
+    /** On its way out; [chatGone] follows. */
+    var chatLeaving by mutableStateOf(false)
+        private set
+    /** How far over the keyboard it reaches. */
+    private var chatTallPx = 0
+    /** What you were writing to someone is still there when you come back to them. */
+    private val drafts = HashMap<String, TextFieldState>()
+    val chatSpace: Dp get() = spaceOver(ChatSpace)
+
+    fun canChat(who: YapPerson?): Boolean = who != null && who.chats.isNotEmpty() && settings.peopleChats && !settings.privacyLockEnabled
+
+    fun draftFor(id: String): TextFieldState = drafts.getOrPut(id) { TextFieldState() }
+
+    fun openChat() {
+        yap.haptics.play(YapHaptic.THOCK)
+        if (noteOpen) noteGone()
+        drawer = KeyboardDrawer.None
+        chatLeaving = false
+        chatOpen = true
+    }
+
+    fun closeChat() {
+        if (!chatOpen) return
+        yap.haptics.lightClick()
+        chatLeaving = true
+    }
+
+    fun chatGone() {
+        if (settings.privacyLockEnabled) drafts.clear()
+        chatOpen = false
+        chatLeaving = false
+        chatTallPx = 0
+        noteSized()
+    }
+
+    fun chatReaches(px: Int) {
+        if (px == chatTallPx) return
+        chatTallPx = px
+        noteSized()
+    }
+
+    enum class Sent { YES, NOTHING, REFUSED, IN_APP }
+
+    /**
+     * Sends [who] what you've written, the way [chat]'s notification would. If it can't be answered
+     * like that, it goes in the field of the app you're in when that's the one, or else on the
+     * clipboard as the chat opens. Either way nothing has been sent until you do it there.
+     */
+    fun sendInChat(who: YapPerson, chat: ChatLink): Sent {
+        // What's still being said belongs to this message, not to the next.
+        if (speech.isActive) exitVoiceMode()
+        val draft = draftFor(who.id)
+        val message = draft.text.toString().trim()
+        if (yap.chats.canReply(chat)) {
+            if (message.isEmpty()) return Sent.NOTHING
+            if (!yap.chats.reply(who, chat, message)) return Sent.REFUSED.also { yap.haptics.play(YapHaptic.WOBBLE) }
+            draft.clearText()
+            yap.haptics.dictationLanded()
+            return Sent.YES
+        }
+        val field = super.getCurrentInputConnection()
+        if (message.isNotEmpty() && app == chat.app && field != null) field.commitText(message, 1)
+        else {
+            if (message.isNotEmpty()) yap.copyToClipboard(message)
+            if (!yap.chats.open(chat, this)) return Sent.REFUSED.also { yap.haptics.play(YapHaptic.WOBBLE) }
+        }
+        draft.clearText()
+        yap.haptics.lightClick()
+        closeChat()
+        return Sent.IN_APP
     }
 
     /** Keeps what you send them, where you've asked for your chats to be kept. */
@@ -243,11 +323,12 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
     var noteWritten: NoteEditing? = null
     var noteHeight = NoteUsual
     /** Room over the keyboard for the note to be pulled up into: what the screen has left, up to [NoteSpace]. */
-    val noteSpace: Dp get() {
+    val noteSpace: Dp get() = spaceOver(NoteSpace)
+    private fun spaceOver(most: Dp): Dp {
         val screen = resources.configuration.screenHeightDp
         // The system's strips, below the keyboard and at the top of the screen.
         val strips = (bottomInsetPx + systemSize("status_bar_height")) / resources.displayMetrics.density
-        return (screen - keyboardHeight(screen).value - NoteHeadroomDp - strips).coerceIn(NoteTight.value, NoteSpace.value).dp
+        return (screen - keyboardHeight(screen).value - NoteHeadroomDp - strips).coerceIn(NoteTight.value, most.value).dp
     }
     /** Thrown away while the card is up: deleting one slides the next under your finger, so all can be had back. */
     var notesRemoved by mutableStateOf<List<YapNote>>(emptyList())
@@ -261,6 +342,7 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
     fun toggleNote() {
         yap.haptics.lightClick()
         if (noteOpen) return closeNote()
+        if (chatOpen) chatGone()
         firstNote = desk.lay(personId)
         noteLeaving = false
         noteOpen = true
@@ -506,9 +588,9 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
         // The app may start its field over at any time; the note goes on. Another field means you've left it.
         if (noteInput != null && restarting) return
         leaveField()
-        if (noteOpen && !restarting) {
+        if ((noteOpen || chatOpen) && !restarting) {
             noteInput = null
-            noteGone()
+            if (noteOpen) noteGone() else chatGone()
         }
         // Before the clipboard is looked at: what's first seen from a private field isn't kept.
         yap.clipboard.entered(info.inputType, info.imeOptions)
@@ -574,9 +656,9 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
         // The last moment this is still the field you spoke in: the words on screen in it stay.
         keepLiveTextAndStop()
         leaveField()
-        if (noteOpen) {
+        if (noteOpen || chatOpen) {
             noteInput = null
-            noteGone()
+            if (noteOpen) noteGone() else chatGone()
         }
         drawer = KeyboardDrawer.None
     }
@@ -637,14 +719,15 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
         // Reserve transparent top headroom above the rounded keyboard card so top-row key popups
         // float cleanly over the app without clipping or pushing app content up.
         val density = resources.displayMetrics.density
-        val room = if (noteOpen) noteSpace.value + NoteHeadroomDp else PopupHeadroomDp
+        val room = if (noteOpen) noteSpace.value + NoteHeadroomDp else if (chatOpen) chatSpace.value + NoteHeadroomDp else PopupHeadroomDp
         val baseTop = outInsets.contentTopInsets.coerceAtLeast(0)
         val keysTop = baseTop + (room * density).toInt()
-        // A note lies over the app, which keeps the room it had and has nothing to lay out again.
+        // A note or a conversation lies over the app, which keeps the room it had and has nothing to lay out again.
         outInsets.contentTopInsets = keysTop
         outInsets.visibleTopInsets = keysTop
-        if (noteOpen) {
-            val noteTop = (keysTop - ((minOf(noteHeight, noteSpace - NoteGap) + NoteGap).value * density).toInt()).coerceAtLeast(0)
+        if (noteOpen || chatOpen) {
+            val reach = if (noteOpen) ((minOf(noteHeight, noteSpace - NoteGap) + NoteGap).value * density).toInt() else chatTallPx
+            val noteTop = (keysTop - reach).coerceAtLeast(0)
             outInsets.touchableInsets = Insets.TOUCHABLE_INSETS_REGION
             window.window?.decorView?.let { outInsets.touchableRegion.set(0, noteTop, it.width, it.height) }
         } else {

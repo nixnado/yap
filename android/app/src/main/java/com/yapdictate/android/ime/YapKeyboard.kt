@@ -209,7 +209,7 @@ internal fun YapKeyboard(ime: YapInputMethodService, splash: Splash) {
     var dockLabel by remember { mutableStateOf<DockLabel?>(null) }
     val ribbon = rememberEmojiRibbon(ime)
     val people = rememberPeopleRibbon(ime)
-    val top = if (ime.noteOpen) NoteHeadroomDp.dp + ime.noteSpace else PopupHeadroomDp.dp
+    val top = if (ime.noteOpen) NoteHeadroomDp.dp + ime.noteSpace else if (ime.chatOpen) NoteHeadroomDp.dp + ime.chatSpace else PopupHeadroomDp.dp
     val keyHeight = if (LocalConfiguration.current.screenHeightDp < SHORT_SCREEN_DP) KeyHeightShort else KeyHeight
 
     LaunchedEffect(deckMode) {
@@ -238,6 +238,9 @@ internal fun YapKeyboard(ime: YapInputMethodService, splash: Splash) {
                 rootWidthPx = it.size.width
             }
     ) {
+        // The colour goes from edge to edge, and so do the keys. What you read stays clear of the camera.
+        val sides = with(LocalDensity.current) { PaddingValues(start = ime.cutLeftPx.toDp(), end = ime.cutRightPx.toDp()) }
+        if (ime.chatOpen) ChatOver(ime, bottom = top, curve, sides)
         Column(
             Modifier
                 .fillMaxWidth()
@@ -248,8 +251,6 @@ internal fun YapKeyboard(ime: YapInputMethodService, splash: Splash) {
                 .then(splash.modifier)
                 .padding(bottom = with(LocalDensity.current) { ime.bottomInsetPx.toDp() })
         ) {
-            // The colour goes from edge to edge, and so do the keys. What you read stays clear of the camera.
-            val sides = with(LocalDensity.current) { PaddingValues(start = ime.cutLeftPx.toDp(), end = ime.cutRightPx.toDp()) }
             KeyboardToolbar(ime, deckMode, ribbon, people, onLabel = { dockLabel = it })
             AnimatedContent(
                 targetState = deckMode,
@@ -284,7 +285,7 @@ internal fun YapKeyboard(ime: YapInputMethodService, splash: Splash) {
             }
         }
 
-        if (ime.noteOpen) Box(with(LocalDensity.current) { Modifier.padding(start = ime.cutLeftPx.toDp(), end = ime.cutRightPx.toDp()) }) { NoteCard(ime, bottom = top - NoteGap) }
+        if (ime.noteOpen) Box(Modifier.padding(sides)) { NoteCard(ime, bottom = top - NoteGap) }
 
         // Rendered above the clipped keyboard Column so popups float freely into headroom.
         keyPopup?.let { popup ->

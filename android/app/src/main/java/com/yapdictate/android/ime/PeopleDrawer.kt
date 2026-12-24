@@ -135,6 +135,7 @@ internal fun PeopleDrawer(ime: YapInputMethodService) {
             )
         }
         if (who != null) {
+            if (settings.peopleChats && !settings.privacyLockEnabled) item(key = "said") { LastSaid(ime, who) }
             item(key = "replies") {
                 FlowRow(Modifier.padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     who.replies.forEach { reply -> Chip(reply) { ime.insertReply(reply) } }
@@ -142,7 +143,6 @@ internal fun PeopleDrawer(ime: YapInputMethodService) {
                 }
             }
             item(key = "notes") { TheirNotes(ime, who) }
-            if (settings.peopleChats && !settings.privacyLockEnabled) item(key = "said") { LastSaid(ime, who) }
         }
         val snippets = settings.activeSnippets
         if (snippets.isNotEmpty()) {
@@ -228,7 +228,7 @@ private fun LastSaid(ime: YapInputMethodService, who: YapPerson) {
     val colors = MaterialTheme.colorScheme
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp).clip(RoundedCornerShape(18.dp)).background(colors.surfaceContainerHigh)
-            .clickable(onClickLabel = "All of it") { ime.openPeople(who.id) }.padding(horizontal = 12.dp, vertical = 9.dp),
+            .clickable(onClickLabel = "All of it") { if (ime.canChat(who)) ime.openChat() else ime.openPeople(who.id) }.padding(horizontal = 12.dp, vertical = 9.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         messages.takeLast(2).forEach { m ->

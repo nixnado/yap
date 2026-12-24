@@ -113,4 +113,26 @@ class ChatSenseTest {
         watch.reset()
         assertNull(watch.saw(""))
     }
+
+    // ---------- answering ----------
+
+    private val green = ChatLink("green.app", "g1", "Ana")
+    private val blue = ChatLink("blue.app", "b1", "Ana")
+    private fun wrote(app: String, at: Long) = YapMessage(app, "hi", at)
+
+    @Test fun anAnswerGoesWhereTheyLastWrote() {
+        val both = listOf(green, blue)
+        val said = listOf(wrote("green.app", 1), wrote("blue.app", 2), wrote("since.unlinked", 3))
+        assertEquals(blue, answerThrough(both, said, null) { true })
+        assertEquals("only the other can be answered from here", green, answerThrough(both, said, null) { it == green })
+        assertEquals("neither can: open the one they used", blue, answerThrough(both, said, null) { false })
+        assertEquals("nothing said yet", green, answerThrough(both, emptyList(), null) { true })
+        assertEquals(null, answerThrough(emptyList(), said, null) { true })
+    }
+
+    @Test fun theAppYouPickedWinsWhileItsStillTheirs() {
+        val said = listOf(wrote("blue.app", 2))
+        assertEquals(green, answerThrough(listOf(green, blue), said, green) { it == blue })
+        assertEquals(blue, answerThrough(listOf(blue), said, green) { true })
+    }
 }

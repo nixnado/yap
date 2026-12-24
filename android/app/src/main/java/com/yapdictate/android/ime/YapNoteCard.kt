@@ -97,7 +97,7 @@ internal val NoteUsual = 206.dp
 private val HeaderHeight = 38.dp
 
 /** The keyboard's window never has the focus, but a note in it is what you're writing in. */
-private object Focused : WindowInfo {
+internal object Focused : WindowInfo {
     override val isWindowFocused = true
 }
 

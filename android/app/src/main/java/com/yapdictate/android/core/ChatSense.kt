@@ -77,6 +77,16 @@ class ChatSense(private val now: () -> Long = System::currentTimeMillis) {
 }
 
 /**
+ * Which of someone's [chats] an answer goes through: the one you [picked], or else where they last
+ * wrote, unless only another one can be answered without opening its app. Null if they have none.
+ */
+fun answerThrough(chats: List<ChatLink>, messages: List<YapMessage>, picked: ChatLink?, canReply: (ChatLink) -> Boolean): ChatLink? {
+    if (picked != null && picked in chats) return picked
+    val latest = messages.asReversed().firstNotNullOfOrNull { m -> chats.firstOrNull { it.app == m.app } } ?: chats.firstOrNull() ?: return null
+    return latest.takeIf(canReply) ?: chats.firstOrNull(canReply) ?: latest
+}
+
+/**
  * Notices when what you typed was sent: the field was full and is suddenly empty, though you didn't
  * delete anything. Apps have a send button of their own, so this is all a keyboard gets to see.
  */
