@@ -630,7 +630,7 @@ final class YapAppleSDKQuickWinsTests: XCTestCase {
     private let services = [
         "YapHeadphoneMotionService", "YapPhotoKeeperService", "YapStickerCutoutService", "YapShelfTaggerService",
     ]
-    private let views = ["YapNodToKeepCard", "YapLiftedStickerSheet"]
+    private let views = ["YapNodToKeepCard", "YapLiftedStickerSheet", "YapLiftStickerView"]
 
     func testTheNewFilesAreInTheAppAndInNoExtension() throws {
         let project = try source("Yap.xcodeproj/project.pbxproj")

@@ -128,7 +128,7 @@ public struct YapViewerGestures: Equatable, Sendable {
     public var isScrubbing = false
     /// Words are selected on the photo.
     public var hasSelection = false
-    /// Blocks are being placed.
+    /// Blocks are being placed, or a sticker is being lifted.
     public var isRedacting = false
     public var isInspectorOpen = false
 
