@@ -210,6 +210,19 @@ public enum YapChangelog {
     public static let entries: [YapChangelogEntry] = [
         YapChangelogEntry(
             version: "0.1.88",
+            build: 37,
+            date: "2026-12-26",
+            headline: "Minimal expandable Camera Studio with 9 built-in film stocks & Camera Kits, upgraded iOS Keyboard with horizontal emoji picker, saved stickers & faster taps, 5 new sound packs, and instant Space recognition.",
+            highlights: [
+                YapChangelogHighlight("Camera Studio & Film Kits", "Minimal default top bar expanding into a Camera Studio drawer with 9 built-in 3D-LUT film stocks, .cube LUTs, crimson highlight halation, Push/Pull, 3:2 framing, 35mm/120/Quartz Date rebates, 6 one-tap Camera Kits, viewfinder EV drag, live histogram, and Zero-SDK Quick-Snap sharing.", category: .capture),
+                YapChangelogHighlight("Horizontal Emoji Picker & Saved Stickers", "Native 4-row horizontal Emoji picker with sticky headers, inline recent stickers, and a saved iOS Stickers / Memoji / Genmoji importer in Settings, strictly fail-closed under Privacy Lock.", category: .keyboard),
+                YapChangelogHighlight("Selected-Word Suggestions & Faster Key Taps", "In-place replacement suggestions for selected words with a collapsible Edit toggle, predictive adaptive hitboxes, lift-peel protection, improved two-thumb rollover, and lower typing latency.", category: .keyboard),
+                YapChangelogHighlight("Five New Sound Packs", "Added Pencil, Droplet, Singing Bowl, Split-Flap, and Pixel sound packs with matched iOS/macOS synthesis, dedicated keyboard key cues, and custom haptics.", category: .design),
+                YapChangelogHighlight("Instant Space Recognition", "Frame-1 Apple Vision fingerprints and HMAC place presence recognize your saved Spaces near-instantly on launch.", category: .design)
+            ]
+        ),
+        YapChangelogEntry(
+            version: "0.1.88",
             build: 36,
             date: "2026-12-26",
             headline: "Meet Makima (formerly Lyla): rebuilt with a multi-step 11-tool journal agent, encrypted Mesh chat recall, Grounding v2 citations, and \"Hey Makima\" wake phrase.",
