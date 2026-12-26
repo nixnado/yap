@@ -207,6 +207,14 @@ enum YapSampleMoments {
         UIGraphicsPushContext(context)
         defer { UIGraphicsPopContext() }
         paint(in: context, size: size, hue: 0.55 + 0.3 * part, text: nil, part: part)
+        // A face that walks through, for "Cover It". Apple Vision takes this one for one, on a plain ground.
+        let side = min(size.width, size.height) * 0.5
+        let face = CGRect(x: (size.width - side) * (0.1 + 0.6 * part), y: size.height * 0.5, width: side, height: side)
+        UIColor(white: 0.45, alpha: 1).setFill()
+        context.fill(face)
+        ("\u{1F9D1}\u{1F3FD}" as NSString).draw(
+            at: CGPoint(x: face.minX + side * 0.1, y: face.minY + side * 0.1), withAttributes: [.font: UIFont.systemFont(ofSize: side * 0.68)]
+        )
         ("\(frame / 15)" as NSString).draw(
             at: CGPoint(x: size.width * 0.44, y: size.height * 0.42),
             withAttributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 90, weight: .bold), .foregroundColor: UIColor.white]

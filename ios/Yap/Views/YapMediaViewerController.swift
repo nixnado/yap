@@ -607,15 +607,22 @@ final class YapMediaViewerController: UIViewController, YapMediaViewerHost, UIGe
     }
 
     func redactingChanged() {
-        guard let picture = model.redacting, let moment = model.moment, !model.isPrivacyLocked else {
+        guard model.isPlacingBlocks, let moment = model.moment, !model.isPrivacyLocked else {
             remove(editor)
             editor = nil
             settleChrome(animated: true)
             return
         }
         guard editor == nil else { return }
-        let view = YapRedactionEditor(image: picture, recipe: moment.redaction, onCancel: { [model] in model.endRedacting() }) { [model] recipe in
-            await model.saveBlocks(recipe)
+        let view: AnyView
+        if let session = model.covering {
+            view = AnyView(YapClipCoverEditor(session: session) { [model] in model.endCovering() }.toggleStyle(YapSwitchStyle()))
+        } else if let picture = model.redacting {
+            view = AnyView(YapRedactionEditor(image: picture, recipe: moment.redaction, onCancel: { [model] in model.endRedacting() }) { [model] recipe in
+                await model.saveBlocks(recipe)
+            })
+        } else {
+            return
         }
         let host = UIHostingController(rootView: view.environment(\.colorScheme, .dark).tint(.white))
         host.view.backgroundColor = .black
@@ -630,7 +637,7 @@ final class YapMediaViewerController: UIViewController, YapMediaViewerHost, UIGe
 
     private func coverForSwitcher() {
         guard switcherCover == nil, !model.isPrivacyLocked, let moment = model.moment,
-              moment.isLocked || (model.redacting != nil && moment.isRedacted) else { return }
+              moment.isLocked || (model.isPlacingBlocks && moment.isRedacted) else { return }
         let cover = UIHostingController(rootView: VibePaletteGradient(palette: moment.displayPalette).ignoresSafeArea())
         // Over the sheet as well.
         guard let space = view.window else { return }
@@ -718,7 +725,7 @@ final class YapMediaViewerController: UIViewController, YapMediaViewerHost, UIGe
         gestures.isZooming = pager?.current?.canvas.isZooming == true
         gestures.isScrubbing = model.clip.isScrubbing
         gestures.hasSelection = !model.selection.isEmpty
-        gestures.isRedacting = model.redacting != nil
+        gestures.isRedacting = model.isPlacingBlocks
         gestures.isInspectorOpen = inspector != nil
         return gestures
     }

@@ -151,14 +151,17 @@ private struct YapViewerMoreMenu: View {
                         Button("Remove Lock", systemImage: "lock.slash", action: model.removeLock)
                             .accessibilityIdentifier("visual_detail_remove_lock")
                     }
-                    // A clip has too many pictures to cover one by one, and a locked photo is opened
-                    // for good first.
+                    // A locked one is opened for good first.
                     if !moment.isVideo, !moment.isLocked {
                         Button("Redact…", systemImage: "rectangle.fill.on.rectangle.angled.fill") { model.startRedacting(moment) }
                             .accessibilityIdentifier("visual_detail_redact")
                     }
+                    if moment.isVideo, !moment.isLocked {
+                        Button("Cover It…", systemImage: "rectangle.fill.on.rectangle.angled.fill") { model.startCovering(moment) }
+                            .accessibilityIdentifier("visual_detail_cover")
+                    }
                     if moment.isRedacted, !moment.isLocked {
-                        Button("Remove All Blocks", systemImage: "rectangle.dashed") { model.restoreOriginal(moment) }
+                        Button(moment.isVideo ? "Remove All Covers" : "Remove All Blocks", systemImage: "rectangle.dashed") { model.restoreOriginal(moment) }
                             .accessibilityIdentifier("visual_detail_remove_blocks")
                     }
                 }
@@ -200,6 +203,9 @@ struct YapViewerBottomBar: View {
                 selectionBar
             } else if let pill = model.pill {
                 YapContextPillView(pill: pill) { model.openInspector(atWords: true) }
+            }
+            YapCoverFacesOffer(moment: model.moment, isHidden: !model.isOpen || model.isPlacingBlocks) { faces in
+                if let moment = model.moment { model.startCovering(moment, faces: faces) }
             }
             if height == .compact {
                 // An iPhone on its side: one row, and the picture has the rest.
@@ -406,7 +412,7 @@ struct YapViewerCenterButton: View {
 
     var body: some View {
         let isShown = model.isOpen && clip.momentID == model.currentID && !clip.isPlaying && !clip.isScrubbing
-            && model.redacting == nil && (model.isChromeVisible || clip.hasEnded)
+            && !model.isPlacingBlocks && (model.isChromeVisible || clip.hasEnded)
         ZStack {
             if isShown {
                 Button(action: clip.play) {

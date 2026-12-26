@@ -283,7 +283,9 @@ enum YapVisualVideoProcessor {
     }
 
     /// `nil` when the file is not a movie with a picture in it, or is too short to be one.
-    static func prepare(movieAt url: URL) async -> Prepared? {
+    ///
+    /// - Parameter posterTime: where the poster is taken from, when not a moment in.
+    static func prepare(movieAt url: URL, posterTime: Double? = nil) async -> Prepared? {
         let asset = AVURLAsset(url: url)
         guard let duration = try? await asset.load(.duration),
               let track = try? await asset.loadTracks(withMediaType: .video).first,
@@ -299,7 +301,12 @@ enum YapVisualVideoProcessor {
             width: YapVisualImageProcessor.maxLongEdge, height: YapVisualImageProcessor.maxLongEdge
         )
         // A moment in, where the camera has settled on its exposure.
-        let at = CMTime(seconds: min(0.15, seconds / 2), preferredTimescale: 600)
+        let at = CMTime(seconds: posterTime ?? min(0.15, seconds / 2), preferredTimescale: 600)
+        if posterTime != nil {
+            // That frame, and not a keyframe near it, which can be a black one.
+            generator.requestedTimeToleranceBefore = .zero
+            generator.requestedTimeToleranceAfter = .zero
+        }
         guard let frame = try? await generator.image(at: at).image,
               let poster = YapVisualImageProcessor.prepare(cgImage: frame) else { return nil }
         let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0

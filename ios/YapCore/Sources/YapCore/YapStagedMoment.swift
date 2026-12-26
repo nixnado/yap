@@ -38,6 +38,14 @@ public final class YapStagedMoment: Sendable {
         guard (try? staging.save(jpegData, as: name)) != nil else { return nil }
     }
 
+    /// A place for a clip that is about to be made (`YapVideoRedactionRenderer`). There is no file yet.
+    public init?(movieInTemporary temporary: URL = FileManager.default.temporaryDirectory) {
+        let directory = temporary.appendingPathComponent(Self.directoryName, isDirectory: true)
+        guard let found = try? YapDrawerFolder.descriptor(of: directory, creating: true) else { return nil }
+        close(found)
+        url = directory.appendingPathComponent("\(UUID().uuidString.lowercased()).mov", isDirectory: false)
+    }
+
     /// A card made for sharing (`YapDayCards`). `name` is what whoever gets it sees: letters, digits and
     /// `-`, with something after it so that no two are the same file.
     public init?(card data: Data, name: String, as kind: CardKind, inTemporary temporary: URL = FileManager.default.temporaryDirectory) {

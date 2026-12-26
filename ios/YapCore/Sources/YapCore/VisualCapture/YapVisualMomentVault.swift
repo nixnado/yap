@@ -60,6 +60,10 @@ public struct YapVisualProtection: Codable, Equatable, Sendable {
     /// not the moment is locked.
     public var original: String?
     public var originalOther: String?
+    /// The clip from before its covers. `original` is then its picture from before them.
+    public var originalClip: String?
+    /// How long and how large that clip is, and whether it has sound.
+    public var originalVideo: YapVisualVideo?
     /// What is still to be done about how it was before. `nil` once it is.
     public var unfinished: YapVisualUnfinished?
 
@@ -69,7 +73,7 @@ public struct YapVisualProtection: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case isLocked, lockedAt, photo, other, clip, words, original, originalOther, unfinished
+        case isLocked, lockedAt, photo, other, clip, words, original, originalOther, originalClip, originalVideo, unfinished
     }
 
     /// Without a word on whether it is locked, it is.
@@ -86,11 +90,13 @@ public struct YapVisualProtection: Codable, Equatable, Sendable {
         words = name(.words)
         original = name(.original)
         originalOther = name(.originalOther)
+        originalClip = name(.originalClip)
+        originalVideo = try? c.decodeIfPresent(YapVisualVideo.self, forKey: .originalVideo)
         unfinished = try? c.decodeIfPresent(YapVisualUnfinished.self, forKey: .unfinished)
     }
 
     public var filenames: [String] {
-        [photo, other, clip, words, original, originalOther].compactMap { $0 }
+        [photo, other, clip, words, original, originalOther, originalClip].compactMap { $0 }
     }
 
     public static func newFilename() -> String {
@@ -370,6 +376,8 @@ public extension YapSharedStore {
         var left = YapVisualProtection()
         left.original = protection.original
         left.originalOther = protection.originalOther
+        left.originalClip = protection.originalClip
+        left.originalVideo = protection.originalVideo
         moment.protection = left.filenames.isEmpty ? nil : left
         moment.needsUploadAgain()
         return replace(before, with: moment, made: made)
@@ -510,6 +518,84 @@ public extension YapSharedStore {
         return write(moment, made: made) ? moment : nil
     }
 
+    /// Puts a clip with covers in its pixels in the place of the one without, and a picture of it in the
+    /// place of its picture. Both as they were go to the vault. `redactVisualMoment` for what moves.
+    ///
+    /// - Parameters:
+    ///   - movieURL: the new clip. It is moved, and gone from there when this fails as well.
+    ///   - video: how long and how large it is, and whether it has sound. Its name is made here.
+    ///   - poster: a frame of the new clip, and never one of the old.
+    ///   - visibleText: what is left to read in that frame.
+    @discardableResult
+    func redactVisualClip(
+        id: UUID, recipe: YapVideoRedactionRecipe, movieAt movieURL: URL, video: YapVisualVideo, poster: Data,
+        visibleText: String?, macs: Set<UUID> = []
+    ) -> YapVisualMoment? {
+        commitClipRedaction(of: id, recipe: recipe, movieAt: movieURL, video: video, poster: poster, visibleText: visibleText, macs: macs)
+            .map { finishProtecting($0) }
+    }
+
+    /// The covers up to the record, and nothing after it.
+    internal func commitClipRedaction(
+        of id: UUID, recipe: YapVideoRedactionRecipe, movieAt movieURL: URL, video: YapVisualVideo, poster: Data,
+        visibleText: String?, macs: Set<UUID>
+    ) -> YapVisualMoment? {
+        defer { try? FileManager.default.removeItem(at: movieURL) }
+        // One that is to have no sound and has some is not what was asked for.
+        guard !recipe.isEmpty, !poster.isEmpty, !(recipe.options.removeAudio && video.hasAudio),
+              let before = loadVisualMomentRecords().first(where: { $0.id == id }), !before.isLocked,
+              let filmed = before.video else { return nil }
+        var made: [String] = []
+        var moment = before
+        var protection = before.protection ?? YapVisualProtection()
+        moment.imageFilename = YapVisualMoment.imageFilename(for: UUID())
+        var covered = video
+        covered.filename = YapVisualVideo.filename(for: UUID())
+        do {
+            let saved: Void? = try withSubfolder(Self.visualMomentsDirectoryName) { folder in
+                if protection.originalClip == nil {
+                    // The first covers. Later ones are painted on the same clip.
+                    for name in [before.imageFilename, filmed.filename] {
+                        guard let sealed = try folder.sealCopy(of: name) else { throw YapDrawerStorageError.unreadable }
+                        made.append(sealed)
+                    }
+                    protection.original = made[0]
+                    protection.originalClip = made[1]
+                    protection.originalVideo = filmed
+                }
+                made += [covered.filename, moment.imageFilename]
+                try folder.moveIn(fileAt: movieURL.path, as: covered.filename)
+                try folder.save(poster, as: moment.imageFilename, replacingLinks: true)
+            }
+            guard saved != nil else { return nil }
+        } catch {
+            removeVisualMomentFiles(made)
+            return nil
+        }
+        moment.video = covered
+        moment.protection = protection
+        moment.videoRedaction = recipe
+        // It shows what the covers are over.
+        moment.glimpse = nil
+        moment.ocrText = visibleText
+        moment.needsUploadAgain()
+        let unfinished = unfinished(from: before, to: moment, macs: macs)
+        moment.protection?.unfinished = unfinished
+        return write(moment, made: made) ? moment : nil
+    }
+
+    /// A copy of the clip from before its covers, to place others on. Only for an open moment, as
+    /// `unredactedImageData`.
+    func stageUnredactedClip(
+        of moment: YapVisualMoment, access: YapMomentAccess,
+        inTemporary temporary: URL = FileManager.default.temporaryDirectory
+    ) -> YapStagedMoment? {
+        guard access.open.contains(moment.id), let sealed = moment.protection?.originalClip else { return nil }
+        return (try? withSubfolder(Self.visualMomentsDirectoryName) {
+            try YapStagedMoment(copying: sealed, as: "mov", from: $0, inTemporary: temporary)
+        }) ?? nil
+    }
+
     /// The photo from before its blocks. Only for an open moment, locked or not.
     func unredactedImageData(of moment: YapVisualMoment, access: YapMomentAccess) -> Data? {
         guard access.open.contains(moment.id) else { return nil }
@@ -530,6 +616,13 @@ public extension YapSharedStore {
             let isOut: Bool? = try withSubfolder(Self.visualMomentsDirectoryName) { folder in
                 made.append(moment.imageFilename)
                 guard try folder.openCopy(of: original, as: moment.imageFilename) else { return false }
+                if moment.isVideo {
+                    guard let clip = before.protection?.originalClip, var video = before.protection?.originalVideo else { return false }
+                    video.filename = YapVisualVideo.filename(for: UUID())
+                    made.append(video.filename)
+                    guard try folder.openCopy(of: clip, as: video.filename) else { return false }
+                    moment.video = video
+                }
                 guard let other = before.protection?.originalOther, let name = moment.page?.otherFilename else {
                     moment.page = nil
                     return true
@@ -544,6 +637,7 @@ public extension YapSharedStore {
             return nil
         }
         moment.redaction = nil
+        moment.videoRedaction = nil
         moment.protection = nil
         moment.needsUploadAgain()
         return replace(before, with: moment, made: made)

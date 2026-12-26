@@ -181,7 +181,8 @@ struct YapMomentInspector: View {
         if let video = moment.video {
             facts.append("\(video.durationLabel) · \(video.hasAudio ? "Sound" : "No sound")")
         }
-        if moment.isRedacted { facts.append("Redacted") }
+        if moment.isRedacted { facts.append(moment.isVideo ? "Covered" : "Redacted") }
+        if let black = YapVideoRedactionPlan.blackoutNotice(seconds: moment.videoRedaction?.blackoutSeconds ?? 0) { facts.append(black) }
         if moment.isVideo || moment.isLocked {
             // A clip stays on this iPhone.
             facts.append("Kept on this iPhone")
@@ -204,6 +205,10 @@ struct YapMomentInspector: View {
             if !moment.isVideo, !moment.isLocked {
                 Divider().padding(.leading, 46)
                 row("Redact…", "rectangle.fill.on.rectangle.angled.fill") { model.startRedacting(moment) }
+            }
+            if moment.isVideo, !moment.isLocked {
+                Divider().padding(.leading, 46)
+                row("Cover It…", "rectangle.fill.on.rectangle.angled.fill") { model.startCovering(moment) }
             }
         }
         .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16, style: .continuous))

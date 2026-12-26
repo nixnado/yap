@@ -106,6 +106,8 @@ final class YapVisualCaptureService: ObservableObject {
     /// until then that a copy may be there.
     private var unsavedPhotosCopies: [UUID: YapPhotosCopyRecord] = [:]
     private var holdExpiry: [UUID: Task<Void, Never>] = [:]
+    /// Of the clips that are being covered. Each is shut for good when Privacy Lock comes on.
+    private let coverGates = NSHashTable<YapVideoRedactionGate>.weakObjects()
 
     /// A voice caption is a short note: it ends by itself after a pause, and at the latest
     /// after this long.
@@ -494,6 +496,8 @@ final class YapVisualCaptureService: ObservableObject {
         guard isPrivacyLocked != isLocked else { return }
         isPrivacyLocked = isLocked
         guard isLocked else { return }
+        // A clip that is being covered: whatever it is in the middle of, it ends, and nothing of it stays.
+        coverGates.allObjects.forEach { $0.close() }
         images.forgetAll()
         commitDeletion()
     }
@@ -1313,7 +1317,7 @@ final class YapVisualCaptureService: ObservableObject {
             ])
             // Undone while it was being read: there is nothing left to add the text to.
             guard let current = self.moment(moment.id) else { return }
-            if let text, current.redaction == moment.redaction {
+            if let text, current.redaction == moment.redaction, current.videoRedaction == moment.videoRedaction {
                 if current.isLocked {
                     // Locked meanwhile: the text goes where the rest of it is.
                     self.amendLockedWords(moment.id) { $0.ocrText = text }
@@ -1585,7 +1589,9 @@ final class YapVisualCaptureService: ObservableObject {
     /// opaque blocks in its pixels, the text under them is out of the record, and the Mac is
     /// asked to drop the version it has before it gets this one.
     func redact(_ moment: YapVisualMoment, with recipe: YapRedactionRecipe) async -> Bool {
-        guard !moment.isLocked, !moment.isVideo else { return false }
+        guard !moment.isLocked else { return false }
+        // Blocks on a clip stay where they are for all of it.
+        if moment.isVideo { return await redact(clip: moment, with: YapVideoRedactionRecipe(recipe)) }
         if recipe.isEmpty { return moment.isRedacted ? removeRedaction(moment) : true }
         guard let base = photoForRedaction(of: moment) else { return false }
         // Now, and not once the blocks are painted: what is on its way has the photo without them
@@ -1628,6 +1634,128 @@ final class YapVisualCaptureService: ObservableObject {
         yapLog(.app, "camera.redacted", ["kind": current.kind.rawValue, "blocks": recipe.rects.count])
         mediaSync.uploadPendingSoon(reason: .afterEdit)
         return true
+    }
+
+    // MARK: - Covers Over a Clip
+
+    /// Leave to work on a clip. `nil` under Privacy Lock, and shut as soon as that comes on.
+    func coverGate() -> YapVideoRedactionGate? {
+        guard !isLockedNow(), let gate = YapVideoRedactionGate(store) else { return nil }
+        coverGates.add(gate)
+        return gate
+    }
+
+    /// A copy of the clip covers are placed on: the one from before any, which takes Face ID once there
+    /// are some, or the clip itself.
+    func clipForCovers(of moment: YapVisualMoment) async -> YapStagedMoment? {
+        guard moment.isVideo, !moment.isLocked, !isLockedNow(), access.allowsOriginal(of: moment) else { return nil }
+        let store = store, access = access
+        let copy = await Task.detached(priority: .userInitiated) {
+            moment.isRedacted ? store.stageUnredactedClip(of: moment, access: access) : store.stageVisualMoment(moment, access: access)
+        }.value
+        guard !isLockedNow(), self.access.allowsOriginal(of: moment) else {
+            copy?.remove()
+            return nil
+        }
+        return copy
+    }
+
+    /// Makes the clip anew with its covers in every frame, and without its sound when that is to go. What
+    /// is played, shared and saved from here on is that clip, and its picture is a frame of it. The one
+    /// from before is in the vault.
+    ///
+    /// Privacy Lock is asked before each step and all through the two long ones. Once it is on, nothing
+    /// that was made stays.
+    ///
+    /// - Parameter followed: the copy that was already followed, by what, and what is to be painted.
+    func redact(
+        clip moment: YapVisualMoment, with recipe: YapVideoRedactionRecipe,
+        followed: (clip: URL, gate: YapVideoRedactionGate, plan: YapVideoRedactionPlan)? = nil,
+        progress: @escaping @Sendable (Double) -> Void = { _ in }
+    ) async -> Bool {
+        guard moment.isVideo, !moment.isLocked, !isLockedNow() else { return false }
+        if recipe.isEmpty { return moment.isRedacted ? removeRedaction(moment) : true }
+        let isHeldHere = !hold.isEditing(moment.id)
+        if isHeldHere { beginEditing(moment.id) }
+        defer { if isHeldHere { endEditing(moment.id) } }
+        let startedAt = Date()
+        // Both are deleted however this ends.
+        var copy: YapStagedMoment?
+        let made = YapStagedMoment(movieInTemporary: FileManager.default.temporaryDirectory)
+        defer {
+            copy?.remove()
+            made?.remove()
+        }
+        do {
+            guard let gate = followed?.gate ?? coverGate(), let made else { throw YapVideoRedactionError.locked }
+            try gate.check()
+            let source: URL, plan: YapVideoRedactionPlan
+            if let followed {
+                (source, plan) = (followed.clip, followed.plan)
+            } else {
+                copy = await clipForCovers(of: moment)
+                guard let copy else { throw YapVideoRedactionError.unreadable }
+                source = copy.url
+                plan = try await Task.detached(priority: .userInitiated) {
+                    YapVideoRedactionPlanner.plan(recipe, from: try await YapVisionMaskTracker().track(
+                        recipe.targets, coversEveryFace: recipe.options.coversEveryFace, inMovieAt: source,
+                        isAllowed: { gate.isOpen }, progress: { _ in }
+                    ))
+                }.value
+            }
+            try gate.check()
+            let destination = made.url, removesAudio = recipe.options.removeAudio
+            try await Task.detached(priority: .userInitiated) {
+                try await YapVideoRedactionRenderer.render(
+                    plan, movieAt: source, removeAudio: removesAudio, to: destination, isAllowed: { gate.isOpen }, progress: progress
+                )
+            }.value
+            try gate.check()
+            // Its picture, and the text in that, are the new clip's. Nothing is taken from the old one.
+            let posterTime = plan.posterTime, keepsText = moment.kind.readsText && app?.settings.visualCaptureAutoOCR ?? true
+            guard let prepared = await YapVisualVideoProcessor.prepare(movieAt: destination, posterTime: posterTime),
+                  let sounds = try? await AVURLAsset(url: destination).loadTracks(withMediaType: .audio) else {
+                throw YapVideoRedactionError.notRendered
+            }
+            let poster = prepared.poster.jpegData
+            let text = await Task.detached(priority: .userInitiated) { () -> String? in
+                guard keepsText, let covers = plan.covers(near: posterTime), let picture = YapVisualImageProcessor.decode(poster) else { return nil }
+                return YapRedactionText.visible(YapPageVision.targets(in: picture, faces: false), under: covers)
+            }.value
+            try gate.check()
+            // As it is now: it may have been locked, deleted or covered meanwhile.
+            guard !isLockedNow(), let current = store.loadVisualMoments().first(where: { $0.id == moment.id }), !current.isLocked,
+                  current.video?.filename == moment.video?.filename else { throw YapVideoRedactionError.locked }
+            var kept = recipe
+            kept.blackoutSeconds = plan.blackoutSeconds
+            guard store.redactVisualClip(
+                id: moment.id, recipe: kept, movieAt: destination,
+                video: YapVisualVideo(
+                    filename: "", durationSeconds: prepared.durationSeconds, pixelWidth: prepared.pixelWidth,
+                    pixelHeight: prepared.pixelHeight, hasAudio: !sounds.isEmpty, byteCount: prepared.byteCount
+                ),
+                poster: poster, visibleText: text, macs: mediaSync.macs(thatMayHave: current)
+            ) != nil else { throw YapVideoRedactionError.notRendered }
+            access.close(moment.id)
+            images.forget(filename: current.imageFilename)
+            mediaSync.takeBack(moment.id)
+            hold.settle(moment.id)
+            reload()
+            app?.chats.makima.forget(item: moment.id)
+            app?.refreshCatchUp()
+            // How many and how long, and never where or over what.
+            yapLog(.app, "camera.clip_covered", [
+                "kind": current.kind.rawValue, "covers": recipe.targets.count, "faces": recipe.options.coversEveryFace,
+                "black_frames": plan.blackoutFrames, "frames": plan.grid.count, "sound": !sounds.isEmpty,
+                "ms": Int(Date().timeIntervalSince(startedAt) * 1000)
+            ])
+            mediaSync.uploadPendingSoon(reason: .afterEdit)
+            return true
+        } catch {
+            cancelPhotoSave(of: moment.id)
+            yapLog(.app, "camera.clip_cover_failed", ["why": (error as? YapVideoRedactionError).map { "\($0)" } ?? "other"])
+            return false
+        }
     }
 
     /// Takes the blocks off. Only after Face ID (`openLocked`).
