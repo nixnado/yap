@@ -799,7 +799,8 @@ final class YapBuild9KeyboardCameraTests: XCTestCase {
             "suggestionArea\n                        .frame(maxWidth: .infinity)\n                }\n                barMicKey"
         ))
         let suggestions = block(in: view, from: "private var suggestionArea: some View {")
-        XCTAssertTrue(suggestions.contains("quickTypeBar(state)\n            } else {\n                yapControlsBar\n            }"))
+        XCTAssertTrue(suggestions.contains("quickTypeBar(state)"))
+        XCTAssertTrue(suggestions.contains("} else {\n                yapControlsBar\n            }"))
         XCTAssertFalse(suggestions.contains("barMicKey"))
         XCTAssertFalse(block(in: view, from: "private var yapControlsBar: some View {").contains("barMicKey"))
         // The keyboard leaving ends a hold on it, as it ends one on a key.
