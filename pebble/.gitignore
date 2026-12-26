@@ -1,0 +1,5 @@
+build/
+node_modules/
+.lock-waf*
+# Written by wscript: the address of the Mac this was built on.
+src/pkjs/defaults.json
