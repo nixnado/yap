@@ -354,6 +354,46 @@ public struct YapSpacePinStyle: Codable, Equatable, Hashable, Sendable {
     var isValid: Bool { textScale.isFinite && Self.textScaleRange.contains(textScale) }
 }
 
+/// The thing a pin sticks to, by how it looks: a guitar that was carried across the room is found again in the next scan,
+/// and its note goes with it.
+///
+/// It is there for the device that saw it and for nobody else. The engine keeps it beside the pins, in its own sealed
+/// file, and takes it off a pin before that is signed. There is no word in it for what the thing is.
+public struct YapSpaceObjectAnchor: Codable, Hashable, Sendable, YapperSecret {
+    static let maxBytes = 64 * 1_024
+
+    public let id: UUID
+    /// What a `YapSpaceObjectFeatureExtractor` wrote, and only one of the same version can read.
+    public let featurePrintData: Data
+    public let descriptorVersion: Int
+    /// How large it looked, the longest side first. A mug is not a couch, however alike they look.
+    public let boundingExtentMeters: SIMD3<Float>?
+    public internal(set) var anchorUpdatedAt: Date
+    /// How sure the last scan of the room was: 1 for the very same picture, 0 when it was not found. Nil before there
+    /// was another scan.
+    public internal(set) var lastMatchConfidence: Float?
+    /// How many scans the pin went along with it.
+    public internal(set) var relocationHistoryCount: Int
+
+    public init(
+        id: UUID = UUID(), featurePrintData: Data, descriptorVersion: Int, boundingExtentMeters: SIMD3<Float>? = nil, anchorUpdatedAt: Date = Date(),
+        lastMatchConfidence: Float? = nil, relocationHistoryCount: Int = 0
+    ) {
+        self.id = id
+        self.featurePrintData = featurePrintData
+        self.descriptorVersion = descriptorVersion
+        self.boundingExtentMeters = boundingExtentMeters
+        self.anchorUpdatedAt = YapSpaces.whole(anchorUpdatedAt)
+        self.lastMatchConfidence = lastMatchConfidence
+        self.relocationHistoryCount = relocationHistoryCount
+    }
+
+    var isValid: Bool {
+        (1...Self.maxBytes).contains(featurePrintData.count) && relocationHistoryCount >= 0 && lastMatchConfidence?.isFinite != false
+            && (boundingExtentMeters.map { size in (0..<3).allSatisfy { size[$0].isFinite && size[$0] >= 0 } } ?? true)
+    }
+}
+
 public struct YapSpacePin: Codable, Equatable, Identifiable, Sendable, YapperSecret {
     public enum Content: Codable, Equatable, Sendable {
         case note(String)
@@ -440,6 +480,8 @@ public struct YapSpacePin: Codable, Equatable, Identifiable, Sendable, YapperSec
     public var isViewOnly = true
     /// Not in a snapshot at all, not even as an outline.
     public var hidesFromSnapshots = false
+    /// The thing it sticks to. On this device only: see `forOthers`.
+    public var objectAnchor: YapSpaceObjectAnchor?
 
     init(
         author: String, title: String, content: Content, surface: YapSpaceSurface, place: YapSpaceTransform,
@@ -484,10 +526,22 @@ public struct YapSpacePin: Codable, Equatable, Identifiable, Sendable, YapperSec
             && (1...1_000_000).contains(revision) && changedAt >= createdAt.addingTimeInterval(-1)
     }
 
+    /// As it is signed, and so as anybody else gets it: without what the thing under it looks like.
+    var forOthers: YapSpacePin {
+        var pin = self
+        pin.objectAnchor = nil
+        return pin
+    }
+
+    /// Where it touches what it was put on. One on a table stands on its lower edge.
+    public var foot: SIMD3<Float> {
+        surface == .table ? place.position - [0, displaySize.y * place.scale / 2, 0] : place.position
+    }
+
     /// The place of a pin that was removed. Nothing that was in it.
     func removed(now: Date) -> YapSpacePin {
         var pin = self
-        (pin.title, pin.content, pin.style, pin.isRemoved, pin.keepsInGroup) = ("", .preset(.caret), nil, true, true)
+        (pin.title, pin.content, pin.style, pin.objectAnchor, pin.isRemoved, pin.keepsInGroup) = ("", .preset(.caret), nil, nil, true, true)
         pin.changedAt = now
         pin.revision += 1
         return pin

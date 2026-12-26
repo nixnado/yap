@@ -18,8 +18,8 @@ final class SpacesTwinTests: XCTestCase {
         guard FileManager.default.fileExists(atPath: theirs.path) else { throw XCTSkip("no iOS sources here") }
         func names(_ folder: URL) throws -> Set<String> { Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)) }
         let scene = "YapSpaceScene.swift", shared = try names(mine).filter { $0.hasPrefix("Yap") && $0 != scene }
-        XCTAssertEqual(shared, try names(theirs).subtracting(["YapSpaceFolder.swift", "YapTableChime.swift"]))
-        XCTAssertEqual(shared.count, 12)
+        XCTAssertEqual(shared, try names(theirs).subtracting(["YapSpaceFolder.swift", "YapSpaceObjectSight.swift", "YapTableChime.swift"]))
+        XCTAssertEqual(shared.count, 13)
         for name in shared {
             XCTAssertTrue(try Data(contentsOf: mine.appendingPathComponent(name)) == Data(contentsOf: theirs.appendingPathComponent(name)), name)
         }

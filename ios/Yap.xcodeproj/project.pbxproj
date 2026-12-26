@@ -298,6 +298,7 @@
 		57ACA2000000000000000003 /* YapSpaceScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57ACA1000000000000000003 /* YapSpaceScene.swift */; };
 		57ACA2000000000000000002 /* YapSpaceSamples.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57ACA1000000000000000002 /* YapSpaceSamples.swift */; };
 		57ACA2000000000000000001 /* YapSpacesModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57ACA1000000000000000001 /* YapSpacesModel.swift */; };
+		57ACA200000000000000000E /* YapSpaceObjectAnchorService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57ACA100000000000000000E /* YapSpaceObjectAnchorService.swift */; };
 		4E5AA2000000000000000021 /* YapChatThreadModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000021 /* YapChatThreadModel.swift */; };
 		4E5AA2000000000000000022 /* YapChatNotifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000022 /* YapChatNotifier.swift */; };
 		4E5AA2000000000000000023 /* YapChatVoiceService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000023 /* YapChatVoiceService.swift */; };
@@ -628,6 +629,7 @@
 		57ACA1000000000000000003 /* YapSpaceScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapSpaceScene.swift"; path = "Yap/Views/YapSpaceScene.swift"; sourceTree = "<group>"; };
 		57ACA1000000000000000002 /* YapSpaceSamples.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapSpaceSamples.swift"; path = "Yap/Services/YapSpaceSamples.swift"; sourceTree = "<group>"; };
 		57ACA1000000000000000001 /* YapSpacesModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapSpacesModel.swift"; path = "Yap/Services/YapSpacesModel.swift"; sourceTree = "<group>"; };
+		57ACA100000000000000000E /* YapSpaceObjectAnchorService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapSpaceObjectAnchorService.swift"; path = "Yap/Services/YapSpaceObjectAnchorService.swift"; sourceTree = "<group>"; };
 		4E5AA1000000000000000021 /* YapChatThreadModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapChatThreadModel.swift"; path = "Yap/Services/YapChatThreadModel.swift"; sourceTree = "<group>"; };
 		4E5AA1000000000000000022 /* YapChatNotifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapChatNotifier.swift"; path = "Yap/Services/YapChatNotifier.swift"; sourceTree = "<group>"; };
 		4E5AA1000000000000000023 /* YapChatVoiceService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapChatVoiceService.swift"; path = "Yap/Services/YapChatVoiceService.swift"; sourceTree = "<group>"; };
@@ -1150,6 +1152,7 @@
 				57ACA1000000000000000003 /* YapSpaceScene.swift */,
 				57ACA1000000000000000002 /* YapSpaceSamples.swift */,
 				57ACA1000000000000000001 /* YapSpacesModel.swift */,
+				57ACA100000000000000000E /* YapSpaceObjectAnchorService.swift */,
 				4E5AA1000000000000000021 /* YapChatThreadModel.swift */,
 				4E5AA1000000000000000022 /* YapChatNotifier.swift */,
 				4E5AA1000000000000000023 /* YapChatVoiceService.swift */,
@@ -1939,6 +1942,7 @@
 				57ACA2000000000000000003 /* YapSpaceScene.swift in Sources */,
 				57ACA2000000000000000002 /* YapSpaceSamples.swift in Sources */,
 				57ACA2000000000000000001 /* YapSpacesModel.swift in Sources */,
+				57ACA200000000000000000E /* YapSpaceObjectAnchorService.swift in Sources */,
 				4E5AA2000000000000000021 /* YapChatThreadModel.swift in Sources */,
 				4E5AA2000000000000000022 /* YapChatNotifier.swift in Sources */,
 				4E5AA2000000000000000023 /* YapChatVoiceService.swift in Sources */,

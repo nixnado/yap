@@ -257,6 +257,8 @@ struct YapDimensionState: Sendable, YapperSecret {
         else { throw YapSpaces.Failure.notAllowed }
         guard pin.isValid else { throw YapSpaces.Failure.malformed }
         guard pins[pin.id] != nil || pins.count < YapDimension.maxPins else { throw YapSpaces.Failure.full }
+        // What is signed goes round.
+        let pin = pin.forOthers
         signed[pin.id] = try YapSpaceSigned(pin, context: Self.context(dimension.id, dimension.space), keys: people.keys)
         pins[pin.id] = pin
         cards[people.me] = people.keys.card
@@ -299,7 +301,8 @@ struct YapDimensionState: Sendable, YapperSecret {
             guard mine.author == pin.author else { return }
             guard (pin.revision, one.signature.base64EncodedString()) > (mine.revision, had.signature.base64EncodedString()) else { return }
         } else { guard self.pins.count < YapDimension.maxPins else { return } }
-        self.pins[pin.id] = pin
+        // What somebody else's device says about how a thing looks is not for this one to go by.
+        self.pins[pin.id] = pin.forOthers
         signed[pin.id] = one
         cards[pin.author] = one.card
     }

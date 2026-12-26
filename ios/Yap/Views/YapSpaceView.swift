@@ -320,6 +320,15 @@ struct YapSpaceView: View {
                         .overlay { Capsule().strokeBorder(YapEditorialPalette.hairline) }
                         .accessibilityIdentifier("space_away_badge")
                 }
+                if let followed = spaces.followed, followed.space == room.id {
+                    Text(YapSpaceWords.followed(followed.count))
+                        .font(.yap(12, .medium, relativeTo: .caption1, limit: 1.5))
+                        .foregroundStyle(YapEditorialPalette.ink2)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(YapEditorialPalette.card.opacity(0.92), in: Capsule())
+                        .overlay { Capsule().strokeBorder(YapEditorialPalette.hairline) }
+                        .accessibilityIdentifier("space_followed")
+                }
                 if walk != .plain { scanSwitch }
                 Group { if let dimension { panel(dimension, room) } else { empty(room) } }
                     .frame(maxWidth: 560)

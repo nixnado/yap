@@ -324,6 +324,19 @@ public enum YapSpaceWords {
     }
 
     public static func pins(_ count: Int) -> String { count == 1 ? "1 pin" : "\(count) pins" }
+    /// What a pin that sticks to something says about it.
+    public static func object(_ anchor: YapSpaceObjectAnchor) -> String {
+        switch anchor.lastMatchConfidence {
+        case nil: return "Sticks to it"
+        case .some(let sure) where sure > 0: return "Found in the last scan"
+        default: return "Not found in the last scan"
+        }
+    }
+
+    /// After a scan. Never which things they were.
+    public static func followed(_ count: Int) -> String {
+        count == 1 ? "1 pin is back on its object" : "\(count) pins are back on their objects"
+    }
     public static func dimensions(_ count: Int) -> String { count == 1 ? "1 Dimension" : "\(count) Dimensions" }
 
     /// "Ada, Ben and 2 others".

@@ -681,14 +681,16 @@ struct YapSpaceAddPinSheet: View {
         let basePlace = spot.flatMap { $0.surface == surface ? $0.place(for: content) : nil }
             ?? YapSpacePlacement.next(content, on: surface, in: planes, beside: spaces.pins.filter { $0.surface == surface }.count, around: objects)
         let place = basePlace.scaled(to: scale)
-        if spaces.attempt({
+        if let pin = spaces.attempt({
             try $0.addPin(content, title: cleanTitle, surface: surface, place: place, in: opened) { pin in
                 pin.style = style.isDefault ? nil : style
                 pin.keepsInGroup = keepsInGroup
                 pin.isViewOnly = isViewOnly
                 pin.hidesFromSnapshots = hidesFromSnapshots
             }
-        }) != nil {
+        }) {
+            // Where Yap itself found a place for it, what happens to be there is nothing it was put on.
+            if spot?.surface == surface { spaces.stick(pin.id) }
             YapHaptics.light()
             dismiss()
         }
@@ -747,6 +749,8 @@ struct YapSpacePinSheet: View {
     @State private var offset = SIMD3<Double>()
     @State private var start: YapSpaceTransform?
     @State private var didLoad = false
+    /// Moved to where somebody wanted it, maybe onto something else.
+    @State private var isPutByHand = false
 
     @State private var replacePhoto: PhotosPickerItem?
     @State private var replaceSticker: PhotosPickerItem?
@@ -806,6 +810,7 @@ struct YapSpacePinSheet: View {
         .presentationBackgroundInteraction(.enabled(upThrough: .medium))
         .toggleStyle(YapSwitchStyle())
         .onAppear(perform: read)
+        .onDisappear { if isPutByHand, isMine, shown?.objectAnchor == nil { spaces.stick(pin) } }
         .onChange(of: style) { _, next in
             guard didLoad, isMine else { return }
             change { $0.style = next.isDefault ? nil : next }
@@ -1035,7 +1040,7 @@ struct YapSpacePinSheet: View {
                         let space = spaces.contents.rooms.first { $0.dimensions.contains { $0.id == spaces.opened } }?.space
                         let place = YapSpacePlacement.next(
                             pin.content, on: surface, in: space?.surfaces ?? [], beside: spaces.pins.filter { $0.surface == surface }.count, around: space?.objects ?? [])
-                        (start, turn, offset) = (place, 0, .init())
+                        (start, turn, offset, isPutByHand) = (place, 0, .init(), false)
                         change { ($0.surface, $0.place) = (surface, place.scaled(to: $0.place.scale)) }
                     })) { ForEach(YapSpaceSurface.allCases, id: \.self) { Text($0.label).tag($0) } }
                     .pickerStyle(.segmented)
@@ -1059,6 +1064,10 @@ struct YapSpacePinSheet: View {
                 LabeledContent("Put up by", value: spaces.authorName(of: pin))
                 Divider().opacity(0.3)
                 LabeledContent("When", value: pin.createdAt.formatted(date: .abbreviated, time: .shortened))
+                if let anchor = pin.objectAnchor {
+                    Divider().opacity(0.3)
+                    LabeledContent("Object", value: YapSpaceWords.object(anchor)).accessibilityIdentifier("pin_object")
+                }
             }
             .font(.yap(14, .regular, relativeTo: .subheadline, limit: 1.5))
         }
@@ -1073,6 +1082,7 @@ struct YapSpacePinSheet: View {
 
     private func move() {
         guard let start else { return }
+        if offset != .init() { isPutByHand = true }
         let place = start.moved(by: SIMD3<Float>(offset)).turned(by: Float(turn) * .pi / 180).scaled(to: Float(scale))
         change { $0.place = place }
     }

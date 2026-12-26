@@ -20,6 +20,9 @@ final class YapSpacesModel: YapSpaceDesk, @unchecked Sendable {
     var isCardOnScreen = true
     /// The card has something to say to somebody who may have scrolled away from it.
     let cardIsWanted = PassthroughSubject<Void, Never>()
+    /// Pins that went along with the thing they stick to, in the last scan of a Space. Said once, and gone again.
+    @Published var followed: (space: String, count: Int)?
+    let objectAnchors = YapSpaceObjectAnchorService()
 
     private unowned let app: YapAppModel
     private let lock: YapYapperLock
@@ -120,6 +123,8 @@ final class YapSpacesModel: YapSpaceDesk, @unchecked Sendable {
 
     override func letGo() {
         MainActor.assumeIsolated {
+            objectAnchors.stop()
+            followed = nil
             players.stop()
             // The pages with somebody's name on them.
             if app.meetingsNavigation.path.contains(where: \.isTogether) { app.meetingsNavigation.path.removeAll(where: \.isTogether) }
