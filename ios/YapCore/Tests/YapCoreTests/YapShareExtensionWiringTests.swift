@@ -132,15 +132,15 @@ final class YapShareExtensionWiringTests: XCTestCase {
             for: [.file(YapSharedFile(kind: .image)), .file(YapSharedFile(kind: .pdf, title: "Lease"))], ambientWasRunning: true
         )
         XCTAssertEqual(items.map(\.mediaKind), [.image, .document])
-        XCTAssertEqual(items.map(\.optionalNote), ["Photo over 25 MB, not kept in Yap", "PDF over 50 MB, not kept in Yap"])
+        XCTAssertEqual(items.map(\.optionalNote), ["Photo over 25 MB, not kept in alo", "PDF over 50 MB, not kept in alo"])
         XCTAssertTrue(items.allSatisfy(YapShareIntakePlan.isMissingItsFile))
         XCTAssertEqual(items[1].title, "Lease")
         let saved = YapShareIntakePlan.item(items[0], savedAt: noon, index: 2, note: " the \n roof ", privacyLockGeneration: 7)
         XCTAssertEqual(saved.privacyLockGeneration, 7)
-        XCTAssertEqual(saved.optionalNote, "the roof · Photo over 25 MB, not kept in Yap")
+        XCTAssertEqual(saved.optionalNote, "the roof · Photo over 25 MB, not kept in alo")
         XCTAssertEqual(saved.createdAt.timeIntervalSince(noon), 0.002, accuracy: 1e-6)
         let long = YapShareIntakePlan.item(items[0], savedAt: noon, index: 0, note: String(repeating: "a", count: 900), privacyLockGeneration: nil)
-        XCTAssertTrue(try XCTUnwrap(long.optionalNote).hasSuffix("not kept in Yap"))
+        XCTAssertTrue(try XCTUnwrap(long.optionalNote).hasSuffix("not kept in alo"))
     }
 
     func testOnlyWebLinksAreKept() {
@@ -214,7 +214,7 @@ final class YapShareExtensionWiringTests: XCTestCase {
 
     func testTheButtonSaysWhereItGoes() {
         XCTAssertEqual(YapShareIntakePlan.title(isAmbientActive: true), "Save to Ambient")
-        XCTAssertEqual(YapShareIntakePlan.title(isAmbientActive: false), "Save to Yap")
+        XCTAssertEqual(YapShareIntakePlan.title(isAmbientActive: false), "Save to alo")
         XCTAssertEqual(YapShareIntakePlan.savedTitle(isAmbientActive: true), "Saved to Ambient")
         let photos = YapShareIntakePlan.items(
             for: Array(repeating: .file(YapSharedFile(kind: .image, mediaPath: "a.jpg")), count: 3), ambientWasRunning: true

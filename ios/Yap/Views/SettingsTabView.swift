@@ -448,7 +448,7 @@ struct SettingsTabView: View {
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
                 Text("The setup guide walks through permissions, pairing a Mac, and the fastest ways to dictate.")
-                Text("\(YapAppVersion.display) · \(model.store.isUsingAppGroupContainer ? "Shared with Yap Keyboard" : "This app only")")
+                Text("\(YapAppVersion.display) · \(model.store.isUsingAppGroupContainer ? "Shared with alo Keyboard" : "This app only")")
                     .monospacedDigit()
                     .accessibilityIdentifier("settings_version_footer")
             }

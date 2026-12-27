@@ -1,6 +1,6 @@
-# Yap Tailscale Remote (iPhone Companion PWA) — Integration Plan
+# alo Tailscale Remote (iPhone Companion PWA) — Integration Plan
 
-This document specifies a zero-App-Store, 100% local-first **Yap Tailscale Remote** companion adapted from [Glide](https://github.com/wrong-nebula/glide) (`Sources/GlideCore/Remote/`, MIT License), integrated with Yap's warm Parakeet Apple Neural Engine (ANE) pipeline and MAKIMA Computer Control (`T0–T2` + `MakimaSafetyGate`).
+This document specifies a zero-App-Store, 100% local-first **alo Tailscale Remote** companion adapted from [Glide](https://github.com/wrong-nebula/glide) (`Sources/GlideCore/Remote/`, MIT License), integrated with alo's warm Parakeet Apple Neural Engine (ANE) pipeline and MAKIMA Computer Control (`T0–T2` + `MakimaSafetyGate`).
 
 ## Security & Privacy Non-Negotiables
 
@@ -22,7 +22,7 @@ This document specifies a zero-App-Store, 100% local-first **Yap Tailscale Remot
 ```mermaid
 flowchart LR
     iPhone["iPhone Safari PWA<br/>(Add to Home Screen)"] -->|"HTTPS / WSS<br/>Tailscale Serve"| Server["YapRemoteServer<br/>NWListener (127.0.0.1:7842)"]
-    Server -->|"0x10 Int16 16kHz PCM"| STT["Yap Warm Transcriber<br/>(Parakeet / Fluid Speech Pro ANE)"]
+    Server -->|"0x10 Int16 16kHz PCM"| STT["alo Warm Transcriber<br/>(Parakeet / Fluid Speech Pro ANE)"]
     STT -->|"Transcript"| MAKIMA["MakimaControlEngine<br/>(T0–T2 + MakimaSafetyGate)"]
     MAKIMA -->|"confirm / risk card"| Server
     Server -->|"Allow Once / Deny / Stop"| iPhone
@@ -38,7 +38,7 @@ flowchart LR
 | `YapTailscaleHelper.swift` | Detects `tailscale` CLI, reads `tailscale status --json` (MagicDNS name, Tailnet IP, `vnc://` URL), toggles `tailscale serve --bg --https=443 http://127.0.0.1:<port>` | `TailscaleHelper.swift` |
 | `YapRemotePowerMonitor.swift` | `IOPMAssertion` keep-awake strictly while ≥1 iPhone client is connected (0 battery drain when idle), display wake via `IOPMAssertionDeclareUserActivity`, lock-screen detection | `MacPowerMonitor.swift` |
 | `YapRemoteMirror.swift` | 3-tier `0 B/s` idle screen preview: (1) damage-driven `TileDiffEncoder` (`0x01` keyframe + `0x02` dirty JPEG tiles using `SCStream` `dirtyRects` + SIMD exact pixel diff), (2) `VideoToolboxEncoder` hardware H.264/HEVC (`0x03` AVCC/HVCC + `0x04` access units for WebCodecs `<canvas>`), (3) zero-pixel Semantic AX Tap List (`MakimaAXLiveCache`) | `TileDiffEncoder.swift`, `VideoToolboxEncoder.swift`, `ScreenCapturer.swift` |
-| `YapRemoteServer.swift` | Zero-dependency `Network.framework` (`NWListener`) single-port HTTP + RFC 6455 WebSocket server; routes `0x10` 16 kHz Int16 PCM directly to Yap's warm `Transcriber` actor (dictation OR MAKIMA computer-control mode) and streams inline `Allow Once / Deny / Stop` approval cards | `RemoteServer.swift`, `WebSocketFraming.swift` |
+| `YapRemoteServer.swift` | Zero-dependency `Network.framework` (`NWListener`) single-port HTTP + RFC 6455 WebSocket server; routes `0x10` 16 kHz Int16 PCM directly to alo's warm `Transcriber` actor (dictation OR MAKIMA computer-control mode) and streams inline `Allow Once / Deny / Stop` approval cards | `RemoteServer.swift`, `WebSocketFraming.swift` |
 | `YapRemotePWA.swift` | Inline standalone iPhone Safari PWA (`manifest.webmanifest`, touch-friendly push-to-talk bar streaming `AudioWorklet` 16 kHz PCM, 3-tier mirror switcher, inline SafetyGate approval banner, and red emergency `STOP` button) | `RemotePWA.swift` |
 
 ## Wire Protocol (Single-Port HTTP + Binary/JSON WebSocket)
@@ -52,9 +52,9 @@ flowchart LR
 
 ### WebSocket Frames
 - **Client → Mac (Binary):**
-  - `0x10` + Int16 little-endian 16 kHz mono PCM frames (push-to-talk from iPhone Safari `AudioContext` / `AudioWorklet` → converted to `[Float]` and fed into Yap's already-warm `Transcriber` on ANE, avoiding any extra model RAM!).
+  - `0x10` + Int16 little-endian 16 kHz mono PCM frames (push-to-talk from iPhone Safari `AudioContext` / `AudioWorklet` → converted to `[Float]` and fed into alo's already-warm `Transcriber` on ANE, avoiding any extra model RAM!).
 - **Client → Mac (JSON):**
-  - `{"type": "voice_end", "mode": "makima" | "dictate"}` — flushes buffered PCM into Yap's `Transcriber`, then either pastes formatted dictation (using Yap's `Formatter` + `Inserter`) or runs `MakimaControlEngine.handleUtterance(...)`.
+  - `{"type": "voice_end", "mode": "makima" | "dictate"}` — flushes buffered PCM into alo's `Transcriber`, then either pastes formatted dictation (using alo's `Formatter` + `Inserter`) or runs `MakimaControlEngine.handleUtterance(...)`.
   - `{"type": "confirm", "id": "<uuid>", "allow": true | false}` — resolves a pending `MakimaSafetyGate` confirmation ticket (still re-verifying target freshness before execution).
   - `{"type": "stop"}` — immediate remote kill switch (`MakimaControlEngine.emergencyStop()` + clears PCM buffer; works even if locked or mid-command).
   - `{"type": "mode", "tier": "tiles" | "video" | "semantic"}`, `{"type": "wake"}`, `{"type": "tap", "nx": ..., "ny": ...}`, `{"type": "scroll", ...}`.
@@ -68,6 +68,6 @@ flowchart LR
 
 ## Phased Rollout
 
-1. **Phase A — Auth, Power & Voice-Only Remote (lowest risk):** Ship `YapRemoteAuth`, `YapTailscaleHelper`, `YapRemotePowerMonitor`, and `YapRemoteServer` with Semantic Tap List + 16 kHz PCM WebSocket streaming into Yap's warm `Transcriber` + inline `Allow Once / Deny / Stop` cards. No Screen Recording permission required.
+1. **Phase A — Auth, Power & Voice-Only Remote (lowest risk):** Ship `YapRemoteAuth`, `YapTailscaleHelper`, `YapRemotePowerMonitor`, and `YapRemoteServer` with Semantic Tap List + 16 kHz PCM WebSocket streaming into alo's warm `Transcriber` + inline `Allow Once / Deny / Stop` cards. No Screen Recording permission required.
 2. **Phase B — `0 B/s` Idle Screen Preview:** Add `TileDiffEncoder` (using ImageIO or optional vendored fast JPEG) and `VideoToolboxEncoder` backed by password-manager-excluding `SCStream`.
-3. **Phase C — Settings UI & QR Pairing:** Add opt-in **Remote Access (Tailscale · Beta)** section in Yap Settings showing MagicDNS URL, one-click `tailscale serve` toggle, QR code / pairing token copy, Rotate Token, and live connected-client count.
+3. **Phase C — Settings UI & QR Pairing:** Add opt-in **Remote Access (Tailscale · Beta)** section in alo Settings showing MagicDNS URL, one-click `tailscale serve` toggle, QR code / pairing token copy, Rotate Token, and live connected-client count.

@@ -104,7 +104,7 @@ import kotlin.math.roundToInt
 
 private enum class SettingsPage(val title: String) {
     Hub("Settings"),
-    Keyboard("Yap Keyboard"),
+    Keyboard("alo Keyboard"),
     Haptics("Haptics Lab"),
     AiAndVoices("On-device AI & Voices"),
     MacSync("Your Mac"),
@@ -209,7 +209,7 @@ private fun SettingsHub(
                     icon = Icons.Rounded.Keyboard,
                     iconBg = colors.primaryContainer,
                     iconFg = colors.onPrimaryContainer,
-                    title = "Yap Keyboard",
+                    title = "alo Keyboard",
                     subtitle = buildString {
                         append(
                             when {
@@ -320,7 +320,7 @@ private fun SettingsHub(
                     iconBg = colors.surfaceContainerHighest,
                     iconFg = colors.onSurface,
                     title = "About & Licenses",
-                    subtitle = "Yap for Android · ${BuildConfig.VERSION_NAME}",
+                    subtitle = "alo for Android · ${BuildConfig.VERSION_NAME}",
                     onClick = { onOpen(SettingsPage.About) }
                 )
             }
@@ -405,7 +405,7 @@ private fun DictationSection(activity: MainActivity) {
         }
     }
     Section("Gestures") {
-        SwitchRow("Raise to talk", "Lift the phone to your ear to dictate, lower it to finish. Works in Yap and with Yap Keyboard open", settings.raiseToTalk) { v ->
+        SwitchRow("Raise to talk", "Lift the phone to your ear to dictate, lower it to finish. Works in alo and with alo Keyboard open", settings.raiseToTalk) { v ->
             repo.updateSettings { it.copy(raiseToTalk = v) }
         }
         SwitchRow("Flip to pause", "Turn the phone face down to pause Catch-Up, face up to resume", settings.flipToPause) { v ->
@@ -449,7 +449,7 @@ private fun SpeechPrivacySection(activity: MainActivity) {
             title = { Text("Send speech to the cloud?") },
             text = {
                 Text(
-                    "When this phone can't recognize speech itself, Yap would use Android's default recognizer. " +
+                    "When this phone can't recognize speech itself, alo would use Android's default recognizer. " +
                         "It may send the audio of what you say, and of people near you during Catch-Up, to Google.\n\n" +
                         "To stay offline, download your language in On-device AI & Voices, or pair your Mac."
                 )
@@ -472,7 +472,7 @@ private fun VocabAndSnippetsSection(activity: MainActivity) {
 
     WordListSection(
         title = "Personal vocabulary",
-        hint = "Teach Yap names and jargon (syncs with Mac)",
+        hint = "Teach alo names and jargon (syncs with Mac)",
         entries = settings.activeVocabulary.map { Triple(it.id, it.spokenForm, it.replacement) },
         firstLabel = "When I say",
         secondLabel = "Write",
@@ -604,9 +604,9 @@ private fun AiSection(activity: MainActivity, resumeTick: Int) {
 @Composable
 private fun VoicesSection() {
     val voices by YapSpeakers.profiles.collectAsState()
-    Section("Voices Yap knows") {
+    Section("Voices alo knows") {
         Text(
-            if (voices.isEmpty()) "Name a speaker in Catch-Up and Yap will recognise their voice on-device from then on."
+            if (voices.isEmpty()) "Name a speaker in Catch-Up and alo will recognise their voice on-device from then on."
             else "Recognised automatically in Catch-Up. Voice prints never leave your phone.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -629,7 +629,7 @@ private fun pinWidget(activity: MainActivity, receiver: Class<*>) {
     if (mgr.isRequestPinAppWidgetSupported) {
         mgr.requestPinAppWidget(ComponentName(activity, receiver), null, null)
     } else {
-        activity.yap.emit("Long-press your home screen → Widgets → Yap")
+        activity.yap.emit("Long-press your home screen → Widgets → alo")
     }
 }
 
@@ -694,7 +694,7 @@ private fun MacSection(activity: MainActivity) {
     suspend fun allowed(): Boolean {
         val ok = activity.ensureLocalNetwork()
         blocked = !ok
-        if (!ok) error = "Yap can't reach your Mac until you allow access to nearby devices."
+        if (!ok) error = "alo can't reach your Mac until you allow access to nearby devices."
         return ok
     }
 
@@ -720,7 +720,7 @@ private fun MacSection(activity: MainActivity) {
                             SyncActivity.Idle -> (sync.lastSyncedAtSeconds?.let {
                                 "Synced ${relativeTime((it * 1000).toLong())} · ${sync.endpointDisplay}"
                             } ?: sync.endpointDisplay) +
-                                if (sync.isSealed) "\nEnd-to-end encrypted" else "\nNot encrypted: that needs a newer Yap on your Mac"
+                                if (sync.isSealed) "\nEnd-to-end encrypted" else "\nNot encrypted: that needs a newer alo on your Mac"
                         }
                     )
                 },
@@ -756,7 +756,7 @@ private fun MacSection(activity: MainActivity) {
         } else {
             PairingWarning()
             Text(
-                "On your Mac, open Yap → Settings → iPhone Sync, turn it ON, and click Pair iPhone to show a 6-digit PIN. Android uses the same protocol.",
+                "On your Mac, open alo → Settings → iPhone Sync, turn it ON, and click Pair iPhone to show a 6-digit PIN. Android uses the same protocol.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
@@ -786,7 +786,7 @@ private fun MacSection(activity: MainActivity) {
             }
             when (val ds = discoveryStatus) {
                 DiscoveryStatus.FinishedEmpty -> Text(
-                    "No Mac found on this Wi-Fi. Make sure iPhone Sync is turned ON in Yap on your Mac, or enter your Mac's IP below.",
+                    "No Mac found on this Wi-Fi. Make sure iPhone Sync is turned ON in alo on your Mac, or enter your Mac's IP below.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
@@ -898,7 +898,7 @@ private fun PairingWarning() {
                 Text(
                     "Pairing itself isn't encrypted: the PIN and this phone's new key cross the network once, and anyone listening could take them. " +
                         "Use your home Wi-Fi, your own hotspot or Tailscale, never public Wi-Fi. " +
-                        "Once paired, everything is end-to-end encrypted, as long as Yap on your Mac is up to date.",
+                        "Once paired, everything is end-to-end encrypted, as long as alo on your Mac is up to date.",
                     style = MaterialTheme.typography.bodySmall
                 )
             }

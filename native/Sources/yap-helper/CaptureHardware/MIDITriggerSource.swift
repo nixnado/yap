@@ -130,13 +130,13 @@ final class MIDITriggerSource {
     }
 
     private func open() {
-        MIDIClientCreateWithBlock("Yap" as CFString, &client) { [weak self] _ in
+        MIDIClientCreateWithBlock("alo" as CFString, &client) { [weak self] _ in
             // Something was plugged in, pulled out or renamed. Which does not matter: all are looked at.
             DispatchQueue.main.async { self?.connect() }
         }
         guard client != 0 else { return }
         let filter = filter
-        let status = MIDIInputPortCreateWithProtocol(client, "Yap triggers" as CFString, ._1_0, &input) { [weak self] list, context in
+        let status = MIDIInputPortCreateWithProtocol(client, "alo triggers" as CFString, ._1_0, &input) { [weak self] list, context in
             let port = Int32(truncatingIfNeeded: Int(bitPattern: context))
             var words: [UInt32] = []
             for packet in list.unsafeSequence() { words.append(contentsOf: packet.words()) }

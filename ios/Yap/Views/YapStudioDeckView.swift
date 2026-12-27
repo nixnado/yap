@@ -416,7 +416,7 @@ private struct YapStudioKeySizePage: View {
                     .disabled(bias.isEmpty)
             } footer: {
                 if learned.isEmpty {
-                    Text("Yap has not seen enough of your typing yet to say which letters you miss.")
+                    Text("alo has not seen enough of your typing yet to say which letters you miss.")
                 }
             }
         }
@@ -754,7 +754,7 @@ private struct YapStudioLeaderPage: View {
             Section {
                 Toggle("Space-Leader Chords", isOn: session.binding(\.spaceLeader.isEnabled))
             } footer: {
-                Text("Hold Space, slide up to a letter and let go: Yap types what the letter stands for. Sliding along Space still moves the cursor.")
+                Text("Hold Space, slide up to a letter and let go: alo types what the letter stands for. Sliding along Space still moves the cursor.")
             }
             Section("Letters") {
                 ForEach(letters, id: \.self) { letter in row(letter) }
@@ -849,7 +849,7 @@ extension YapCommandBarModule {
     var studioNote: String {
         switch self {
         case .mic: return "Hold to talk, or tap for hands-free"
-        case .suggestions: return "The words Yap thinks you want next"
+        case .suggestions: return "The words alo thinks you want next"
         case .tapeUndo: return "Takes back your last edit. Hold it for Redo."
         case .cursorNudge: return "Two arrows that move the cursor one character"
         case .snippets: return "Your saved text, one tap away"

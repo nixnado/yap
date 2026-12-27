@@ -2,10 +2,11 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <!-- The messages and the port keep the names they had: the port is the executable, which is still Yap. -->
   <key>NSServices</key>
   <array>
     <dict>
-      <key>NSMenuItem</key><dict><key>default</key><string>Rewrite with Yap</string></dict>
+      <key>NSMenuItem</key><dict><key>default</key><string>Rewrite with alo</string></dict>
       <key>NSMessage</key><string>rewriteWithYap</string>
       <key>NSPortName</key><string>Yap</string>
       <key>NSSendTypes</key><array><string>public.utf8-plain-text</string><string>NSStringPboardType</string></array>
@@ -13,7 +14,7 @@
       <key>NSTimeout</key><string>15000</string>
     </dict>
     <dict>
-      <key>NSMenuItem</key><dict><key>default</key><string>Read Aloud in Yap</string></dict>
+      <key>NSMenuItem</key><dict><key>default</key><string>Read Aloud in alo</string></dict>
       <key>NSMessage</key><string>readAloudInYap</string>
       <key>NSPortName</key><string>Yap</string>
       <key>NSSendTypes</key><array><string>public.utf8-plain-text</string><string>NSStringPboardType</string></array>
@@ -25,7 +26,7 @@
       <key>NSSendTypes</key><array><string>public.utf8-plain-text</string><string>NSStringPboardType</string></array>
     </dict>
     <dict>
-      <key>NSMenuItem</key><dict><key>default</key><string>Transcribe File in Yap</string></dict>
+      <key>NSMenuItem</key><dict><key>default</key><string>Transcribe File in alo</string></dict>
       <key>NSMessage</key><string>transcribeFileInYap</string>
       <key>NSPortName</key><string>Yap</string>
       <key>NSSendFileTypes</key><array><string>public.audio</string></array>

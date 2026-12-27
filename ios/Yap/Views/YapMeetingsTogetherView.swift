@@ -258,7 +258,7 @@ struct YapMeetingContactsPicker: View {
                     empty("eye.slash", "You’re in Ghost Mode", "Nobody can find you, so you can’t ask anybody. You can still record on your own.", "Be Visible") { chats.beVisible() }
                         .accessibilityIdentifier("with_contacts_ghost")
                 case .noContacts:
-                    empty("person.2", "No Contacts Yet", "Add the people you meet. You both need Yap.", "Open Contacts") { leave(.contacts) }
+                    empty("person.2", "No Contacts Yet", "Add the people you meet. You both need alo.", "Open Contacts") { leave(.contacts) }
                 case .notLooking, nil: people(circle)
                 }
             }
@@ -346,7 +346,7 @@ struct YapMeetingContactsPicker: View {
                         .accessibilityElement(children: .combine)
                         .accessibilityValue("Not nearby")
                     }
-                } header: { heading("Not Nearby", "They need Yap open, and to be near.") }
+                } header: { heading("Not Nearby", "They need alo open, and to be near.") }
             }
         }
         .listStyle(.plain)
@@ -469,13 +469,13 @@ struct YapMeetingContactsPicker: View {
     // MARK: Why there is nobody
 
     private var looking: some View {
-        notice("Yap isn’t looking for people nearby. Your contacts can find you once you’re visible.") {
+        notice("alo isn’t looking for people nearby. Your contacts can find you once you’re visible.") {
             Button("Be Visible") { chats.startChatting() }.buttonStyle(YapPillStyle()).accessibilityIdentifier("with_contacts_visible")
         }
     }
 
     private var network: some View {
-        notice("Yap can’t look for people nearby. Allow Local Network in Settings.") {
+        notice("alo can’t look for people nearby. Allow Local Network in Settings.") {
             Button("Open Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }.buttonStyle(YapPillStyle())
         }
     }

@@ -368,7 +368,7 @@ public enum YapJournalToolSchemas {
             tool(.peopleGet, "Look up one or more people (disambiguating shared first names like Pooja Rao vs Pooja Shah) along with their role, notes, and recent mentions across meetings, ambient, loops, and chats.", properties: [
                 "name": str("Person name or partial name. Omit to list all known people."),
             ]),
-            tool(.loopsList, "List open loops / commitments heard by Yap, optionally including completed ones.", properties: [
+            tool(.loopsList, "List open loops / commitments heard by alo, optionally including completed ones.", properties: [
                 "all": bool("Include completed loops when true (default false)."),
                 "speaker": str("Filter by person involved."),
                 "limit": int("Maximum loops (default 40)."),
@@ -394,7 +394,7 @@ public enum YapJournalToolSchemas {
                 "through": str("Inclusive end day."),
                 "limit": int("Maximum dictations (default 40)."),
             ]),
-            tool(.chatsSearch, "Search or read messages from Yap's encrypted Mesh peer/group chats (available only when Privacy Lock is off).", properties: [
+            tool(.chatsSearch, "Search or read messages from alo's encrypted Mesh peer/group chats (available only when Privacy Lock is off).", properties: [
                 "query": str("Optional search words."),
                 "chat": str("Filter by chat or group title (e.g. 'Kestrel crew')."),
                 "from": str("Inclusive start day."),

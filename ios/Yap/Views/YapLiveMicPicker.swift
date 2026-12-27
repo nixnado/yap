@@ -197,7 +197,7 @@ struct YapLiveMicList: View {
     }
 
     private var footer: String {
-        if route.wasRefused { return "iOS couldn’t switch to that microphone. Yap is still on the one in use." }
+        if route.wasRefused { return "iOS couldn’t switch to that microphone. alo is still on the one in use." }
         if route.inputs.isEmpty { return "No microphones to choose from right now." }
         return "The recording goes on while you switch."
     }

@@ -366,7 +366,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Speaker.configureMakimaLogging(environment: ProcessInfo.processInfo.environment, enabled: config.lylaEnabled)
-        Log.info("Yap starting (pid \(state.pid))")
+        Log.info("alo starting (pid \(state.pid))")
         ResourceUsageMonitor.shared.start()
         CallAudioGuard.startWatching()
         DictationAudioStore.startRetention()
@@ -633,6 +633,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         setupTrace()
         setupHooksAndPanels()
         setupUpdater()
+        announceRename()
         tellAgentContextOfAmbientVault()
         VoiceLearningPolicy.shared.setVaultOn(config.ambientEncryptWithSecureEnclave)
         ambientController.applyConfig(config)
@@ -646,7 +647,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         runBackgroundDataMigrationsIfNeeded()
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.toolTip = "Yap"
+        statusItem.button?.toolTip = "alo"
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.delegate = self
@@ -895,7 +896,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         // One at a time: each asks a question of its own.
         guard let url = urls.first else { return }
         guard store.yapper.open(url) else {
-            Log.info("links: one that Yap does not know was ignored")
+            Log.info("links: one that alo does not know was ignored")
             return
         }
         openSettings(tab: .people)
@@ -981,7 +982,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         center.getNotificationSettings { settings in
             guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
             let content = UNMutableNotificationContent()
-            content.title = "Yap upgraded your dictation"
+            content.title = "alo upgraded your dictation"
             content.body = body
             let request = UNNotificationRequest(
                 identifier: "yap.default-polish-upgrade-v1",
@@ -989,6 +990,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 trigger: nil
             )
             center.add(request)
+        }
+    }
+
+    /// "Yap is now alo", to somebody who had Yap: a notification where they are allowed, and a line on
+    /// Home where they are not. Never both, and never twice.
+    private func announceRename() {
+        DispatchQueue.global(qos: .utility).async { AppRename.tidyUp() }
+        guard Bundle.main.bundleURL.pathExtension == "app", RenameNotice.state() == .pending else { return }
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { [weak self] settings in
+            let isAllowed = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+            DispatchQueue.main.async {
+                guard RenameNotice.state() == .pending else { return }
+                guard isAllowed else {
+                    self?.store?.showsRenameNotice = true
+                    return
+                }
+                RenameNotice.finish()
+                let content = UNMutableNotificationContent()
+                content.title = RenameNotice.title
+                content.body = RenameNotice.body
+                center.add(UNNotificationRequest(identifier: RenameNotice.notificationIdentifier, content: content, trigger: nil))
+            }
         }
     }
 
@@ -1099,10 +1123,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         store.mesh.makima.means = means
         let voice = store.chats.voice
         voice.obstacle = { [weak self] in
-            guard let self else { return "Yap isn’t ready to record yet." }
+            guard let self else { return "alo isn’t ready to record yet." }
             if self.state.microphone != "granted" { return "Microphone access is off. Turn it on in System Settings." }
             if self.meetingController.isRecording { return "A meeting is being recorded. Voice notes are back when it ends." }
-            if !self.phase.isIdle || self.voiceSampleRecorder != nil { return "Yap is recording something else. Try again in a moment." }
+            if !self.phase.isIdle || self.voiceSampleRecorder != nil { return "alo is recording something else. Try again in a moment." }
             return nil
         }
         voice.transcribe = { [weak self] samples in
@@ -1115,7 +1139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let table = store.spaces.voice
         table.obstacle = { [weak self, weak voice] in
             if voice?.isRecording == true { return "A voice note is being recorded." }
-            return voice?.obstacle() ?? (self == nil ? "Yap isn’t ready to record yet." : nil)
+            return voice?.obstacle() ?? (self == nil ? "alo isn’t ready to record yet." : nil)
         }
         table.holdsMicrophone = { [weak self] _ in self?.syncAmbientDictationFlag() }
         store.spaces.isRecordingAlone = { [weak self] in self?.meetingController.isRecording ?? false }
@@ -1149,7 +1173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             self.store?.undoManager.registerUndo(withTarget: self) { target in
                 target.store?.onTogglePaused?(previous)
             }
-            self.store?.undoManager.setActionName(paused ? "Turn Yap Off" : "Turn Yap On")
+            self.store?.undoManager.setActionName(paused ? "Turn alo Off" : "Turn alo On")
             self.setPaused(paused)
         }
         store.onApplyConfig = { [weak self] next in self?.applyConfig(next) }
@@ -1157,7 +1181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             guard let self else { return }
             let sample = self.config.ttsEngine == TTSEngineID.caramel.rawValue
                 ? "Your meeting starts in five minutes. Want me to read the notes?"
-                : "Hey, Yap is running completely locally on your Mac. Everything sounds clear and natural."
+                : "Hey, alo is running completely locally on your Mac. Everything sounds clear and natural."
             let voice = SpeakOptions.fromConfig(self.config)
             self.speaker.speak(sample, mode: .verbatim, voice: voice)
         }
@@ -1576,9 +1600,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 guard let self else { return }
                 self.hud.flash(
                     symbol: "record.circle", notice,
-                    detail: "Yap will restart as soon as you finish.", for: 2.5)
+                    detail: "alo will restart as soon as you finish.", for: 2.5)
             }
-            updater.start(checkForUpdates: checks, autoUpdate: auto)
+            updater.start(checkForUpdates: checks, autoUpdate: auto, announcesUpdate: RenameNotice.state() != .pending)
         }
     }
 
@@ -1591,7 +1615,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     @objc private func showChangelog() {
         if changelogWindow == nil {
             let window = NSWindow(contentViewController: NSHostingController(rootView: ChangelogView()))
-            window.title = "Yap Changelog"
+            window.title = "alo Changelog"
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             window.setContentSize(NSSize(width: 540, height: 560))
             window.center()
@@ -1642,7 +1666,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "About Yap", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "About alo", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         let updatesItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
         updatesItem.target = target
         let changelogItem = NSMenuItem(title: "Changelog…", action: #selector(showChangelog), keyEquivalent: "")
@@ -1654,9 +1678,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         settingsItem.target = target
         appMenu.addItem(settingsItem)
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Hide Yap", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "Hide alo", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(.separator())
-        let quitItem = NSMenuItem(title: "Quit Yap", action: #selector(quit), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: "Quit alo", action: #selector(quit), keyEquivalent: "q")
         quitItem.target = target
         appMenu.addItem(quitItem)
         appItem.submenu = appMenu
@@ -2321,7 +2345,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             }
             timer.invalidate()
             self.permissionTimer = nil
-            Log.info("Accessibility granted; " + (self.config.paused ? "Yap is off" : "hotkey \(self.state.hotkey) is active"))
+            Log.info("Accessibility granted; " + (self.config.paused ? "alo is off" : "hotkey \(self.state.hotkey) is active"))
             self.state.accessibility = true
             self.state.hotkeyActive = !self.config.paused && !self.hotkeySuspended
             self.refresh()
@@ -3032,7 +3056,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             },
             perform: { [weak self] action in
                 guard let self else {
-                    return PhoneSyncRemoteOutcome(ok: false, message: "Yap is shutting down.")
+                    return PhoneSyncRemoteOutcome(ok: false, message: "alo is shutting down.")
                 }
                 return await self.performPhoneSyncRemote(action)
             },
@@ -5183,7 +5207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         menu.removeAllItems()
 
         let toggle = NSMenuItem()
-        toggle.view = MenuSwitchRow(title: "Yap", isOn: !config.paused) { [weak self] isOn in
+        toggle.view = MenuSwitchRow(title: "alo", isOn: !config.paused) { [weak self] isOn in
             self?.setPaused(!isOn)
         }
         menu.addItem(toggle)
@@ -5337,7 +5361,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                     ? "Online Call · Mic + Call Audio"
                     : "Room Mic · Single Microphone"
             }
-            startMeeting.toolTip = "Start a meeting note with speaker diarization (change mode in Yap Home)"
+            startMeeting.toolTip = "Start a meeting note with speaker diarization (change mode in alo Home)"
             menu.addItem(startMeeting)
 
             if meetingController.isFinalizing {
@@ -5544,14 +5568,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         loginItem.state = LoginItem.isEnabled ? .on : .off
         menu.addItem(loginItem)
 
-        let openWindow = menuItem("Open Yap", symbol: "macwindow", action: #selector(openHomeTab))
+        let openWindow = menuItem("Open alo", symbol: "macwindow", action: #selector(openHomeTab))
         menu.addItem(openWindow)
         let settings = menuItem("Settings…", symbol: "slider.horizontal.3", action: #selector(openSettingsTab))
         settings.keyEquivalent = ","
         menu.addItem(settings)
         menu.addItem(menuItem("Changelog…", symbol: "list.bullet.rectangle", action: #selector(showChangelog)))
         menu.addItem(menuItem("Check for Updates…", symbol: "arrow.triangle.2.circlepath", action: #selector(checkForUpdates)))
-        let quit = menuItem("Quit Yap", symbol: "power", action: #selector(quit))
+        let quit = menuItem("Quit alo", symbol: "power", action: #selector(quit))
         quit.keyEquivalent = "q"
         menu.addItem(quit)
     }
@@ -5569,7 +5593,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         // One line, so the dot stays level with the status.
         let hint =
             config.paused
-            ? "\(key) works as usual until Yap is back on"
+            ? "\(key) works as usual until alo is back on"
             : config.mode == .hold
                 ? "Hold \(key) to dictate · Double-tap for hands-free"
                 : "\(config.mode == .hold ? "Hold" : "Press") \(key) to dictate"
@@ -6487,7 +6511,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let server = MeetingIPCServer { [weak self] req, reply in
             DispatchQueue.main.async {
                 guard let self else {
-                    reply(MeetingIPCResponse(ok: false, sessionId: nil, message: nil, error: "Yap daemon is shutting down."))
+                    reply(MeetingIPCResponse(ok: false, sessionId: nil, message: nil, error: "alo daemon is shutting down."))
                     return
                 }
                 switch req.command {
@@ -6650,17 +6674,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 ]))
             button.attributedTitle = attr
             button.toolTip = isPaused
-                ? "Yap — Meeting Paused (\(clock)). Click for controls."
-                : "Yap — Recording Meeting (\(clock)). Click for controls."
+                ? "alo — Meeting Paused (\(clock)). Click for controls."
+                : "alo — Recording Meeting (\(clock)). Click for controls."
         } else {
             statusItem.length = NSStatusItem.squareLength
             button.attributedTitle = NSAttributedString(string: "")
             button.title = ""
             button.toolTip = meetingController.isRecording
                 ? (meetingController.isPaused
-                    ? "Yap — Meeting Paused (\(MeetingFormatting.clock(meetingController.elapsedSeconds)))"
-                    : "Yap — Recording Meeting (\(MeetingFormatting.clock(meetingController.elapsedSeconds)))")
-                : "Yap"
+                    ? "alo — Meeting Paused (\(MeetingFormatting.clock(meetingController.elapsedSeconds)))"
+                    : "alo — Recording Meeting (\(MeetingFormatting.clock(meetingController.elapsedSeconds)))")
+                : "alo"
         }
     }
 

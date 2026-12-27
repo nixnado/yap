@@ -93,24 +93,24 @@ public struct YapPeerUpdateRequirement: Equatable, Sendable {
     }
 
     public var title: String {
-        side == .mac ? "Mac Needs Update" : "Update Yap on iPhone"
+        side == .mac ? "Mac Needs Update" : "Update alo on iPhone"
     }
 
     public func detail(macName: String) -> String {
-        let required = requiredVersion.map { "Yap \($0) or later" } ?? "a newer Yap"
+        let required = requiredVersion.map { "alo \($0) or later" } ?? "a newer alo"
         switch side {
         case .mac:
             // A Mac that says nothing is from before the first release that does.
-            let current = currentVersion.map { "Yap \($0)" } ?? "a version of Yap from before \(YapSyncVersionGate.requiredMacVersion)"
+            let current = currentVersion.map { "alo \($0)" } ?? "a version of alo from before \(YapSyncVersionGate.requiredMacVersion)"
             return "\(macName) has \(current). Syncing needs \(required), so it is paused. Nothing is lost."
         case .iPhone:
-            let current = currentVersion.map { "This iPhone has Yap \($0). " } ?? ""
+            let current = currentVersion.map { "This iPhone has alo \($0). " } ?? ""
             return "\(current)Syncing with \(macName) needs \(required), so it is paused. Nothing is lost."
         }
     }
 
     /// For a Mac that cannot be told from here.
-    public static let macInstruction = "Open Yap on your Mac and choose Check for Updates."
+    public static let macInstruction = "Open alo on your Mac and choose Check for Updates."
 }
 
 // MARK: - Following the Update
@@ -145,8 +145,8 @@ public enum YapRemoteMacUpdateState: Equatable, Sendable {
             guard let progress, progress > 0 else { return name }
             return "\(name) \(Int((progress * 100).rounded()))%"
         case .restarting(let message): return message
-        case .upToDate(let version): return "Up to date · Yap \(version)"
-        case .updated(let version): return "Updated to Yap \(version)"
+        case .upToDate(let version): return "Up to date · alo \(version)"
+        case .updated(let version): return "Updated to alo \(version)"
         case .failed(let message): return message
         case .unsupported: return YapPeerUpdateRequirement.macInstruction
         }
@@ -158,8 +158,8 @@ public enum YapRemoteMacUpdateState: Equatable, Sendable {
 public struct YapRemoteMacUpdateTracker: Sendable {
     public static let restarting = "Restarting Mac to finish update…"
     static let unreachable = "Couldn’t reach your Mac."
-    static let didNotReturn = "Your Mac hasn’t come back yet. Open Yap on it to see how the update went."
-    static let didNotTake = "Your Mac restarted without the update. Open Yap on it to see why."
+    static let didNotReturn = "Your Mac hasn’t come back yet. Open alo on it to see how the update went."
+    static let didNotTake = "Your Mac restarted without the update. Open alo on it to see why."
     static let maxSilent = 90
     static let maxIdle = 15
     static let maxAnswers = 900

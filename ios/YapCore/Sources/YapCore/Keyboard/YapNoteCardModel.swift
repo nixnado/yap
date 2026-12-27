@@ -263,7 +263,7 @@ public final class YapNoteCardModel: ObservableObject {
             return line.text
         }
         guard let text = card.text else {
-            say("Too long to type here. Tap a line, or open it in Yap.")
+            say("Too long to type here. Tap a line, or open it in alo.")
             return nil
         }
         return text.isEmpty ? nil : text

@@ -702,7 +702,7 @@ struct CaramelVoiceRow: View {
                 } else if installer.ready {
                     Text("Runs offline. The voice may take a few seconds to start after being idle.")
                 } else {
-                    Text("Requires uv and about 4 GB free. Downloads a private Python environment and 2.4 GB of voice files. Yap uses Phonon until ready.")
+                    Text("Requires uv and about 4 GB free. Downloads a private Python environment and 2.4 GB of voice files. alo uses Phonon until ready.")
                 }
             }
 

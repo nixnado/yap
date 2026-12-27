@@ -102,7 +102,7 @@ import com.yapdictate.android.ui.theme.YapTheme
 import com.yapdictate.android.ui.theme.isDark
 
 enum class YapTab(val label: String, val icon: ImageVector, val selectedIcon: ImageVector) {
-    Dictate("Yap", Icons.Outlined.Mic, Icons.Rounded.Mic),
+    Dictate("alo", Icons.Outlined.Mic, Icons.Rounded.Mic),
     Notes("Notes", Icons.AutoMirrored.Outlined.StickyNote2, Icons.AutoMirrored.Rounded.StickyNote2),
     History("History", Icons.Outlined.History, Icons.Rounded.History),
     CatchUp("Catch-Up", Icons.Outlined.AutoAwesome, Icons.Rounded.AutoAwesome),
@@ -273,7 +273,7 @@ class MainActivity : ComponentActivity() {
         }
         if (intent?.getBooleanExtra(EXTRA_REQUEST_MIC, false) == true) requestMic()
         if (intent?.getBooleanExtra(EXTRA_CAPTURE_REFUSED, false) == true) {
-            notice = "Android only allows the microphone while Yap is on screen. Tap Start listening."
+            notice = "Android only allows the microphone while alo is on screen. Tap Start listening."
         }
     }
 

@@ -28,7 +28,7 @@ struct AmbientWebAnswer: Equatable, Sendable {
         config.urlCredentialStorage = nil
         config.timeoutIntervalForRequest = 3
         config.timeoutIntervalForResource = 4
-        config.httpAdditionalHeaders = ["User-Agent": "Yap/0.1 (https://github.com/xrehpicx/yap)"]
+        config.httpAdditionalHeaders = ["User-Agent": "alo/0.1 (https://github.com/xrehpicx/alo)"]
         return URLSession(configuration: config, delegate: transport, delegateQueue: nil)
     }()
 

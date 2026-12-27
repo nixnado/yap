@@ -61,7 +61,7 @@ private struct YapStudioVoicePage: View {
                         session.change { $0.switchVoice.pack = pack }
                         audition(.alphas)
                     }
-                )) { $0?.displayName ?? "Same as Yap (\(model.settings.soundPack.displayName))" }
+                )) { $0?.displayName ?? "Same as alo (\(model.settings.soundPack.displayName))" }
                 YapStudioSlider(
                     title: "Volume", value: "\(Int((voice.volume * 100).rounded()))%",
                     position: session.binding(\.switchVoice.volume, isContinuous: true), range: 0...1
@@ -95,7 +95,7 @@ private struct YapStudioVoicePage: View {
 
     private var feelSection: some View {
         Section {
-            toggle("Recording-Aware Hush", "Mutes key sounds while Yap records a meeting or Ambient is listening", \.switchVoice.hushesWhileRecording)
+            toggle("Recording-Aware Hush", "Mutes key sounds while alo records a meeting or Ambient is listening", \.switchVoice.hushesWhileRecording)
                 .yapSettingRow("studio_hush")
             toggle("Headphones Only", "Plays key sounds only when headphones are connected", \.switchVoice.headphonesOnly)
                 .yapSettingRow("studio_headphones_only")
@@ -137,7 +137,7 @@ private struct YapStudioVoicePage: View {
 
             HStack {
                 YapStudioValueRow(
-                    title: "Remembered Fields", note: "Yap can use different typing and learning rules for each kind of text box. To set one, touch and hold the smiley above the keys while you are in it.",
+                    title: "Remembered Fields", note: "alo can use different typing and learning rules for each kind of text box. To set one, touch and hold the smiley above the keys while you are in it.",
                     value: "\(session.rememberedFields)"
                 )
                 if session.rememberedFields > 0 {
@@ -154,12 +154,12 @@ private struct YapStudioVoicePage: View {
             }
             .yapSettingRow("studio_remembered_fields")
 
-            toggle("Meeting-Notes Profile", "While Yap records a meeting, starts lines with bullets and adds a timestamp key beside Space", \.fields.meetingNotesProfile)
+            toggle("Meeting-Notes Profile", "While alo records a meeting, starts lines with bullets and adds a timestamp key beside Space", \.fields.meetingNotesProfile)
                 .yapSettingRow("studio_meeting_notes")
         } header: {
             Text("Where You Are Typing")
         } footer: {
-            Text("Yap remembers what kind of text box it is, never what you wrote in it. Password boxes are never remembered.")
+            Text("alo remembers what kind of text box it is, never what you wrote in it. Password boxes are never remembered.")
         }
     }
 
@@ -223,7 +223,7 @@ private struct YapStudioVoicePage: View {
         Section {
             VStack(alignment: .leading, spacing: 10) {
                 YapStudioValueRow(
-                    title: "Tone Dial", note: "How much Yap tidies what you say. Drag the wheel or tap a name.",
+                    title: "Tone Dial", note: "How much alo tidies what you say. Drag the wheel or tap a name.",
                     value: fusion.tone?.title ?? "Follows Dictation"
                 )
                 .accessibilityHidden(true)

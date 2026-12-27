@@ -236,7 +236,7 @@ final class YapWidgetsCaptureSuiteTests: XCTestCase {
         let expected = [
             Expected(
                 file: Self.launchpadFile, widget: "YapLaunchpadWidget", kind: "YapWidgetKind.launchpad",
-                intent: "YapLaunchpadConfigIntent", provider: "YapLaunchpadProvider", name: "Yap Launchpad",
+                intent: "YapLaunchpadConfigIntent", provider: "YapLaunchpadProvider", name: "alo Launchpad",
                 description: "Start dictation, Ambient Listening, meeting notes, or visual capture with live status.",
                 families: "[.accessoryInline, .accessoryCircular, .accessoryRectangular, .systemSmall, .systemMedium]"
             ),
@@ -1004,7 +1004,7 @@ final class YapWidgetsCaptureSuiteTests: XCTestCase {
         XCTAssertEqual(snapshot(.keyboard).todayCount, 1)
 
         // A row says where it was made without naming a product.
-        XCTAssertEqual(snapshot(.all).items.map(\.sourceLabel), ["Keyboard", "Yap", "Computer", "Quick Dictate"])
+        XCTAssertEqual(snapshot(.all).items.map(\.sourceLabel), ["Keyboard", "alo", "Computer", "Quick Dictate"])
         XCTAssertEqual(snapshot(.all).items.map(\.sourceSymbol), ["keyboard", "mic", "desktopcomputer", "mic.badge.plus"])
         XCTAssertEqual(snapshot(.all).items.map(\.wordCount), [8, 10, 8, 6])
         // What the widget writes next to it.

@@ -881,11 +881,11 @@ struct Config: Codable, Equatable {
         guard let data = try? Data(contentsOf: url), StrictJSON.hasOneReading(data),
               let saved = try? JSONDecoder().decode(Switches.self, from: data)
         else {
-            return "Yap's settings file is missing, damaged or incomplete, so it does not say whether "
-                + "Ambient is locked (changing any setting in the Yap app writes it again)"
+            return "alo's settings file is missing, damaged or incomplete, so it does not say whether "
+                + "Ambient is locked (changing any setting in the alo app writes it again)"
         }
         if !saved.history { return "dictation history is off" }
-        if saved.isMuted { return "Yap's settings file has a Privacy Mute in it that is not off" }
+        if saved.isMuted { return "alo's settings file has a Privacy Mute in it that is not off" }
         return saved.ambientEncryptWithSecureEnclave ? "Ambient is locked with Touch ID" : nil
     }
 }

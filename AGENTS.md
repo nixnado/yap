@@ -1,10 +1,13 @@
-# AGENTS.md — Working on Yap
+# AGENTS.md — Working on alo
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) first for Yap's **life journal** product vision (*simple, social, private*), accepted vs. rejected changes, repo map, and test commands. This file adds operational rules for AI coding agents working in this repository.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) first for alo's **life journal** product vision (*simple, social, private*), accepted vs. rejected changes, repo map, and test commands. This file adds operational rules for AI coding agents working in this repository.
+
+## The Name
+The product is **alo**, always lowercase, in everything a person reads. Until December 2026 it was Yap, and identifiers, folders, wire formats, `yap://`, the `yap` command and Swift names still are: never rename those. [CONTRIBUTING.md](CONTRIBUTING.md#the-name) lists them. "Yapper" and "Yapper ID" are feature names and stay.
 
 ## Product Filter (Check Before Writing Code)
 - **Simple:** Zero-friction capture, minimal UI chrome, plain concrete copy. Do not add settings toggles, modal alerts, or dashboards unless truly necessary.
-- **Social:** Peer-to-peer, offline-first, opt-in, sender-owned media, clear attribution. No covert recording and no central Yap cloud server.
+- **Social:** Peer-to-peer, offline-first, opt-in, sender-owned media, clear attribution. No covert recording and no central alo cloud server.
 - **Private:** Local-first by default, E2EE over local links, Privacy Lock **fail-closed** everywhere, Ghost Mode honored strictly.
 
 ## Non-Negotiable Technical Invariants

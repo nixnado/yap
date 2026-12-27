@@ -358,7 +358,7 @@ enum SelfVoiceEnrollment {
     static let sampleRate: Double = 16_000
 
     static let sampleSentence =
-        "“The quick brown fox jumps over the lazy dog. I’m reading this so Yap can recognize my voice in meetings.”"
+        "“The quick brown fox jumps over the lazy dog. I’m reading this so alo can recognize my voice in meetings.”"
 
     enum Issue: Error, Equatable, LocalizedError {
         case tooShort(seconds: Double)
@@ -369,7 +369,7 @@ enum SelfVoiceEnrollment {
             case .tooShort(let s):
                 return String(format: "Too short (%.0f s). Keep reading for at least %.0f seconds.", s, SelfVoiceEnrollment.minimumSeconds)
             case .noSpeech:
-                return "Yap didn’t hear speech. Check your microphone and read the sentence aloud."
+                return "alo didn’t hear speech. Check your microphone and read the sentence aloud."
             }
         }
     }

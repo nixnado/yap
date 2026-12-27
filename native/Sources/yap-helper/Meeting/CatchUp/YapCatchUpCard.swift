@@ -58,7 +58,7 @@ public enum YapCatchUpFailure: String, Codable, CaseIterable, Error, Sendable {
     /// is nothing to explain.
     public var explanation: String? {
         switch self {
-        case .optedOut: return "Apple Intelligence is switched off for Catch-Up in Yap’s Settings."
+        case .optedOut: return "Apple Intelligence is switched off for Catch-Up in alo’s Settings."
         case .unsupportedOS: return "Apple Intelligence needs a newer system version."
         case .deviceNotEligible: return "This device doesn’t support Apple Intelligence."
         case .notEnabled: return "Apple Intelligence is turned off in System Settings."

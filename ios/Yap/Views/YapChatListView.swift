@@ -180,7 +180,7 @@ struct YapChatListView: View {
         } else if !chats.isNearbyOn {
             welcome
         } else if chats.status.isNetworkUnavailable {
-            notice("Yap can’t look for people nearby. Allow Local Network in Settings.", "Open Settings", "chats_network") {
+            notice("alo can’t look for people nearby. Allow Local Network in Settings.", "Open Settings", "chats_network") {
                 if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
             }
         } else if !people.isEmpty {
@@ -220,7 +220,7 @@ struct YapChatListView: View {
             Text("Chat with people near you").font(.yap(17, .semibold, relativeTo: .headline, limit: 3))
             VStack(alignment: .leading, spacing: 6) {
                 ForEach([
-                    ("server.rack", "Yap has no server."),
+                    ("server.rack", "alo has no server."),
                     ("arrow.left.arrow.right", "Messages go straight between your devices and your contacts’ when you’re near each other."),
                     ("person.crop.circle.badge.checkmark", "Only people whose card you have can tell it’s you."),
                 ], id: \.1) { symbol, text in

@@ -6,7 +6,7 @@ import AppKit
 /// nothing about it.
 final class MacServices {
     enum Refusal: String, Error, Equatable {
-        case yapIsOff = "Yap is switched off."
+        case yapIsOff = "alo is switched off."
         case macLocked = "This Mac is locked."
         case privacyLocked = "Privacy Lock is on."
         case vaultLocked = "The Ambient Vault is on."

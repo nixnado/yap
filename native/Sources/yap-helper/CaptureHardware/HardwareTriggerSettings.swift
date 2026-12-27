@@ -35,7 +35,7 @@ struct HardwareTriggerSettings: View {
             }
             Toggle(isOn: hidBinding) {
                 Text("Listen to USB pedals and dials")
-                Text("For those that are not keyboards. Yap opens only the ones you add, beside the apps that use them already.")
+                Text("For those that are not keyboards. alo opens only the ones you add, beside the apps that use them already.")
             }
             if settings.hidDevices {
                 Toggle(isOn: keyboardBinding) {
@@ -46,7 +46,7 @@ struct HardwareTriggerSettings: View {
         } header: {
             Text("Foot Pedals & Controllers")
         } footer: {
-            Text("What you press is never logged or saved. Hardware can turn Privacy Mute on; you turn it off in Yap.")
+            Text("What you press is never logged or saved. Hardware can turn Privacy Mute on; you turn it off in alo.")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)

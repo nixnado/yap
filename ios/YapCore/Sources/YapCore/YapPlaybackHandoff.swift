@@ -20,7 +20,7 @@ public struct YapPlaybackHandoff: Equatable, Sendable {
     public static let activityType = "com.yap-dictate.activity.meeting-playback"
     public static let version = 1
     /// The same for every meeting.
-    public static let neutralTitle = "Yap Meeting"
+    public static let neutralTitle = "alo Meeting"
     /// A day. No meeting is longer, so nothing further in is a place in one.
     public static let maxOffsetSeconds: Double = 86_400
 

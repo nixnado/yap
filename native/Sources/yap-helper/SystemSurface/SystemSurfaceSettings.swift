@@ -22,7 +22,7 @@ struct SystemSurfaceSettings: View {
             .disabled(!Self.hasSpotlight)
 
             Toggle(isOn: $folder) {
-                Text("Keep copies in a Yap Meetings folder")
+                Text("Keep copies in a Meetings folder")
                 Text("Transcripts and audio in your home folder, not encrypted: Finder, Spotlight, backups and other apps can read them. Taken away while Privacy Lock is on. Your own changes there are not kept.")
             }
             if folder, !isVaultOn {
@@ -35,7 +35,7 @@ struct SystemSurfaceSettings: View {
             Text("Finder & Spotlight")
         } footer: {
             Text(isVaultOn
-                ? "Nothing is shown outside Yap while the Ambient Vault is on."
+                ? "Nothing is shown outside alo while the Ambient Vault is on."
                 : "Ambient moments and meetings where somebody muted themselves are left out. Audio is left out when you dictated during the meeting.")
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)

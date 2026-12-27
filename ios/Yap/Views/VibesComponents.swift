@@ -751,7 +751,7 @@ struct VibeSpeedRow: View {
 
     var body: some View {
         if speeds.isEmpty {
-            Text("Dictate and type with Yap Keyboard to see how fast your words come.")
+            Text("Dictate and type with alo Keyboard to see how fast your words come.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

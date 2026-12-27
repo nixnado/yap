@@ -273,7 +273,7 @@ class YapAmbientService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_yap_wave)
-            .setContentTitle(if (paused) "Paused" else if (meeting) "Yap is capturing this meeting" else "Yap is listening")
+            .setContentTitle(if (paused) "Paused" else if (meeting) "alo is capturing this meeting" else "alo is listening")
             .setContentText(if (paused) "Turn the phone face up to keep listening" else text.ifBlank { "Catch-Up builds as people talk" })
             .setOngoing(true)
             .setContentIntent(open)
@@ -304,7 +304,7 @@ class YapAmbientService : Service() {
             }
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 val open = openApp(context, Intent().putExtra(MainActivity.EXTRA_REQUEST_MIC, true))
-                context.tell("Yap needs the microphone", "Tap here and allow it, then tap Start listening.", open)
+                context.tell("alo needs the microphone", "Tap here and allow it, then tap Start listening.", open)
                 return false
             }
             return try {
@@ -330,7 +330,7 @@ class YapAmbientService : Service() {
         private fun startFromApp(context: Context) {
             // Opening Yap may be refused as well, and then silently, so the notification says it too.
             val open = openApp(context, Intent().putExtra(MainActivity.EXTRA_CAPTURE_REFUSED, true))
-            context.tell("Open Yap to start listening", "Android only allows the microphone while Yap is on screen. Tap here, then tap Start listening.", open)
+            context.tell("Open alo to start listening", "Android only allows the microphone while alo is on screen. Tap here, then tap Start listening.", open)
         }
 
         /** Brings Yap up on Catch-Up. Capture itself waits for a tap there: any app can send this. */
@@ -339,7 +339,7 @@ class YapAmbientService : Service() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra(MainActivity.TabKey.name, MainActivity.TAB_CATCH_UP)
                 .putExtras(extras)
-            runCatching { context.startActivity(open) }.onFailure { Log.w(TAG, "couldn't open Yap", it) }
+            runCatching { context.startActivity(open) }.onFailure { Log.w(TAG, "couldn't open alo", it) }
             return open
         }
 

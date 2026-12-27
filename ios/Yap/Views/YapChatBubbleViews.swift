@@ -139,7 +139,7 @@ struct YapChatBubble: View, Equatable {
         case .removed(let why, let kind):
             padded { stub(YapMeshWords.stub(why, kind, isMine: isMine, name: name)) }
         case .event(let event): padded { stub(YapMeshWords.line(event, isMine: isMine, name: name)) }
-        case .unsupported: padded { stub("Update Yap to see this.") }
+        case .unsupported: padded { stub("Update alo to see this.") }
         }
     }
 

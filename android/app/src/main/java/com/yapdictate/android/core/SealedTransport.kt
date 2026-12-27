@@ -172,8 +172,8 @@ internal class SealedTransport(
     companion object {
         const val PING_PATH = "/v1/ping"
         /** A Mac that could do this, or something pretending to be it, now says it can't. */
-        const val NO_LONGER_SEALED = "Your Mac stopped encrypting sync, so nothing was sent. Update Yap on your Mac."
+        const val NO_LONGER_SEALED = "Your Mac stopped encrypting sync, so nothing was sent. Update alo on your Mac."
         const val NOT_RECOGNIZED = "Your Mac doesn't recognize this phone. If you removed it there, unpair and pair again."
-        const val NOT_BELIEVED = "Something answered that couldn't prove it's your Mac, so Yap ignored it. Try again on a network you trust."
+        const val NOT_BELIEVED = "Something answered that couldn't prove it's your Mac, so alo ignored it. Try again on a network you trust."
     }
 }

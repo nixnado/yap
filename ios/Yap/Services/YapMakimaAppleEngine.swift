@@ -51,7 +51,7 @@ enum YapMakimaAppleEngine {
         #endif
     }
 
-    private static let notYet = "Private Cloud Compute isn’t available in this version of Yap yet."
+    private static let notYet = "Private Cloud Compute isn’t available in this version of alo yet."
 
     private static func needs(_ version: Int) -> String {
         #if os(macOS)

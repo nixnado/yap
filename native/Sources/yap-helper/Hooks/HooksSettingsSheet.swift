@@ -158,7 +158,7 @@ struct HooksManagerSheet: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Event Hooks")
                     .font(.system(size: 14, weight: .semibold))
-                Text("Local commands Yap runs when meetings and dictations happen. Nothing runs until you approve it here.")
+                Text("Local commands alo runs when meetings and dictations happen. Nothing runs until you approve it here.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

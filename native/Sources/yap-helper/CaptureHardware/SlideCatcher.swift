@@ -61,7 +61,7 @@ final class SlideCatcher: ObservableObject {
             case .asked, .notChosen, .meetingOver: return nil
             case .paused: return ("Slides stopped", "The meeting is paused")
             case .locked: return ("Slides stopped", "Something was locked or forgotten")
-            case .excludedApp: return ("Yap leaves that app out", "Choose another window for slides")
+            case .excludedApp: return ("alo leaves that app out", "Choose another window for slides")
             case .screenAsleep: return ("Slides stopped", "The screen went to sleep")
             case .windowGone: return ("Slides stopped", "The window is no longer there")
             }

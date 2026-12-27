@@ -18,7 +18,7 @@ class CreditsTest {
         assertTrue("UNICODE LICENSE V3" in read(Credit.Emoji))
         assertTrue("3D-Speaker" in read(Credit.Voices))
         assertTrue("Permission is hereby granted, free of charge" in read(Credit.Libraries))
-        assertTrue("Yap for Android" in read(Credit.Notice))
+        assertTrue("alo for Android" in read(Credit.Notice))
         assertTrue("Version 2.0, January 2004" in read(Credit.License))
     }
 

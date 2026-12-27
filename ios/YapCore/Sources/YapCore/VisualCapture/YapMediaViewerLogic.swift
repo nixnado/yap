@@ -201,7 +201,7 @@ public enum YapClipSoundPolicy {
         case heldByMicrophone
     }
 
-    public static let heldNotice = "Sound is off while Yap is listening."
+    public static let heldNotice = "Sound is off while alo is listening."
 
     public static func state(
         hasAudio: Bool, wantsSound: Bool, microphoneInUse: Bool, privacyLocked: Bool

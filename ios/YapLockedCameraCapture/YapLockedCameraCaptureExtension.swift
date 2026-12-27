@@ -1261,7 +1261,7 @@ struct YapLockedCameraScreen: View {
 
     @ViewBuilder
     private var notice: some View {
-        let open = YapCameraNotice.Action(title: "Open Yap", identifier: "locked_camera_notice_open_app", isDisabled: isOpeningApp, perform: openYap)
+        let open = YapCameraNotice.Action(title: "Open alo", identifier: "locked_camera_notice_open_app", isDisabled: isOpeningApp, perform: openYap)
         let again = YapCameraNotice.Action(title: "Try Again", identifier: "locked_camera_try_again", perform: tryAgain)
         switch shown {
         case .waiting, .camera:
@@ -1269,22 +1269,22 @@ struct YapLockedCameraScreen: View {
         case .locked:
             YapCameraNotice(
                 symbol: "lock.fill", title: "Camera Is Off",
-                detail: "Privacy Lock is on. Turn it off in Yap to take photos and clips.",
+                detail: "Privacy Lock is on. Turn it off in alo to take photos and clips.",
                 primary: open, identifier: "locked_camera_notice")
         case .unknown:
             YapCameraNotice(
-                symbol: "lock.fill", title: "Open Yap First",
-                detail: "Yap couldn’t confirm that Privacy Lock is off. Unlock and open Yap once.",
+                symbol: "lock.fill", title: "Open alo First",
+                detail: "alo couldn’t confirm that Privacy Lock is off. Unlock and open alo once.",
                 primary: open, secondary: again, identifier: "locked_camera_notice")
         case .denied:
             YapCameraNotice(
                 symbol: "camera.fill", title: "Camera Access Is Off",
-                detail: "Open Yap and allow the camera, then try again.",
+                detail: "Open alo and allow the camera, then try again.",
                 primary: open, identifier: "locked_camera_notice")
         case .unavailable:
             YapCameraNotice(
                 symbol: "exclamationmark.triangle.fill", title: "Camera Unavailable",
-                detail: "Yap couldn’t start the camera.",
+                detail: "alo couldn’t start the camera.",
                 primary: again, secondary: open, identifier: "locked_camera_notice")
         }
     }
@@ -1395,7 +1395,7 @@ struct YapLockedCameraScreen: View {
         isOpticsOpen = false
         switch next {
         case .snap: show(hint: nil)
-        case .scan: show(hint: "Yap reads it after unlock")
+        case .scan: show(hint: "alo reads it after unlock")
         case .page: show(hint: "Snap each page")
         }
     }
@@ -1493,7 +1493,7 @@ struct YapLockedCameraScreen: View {
     private var openButton: some View {
         Button(action: openYap) {
             HStack(spacing: 5) {
-                Text("Open Yap")
+                Text("Open alo")
                 Image(systemName: "arrow.up.forward")
                     .font(.caption.weight(.bold))
             }

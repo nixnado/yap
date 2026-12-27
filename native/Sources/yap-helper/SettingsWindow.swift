@@ -166,7 +166,7 @@ final class AppStore: ObservableObject {
         case dictate = "Dictate"
         case listenAndSpeak = "Listen & Speak"
         case connect = "Connect"
-        case yap = "Yap"
+        case yap = "alo"
 
         var id: String { rawValue }
         var title: String { rawValue }
@@ -285,6 +285,8 @@ final class AppStore: ObservableObject {
         defaultUpgradeNotice = nil
         UserDefaults.standard.removeObject(forKey: Config.pendingUpgradeNoticeKey)
     }
+    /// "Yap is now alo", on Home, for somebody who had Yap and gets no notifications.
+    @Published var showsRenameNotice = false
     /// The release whose banner was closed. It stays closed for that release only.
     @Published var dismissedUpdateTag: String? = UserDefaults.standard.string(forKey: AppStore.dismissedUpdateKey) {
         didSet {
@@ -1443,7 +1445,7 @@ final class AppStore: ObservableObject {
                 if let firstFailure = result.failures.first {
                     self.agentSkillErrorMessage = "Failed for \(firstFailure.0): \(firstFailure.1)"
                 } else if result.conflictCount > 0 {
-                    self.agentSkillErrorMessage = "Skipped \(result.conflictCount) existing non-Yap folder(s)."
+                    self.agentSkillErrorMessage = "Skipped \(result.conflictCount) existing non-alo folder(s)."
                 } else {
                     let agentCount = statuses.filter { $0.isTargeted && $0.installState == .installed }.count
                     if agentCount > 0 {
@@ -1476,8 +1478,8 @@ final class AppStore: ObservableObject {
                     self.agentSkillErrorMessage = "Could not remove from \(firstFailure.0): \(firstFailure.1)"
                 } else {
                     self.agentSkillStatusMessage = result.removedCount > 0
-                        ? "Removed Yap skill from \(result.removedCount) \(result.removedCount == 1 ? "location" : "locations")."
-                        : "Yap skill is not installed."
+                        ? "Removed alo skill from \(result.removedCount) \(result.removedCount == 1 ? "location" : "locations")."
+                        : "alo skill is not installed."
                 }
             }
         }
@@ -1502,7 +1504,7 @@ final class AppStore: ObservableObject {
                 if let firstFailure = result.failures.first {
                     self.agentSkillErrorMessage = "Failed for \(firstFailure.0): \(firstFailure.1)"
                 } else if result.conflictCount > 0 {
-                    self.agentSkillErrorMessage = "Skipped existing non-Yap folder."
+                    self.agentSkillErrorMessage = "Skipped existing non-alo folder."
                 } else if let name = result.entries.first?.agentName {
                     self.agentSkillStatusMessage = "Installed for \(name)."
                 }
@@ -2861,7 +2863,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             contentRect: NSRect(origin: .zero, size: defaultSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
-        window.title = "Yap"
+        window.title = "alo"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
@@ -4163,13 +4165,13 @@ extension AppStore {
         case .upToDate(let checkedAt):
             return "Up to date · checked \(checkedAt.formatted(date: .omitted, time: .shortened))"
         case .available(let release):
-            return "Yap \(release.displayVersion) is available"
+            return "alo \(release.displayVersion) is available"
         case .downloading(let release, let progress):
             return "Downloading \(release.displayVersion)… \(Int((progress * 100).rounded()))%"
         case .installing(let release):
             return "Installing \(release.displayVersion)…"
         case .waitingForIdle(let release):
-            return isDictating ? "Waiting to finish dictating…" : (isRecordingMeeting ? "Finish your recording to restart" : "Yap \(release.displayVersion) is ready to install")
+            return isDictating ? "Waiting to finish dictating…" : (isRecordingMeeting ? "Finish your recording to restart" : "alo \(release.displayVersion) is ready to install")
         case .failed(let message, _):
             return message
         }
@@ -4366,14 +4368,14 @@ private struct OnboardingView: View {
                 + "Transcribed on this Mac in about 50 ms."
         case 1:
             return store.needsPermission
-                ? "Accessibility lets Yap notice your key and paste for you. "
+                ? "Accessibility lets alo notice your key and paste for you. "
                     + "The microphone is only on while you hold the key."
-                : "Yap can hear your key and your voice. Nothing you say leaves this Mac."
+                : "alo can hear your key and your voice. Nothing you say leaves this Mac."
         case modelsStep:
             return "Pick the local AI pack that fits your Mac. Downloads run quietly in the "
                 + "background — you can start dictating right away and switch tiers anytime."
         case nearbyStep:
-            return "Yap can find other Yappers on this network, to share who’s who "
+            return "alo can find other Yappers on this network, to share who’s who "
                 + "and record one meeting with every Mac’s mic. Your dictation never leaves this Mac."
         case yapperStep:
             return "A Yapper ID lets you chat with people when you’re near each other. "
@@ -4492,7 +4494,7 @@ private struct OnboardingView: View {
                     Text("Next").onOneLine()
                 } else {
                     ViewThatFits(in: .horizontal) {
-                        Text("Start Using Yap").fixedSize()
+                        Text("Start Using alo").fixedSize()
                         Text("Start").fixedSize()
                     }
                 }
@@ -4652,7 +4654,7 @@ private struct HomeView: View {
         switch status {
         case .listening: return "Listening"
         case .transcribing: return "Writing\nit down"
-        case .off: return "Yap is\nswitched off"
+        case .off: return "alo is\nswitched off"
         case .modelFailed: return "The model\ndidn’t load"
         case .needsAccessibility, .needsMicrophone, .fnKeyTaken: return "One step\nto go"
         case .loading: return "Warming up"
@@ -4670,13 +4672,13 @@ private struct HomeView: View {
         case .transcribing:
             return "Your words are on their way to the cursor."
         case .off:
-            return "\(key) works as usual until you switch Yap back on."
+            return "\(key) works as usual until you switch alo back on."
         case .modelFailed:
-            return store.state.error ?? "Yap couldn’t load its speech model."
+            return store.state.error ?? "alo couldn’t load its speech model."
         case .needsAccessibility:
-            return "Allow Accessibility so Yap can notice \(key) and paste into your apps."
+            return "Allow Accessibility so alo can notice \(key) and paste into your apps."
         case .needsMicrophone:
-            return "Allow the microphone so Yap can hear you while \(key) is held."
+            return "Allow the microphone so alo can hear you while \(key) is held."
         case .fnKeyTaken:
             return "macOS is also using the fn key. In Keyboard settings, set “Press 🌐 key to” to Do Nothing."
         case .loading:
@@ -4888,8 +4890,43 @@ private struct HomeLibraryDashboardView: View {
         .overlay(shape.strokeBorder(Palette.accent.opacity(0.28), lineWidth: 0.6))
     }
 
+    private var renameBanner: some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return HStack(spacing: 10) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 30, height: 30)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(RenameNotice.title)
+                    .font(.system(size: 12, weight: .semibold))
+                Text(RenameNotice.body)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 6)
+            Button("Got it") {
+                withAnimation(.easeOut(duration: 0.16)) { store.showsRenameNotice = false }
+            }
+            .buttonStyle(ChipButtonStyle(selected: false))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(shape.fill(Surface.card(scheme)))
+        .overlay(shape.strokeBorder(.primary.opacity(0.1), lineWidth: 0.6))
+        .onAppear { RenameNotice.finish() }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
+            if store.showsRenameNotice {
+                renameBanner
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+                    .transition(.opacity)
+            }
+
             if let notice = store.defaultUpgradeNotice {
                 defaultUpgradeBanner(notice)
                     .padding(.horizontal, 16)
@@ -5645,7 +5682,7 @@ private struct PermissionsStage: View {
                 PermissionCard(
                     symbol: "globe",
                     title: "The fn key",
-                    detail: store.fnKeyFree ? "Free for Yap" : "Set it to Do Nothing",
+                    detail: store.fnKeyFree ? "Free for alo" : "Set it to Do Nothing",
                     done: store.fnKeyFree
                 ) {
                     Button("Open…") { store.onOpenKeyboardSettings?() }
@@ -6747,7 +6784,7 @@ private struct SettingsView: View {
 
             Toggle(isOn: binding(\.meetingAutoMicSwitch)) {
                 Text("Move to a better microphone automatically")
-                Text("If yours sounds poor during a meeting, Yap switches in a pause and marks the spot in the transcript. A microphone you pick yourself stays.")
+                Text("If yours sounds poor during a meeting, alo switches in a pause and marks the spot in the transcript. A microphone you pick yourself stays.")
             }
 
             Toggle(isOn: binding(\.airPodsStemPinchEnabled)) {
@@ -7142,7 +7179,7 @@ private struct SettingsView: View {
                     footnote("Esc cancels a take.")
                 }
                 if !store.canAddHotkey {
-                    footnote("Yap listens for up to \(Config.maxHotkeys) keys. Remove one to add another.")
+                    footnote("alo listens for up to \(Config.maxHotkeys) keys. Remove one to add another.")
                 }
             }
         }
@@ -7268,7 +7305,7 @@ private struct SettingsView: View {
 
             Toggle(isOn: binding(\.system.craft.appleIntelligenceForSummaries)) {
                 Text("Use Apple Intelligence")
-                Text("Writes Quick Catch-Up with the model built into macOS 26 and later, on this Mac. Turned off, or while Privacy Lock or the Ambient Vault is on, Yap’s own local model writes it.")
+                Text("Writes Quick Catch-Up with the model built into macOS 26 and later, on this Mac. Turned off, or while Privacy Lock or the Ambient Vault is on, alo’s own local model writes it.")
                 Text("Apple Intelligence: \(YapCatchUpAppleEngine.statusText)")
             }
 
@@ -7377,7 +7414,7 @@ private struct SettingsView: View {
         } header: {
             Text("Speed & Accuracy")
         } footer: {
-            footnote("Models run locally on Apple Silicon. Speed shows warm key-up → paste latency; accuracy comes from Yap's multi-accent benchmark & Open ASR. Switching takes effect straight away.")
+            footnote("Models run locally on Apple Silicon. Speed shows warm key-up → paste latency; accuracy comes from alo's multi-accent benchmark & Open ASR. Switching takes effect straight away.")
         }
     }
 
@@ -7932,7 +7969,7 @@ private struct SettingsView: View {
     private var learnedSection: some View {
         Section {
             if store.learned.isEmpty {
-                Text("Fix a word after Yap types it, and Yap will remember it.")
+                Text("Fix a word after alo types it, and alo will remember it.")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
             } else {
@@ -7959,11 +7996,11 @@ private struct SettingsView: View {
                         .buttonStyle(.link)
                         .font(.system(size: 11))
                         .confirmationDialog(
-                            "Forget everything Yap learned from your fixes?", isPresented: $confirmForgetAllLearned
+                            "Forget everything alo learned from your fixes?", isPresented: $confirmForgetAllLearned
                         ) {
                             Button("Forget All", role: .destructive) { store.onForgetAllLearned?() }
                         } message: {
-                            Text("Yap won’t learn these same fixes again on its own.")
+                            Text("alo won’t learn these same fixes again on its own.")
                         }
                 }
             }
@@ -8003,14 +8040,14 @@ private struct SettingsView: View {
         } header: {
             Text("Vocabulary")
         } footer: {
-            footnote("Words Yap should always listen for, on top of what it reads on screen.")
+            footnote("Words alo should always listen for, on top of what it reads on screen.")
         }
     }
 
     private var replacementsSection: some View {
         Section {
             HStack(spacing: 8) {
-                TextField("Heard", text: $newPhrase, prompt: Text("When Yap hears"))
+                TextField("Heard", text: $newPhrase, prompt: Text("When alo hears"))
                     .labelsHidden()
                 Image(systemName: "arrow.right")
                     .font(.system(size: 10, weight: .semibold))
@@ -8051,7 +8088,7 @@ private struct SettingsView: View {
                 Image(systemName: "arrow.right")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.tertiary)
-                TextField("Expansion", text: $newSnippetExpansion, prompt: Text("Yap writes"))
+                TextField("Expansion", text: $newSnippetExpansion, prompt: Text("alo writes"))
                     .labelsHidden()
                     .onSubmit { addSnippet() }
                 Button("Add") { addSnippet() }
@@ -8077,7 +8114,7 @@ private struct SettingsView: View {
         } header: {
             Text("Snippets")
         } footer: {
-            footnote("Say the trigger and Yap writes the longer text. Snippets sync with Yap on your iPhone.")
+            footnote("Say the trigger and alo writes the longer text. Snippets sync with alo on your iPhone.")
         }
     }
 
@@ -8098,7 +8135,7 @@ private struct SettingsView: View {
             Text("Updates")
         } footer: {
             if case .waitingForIdle = store.updateStatus, store.config.autoUpdate {
-                footnote("Yap restarts on its own once you’ve stepped away for a minute or two.")
+                footnote("alo restarts on its own once you’ve stepped away for a minute or two.")
             }
         }
     }
@@ -8109,13 +8146,13 @@ private struct SettingsView: View {
                 get: { store.loginItemEnabled },
                 set: { store.setLoginItem($0) }
             )) {
-                Text("Start Yap at login")
+                Text("Start alo at login")
                 if let note = store.loginItemNote {
                     Text(note).foregroundStyle(.red)
                 }
             }
 
-            LabeledContent("Yap \(appVersion)") {
+            LabeledContent("alo \(appVersion)") {
                 Button("Show the Walkthrough") { store.reopenOnboarding() }
                     .controlSize(.small)
             }
@@ -8142,7 +8179,7 @@ private struct SettingsView: View {
                 }
             } label: {
                 Text("Diagnostics")
-                Text("Yap’s config, log and data folder.")
+                Text("alo’s config, log and data folder.")
             }
         } header: {
             Text("App")
@@ -8394,7 +8431,7 @@ private struct UpdateStatusRow: View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
-                    Text("Yap \(version)")
+                    Text("alo \(version)")
                     Button("Changelog") { store.onShowChangelog?() }
                         .buttonStyle(.link)
                         .font(.system(size: 12))
@@ -8760,8 +8797,8 @@ struct LearnedCorrectionEditor: View {
             Text("Edit learned correction").font(.headline)
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
                 GridRow {
-                    Text("Yap heard").foregroundStyle(.secondary)
-                    TextField("Yap heard", text: $heard).labelsHidden()
+                    Text("alo heard").foregroundStyle(.secondary)
+                    TextField("alo heard", text: $heard).labelsHidden()
                 }
                 GridRow {
                     Text("Type instead").foregroundStyle(.secondary)
@@ -9484,7 +9521,7 @@ private struct BriefReminderSettings: View {
             .disabled(!store.config.meetingBrief && !store.config.meetingAutoReminders)
             Toggle(isOn: setting(\.meetingReminderSync)) {
                 Text("Sync completion with Apple Reminders")
-                Text("Complete or reopen a task in either app. Only reminders added by Yap are linked. Edits and deletions stay separate.")
+                Text("Complete or reopen a task in either app. Only reminders added by alo are linked. Edits and deletions stay separate.")
             }
             if let error = store.briefReminderError {
                 Text(error).font(.caption).foregroundStyle(.red)

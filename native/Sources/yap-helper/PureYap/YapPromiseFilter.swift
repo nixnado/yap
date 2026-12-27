@@ -341,7 +341,7 @@ public enum YapPromiseFilter {
         "testflight", "xcode", "app", "zoom", "teams", "whatsapp", "instagram", "twitter", "youtube", "amazon", "aws",
         "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november",
         "december", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "christmas", "english",
-        "production", "staging", "main", "ios", "macos", "iphone", "mac", "ipad", "yap", "the", "a", "an", "my", "our",
+        "production", "staging", "main", "ios", "macos", "iphone", "mac", "ipad", "yap", "alo", "the", "a", "an", "my", "our",
         "it", "you", "this", "that", "sure", "okay", "ok", "yes", "yeah", "lunch", "dinner", "ai", "qa",
     ]
 

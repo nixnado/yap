@@ -60,12 +60,12 @@ public final class YapPhoneSyncE2EETransport: YapSealingTransport, @unchecked Se
 
     /// A Mac that could do this, or something pretending to be it, now says it cannot.
     static let noLongerSealed = YapPeerSyncError.server(
-        status: 426, message: "Your Mac stopped encrypting sync. Update Yap on your Mac.")
+        status: 426, message: "Your Mac stopped encrypting sync. Update alo on your Mac.")
 
     /// Whether the pairing has to be sealed cannot be read, or cannot be written down. Nothing is
     /// sent until it can: to carry on would be to forget it, now or at the next launch.
     static let pinUnavailable = YapPeerSyncError.server(
-        status: 0, message: "Yap couldn't check this pairing in the Keychain. Unlock your iPhone and try again.")
+        status: 0, message: "alo couldn't check this pairing in the Keychain. Unlock your iPhone and try again.")
 
     private let base: YapSyncTransport
     /// Where a pin outlives the app, under the key's id.

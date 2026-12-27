@@ -1,8 +1,10 @@
 <p align="center">
-  <img src="docs/images/icon.png" width="128" alt="Yap app icon: a glowing orange text cursor with concentric pulse rings on obsidian">
+  <img src="docs/images/icon.png" width="128" alt="alo app icon: the word alo in blue script with a coral tail, on pearl">
 </p>
 
-<h1 align="center">yap</h1>
+<h1 align="center">alo</h1>
+
+<p align="center"><sub>Formerly <strong>Yap</strong>. Same app, same data, new name. The command is still <code>yap</code>, and a Yap you have installed updates itself to alo.</sub></p>
 
 <p align="center">
   Hold a key, talk, let go. Your words land where you are typing.<br>
@@ -12,13 +14,13 @@
 
 <p align="center">
   <a href="https://yap.raj.how"><strong>Website &amp; Demo (yap.raj.how)</strong></a> ·
-  <a href="https://github.com/xrehpicx/yap/releases/latest"><strong>Download Latest DMG</strong></a>
+  <a href="https://github.com/xrehpicx/alo/releases/latest"><strong>Download Latest DMG</strong></a>
 </p>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/pill-dark.png">
-    <img src="docs/images/pill-light.png" width="240" alt="The Yap pill: sound bars flowing into a blinking orange text cursor">
+    <img src="docs/images/pill-light.png" width="240" alt="The alo pill: sound bars flowing into a blinking orange text cursor">
   </picture>
 </p>
 
@@ -30,14 +32,14 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/showcase-hero.png" width="900" alt="Yap multitrack meeting notes, live coding agent panel, and local dictation side by side on macOS">
+  <img src="docs/images/showcase-hero.png" width="900" alt="alo multitrack meeting notes, live coding agent panel, and local dictation side by side on macOS">
 </p>
 
 - **Free forever. Never paid.** Native Swift, Core ML, and MLX under Apache 2.0. No account, no subscription, no paywalls, no telemetry — now or ever.
 - **Local by default.** Dictation and on-device answers work offline after model downloads. Web search stays off until you choose click-only searches or automatic lookups of spoken questions.
 - **Sub-millisecond key-up to paste — even with local AI polish.** Persistent KV/SSM prefix caching + exact greedy prompt-lookup speculative decoding (`yap-mlx`) + decoupled pre-key-up speculation push full AI-LLM-formatted dictation to **`0.2 ms` median** on Qwen 3.5 0.8B and **`~16 ms`** on Gemma 4 E2B at key-up (enabled by default, zero quality loss).
 - **Built-in MLX local intelligence.** Ships with an isolated `yap-mlx` engine (no Homebrew setup) that auto-picks **Qwen 3.5 0.8B** on 8 GB Macs or **Gemma 4 E2B** on 16 GB+ Macs (with optional **LFM 2.5 8B-A1B MoE**) for dictation polish, titles, open-loop context, Read Aloud rewording, and Voice DNA personas — releasing RAM when idle.
-- **Bot-free meeting notes & Nearby rooms.** Record Zoom, Google Meet, and Teams directly from your Mac (dual-channel mic + system audio, LocalVQE voice isolation, CAM++ speaker stitching, SenseVoice mood/sound cues, and playable speaker voice samples). Pair nearby Macs over local Wi-Fi with **Yap Chime** and automatic meeting-scoped Voice ID sync.
+- **Bot-free meeting notes & Nearby rooms.** Record Zoom, Google Meet, and Teams directly from your Mac (dual-channel mic + system audio, LocalVQE voice isolation, CAM++ speaker stitching, SenseVoice mood/sound cues, and playable speaker voice samples). Pair nearby Macs over local Wi-Fi with **alo Chime** and automatic meeting-scoped Voice ID sync.
 - **MAKIMA assistant (Beta).** Opt into hands-free dictation and screen reading in Settings → Ambient. Voice-confirmed sending has its own switch.
 - **Ambient timeline & contextual Open Loops.** Opt-in passive conversation capture that keeps AirPods in full-quality audio, splits long episodes into clean chapters, tracks promises with surrounding turn context, and includes one-click Privacy Mute and Forget.
 - **Live search (Beta).** See local answers while you speak and optionally search the web from the chip. Turn it on in Settings → Ambient.
@@ -50,9 +52,9 @@ Requires macOS 14+ on Apple Silicon.
 
 ### Download the macOS app (recommended)
 
-Grab the latest Apple Silicon DMG from **[yap.raj.how](https://yap.raj.how)** or the **[GitHub Releases page](https://github.com/xrehpicx/yap/releases/latest)**, drag **Yap.app** to **Applications**, and open it.
+Grab the latest Apple Silicon DMG from **[yap.raj.how](https://yap.raj.how)** or the **[GitHub Releases page](https://github.com/xrehpicx/alo/releases/latest)**, drag **alo.app** to **Applications**, and open it.
 
-The DMG bundles the 65M Core ML formatting tagger, the 22M self-repair model, the CED-Tiny sound tagger, and the `yap-mlx` Metal engine inside `Yap.app`. During onboarding, Yap asks for two permissions and lets you start background downloads for your local speech, mood, noise-cleanup, and MLX models:
+The DMG bundles the 65M Core ML formatting tagger, the 22M self-repair model, the CED-Tiny sound tagger, and the `yap-mlx` Metal engine inside `alo.app`. During onboarding, alo asks for two permissions and lets you start background downloads for your local speech, mood, noise-cleanup, and MLX models:
 
 - **Microphone**, to hear you.
 - **Accessibility**, to notice the hotkey, read screen context when enabled, and paste into the app you are using.
@@ -62,11 +64,11 @@ The DMG bundles the 65M Core ML formatting tagger, the 22M self-repair model, th
 If you prefer building locally (requires Node.js 20.11+ and Xcode Command Line Tools via `xcode-select --install`):
 
 ```sh
-npm install -g github:xrehpicx/yap
+npm install -g github:xrehpicx/alo
 yap start
 ```
 
-`yap doctor` checks the whole setup and tells you what to fix. `yap install` starts Yap at login. To update from source, run the install command again; the next `yap` command rebuilds the app.
+`yap doctor` checks the whole setup and tells you what to fix. `yap install` starts alo at login. To update from source, run the install command again; the next `yap` command rebuilds the app.
 
 ## Use
 
@@ -76,7 +78,7 @@ Hold **fn**, speak, release.
 | --- | --- |
 | A text field | The text is pasted there. Your clipboard is left as it was. |
 | Nothing editable | The text is copied, and the pill says **Copied ⌘V to paste**. |
-| An app that hides its text fields (some Electron apps and terminals) | Yap pastes and also leaves the text on the clipboard, so nothing is lost. |
+| An app that hides its text fields (some Electron apps and terminals) | alo pastes and also leaves the text on the clipboard, so nothing is lost. |
 
 Press **Esc** while recording to cancel. If a dictation went somewhere unexpected, find it under **Recent Dictations** in the menu bar, or run `yap history`.
 
@@ -90,7 +92,7 @@ Press **Esc** while recording to cancel. If a dictation went somewhere unexpecte
 
 ### Auto-send
 
-Yap can press Return after pasting, so dictating into Slack or Claude Code sends the message. In the menu bar choose **Auto-Send**, then the app in front or **In Every App**. From the terminal: `yap send add Slack`.
+alo can press Return after pasting, so dictating into Slack or Claude Code sends the message. In the menu bar choose **Auto-Send**, then the app in front or **In Every App**. From the terminal: `yap send add Slack`.
 
 <p align="center">
   <img src="docs/images/art-auto-send.png" width="880" alt="A dictated reply sent straight into a chat">
@@ -98,7 +100,7 @@ Yap can press Return after pasting, so dictating into Slack or Claude Code sends
 
 ## Screen context
 
-Parakeet has never heard of your teammates or your stack. When you start talking, Yap reads the words visible in the front window and picks out the unusual ones: names, products, identifiers. If the transcript contains something that looks like a mishearing of one of them, Yap checks it against the audio with a second, small model and corrects it only if the sound agrees.
+Parakeet has never heard of your teammates or your stack. When you start talking, alo reads the words visible in the front window and picks out the unusual ones: names, products, identifiers. If the transcript contains something that looks like a mishearing of one of them, alo checks it against the audio with a second, small model and corrects it only if the sound agrees.
 
 | On screen | Parakeet heard | You get |
 | --- | --- | --- |
@@ -112,7 +114,7 @@ Identifiers are matched by their letters and digits: with `RE-727` or `python3` 
 
 Everyday words are only replaced when the audio strongly suggests it: "refactor" stays "refactor" even with React on screen, while "change lock" becomes changelog. Reading the screen happens while you talk, so dictations with nothing to correct are exactly as fast as before; a dictation that does get a correction takes about 150 ms longer. The screen text stays in memory and is never stored or logged.
 
-Words you always want recognised, whatever is on screen: `yap config set vocabulary '["xrehpicx", "Pooja"]'`. Turn screen reading off with **Use Screen Context** in the menu bar or `yap config set screenContext false`. The first time it is used, Yap downloads the small model it needs (106 MB).
+Words you always want recognised, whatever is on screen: `yap config set vocabulary '["xrehpicx", "Pooja"]'`. Turn screen reading off with **Use Screen Context** in the menu bar or `yap config set screenContext false`. The first time it is used, alo downloads the small model it needs (106 MB).
 
 ## MAKIMA assistant (Beta)
 
@@ -126,7 +128,7 @@ Enable Ambient recording and “Listen for voice commands” in Settings → Amb
 
 On Apple silicon with macOS 15 or later, open **Settings → Models → Individual Models → Read Aloud Voice**. Choose **Caramel-2 (Beta)** and click **Download**. Setup requires [uv](https://docs.astral.sh/uv/getting-started/installation/) and around 4 GB of free space for a separate Python environment and 2.4 GB of model files. Pick an English voice and click **Test voice**.
 
-**Automatic tone and pauses** uses a brisk, conversational delivery and adds short pauses at changes of thought. Switch it off for neutral delivery. The choice applies to Read Aloud, Narrate screen and saved voice messages. Caramel runs locally and can take a few seconds to start. If it cannot start, Yap tries Phonon. Private MAKIMA commands can use only installed voices. Playback stops on a mid-sentence failure so you don't hear the same passage twice.
+**Automatic tone and pauses** uses a brisk, conversational delivery and adds short pauses at changes of thought. Switch it off for neutral delivery. The choice applies to Read Aloud, Narrate screen and saved voice messages. Caramel runs locally and can take a few seconds to start. If it cannot start, alo tries Phonon. Private MAKIMA commands can use only installed voices. Playback stops on a mid-sentence failure so you don't hear the same passage twice.
 
 To save a sample without playing it, run `yap speak "Your meeting starts in five minutes. Want me to read the notes?" --tts-engine caramel --speaker female --output sample.wav --no-play`. Use `--speaker male` for the other voice or `--no-auto-delivery` for neutral speech.
 
@@ -134,13 +136,13 @@ To save a sample without playing it, run `yap speak "Your meeting starts in five
 
 Open **Settings → Ambient → MAKIMA assistant → Manage Commands**. Enter a phrase like “open Calendar”, choose an app, website, Apple Shortcut or shell command, then try the phrase in **Test without running**. After approval, switch to another app and say “open Calendar.” The phrase works on its own. Turn on **Require “Hey Makima” first** for any command that needs it, or add `--require-wake` in the CLI. Built-in dictation, reading and send commands still start with “Hey Makima”. Keep Event Hooks enabled in Settings → Agents.
 
-Under **Who can trigger**, choose **Anyone** (default), **Only me** or an enrolled speaker. On macOS 15+, Yap compares the command locally with the chosen Voice ID after the words match. A missing profile, an unavailable model or an uncertain match blocks the command. Use a longer phrase if one word is too short to verify. Voice ID can mistake similar voices or replayed audio for the selected speaker. This setting applies only to custom commands.
+Under **Who can trigger**, choose **Anyone** (default), **Only me** or an enrolled speaker. On macOS 15+, alo compares the command locally with the chosen Voice ID after the words match. A missing profile, an unavailable model or an uncertain match blocks the command. Use a longer phrase if one word is too short to verify. Voice ID can mistake similar voices or replayed audio for the selected speaker. This setting applies only to custom commands.
 
 For a custom reading command, choose **Narrate screen** and enter “what is this” with **Exact** matching. Leave **Require “Hey Makima” first** off to use that phrase alone. It uses the same focused-window reader as “Hey Makima, what’s going on?” and requires **Use what’s on screen**. Choose **Read text aloud** to speak a fixed message instead, even with screen context off. Both actions use the local voice on macOS 15+. Say “Hey Makima, stop” to interrupt.
 
 **Exact** uses the whole phrase. **Semantic** recognizes a limited set of English paraphrases on this Mac. The minimum score is a rule setting. At 0.98 you can add “please”, at 0.94 “launch Calendar” works, and at 0.90 you can also reorder “turn on the lights” to “turn the lights on”. A score of 1.00 requires the same words. Numbers and named targets must match. Exact matches win and ambiguous paraphrases do nothing.
 
-Agents can propose and preview a command from the CLI. Replace `yap` with `/Applications/Yap.app/Contents/MacOS/Yap` on a DMG-only install.
+Agents can propose and preview a command from the CLI. Replace `yap` with `/Applications/alo.app/Contents/MacOS/Yap` on a DMG-only install.
 
 ```sh
 yap makima add --id calendar --phrase "open Calendar" --app Calendar --match semantic --threshold 0.94
@@ -156,15 +158,15 @@ yap makima help
 
 If a command seems silent, check **Manage Commands** or run `yap makima status`. It reports listener state and recent outcomes since MAKIMA started, without saving speech or screen contents in diagnostics. Background conversations can obscure the phrase. Pause other audio and say the command on its own.
 
-Use `--speaker ID` for another saved speaker. `--replace` preserves the current speaker unless you specify a new one or `--speaker anyone`. Text tests check the phrase only. New and edited proposals need approval in Yap. The test includes enabled proposals and never runs actions. Approved actions run immediately when triggered. By default, anyone nearby or a recording can trigger them. Choose distinctive phrases. Even Exact can trigger on everyday speech like “sounds good”. For common phrases, enable **Require “Hey Makima” first**. Shell commands run as you with a 30-second timeout. Spoken text is never inserted into the action. Keep sensitive operations behind a separate confirmation in your Shortcut or script.
+Use `--speaker ID` for another saved speaker. `--replace` preserves the current speaker unless you specify a new one or `--speaker anyone`. Text tests check the phrase only. New and edited proposals need approval in alo. The test includes enabled proposals and never runs actions. Approved actions run immediately when triggered. By default, anyone nearby or a recording can trigger them. Choose distinctive phrases. Even Exact can trigger on everyday speech like “sounds good”. For common phrases, enable **Require “Hey Makima” first**. Shell commands run as you with a 30-second timeout. Spoken text is never inserted into the action. Keep sensitive operations behind a separate confirmation in your Shortcut or script.
 
 ## Live search (Beta)
 
-In **Settings → Ambient**, enable Ambient recording, download the local Parakeet model if prompted (about 214 MB), then turn on **Live search**. Yap listens for short English questions such as “What is a lunar eclipse?” and checks your Mac’s dictionaries and a small built-in reference. Turn on **Also suggest related topics** to include phrases from ordinary conversation. Expand the chip to read the entry or dismiss it with ×. Nearby speakers can also trigger a result. There’s no wake word or spoken response.
+In **Settings → Ambient**, enable Ambient recording, download the local Parakeet model if prompted (about 214 MB), then turn on **Live search**. alo listens for short English questions such as “What is a lunar eclipse?” and checks your Mac’s dictionaries and a small built-in reference. Turn on **Also suggest related topics** to include phrases from ordinary conversation. Expand the chip to read the entry or dismiss it with ×. Nearby speakers can also trigger a result. There’s no wake word or spoken response.
 
 In **Settings → Meetings**, **Live search for meeting questions** is a separate opt-in. It checks recent committed captions from any speaker in a recorded meeting. Pick **On device** for local results or **Web on click** to also offer a browser search. Meeting questions never trigger automatic web requests. This mode skips Nearby rooms and saved conversations.
 
-**On-device answers** is on by default within Live search. If there’s no reference match, the downloaded Gemma 4 E2B model can answer short English questions offline when selected. Try “How many moons does Mars have?” Yap asks the model to skip uncertain answers and filters requests for current information. It can still make mistakes. Other selected local models can summarize retrieved sources. Turn this switch off to skip AI generation.
+**On-device answers** is on by default within Live search. If there’s no reference match, the downloaded Gemma 4 E2B model can answer short English questions offline when selected. Try “How many moons does Mars have?” alo asks the model to skip uncertain answers and filters requests for current information. It can still make mistakes. Other selected local models can summarize retrieved sources. Turn this switch off to skip AI generation.
 
 **Web search** has three settings. Existing web users keep **On click**.
 
@@ -172,48 +174,48 @@ In **Settings → Meetings**, **Live search for meeting questions** is a separat
 - **On click** lets you review the suggested query in the expanded chip. Click **Search with DuckDuckGo** to open full results in your browser. You can pick Google, Bing or Brave Search instead.
 - **Automatic answers** sends short, stable factual questions to DuckDuckGo Instant Answers and English Wikipedia before generating an answer, even when there’s an offline reference match. The chip shows a source passage or a summary from your local model. Expand it to check the source or open full results with your chosen browser search engine. These reference sources have limited coverage. Requests for current information like prices and weather stay click-only.
 
-Automatic searches can include speech from people nearby. Filters for sensitive and personal questions can miss things. Use **Off** or **On click** for private conversations. Search providers and browsers may retain queries. Yap sends query text only. It never includes audio, saved passages or generated answers in a lookup.
+Automatic searches can include speech from people nearby. Filters for sensitive and personal questions can miss things. Use **Off** or **On click** for private conversations. Search providers and browsers may retain queries. alo sends query text only. It never includes audio, saved passages or generated answers in a lookup.
 
-**Only my voice · Include saved conversations** requires your Voice ID and macOS 15 or later. It checks short windows of your voice before searching. A match from Ambient shows a generic chip. Choose **Open saved moment** to read the passage in Yap. The search covers up to 2,000 turns from up to 24 recent saved Ambient sessions, with a 16 MiB transcript budget. It uses pinned recordings and individual bookmarked turns. It skips vault, collaborative, paused and peer-redacted sessions. Voice checks can miss speech or misidentify a speaker. Use this in a private space.
+**Only my voice · Include saved conversations** requires your Voice ID and macOS 15 or later. It checks short windows of your voice before searching. A match from Ambient shows a generic chip. Choose **Open saved moment** to read the passage in alo. The search covers up to 2,000 turns from up to 24 recent saved Ambient sessions, with a 16 MiB transcript budget. It uses pinned recordings and individual bookmarked turns. It skips vault, collaborative, paused and peer-redacted sessions. Voice checks can miss speech or misidentify a speaker. Use this in a private space.
 
-Search uses the existing Ambient mic and pauses for dictation, playback and privacy mute. Yap keeps partial queries in memory. Only the Search button opens the query in your browser. The regular Ambient recording and retention settings still apply. The model runs locally and can increase memory and battery use.
+Search uses the existing Ambient mic and pauses for dictation, playback and privacy mute. alo keeps partial queries in memory. Only the Search button opens the query in your browser. The regular Ambient recording and retention settings still apply. The model runs locally and can increase memory and battery use.
 
 ## Meeting notes, Ambient & Voice Vibes
 
-Yap records Zoom, Google Meet, Microsoft Teams, or any call straight from your Mac — capturing your mic and system audio on separate channels without inviting a bot into the meeting.
+alo records Zoom, Google Meet, Microsoft Teams, or any call straight from your Mac — capturing your mic and system audio on separate channels without inviting a bot into the meeting.
 
 <p align="center">
-  <img src="docs/images/meeting-multitrack.png" width="880" alt="Yap multitrack meeting timeline with per-speaker lanes and transcript">
+  <img src="docs/images/meeting-multitrack.png" width="880" alt="alo multitrack meeting timeline with per-speaker lanes and transcript">
 </p>
 
-- **Meeting briefs** use the local model to summarize longer meetings, decisions, open questions, action items and scheduled events. Yap skips Ambient recordings and meetings that already have a custom agent panel.
+- **Meeting briefs** use the local model to summarize longer meetings, decisions, open questions, action items and scheduled events. alo skips Ambient recordings and meetings that already have a custom agent panel.
 - **Apple Reminders and Calendar** are available from the brief. Add open tasks to your default list or add scheduled events to Calendar. Under **Settings → Meetings**, optionally add just your own tasks from new briefs automatically and sync completion or reopening in both directions. Both options start off. Check the names and dates the model suggests. Calendar stays manual, and edits and deletions stay separate. Your Apple accounts may sync exported items to other devices.
 - **LocalVQE voice isolation, CAM++ stitching & tiered Voice ID** (`Mayank ?`) with 1-click Confirm / Switch / Unknown and playable voice samples right inside the speaker dialog.
-- **Nearby rooms with Yap Chime:** pair nearby Macs over local Wi-Fi using a 0.8 s audible room check (with 2-word spoken fallback), fuse multi-mic audio, and automatically sync only the speakers in that room.
+- **Nearby rooms with alo Chime:** pair nearby Macs over local Wi-Fi using a 0.8 s audible room check (with 2-word spoken fallback), fuse multi-mic audio, and automatically sync only the speakers in that room.
 - **Ambient timeline & contextual Open Loops:** opt-in passive capture with a dedicated conversation reader, 90 s chapter scoping, compact promise pills with turn-context popovers, Privacy Mute, and one-click Forget.
 
 <p align="center">
-  <img src="docs/images/ambient-conversation.png" width="880" alt="Yap Ambient focused conversation view with chapter pills, speaker voice samples, and highlighted Open Loop">
+  <img src="docs/images/ambient-conversation.png" width="880" alt="alo Ambient focused conversation view with chapter pills, speaker voice samples, and highlighted Open Loop">
 </p>
 
 - **Voice Vibes & Voice DNA:** combines SenseVoice tone tagging with speaking pace (WPM), turn length, talk share, peak hours, signature phrases, and a locally generated MLX persona you can export as a crisp editorial print card.
 - **Brief** opens on speaking time. Choose Participation, Delivery, Curiosity or Tone, or use Edit pins to save one to three stats per source. Switch back to My pins after exploring a preset. The cards button opens the original layouts, mood scan and sharing.
 - **Rhythm** lines up your stats by date. Select a bar in Brief, drag across a range or use Shift with the arrow keys. Escape clears a selection. Open a conversation from the list to check its source. Gaps mean no usable sample.
 - **People** compares you with one speaker only in shared conversations with at least 15 seconds of speech. Filter by group size or view the speaker’s own Brief. Unnamed voices count toward airtime. Rates require three shared calls and enough data for each person. A quiet voice still contributes its recorded time.
-- **People & Voices.** Everybody Yap knows by voice is on the **People** tab, with how well it knows them and how often it was right. **Quick Sort** asks about unnamed voices eight at a time, across conversations: `Space` plays a clip, `Return` accepts, `1` is you, `2`–`9` are the likeliest people, `N` is someone new, `X` is not a person, `S` is not sure and `⌘Z` takes the last answer back. **Copy Prompt for Agent** hands the queue to a coding agent (`yap speakers`), whose names teach Yap nothing until you approve them. On iPhone, open it from the button at the top of Meetings.
-- **Sync History.** What your iPhone or another Mac changed here, in **Settings → iPhone & Nearby** or from the People tab (`yap sync`). Take it back for 30 days; after that Yap forgets it. A person or word from somebody else’s Mac waits until you accept it, for as long.
+- **People & Voices.** Everybody alo knows by voice is on the **People** tab, with how well it knows them and how often it was right. **Quick Sort** asks about unnamed voices eight at a time, across conversations: `Space` plays a clip, `Return` accepts, `1` is you, `2`–`9` are the likeliest people, `N` is someone new, `X` is not a person, `S` is not sure and `⌘Z` takes the last answer back. **Copy Prompt for Agent** hands the queue to a coding agent (`yap speakers`), whose names teach alo nothing until you approve them. On iPhone, open it from the button at the top of Meetings.
+- **Sync History.** What your iPhone or another Mac changed here, in **Settings → iPhone & Nearby** or from the People tab (`yap sync`). Take it back for 30 days; after that alo forgets it. A person or word from somebody else’s Mac waits until you accept it, for as long.
 - **Speaking trends.** Open Trends from Voice cards or a speaker’s profile. Choose a day, week or month view for pace, time, airtime, words per turn, questions or chill. Time estimates speech from finalized, timed conversation turns, including short and solo calls. Overlaps by the same person in a call count once. Standalone dictations are separate. The tick on each airtime bar shows an equal split for the speakers heard on those calls. Periods without records are omitted. Trends use local, readable conversations grouped by start date. Your dictations from the latest 1,000 history entries are separate. Editing or removing source records changes the report.
 
 <p align="center">
-  <img src="docs/images/voice-vibes-card.png" width="760" alt="Yap Editorial Print Voice Vibes share card with Voice DNA metrics and circle WPM">
+  <img src="docs/images/voice-vibes-card.png" width="760" alt="alo Editorial Print Voice Vibes share card with Voice DNA metrics and circle WPM">
 </p>
 
-- **Agent panels & Hooks v2:** coding agents (Claude Code, Codex, custom scripts) read local transcripts, render interactive panels inside Yap, and subscribe to 14 HMAC-approved lifecycle events (`open_loop.changed`, `ambient.alert`, `ambient.event`, `voice.command`, `dictation.analyzed`, `privacy.forgotten`, and more) with sealed response actions (`notify`, `hud`, `speak`, `annotate`, `open`).
+- **Agent panels & Hooks v2:** coding agents (Claude Code, Codex, custom scripts) read local transcripts, render interactive panels inside alo, and subscribe to 14 HMAC-approved lifecycle events (`open_loop.changed`, `ambient.alert`, `ambient.event`, `voice.command`, `dictation.analyzed`, `privacy.forgotten`, and more) with sealed response actions (`notify`, `hud`, `speak`, `annotate`, `open`).
 - **Ambient Events:** write one line, like “When Pooja talks about chocolates”, “When someone calls my name” or “When you hear the doorbell”, and be notified while Ambient is on. Who is speaking is told by voice, a topic is checked by a model on your device, and a chime of your own is learned from three recordings. Agents can ask too (`yap event add "…"`, then `yap event wait <id>`): their rules do nothing until you approve them.
 
 ## Formatting
 
-Parakeet already writes punctuation, capitals and numbers ("$25", "3 o'clock"). Yap tidies what it leaves verbatim.
+Parakeet already writes punctuation, capitals and numbers ("$25", "3 o'clock"). alo tidies what it leaves verbatim.
 
 <p align="center">
   <img src="docs/images/art-formatting.png" width="880" alt="A spoken sentence with a filler word becomes a clean bulleted list">
@@ -244,7 +246,7 @@ Parakeet already writes punctuation, capitals and numbers ("$25", "3 o'clock"). 
   <img src="docs/images/menubar-light.png" width="300" alt="Menu bar icons: ready, listening, transcribing, needs attention, off">
 </picture>
 
-Ready, listening, transcribing, needs attention (a permission is missing), and off. The switch at the top of the menu turns Yap off without quitting: the hotkey goes back to macOS, nothing reads the screen, and the microphone is released. The model stays loaded, so turning it back on is instant. Below the switch are the status, recent dictations, and switches for formatting, auto-send and sounds.
+Ready, listening, transcribing, needs attention (a permission is missing), and off. The switch at the top of the menu turns alo off without quitting: the hotkey goes back to macOS, nothing reads the screen, and the microphone is released. The model stays loaded, so turning it back on is instant. Below the switch are the status, recent dictations, and switches for formatting, auto-send and sounds.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/pill-states-dark.png">
@@ -259,7 +261,7 @@ The pill follows your system appearance: ink on paper in light mode, paper on in
 | --- | --- |
 | `yap start` / `stop` / `restart` | Control the background app |
 | `yap status` | Show state and permissions |
-| `yap on` / `off` | Switch Yap on or off without quitting, like the menu's switch |
+| `yap on` / `off` | Switch alo on or off without quitting, like the menu's switch |
 | `yap doctor` | Check the whole setup and say what to fix |
 | `yap install` / `uninstall` | Start at login, or stop doing so |
 | `yap hotkey [keys]` | Show the hotkeys, or set the main one |
@@ -274,17 +276,17 @@ The pill follows your system appearance: ink on paper in light mode, paper on in
 | `yap loops [list\|complete\|dismiss]` | List or manage extracted Open Loops from the terminal |
 | `yap hook <subcommand>` | Manage local event hooks (`list`, `test --dry-run`, `logs`) |
 | `yap logs [-f]` | Show the log |
-| `yap server <subcommand>` | On Linux: transcribe and polish for your paired iPhone and Mac (`init`, `start`, `pair`, `status`, `revoke`). See [Yap Server](docker/yap-server/README.md). |
+| `yap server <subcommand>` | On Linux: transcribe and polish for your paired iPhone and Mac (`init`, `start`, `pair`, `status`, `revoke`). See [alo Server](docker/yap-server/README.md). |
 
 ## Hotkey
 
 `yap hotkey right_option`, `yap hotkey ctrl+opt+space`, `yap hotkey f18`.
 
-You can have up to five hotkeys, and any of them starts a dictation. Add them in Settings (click + and press a key or click a mouse button; click a key to change it, or hover it to remove it; each preset chip adds or removes its key), or with `yap hotkey add right_option` and `yap hotkey remove right_option`. `yap hotkey` lists them, the main one first. The main one is what Yap's menu and hints show.
+You can have up to five hotkeys, and any of them starts a dictation. Add them in Settings (click + and press a key or click a mouse button; click a key to change it, or hover it to remove it; each preset chip adds or removes its key), or with `yap hotkey add right_option` and `yap hotkey remove right_option`. `yap hotkey` lists them, the main one first. The main one is what alo's menu and hints show.
 
 - A modifier on its own: `fn`, `ctrl`, `opt`, `cmd`, `shift`, or one side only, such as `right_option` or `left_command`.
 - Modifiers plus a key: letters, digits, `space`, `tab`, `return`, `f1`–`f20`.
-- A mouse button, alone or with modifiers: `middle_click`, `mouse_back` or `mouse_forward` (the side buttons), e.g. `yap hotkey add middle_click`. Yap takes that button over, so a middle-click hotkey no longer opens links in new tabs.
+- A mouse button, alone or with modifiers: `middle_click`, `mouse_back` or `mouse_forward` (the side buttons), e.g. `yap hotkey add middle_click`. alo takes that button over, so a middle-click hotkey no longer opens links in new tabs.
 
 With a modifier-only hotkey, pressing any key other than Space while you hold it cancels the take, so shortcuts like fn+arrow keep working.
 
@@ -292,7 +294,7 @@ If you use **fn**, set System Settings → Keyboard → "Press 🌐 key to" to *
 
 ## Configuration
 
-Stored in `~/.config/yap/config.json`. Change it with `yap config set <key> <value>`; Yap restarts itself to pick it up.
+Stored in `~/.config/yap/config.json`. Change it with `yap config set <key> <value>`; alo restarts itself to pick it up.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -304,7 +306,7 @@ Stored in `~/.config/yap/config.json`. Change it with `yap config set <key> <val
 | `format` | `true` | Apply the formatting rules above |
 | `localPolish` | `true` | Use the built-in MLX local language model (speculative KV-cache + prompt-lookup decoding, ~0–16 ms at key-up; auto-picks `Qwen 3.5 0.8B` on 8 GB Macs or `Gemma 4 E2B` on 16 GB+ Macs) for grammar, self-correction, and app-aware tone |
 | `localLLMModel` | `auto` | `auto`, `qwen3.5-0.8b`, `gemma-4-e2b`, `lfm2.5-8b-moe`, or legacy `lfm2.5-1.2b` |
-| `sendApps` | `[]` | Bundle IDs of apps where Yap presses Return after pasting; `"*"` means every app |
+| `sendApps` | `[]` | Bundle IDs of apps where alo presses Return after pasting; `"*"` means every app |
 | `screenContext` | `true` | Listen for unusual words visible on screen (see [Screen context](#screen-context)) |
 | `vocabulary` | `[]` | Words to always listen for, such as names |
 | `debug` | `false` | Also log the words picked from the screen, to see why a word was or was not corrected |
@@ -318,7 +320,7 @@ Stored in `~/.config/yap/config.json`. Change it with `yap config set <key> <val
 
 ## Models
 
-Yap runs Core ML speech models on Apple's Neural Engine via [FluidAudio](https://github.com/FluidInference/FluidAudio). They download from Hugging Face on first use. Switch anytime in Settings or with `yap model <id>`.
+alo runs Core ML speech models on Apple's Neural Engine via [FluidAudio](https://github.com/FluidInference/FluidAudio). They download from Hugging Face on first use. Switch anytime in Settings or with `yap model <id>`.
 
 | Model | Languages | Download |
 | --- | --- | --- |
@@ -336,26 +338,26 @@ Warm transcription time on an M4 Max (before pasting):
 | 14 s | 65 ms | 75 ms | 277 ms |
 | 29 s | 100 ms | 151 ms | 450 ms |
 
-On the same clips v2 got every technical term right (Redis, Kubernetes, PostgreSQL, TypeScript). [docs/models.md](docs/models.md) has the full comparison, including why Yap does not use Whisper.
+On the same clips v2 got every technical term right (Redis, Kubernetes, PostgreSQL, TypeScript). [docs/models.md](docs/models.md) has the full comparison, including why alo does not use Whisper.
 
 ## Privacy
 
-Audio is recorded only while you hold the hotkey (or during a hands-free take). Audio and screen context are processed on your Mac; audio is transcribed in memory and never uploaded. If you pair a [Linux server](docker/yap-server/README.md) of your own, a meeting’s transcript goes to it, sealed, to be given a title and a brief. It keeps nothing, and you can unpair it at any time. Transcripts stay on your Mac in `history.jsonl` unless you turn history off, along with the audio of each dictation for 24 hours (right-click a dictation in History to play it), and quick post-paste corrections are stored locally when edit learning is enabled. Yap has no analytics and no account.
+Audio is recorded only while you hold the hotkey (or during a hands-free take). Audio and screen context are processed on your Mac; audio is transcribed in memory and never uploaded. If you pair a [Linux server](docker/yap-server/README.md) of your own, a meeting’s transcript goes to it, sealed, to be given a title and a brief. It keeps nothing, and you can unpair it at any time. Transcripts stay on your Mac in `history.jsonl` unless you turn history off, along with the audio of each dictation for 24 hours (right-click a dictation in History to play it), and quick post-paste corrections are stored locally when edit learning is enabled. alo has no analytics and no account.
 
-The Accessibility permission is used to watch the hotkey, detect focused text fields, read screen context when enabled (skipping focused secure password fields), and paste text. Screen text stays in memory unless `debug` logging is turned on. Yap does not log keystrokes. See [SECURITY.md](SECURITY.md).
+The Accessibility permission is used to watch the hotkey, detect focused text fields, read screen context when enabled (skipping focused secure password fields), and paste text. Screen text stays in memory unless `debug` logging is turned on. alo does not log keystrokes. See [SECURITY.md](SECURITY.md).
 
 ## Troubleshooting
 
 - **Nothing happens when I hold fn.** Run `yap doctor`. Usually Accessibility is not granted yet, or "Press 🌐 key to" is set to something other than Do Nothing.
 - **macOS asks for permissions again after updating.** Grants are tied to the app's code signature. Builds signed with a Developer ID or Apple Development certificate keep them. Ad-hoc builds (no certificate in your keychain) are asked again after every reinstall.
 - **The text went somewhere else.** Open **Recent Dictations** in the menu bar, or run `yap history`.
-- **A word on screen still comes out wrong.** Run `yap config set debug true`, dictate again, and `yap logs` lists the words Yap picked from the screen. If it is there, the transcript was too far from it to be sure; add a replacement for it.
+- **A word on screen still comes out wrong.** Run `yap config set debug true`, dictate again, and `yap logs` lists the words alo picked from the screen. If it is there, the transcript was too far from it to be sure; add a replacement for it.
 - **A word keeps coming out wrong.** Add a replacement: `yap config set replacements '{"wrong": "right"}'`.
-- **Something else.** `yap logs` shows what Yap did and how long each step took. Please include it when you [open an issue](https://github.com/xrehpicx/yap/issues).
+- **Something else.** `yap logs` shows what alo did and how long each step took. Please include it when you [open an issue](https://github.com/xrehpicx/alo/issues).
 
 ## How it works
 
-`yap` is a small Node CLI around `Yap.app`, a Swift menu bar app built from [`native/`](native). The app keeps the model loaded, watches the hotkey with an event tap, records with AVAudioEngine, transcribes with FluidAudio, formats the text, and pastes it. [docs/architecture.md](docs/architecture.md) walks through each step and the tricks that keep it fast.
+`yap` is a small Node CLI around `alo.app`, a Swift menu bar app built from [`native/`](native). The app keeps the model loaded, watches the hotkey with an event tap, records with AVAudioEngine, transcribes with FluidAudio, formats the text, and pastes it. [docs/architecture.md](docs/architecture.md) walks through each step and the tricks that keep it fast.
 
 ## Contributing
 

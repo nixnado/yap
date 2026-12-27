@@ -313,7 +313,7 @@ private fun QuickSheet(
                             Button(onClick = { touched = true; onAgain() }, shapes = ButtonDefaults.shapes()) {
                                 Icon(Icons.Rounded.Mic, null, Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Yap again")
+                                Text("Talk again")
                             }
                         }
                     } else {

@@ -917,7 +917,7 @@ final class KeyboardExtensionViewModel: ObservableObject {
                 model.store.clearPendingKeyboardCommand()
                 model.abandonRequest()
                 model.phase = .needsWake
-                model.flash("Yap didn't answer")
+                model.flash("alo didn't answer")
             }
 
         case .wakeHost:
@@ -940,7 +940,7 @@ final class KeyboardExtensionViewModel: ObservableObject {
             return
         }
         lastWakeRequestedAt = Date()
-        flash("Opening Yap…", duration: 3)
+        flash("Opening alo…", duration: 3)
         openHostApp(YapKeyboardWakeLink.wakeOnlyURL) { [weak self] opened in
             Task { @MainActor [weak self] in
                 guard let self, !opened else { return }
@@ -972,12 +972,12 @@ final class KeyboardExtensionViewModel: ObservableObject {
         let request = YapKeyboardPendingRequest(anchor: currentAnchor?(), wake: YapWakeReturn(), isLipReading: true)
         store.savePendingKeyboardRequest(request)
         log("lip_read.requested", ["request": request.id])
-        flash("Opening Yap…", duration: 3)
+        flash("Opening alo…", duration: 3)
         openHostApp(YapLipReadLink.url(fromKeyboard: true, requestID: request.id)) { [weak self] opened in
             Task { @MainActor [weak self] in
                 guard let self, !opened else { return }
                 self.store.clearPendingKeyboardRequest()
-                self.flash("Open Yap, then come back", duration: 4)
+                self.flash("Open alo, then come back", duration: 4)
             }
         }
     }
@@ -996,11 +996,11 @@ final class KeyboardExtensionViewModel: ObservableObject {
         }
         guard let openHostApp, let url = URL(string: "yap://settings/keyboard-stickers") else { return }
         log("stickers.import_requested")
-        flash("Opening Yap…", duration: 3)
+        flash("Opening alo…", duration: 3)
         openHostApp(url) { [weak self] opened in
             Task { @MainActor [weak self] in
                 guard let self, !opened else { return }
-                self.flash("Open Yap → Settings → Keyboard → Saved Stickers", duration: 4)
+                self.flash("Open alo → Settings → Keyboard → Saved Stickers", duration: 4)
             }
         }
     }
@@ -1022,7 +1022,7 @@ final class KeyboardExtensionViewModel: ObservableObject {
             abandonRequest()
         }
         phase = .needsWake
-        flash("Open Yap, then come back", duration: 4)
+        flash("Open alo, then come back", duration: 4)
     }
 
     private func begin(_ request: YapKeyboardPendingRequest) {
@@ -1119,7 +1119,7 @@ final class KeyboardExtensionViewModel: ObservableObject {
             keepWhatWasOnScreen(of: restoring.take)
             return nil
         }
-        flash(verdict == .gone ? "Yap didn't answer" : "Still working on it", duration: 4)
+        flash(verdict == .gone ? "alo didn't answer" : "Still working on it", duration: 4)
         return nil
     }
 
@@ -1387,14 +1387,14 @@ final class KeyboardExtensionViewModel: ObservableObject {
         forgetOverdue()
         // Not whether its time is up: Yap was asked in time, and took longer than that to say no.
         guard !take.heard.isEmpty, mayUseDrafts, take.isUntouchedByLock(generation: store.draftsUnlockedGeneration),
-              let drafts else { return flash("Yap didn't answer", duration: 4) }
+              let drafts else { return flash("alo didn't answer", duration: 4) }
         let id = UUID()
         drafts.save(take.heard, id) { [weak self] isSaved in
             guard let self else { return }
             guard self.mayUseDrafts, take.isUntouchedByLock(generation: self.store.draftsUnlockedGeneration) else {
                 return self.dropAftermath()
             }
-            if isSaved { self.show(.ready(id)) } else { self.flash("Yap didn't answer", duration: 4) }
+            if isSaved { self.show(.ready(id)) } else { self.flash("alo didn't answer", duration: 4) }
         }
     }
 
@@ -1504,7 +1504,7 @@ final class KeyboardExtensionViewModel: ObservableObject {
                 guard let self, self.draftBar == bar, self.currentDocumentID?() == document else { return }
                 guard let found else {
                     self.dropAftermath()
-                    return self.flash("Open it in Yap")
+                    return self.flash("Open it in alo")
                 }
                 self.pasteDraft(id, found.text, state: found.state)
             }
@@ -1632,7 +1632,7 @@ final class KeyboardExtensionViewModel: ObservableObject {
                 } else if self.store.loadPendingKeyboardRequest()?.id == request.id {
                     self.store.clearPendingKeyboardRequest()
                 }
-                self.flash("Couldn't open Yap", duration: 4)
+                self.flash("Couldn't open alo", duration: 4)
             }
         }
     }
@@ -1735,7 +1735,7 @@ final class KeyboardExtensionViewModel: ObservableObject {
     }
 
     private func flashNotTyped() {
-        flash(pendingIsInHistory ? "Not Typed Here · Still in Yap" : "Not Typed Here · Still Copied", duration: 4)
+        flash(pendingIsInHistory ? "Not Typed Here · Still in alo" : "Not Typed Here · Still Copied", duration: 4)
     }
 
     /// Whatever became of the dictation, words the user has seen are not taken away.
@@ -1890,7 +1890,7 @@ final class KeyboardExtensionViewModel: ObservableObject {
             abandonRequest()
             refreshIdlePhase()
             if let restoring, restoring.requestID == request.id { return keepWhatWasOnScreen(of: restoring.take) }
-            flash(session.errorMessage ?? "Yap couldn't listen", duration: 4)
+            flash(session.errorMessage ?? "alo couldn't listen", duration: 4)
         }
     }
 
@@ -2089,7 +2089,7 @@ final class KeyboardExtensionViewModel: ObservableObject {
         pendingText = nil
         stopTimingSend()
         log("pending.discard")
-        flash(pendingIsInHistory ? "Discarded · Still in Yap" : isPrivateMode() ? "Discarded" : "Discarded · Still Copied")
+        flash(pendingIsInHistory ? "Discarded · Still in alo" : isPrivateMode() ? "Discarded" : "Discarded · Still Copied")
     }
 
     // MARK: - Result Actions

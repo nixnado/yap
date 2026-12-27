@@ -76,13 +76,13 @@ internal fun KeyboardSettingsContent(activity: MainActivity, setup: SetupStatus)
     // 1. Setup & Activation
     SettingsCard("Activation") {
         ListItem(
-            headlineContent = { Text(if (setup.keyboardEnabled) "Yap Keyboard is enabled" else "Keyboard is off") },
+            headlineContent = { Text(if (setup.keyboardEnabled) "alo Keyboard is enabled" else "Keyboard is off") },
             supportingContent = {
                 Text(
                     when {
                         setup.keyboardSelected -> "Active as your current keyboard"
-                        setup.keyboardEnabled -> "Switch to Yap from any text field"
-                        else -> "Enable Yap Keyboard in Android settings to type and dictate anywhere"
+                        setup.keyboardEnabled -> "Switch to alo from any text field"
+                        else -> "Enable alo Keyboard in Android settings to type and dictate anywhere"
                     }
                 )
             },
@@ -92,7 +92,7 @@ internal fun KeyboardSettingsContent(activity: MainActivity, setup: SetupStatus)
             if (!setup.keyboardEnabled) {
                 Button(onClick = activity::openKeyboardSettings, shapes = ButtonDefaults.shapes()) { Text("Enable") }
             } else if (!setup.keyboardSelected) {
-                Button(onClick = activity::showKeyboardPicker, shapes = ButtonDefaults.shapes()) { Text("Switch to Yap") }
+                Button(onClick = activity::showKeyboardPicker, shapes = ButtonDefaults.shapes()) { Text("Switch to alo") }
             }
             OutlinedButton(onClick = activity::openKeyboardSettings, shapes = ButtonDefaults.shapes()) { Text("System settings") }
         }
@@ -117,7 +117,7 @@ internal fun KeyboardSettingsContent(activity: MainActivity, setup: SetupStatus)
     // 2. Organic Reachability Key Sizing + Visual Heatmap
     SettingsCard("Adaptive key reachability") {
         Text(
-            "Yap observes which letters you miss or clip with your thumbs and adapts touch targets — and can organically grow hard-to-reach keys between sessions.",
+            "alo observes which letters you miss or clip with your thumbs and adapts touch targets — and can organically grow hard-to-reach keys between sessions.",
             style = MaterialTheme.typography.bodyMedium,
             color = colors.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
@@ -254,7 +254,7 @@ internal fun KeyboardSettingsContent(activity: MainActivity, setup: SetupStatus)
             repo.updateSettings { it.copy(clipboardPinsExpire = v) }
         }
         Text(
-            "One-time codes, card and bank account numbers, passwords, and anything an app marks as sensitive are never kept. Yap tells most of them by how they look, so clear the history if one slips through.",
+            "One-time codes, card and bank account numbers, passwords, and anything an app marks as sensitive are never kept. alo tells most of them by how they look, so clear the history if one slips through.",
             style = MaterialTheme.typography.bodySmall,
             color = colors.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
@@ -275,7 +275,7 @@ internal fun KeyboardSettingsContent(activity: MainActivity, setup: SetupStatus)
         OutlinedTextField(
             value = sandboxText,
             onValueChange = { sandboxText = it },
-            placeholder = { Text("Tap here to test Yap Keyboard, clipboard bar & organic keys…") },
+            placeholder = { Text("Tap here to test alo Keyboard, clipboard bar & organic keys…") },
             shape = RoundedCornerShape(20.dp),
             minLines = 2,
             maxLines = 4,

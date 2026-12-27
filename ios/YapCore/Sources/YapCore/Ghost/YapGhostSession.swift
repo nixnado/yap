@@ -51,9 +51,9 @@ public struct YapGhostState: Codable, Equatable, Sendable {
 /// What Ghost Mode says. Never who, and never how many.
 public enum YapGhostCopy {
     public static let title = "Ghost Mode"
-    public static let announcing = "Announcing to nearby Yap devices"
+    public static let announcing = "Announcing to nearby alo devices"
     public static let lockedReach = "Reach is reduced while this iPhone is locked."
-    public static let explanation = "Nearby Yap devices that notice it stop recording Ambient and meetings while you are around, and drop their last 20 seconds. They learn that somebody nearby asked, not who. Other recorders and older versions of Yap don’t. Your own paired devices carry on."
+    public static let explanation = "Nearby alo devices that notice it stop recording Ambient and meetings while you are around, and drop their last 20 seconds. They learn that somebody nearby asked, not who. Other recorders and older versions of alo don’t. Your own paired devices carry on."
     public static let ambientPaused = "Ambient paused — Ghost Mode active nearby"
     public static let meetingPaused = "Meeting paused — Ghost Mode active nearby"
 
@@ -75,8 +75,8 @@ public enum YapGhostCopy {
     /// What is in the way, for the line under the switch. Nil when nothing is.
     public static func obstacle(_ reach: YapGhostReach) -> String? {
         switch reach {
-        case .off: return "Bluetooth is off. Turn it on so that nearby Yap devices and this one notice each other."
-        case .denied: return "Yap can’t use Bluetooth. Allow it so that nearby Yap devices and this one notice each other."
+        case .off: return "Bluetooth is off. Turn it on so that nearby alo devices and this one notice each other."
+        case .denied: return "alo can’t use Bluetooth. Allow it so that nearby alo devices and this one notice each other."
         case .unknown, .ready, .unsupported: return nil
         }
     }

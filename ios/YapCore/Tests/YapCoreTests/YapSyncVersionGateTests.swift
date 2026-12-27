@@ -88,11 +88,11 @@ final class YapSyncVersionGateTests: XCTestCase {
     // MARK: 426
 
     func testOnlyA426AboutVersionsIsAboutVersions() throws {
-        let body = try JSONEncoder().encode(YapSyncUpdateRequired(error: "Update Yap on this phone", peer: mac))
+        let body = try JSONEncoder().encode(YapSyncUpdateRequired(error: "Update alo on this phone", peer: mac))
         XCTAssertThrowsError(try YapPeerSyncClient.check(YapHTTPResponse(status: 426, body: body))) {
             XCTAssertEqual($0 as? YapPeerSyncError, .updateRequired(self.mac))
         }
-        let other = Data(#"{"error":"Update Yap on your iPhone to sync with a Mac nearby."}"#.utf8)
+        let other = Data(#"{"error":"Update alo on your iPhone to sync with a Mac nearby."}"#.utf8)
         XCTAssertThrowsError(try YapPeerSyncClient.check(YapHTTPResponse(status: 426, body: other))) {
             XCTAssertEqual(($0 as? YapPeerSyncError)?.diagnosticCode, "http_426")
         }
@@ -653,7 +653,7 @@ final class YapSyncVersionGateTests: XCTestCase {
         XCTAssertFalse(old.canTriggerRemoteUpdate)
         XCTAssertTrue(old.detail(macName: "Mac Studio").contains("before 0.1.90"))
         let behind = YapPeerUpdateRequirement(side: .iPhone, currentVersion: "0.1.87 (20)", requiredVersion: "Build 31")
-        XCTAssertEqual(behind.title, "Update Yap on iPhone")
+        XCTAssertEqual(behind.title, "Update alo on iPhone")
         XCTAssertTrue(behind.detail(macName: "Mac Studio").contains("0.1.87 (20)"))
         XCTAssertTrue(behind.detail(macName: "Mac Studio").contains("Build 31"))
         XCTAssertNil(YapPeerUpdateRequirement(.compatible))

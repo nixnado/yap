@@ -808,7 +808,7 @@ public final class YapKeyboardDrawerModel: ObservableObject {
                         try kept.addText(text)
                         message = "Added"
                     }
-                case .tooLarge: message = "Too large here. Add it in Yap’s Keyboard Sandbox."
+                case .tooLarge: message = "Too large here. Add it in alo’s Keyboard Sandbox."
                 case nil: message = "Copy a picture or some text first"
                 }
             } catch YapCustomStickerError.privacyLocked {

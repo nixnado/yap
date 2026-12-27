@@ -16,7 +16,7 @@ public enum YapMeshWords {
             return (symbol(media.attachment.kind), media.caption.isEmpty ? what : "\(what) · \(media.caption)")
         case .removed(let why, let kind): return (nil, stub(why, kind, isMine: isMine, name: name))
         case .event(let event): return (nil, line(event, isMine: isMine, name: name))
-        case .unsupported: return (nil, "Update Yap to see this.")
+        case .unsupported: return (nil, "Update alo to see this.")
         }
     }
 
@@ -240,7 +240,7 @@ public enum YapMeshWords {
         now: Date = Date()
     ) -> (text: String, isNear: Bool) {
         if status.wrongIdentity.contains(id) { return ("Not the \(name) you added", false) }
-        if status.needsUpdate.contains(id) { return ("Another version of Yap", false) }
+        if status.needsUpdate.contains(id) { return ("Another version of alo", false) }
         switch status.live[id] {
         case .typing: return ("typing…", true)
         case .recording: return ("recording…", true)

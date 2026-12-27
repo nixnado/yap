@@ -30,12 +30,12 @@ enum CaretTargetRefusal: Error, Equatable {
     /// Said to the user, before what happened to the text instead.
     var reason: String {
         switch self {
-        case .unavailable: return "Yap can’t type right now"
-        case .secure: return "Yap never types into password fields"
+        case .unavailable: return "alo can’t type right now"
+        case .secure: return "alo never types into password fields"
         case .appChanged: return "Another app is in front"
         case .fieldChanged: return "The text field changed"
         case .selectionChanged: return "The selection changed"
-        case .selectionUnknown: return "Yap can’t read that selection"
+        case .selectionUnknown: return "alo can’t read that selection"
         case .selectionTooLong: return "That’s too much text"
         case .notEditable: return "No text field is focused"
         case .clipboardChanged: return "Clipboard changed — insertion cancelled"

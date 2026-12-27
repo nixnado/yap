@@ -7,7 +7,7 @@
   <array>
     <dict>
       <key>UTTypeIdentifier</key><string>com.yap-dictate.meeting</string>
-      <key>UTTypeDescription</key><string>Yap Meeting</string>
+      <key>UTTypeDescription</key><string>alo Meeting</string>
       <key>UTTypeConformsTo</key><array><string>public.folder</string></array>
       <key>UTTypeTagSpecification</key>
       <dict><key>public.filename-extension</key><array><string>yapmeeting</string></array></dict>
@@ -20,11 +20,11 @@
       <dict><key>public.filename-extension</key><array><string>yapper</string></array></dict>
     </dict>
   </array>
-  <!-- A meeting is named for Quick Look and Finder, and Yap does not open it itself. A Yapper ID it does. -->
+  <!-- A meeting is named for Quick Look and Finder, and alo does not open it itself. A Yapper ID it does. -->
   <key>CFBundleDocumentTypes</key>
   <array>
     <dict>
-      <key>CFBundleTypeName</key><string>Yap Meeting</string>
+      <key>CFBundleTypeName</key><string>alo Meeting</string>
       <key>CFBundleTypeRole</key><string>None</string>
       <key>LSHandlerRank</key><string>None</string>
       <key>LSItemContentTypes</key><array><string>com.yap-dictate.meeting</string></array>

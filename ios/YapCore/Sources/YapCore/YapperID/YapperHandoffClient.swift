@@ -21,13 +21,13 @@ public struct YapperHandoffClient: Sendable {
 
         public var errorDescription: String? {
             switch self {
-            case .needsNewPairing: return "Pair this Mac again first. This pairing is from before Yap could do this safely."
+            case .needsNewPairing: return "Pair this Mac again first. This pairing is from before alo could do this safely."
             case .declined: return "It wasn’t approved on your Mac. Nothing was changed."
             case .macHasNone: return "There’s no Yapper ID on this Mac yet."
             case .macLocked: return "People is locked on your Mac. Unlock it there and try again."
-            case .macTooOld: return "Update Yap on your Mac first."
+            case .macTooOld: return "Update alo on your Mac first."
             case .macBusy: return "Your Mac is busy. Try again in a moment."
-            case .unreachable: return "Your Mac didn’t answer. Open Yap on it and try again."
+            case .unreachable: return "Your Mac didn’t answer. Open alo on it and try again."
             case .macFailed: return "Your Mac couldn’t do this. Nothing was changed. Try again in a moment."
             case .notAuthentic: return "The answer wasn’t from your Mac. Nothing was changed."
             }

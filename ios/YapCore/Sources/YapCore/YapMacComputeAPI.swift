@@ -72,7 +72,7 @@ public enum YapComputeFailure: Error, Equatable, Sendable {
         case .timeout: return "Didn't answer in time"
         case .unreachable: return "Offline"
         case .unauthorized: return "Pair again"
-        case .unsupported: return "Update Yap on this Mac"
+        case .unsupported: return "Update alo on this Mac"
         case .badResponse, .server, .tooLong: return "Not available"
         case .privacyLocked: return "Off while Privacy Lock is on"
         }

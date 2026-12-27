@@ -76,9 +76,9 @@ struct AISettingsSection: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Yap Skill")
+                        Text("alo Skill")
                             .font(.system(size: 13.5, weight: .semibold))
-                        Text("Teach your coding agents to search meetings, read transcripts, and run Yap locally.")
+                        Text("Teach your coding agents to search meetings, read transcripts, and run alo locally.")
                             .font(.system(size: 12))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -296,7 +296,7 @@ struct AISettingsSection: View {
                 set: { store.onSetHooksEnabled?($0) }
             )) {
                 Text("Run event hooks")
-                Text("Local commands Yap runs when meetings and dictations happen. Nothing runs until you approve it.")
+                Text("Local commands alo runs when meetings and dictations happen. Nothing runs until you approve it.")
             }
             .disabled(store.hooksSnapshot.failedClosed)
 
@@ -835,7 +835,7 @@ struct AISettingsSection: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Yap SKILL.md")
+                    Text("alo SKILL.md")
                         .font(.system(size: 14, weight: .semibold))
                     Text("Version \(AgentSkillManager.skillVersion) · Installed to \(store.config.agentSkills.canonicalSkillsDir)/\(store.config.agentSkills.skillName)/SKILL.md")
                         .font(.system(size: 11.5))

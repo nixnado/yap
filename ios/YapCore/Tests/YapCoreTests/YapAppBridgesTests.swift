@@ -744,9 +744,9 @@ final class YapAppBridgesTests: XCTestCase {
         let plain = YapVoiceIssueDrafter.draft(from: "The app crashes when pairing a Mac")
         XCTAssertEqual(plain?.title, "App crashes when pairing a Mac")
         XCTAssertEqual(plain?.labels, ["bug", "crash", "sync", "macos"])
-        let numbered = YapVoiceIssueDrafter.draft(from: "Bug: sync stalls\nSteps:\n1. Open Yap\n2. Lock the phone")
+        let numbered = YapVoiceIssueDrafter.draft(from: "Bug: sync stalls\nSteps:\n1. Open alo\n2. Lock the phone")
         XCTAssertEqual(numbered?.title, "Sync stalls")
-        XCTAssertEqual(numbered?.stepsToReproduce, ["Open Yap", "Lock the phone"])
+        XCTAssertEqual(numbered?.stepsToReproduce, ["Open alo", "Lock the phone"])
         let ordered = YapVoiceIssueDrafter.draft(from: """
         There's a bug where audio doesn't play after sync. The steps are: first record a meeting, second sync, \
         third press play. It should play right away.

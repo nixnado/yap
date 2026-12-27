@@ -2,9 +2,9 @@
 
 <!-- Describe the problem and what this PR changes, in plain language. -->
 
-## Why it fits Yap
+## Why it fits alo
 
-<!-- Yap is a life journal built to be simple, social, and private. How does this improve capture, privacy, speed, or native craft without adding bloat or cloud dependencies? -->
+<!-- alo is a life journal built to be simple, social, and private. How does this improve capture, privacy, speed, or native craft without adding bloat or cloud dependencies? -->
 
 ## Platform(s) touched
 

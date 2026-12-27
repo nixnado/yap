@@ -152,9 +152,9 @@ struct ResourceTimelineSection: View {
 
     private var sectionFooterText: String {
         if phoneTimeline != nil {
-            return "Measures Yap’s physical memory footprint and CPU on the iPhone, with its thermal state and battery. Sent by the paired iPhone over your own network, saved here as JSONL under telemetry/iphone/ and pruned automatically after 7 days. Numbers only: never what was said."
+            return "Measures alo’s physical memory footprint and CPU on the iPhone, with its thermal state and battery. Sent by the paired iPhone over your own network, saved here as JSONL under telemetry/iphone/ and pruned automatically after 7 days. Numbers only: never what was said."
         }
-        return "Measures physical memory footprint and CPU across Yap and active worker processes (yap-mlx, meeting-finalize, ambient-finalize). Saved locally as ~120 KB/day JSONL and pruned automatically after 7 days."
+        return "Measures physical memory footprint and CPU across alo and active worker processes (yap-mlx, meeting-finalize, ambient-finalize). Saved locally as ~120 KB/day JSONL and pruned automatically after 7 days."
     }
 
     private var clearMessageText: String {
@@ -212,9 +212,9 @@ struct ResourceTimelineSection: View {
     }
 
     private var headerSubtitle: String {
-        guard let device = phoneTimeline?.device else { return "Yap & local AI worker footprint" }
+        guard let device = phoneTimeline?.device else { return "alo & local AI worker footprint" }
         // The selector above already says which iPhone. This says which Yap, on which iOS.
-        var parts = [device.appVersion.isEmpty ? "Yap for iPhone" : "Yap \(device.appVersion)"]
+        var parts = [device.appVersion.isEmpty ? "alo for iPhone" : "alo \(device.appVersion)"]
         if !device.osVersion.isEmpty { parts.append(device.osVersion) }
         return parts.joined(separator: " · ")
     }
@@ -552,7 +552,7 @@ struct ResourceTimelineSection: View {
                 .foregroundStyle(.secondary)
             Text(phoneTimeline == nil
                 ? "Samples every 30s and on AI bursts since midnight."
-                : "They arrive when Yap on the iPhone next syncs with this Mac.")
+                : "They arrive when alo on the iPhone next syncs with this Mac.")
                 .font(.system(size: 10.5))
                 .foregroundStyle(.tertiary)
         }

@@ -15,7 +15,7 @@ import Observation
         case speakerShort = "Too little clear speech for Voice ID. Try a longer command phrase."
         case speakerUnavailable = "Voice ID unavailable. Check the enrolled speaker and local speaker model."
         case speakerMismatch = "The voice didn’t clearly match the chosen speaker."
-        case matched = "Matched a command. Yap still checks its permissions before running it."
+        case matched = "Matched a command. alo still checks its permissions before running it."
         case reading = "Started narration."
         case declined = "Narration couldn’t start. Check the focused window and reading permissions."
     }

@@ -162,7 +162,7 @@ data class DiscoveredMac(
 /** Android 17+ silently drops LAN traffic from apps that lack ACCESS_LOCAL_NETWORK. */
 const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
 internal const val LOCAL_NETWORK_BLOCKED =
-    "Android is blocking Yap from your Wi-Fi network. Allow \"Nearby devices\" for Yap, then try again."
+    "Android is blocking alo from your Wi-Fi network. Allow \"Nearby devices\" for alo, then try again."
 
 /** Whether reaching [host] counts as local-network access. VPN addresses (Tailscale) don't. */
 fun isLocalNetworkHost(host: String): Boolean {
@@ -404,7 +404,7 @@ class YapMacSyncClient(
             runCatching {
                 val answer = transport.sendOpen(MacRequest("GET", SealedTransport.PING_PATH), host, port)
                 val ping = json.decodeFromString<YapSyncPing>(textOf(answer))
-                require(ping.isYap) { "Host is not running Yap." }
+                require(ping.isYap) { "Host is not running alo." }
                 ping
             }
         }
@@ -577,7 +577,7 @@ class YapMacSyncClient(
                 // Paired again in the meantime: this key is history.
                 if (SealedSync.Keys(token).name != keyName) return
                 if (!repository.keepSealed(token, keyName)) {
-                    throw MacSyncException("Yap couldn't save that your Mac encrypts, so nothing was sent. Check this phone's free storage.")
+                    throw MacSyncException("alo couldn't save that your Mac encrypts, so nothing was sent. Check this phone's free storage.")
                 }
             }
         }

@@ -104,7 +104,7 @@ struct YapBackbeatCalibrationView: View {
     }
 
     private var headline: String {
-        if calibrator.grip != nil { return "Yap Knows Your Grip" }
+        if calibrator.grip != nil { return "alo Knows Your Grip" }
         return calibrator.hasFailed ? "Let’s Try That Again" : "Tap the Back 10 Times"
     }
 

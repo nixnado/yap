@@ -235,7 +235,7 @@ public enum YapPlaybackEar {
 /// Never its title: they show it to whoever picks the iPhone up. Nothing at all while Privacy
 /// Lock is on, and nothing they ask for is done then.
 public struct YapNowPlaying: Equatable, Sendable {
-    public static let title = "Yap Meeting"
+    public static let title = "alo Meeting"
     /// How far the skip buttons go, as those on the deck do.
     public static let skipSeconds = 15.0
 

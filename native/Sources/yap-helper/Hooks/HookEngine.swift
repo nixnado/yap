@@ -438,7 +438,7 @@ final class HookEngine: @unchecked Sendable {
             stderrSnippet: nil,
             diagnosticHint: status == .skippedDepth
                 ? "YAP_HOOK_DEPTH reached \(event.depth); hooks triggered by hooks stop at depth \(Self.maxDepth)."
-                : (status == .skippedUnapproved ? "Approve this hook in Yap → Settings → Agents." : nil),
+                : (status == .skippedUnapproved ? "Approve this hook in alo → Settings → Agents." : nil),
             isTestRun: false)
         history.append(record)
         publishLocked()
@@ -629,7 +629,7 @@ final class HookEngine: @unchecked Sendable {
             event = .meetingNotesUpdated(meetingId: fixture.id, notes: "Test notes\n")
         case .dictationCompleted:
             event = .dictationCompleted(
-                text: "This is a test dictation from Yap.", appBundleID: "com.apple.TextEdit", delivery: "pasted",
+                text: "This is a test dictation from alo.", appBundleID: "com.apple.TextEdit", delivery: "pasted",
                 audioSeconds: 2.4, sent: false)
         case .meetingTodoToggled:
             let item = ChecklistItem(id: "item-test", text: "Test to-do", checked: true)

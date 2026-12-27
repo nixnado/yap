@@ -6,7 +6,7 @@ en_next.tsv holds next-word statistics counted by tools/build_next_words.py from
 sentences of Tatoeba (https://tatoeba.org), by its contributors, released under CC BY 2.0 FR
 (https://creativecommons.org/licenses/by/2.0/fr/). No sentences are included.
 
-en_glide.txt and en_pairs.txt are the word list and word pairs behind Slide to Type in Yap for
+en_glide.txt and en_pairs.txt are the word list and word pairs behind Slide to Type in alo for
 iPhone, copied by tools/import_keyboard_data.py. They are drawn from:
   - SCOWL (http://wordlist.aspell.net), Copyright 2000-2018 by Kevin Atkinson. Permission to use,
     copy, modify, distribute and sell these word lists, the associated scripts, the output created

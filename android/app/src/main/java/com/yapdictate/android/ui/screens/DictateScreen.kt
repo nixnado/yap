@@ -151,7 +151,7 @@ fun DictateScreen(
     ) {
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("yap", style = MaterialTheme.typography.displayMedium, color = colors.primary)
+            Text("alo", style = MaterialTheme.typography.displayMedium, color = colors.primary)
             Spacer(Modifier.weight(1f))
             if (sync.isPaired) {
                 StatusPill(Icons.Rounded.Laptop, sync.macName ?: "Mac", colors.tertiaryContainer, colors.onTertiaryContainer)
@@ -376,7 +376,7 @@ private fun SetupCard(activity: MainActivity, setup: SetupStatus, modifier: Modi
             Text("Let's get you yapping", style = MaterialTheme.typography.titleLarge, color = colors.onPrimaryContainer)
             Spacer(Modifier.height(4.dp))
             Text(
-                "Two quick steps and Yap works everywhere you type.",
+                "Two quick steps and alo works everywhere you type.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onPrimaryContainer.copy(alpha = 0.8f)
             )
@@ -393,7 +393,7 @@ private fun SetupCard(activity: MainActivity, setup: SetupStatus, modifier: Modi
             SetupStep(
                 number = 2,
                 shape = MaterialShapes.Clover4Leaf.toShape(),
-                title = "Turn on Yap Keyboard",
+                title = "Turn on alo Keyboard",
                 done = setup.keyboardEnabled,
                 action = "Open",
                 onAction = activity::openKeyboardSettings

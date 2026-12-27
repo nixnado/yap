@@ -139,7 +139,7 @@ struct PhoneSyncComputeImageHandler: Sendable {
         guard !Flux2PromptSanitizer.containsHumanReference(sanitized),
               sanitized.unicodeScalars.allSatisfy(\.isASCII)
         else {
-            throw PhoneSyncParityError.invalid("Yap does not draw people", code: "prompt_rejected")
+            throw PhoneSyncParityError.invalid("alo does not draw people", code: "prompt_rejected")
         }
         return sanitized
     }

@@ -388,7 +388,7 @@ public struct YapMakimaQuestion: Equatable, Sendable, YapperSecret {
     private static let nobody: Set<String> = [
         "i", "we", "you", "they", "he", "she", "it", "who", "what", "when", "where", "why", "how", "which", "the", "a", "an", "this", "that",
         "anyone", "anybody", "someone", "somebody", "everyone", "everybody", "people", "my", "our", "your", "his", "her", "their", "there",
-        "not", "never", "really", "just", "also", "all", "me", "us", "them", "him", "and", "or", "nobody", "yap", "makima", "lyla",
+        "not", "never", "really", "just", "also", "all", "me", "us", "them", "him", "and", "or", "nobody", "yap", "alo", "makima", "lyla",
     ]
     private static let saying = "say|said|tell|told|mention|mentioned|promise|promised|talk|talked|ask|asked|want|wanted|think|thought|agree|agreed|suggest|suggested|decide|decided|offer|offered|need|needed|send|sent"
     /// Verbs where "did I <verb>" specifically asks about what the user themselves spoke or committed to.
@@ -666,7 +666,7 @@ enum YapMakimaSmallTalk {
         (#"(?:bye|goodbye|good night|see you(?: later)?)"#, "See you."),
         (#"(?:how are you(?: doing)?(?: today)?|how(?:'s| is) it going|what(?:'s| is) up|sup)"#, "All good here. What would you like to look up?"),
         (#"(?:who are you|what are you|what(?:'s| is) your name|what can you do(?: for me)?|what do you do|how do you work|how can you help(?: me)?|help(?: me)?)"#,
-         "I’m Makima. I look through what Yap heard, what you wrote down and your photos, and I show where every answer is from. Ask me what happened yesterday, or what somebody said."),
+         "I’m Makima. I look through what alo heard, what you wrote down and your photos, and I show where every answer is from. Ask me what happened yesterday, or what somebody said."),
     ]
 
     static func reply(to raw: String) -> String? {
@@ -732,7 +732,7 @@ public enum YapMakimaPriority: String, CaseIterable, Identifiable, Sendable {
         guard order != [.device] else { return device + " Only" }
         return order.map { one in
             switch one {
-            case .mac: return onMac ? "Yap’s Model" : "Mac"
+            case .mac: return onMac ? "alo’s Model" : "Mac"
             case .cloud: return YapMakimaPlace.cloudName
             case .device: return device
             }
@@ -761,7 +761,7 @@ public struct YapMakimaPlace: Equatable, Sendable {
         switch backend {
         case .cloud: return Self.cloudName
         #if os(macOS)
-        case .mac: return name.map { "On \($0)" } ?? "On this Mac · Yap’s model"
+        case .mac: return name.map { "On \($0)" } ?? "On this Mac · alo’s model"
         case .device: return "On this Mac · Apple Intelligence"
         #else
         case .mac: return "On \(name ?? "your Mac")"

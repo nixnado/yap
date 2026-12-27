@@ -734,9 +734,9 @@ enum YapAmbientCaptureFailure: Equatable {
     var message: String {
         switch self {
         case .microphoneDenied:
-            return "Microphone access is off. Turn it on in Settings → Yap."
+            return "Microphone access is off. Turn it on in Settings → alo."
         case .noRecognizer:
-            return "Download Parakeet in Settings, or allow Speech Recognition, so Yap can transcribe on this iPhone."
+            return "Download Parakeet in Settings, or allow Speech Recognition, so alo can transcribe on this iPhone."
         case .microphoneUnavailable:
             return "The microphone isn't available right now."
         }
@@ -2750,7 +2750,7 @@ final class YapSpeechService: NSObject, ObservableObject {
         Task { @MainActor in
             guard await self.requestMicrophoneAccess() else {
                 yapLog(.audio, "microphone.denied", ["for": "dictation"])
-                self.fail(id: id, message: "Microphone access is off. Turn it on in Settings → Yap.")
+                self.fail(id: id, message: "Microphone access is off. Turn it on in Settings → alo.")
                 return
             }
             guard self.active?.id == id, self.active?.isStopping == false else { return }
@@ -2762,7 +2762,7 @@ final class YapSpeechService: NSObject, ObservableObject {
             if !useParakeet {
                 guard await Self.requestSpeechAuthorization() else {
                     yapLog(.audio, "speech_recognition.denied")
-                    self.fail(id: id, message: "Speech Recognition is off. Turn it on in Settings → Yap, or download Parakeet.")
+                    self.fail(id: id, message: "Speech Recognition is off. Turn it on in Settings → alo, or download Parakeet.")
                     return
                 }
                 guard self.active?.id == id, self.active?.isStopping == false else { return }
@@ -2771,7 +2771,7 @@ final class YapSpeechService: NSObject, ObservableObject {
             do {
                 try await self.ensureEngineRunning()
             } catch {
-                self.fail(id: id, message: "Open Yap to turn the microphone on.")
+                self.fail(id: id, message: "Open alo to turn the microphone on.")
                 return
             }
             // Stopped or replaced while the engine was coming up.

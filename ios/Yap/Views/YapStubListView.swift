@@ -36,7 +36,7 @@ struct YapStubListView: View {
                     Label(
                         model.settings.privacyLockEnabled
                             ? "Your stubs are put away while Privacy Lock is on."
-                            : "Yap can’t confirm that Privacy Lock is off. Turn it on and off again in Settings → Privacy & Data to use your stubs.",
+                            : "alo can’t confirm that Privacy Lock is off. Turn it on and off again in Settings → Privacy & Data to use your stubs.",
                         systemImage: "lock"
                     )
                         .foregroundStyle(.secondary)
@@ -83,7 +83,7 @@ struct YapStubListView: View {
         .alert("That Couldn’t Be Saved", isPresented: $couldNotSave) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("Yap couldn’t write the change to this iPhone. Check that Privacy Lock is off and that there is storage free, then try again.")
+            Text("alo couldn’t write the change to this iPhone. Check that Privacy Lock is off and that there is storage free, then try again.")
         }
     }
 
@@ -114,7 +114,7 @@ struct YapStubListView: View {
                 .confirmationDialog("Reset Learned Stubs?", isPresented: $isConfirmingReset, titleVisibility: .visible) {
                     Button("Reset", role: .destructive) { change { $0.forgetLearned() } }
                 } message: {
-                    Text("Yap forgets the short forms it learned from you. Those you wrote stay.")
+                    Text("alo forgets the short forms it learned from you. Those you wrote stay.")
                 }
         } header: {
             Text("Learned from You")
@@ -220,7 +220,7 @@ private struct YapStubEditor: View {
             case .full: problem = "There is room for \(YapStubBook.maximumOwn) of your own. Delete one first."
             }
         } catch {
-            problem = "Yap couldn’t save it. Check that Privacy Lock is off and that there is storage free."
+            problem = "alo couldn’t save it. Check that Privacy Lock is off and that there is storage free."
         }
     }
 }

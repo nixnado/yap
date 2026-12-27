@@ -321,9 +321,9 @@ struct YapMomentInspector: View {
         case .lockFailed:
             return "It couldn't be locked, so it stays here until you say otherwise."
         case .interrupted:
-            return "Yap closed while this was open, so it stays here until you say otherwise."
+            return "alo closed while this was open, so it stays here until you say otherwise."
         case .recordLost:
-            return "Yap lost track of which photos to keep here, so every photo that hadn't been sent stays until you say otherwise."
+            return "alo lost track of which photos to keep here, so every photo that hadn't been sent stays until you say otherwise."
         }
     }
 
@@ -334,7 +334,7 @@ struct YapMomentInspector: View {
 
     private var stuckCard: some View {
         YapDrawerCard("Kept on this iPhone") {
-            Text("Yap can't save which photos to keep here, so none are sent to your Mac or copied to Photos. This iPhone's storage may be full.")
+            Text("alo can't save which photos to keep here, so none are sent to your Mac or copied to Photos. This iPhone's storage may be full.")
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("visual_detail_stuck")
             Button {

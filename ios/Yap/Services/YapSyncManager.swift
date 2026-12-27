@@ -365,7 +365,7 @@ final class YapSyncManager: ObservableObject {
     private static func describeBrowse(_ error: NWError) -> String {
         // -65570 is kDNSServiceErr_PolicyDenied: Local Network access was refused.
         if case .dns(let code) = error, code == -65570 {
-            return "Allow Local Network for Yap in Settings to find your Mac nearby."
+            return "Allow Local Network for alo in Settings to find your Mac nearby."
         }
         return "Can't look for Macs right now. Check that Wi-Fi is on."
     }
@@ -1345,7 +1345,7 @@ final class YapSyncManager: ObservableObject {
     private static func telemetryFailureText(_ failure: YapPeerSyncError) -> String {
         switch failure {
         case .server(let status, _) where status == 404 || status == 405:
-            return "Update Yap on your Mac to receive resource usage."
+            return "Update alo on your Mac to receive resource usage."
         case .unreachable, .timedOut, .invalidEndpoint:
             return "Couldn’t reach your Mac."
         case .unauthorized:
@@ -1425,7 +1425,7 @@ final class YapSyncManager: ObservableObject {
                     activity = .idle
                     return
                 }
-                activity = .failed("Yap couldn’t write down what this sync would change, so nothing was changed. Try again.")
+                activity = .failed("alo couldn’t write down what this sync would change, so nothing was changed. Try again.")
                 return
             }
         }

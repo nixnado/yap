@@ -586,10 +586,10 @@ final class YapBuild7Tests: XCTestCase {
         XCTAssertEqual(completion.symbolName, "checkmark.circle.fill")
         let alert = YapLiveActivityAlert(completion: completion)
         XCTAssertEqual(alert.title, "Meeting Saved")
-        XCTAssertEqual(alert.body, "Saved to Yap · 12 turns · 5:02")
+        XCTAssertEqual(alert.body, "Saved to alo · 12 turns · 5:02")
         XCTAssertEqual(
             YapDictationCompletion.meetingSaved(turnCount: 0, duration: -4).detail,
-            "Saved to Yap · No turns · 0:00"
+            "Saved to alo · No turns · 0:00"
         )
 
         // In the activity it takes the place of the meeting it was.
@@ -604,9 +604,9 @@ final class YapBuild7Tests: XCTestCase {
         let nothing = YapLiveActivityAlert(completion: .nothingHeard)
         XCTAssertEqual(nothing.title, "Didn't Catch That")
         XCTAssertEqual(nothing.body, "Nothing was copied")
-        let failed = YapLiveActivityAlert(completion: .failed("Open Yap to turn the microphone on."))
+        let failed = YapLiveActivityAlert(completion: .failed("Open alo to turn the microphone on."))
         XCTAssertEqual(failed.title, "Couldn't Dictate")
-        XCTAssertEqual(failed.body, "Open Yap to turn the microphone on.")
+        XCTAssertEqual(failed.body, "Open alo to turn the microphone on.")
     }
 
     func testBannersNeverCarryWhatWasSaid() {
@@ -635,7 +635,7 @@ final class YapBuild7Tests: XCTestCase {
         let text = "one two three four five"
         let copied = YapLiveActivityAlert(completion: YapDictationCompletion(outcome: nil, text: text), privacyLockEnabled: true)
         XCTAssertEqual(copied.title, "Copied")
-        XCTAssertEqual(copied.body, "Saved to Yap history")
+        XCTAssertEqual(copied.body, "Saved to alo history")
 
         let pasted = YapLiveActivityAlert(
             completion: YapDictationCompletion(outcome: .pasted(appName: "Messages", macName: "Studio"), text: text),
@@ -655,7 +655,7 @@ final class YapBuild7Tests: XCTestCase {
             privacyLockEnabled: true
         )
         XCTAssertEqual(saved.title, "Meeting saved")
-        XCTAssertEqual(saved.body, "Saved to Yap")
+        XCTAssertEqual(saved.body, "Saved to alo")
 
         for alert in [copied, pasted, typed, saved] {
             XCTAssertNil(alert.title.rangeOfCharacter(from: .decimalDigits), alert.title)

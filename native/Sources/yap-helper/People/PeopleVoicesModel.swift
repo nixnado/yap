@@ -22,7 +22,7 @@ final class PeoplePrivacyGate: ObservableObject {
 
     /// Asks who is there. Tests bring their own.
     var authenticate: (@escaping (Bool) -> Void) -> Void = { answer in
-        LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "show the people Yap knows") { isOwner, _ in
+        LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "show the people alo knows") { isOwner, _ in
             DispatchQueue.main.async { answer(isOwner) }
         }
     }

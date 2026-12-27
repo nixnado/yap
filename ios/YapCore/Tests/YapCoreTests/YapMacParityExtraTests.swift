@@ -477,8 +477,8 @@ final class YapMacParityExtraTests: XCTestCase {
         let said: [(YapMacParityExtraFailure, String)] = [
             (.tooLarge, "This recording is over 25 MB"), (.tooLong, "This recording is too long for Studio"),
             (.invalid, "Couldn't read this meeting"), (.timeout, "Studio took too long"), (.busy, "Studio is busy"),
-            (.unavailable, "Studio doesn't have the model for this"), (.unsupported, "Update Yap on Studio"),
-            (.updateRequired(.mac), "Update Yap on Studio"), (.updateRequired(.iPhone), "Update Yap on this iPhone"),
+            (.unavailable, "Studio doesn't have the model for this"), (.unsupported, "Update alo on Studio"),
+            (.updateRequired(.mac), "Update alo on Studio"), (.updateRequired(.iPhone), "Update alo on this iPhone"),
             (.macLocked, "Studio doesn't allow this right now"), (.privacyLocked, "Privacy Lock is on"),
             (.unreachable, "Couldn't reach Studio"), (.server(500), "Couldn't reach Studio"),
         ]

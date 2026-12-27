@@ -2777,9 +2777,9 @@ final class YapKeyboardHostedLayoutTests: XCTestCase {
 
     func testAYapThatHasGoneQuietIsNotWaitedForForEver() throws {
         for (what, quiet, waited, note) in [
-            ("never said a word", nil, 12.0, "Yap didn't answer"),
-            ("stopped saying so", 9.0, 14.0, "Yap didn't answer"),
-            ("said one thing at once", 8.0, 9.0, "Yap didn't answer"),
+            ("never said a word", nil, 12.0, "alo didn't answer"),
+            ("stopped saying so", 9.0, 14.0, "alo didn't answer"),
+            ("said one thing at once", 8.0, 9.0, "alo didn't answer"),
             ("says so for ever", 1.0, 25.0, "Still working on it"),
         ] as [(String, Double?, Double, String)] {
             let desk = Desk(store: try sharedStore())

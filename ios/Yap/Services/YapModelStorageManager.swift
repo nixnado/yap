@@ -226,7 +226,7 @@ final class YapModelStorageManager: ObservableObject {
 
         let finished = await tasks.run(
             .modelDownload,
-            title: "Downloading Yap Speech Model",
+            title: "Downloading alo Speech Model",
             subtitle: "Parakeet Core ML · On-Device"
         ) { [weak self] progress in
             guard let self else { return false }

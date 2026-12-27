@@ -90,7 +90,7 @@ struct YapLiftedStickerSheet: View {
                 .accessibilityLabel(sticker.caption.map { "Sticker, \($0)" } ?? "Sticker")
                 .accessibilityIdentifier("lifted_sticker_image")
             if sticker.id == lifted.newest {
-                Text(lifted.isOnKeyboard ? "Also in Yap Keyboard, under stickers." : "Yap Keyboard’s stickers are full. Copy it, or make room there.")
+                Text(lifted.isOnKeyboard ? "Also in alo Keyboard, under stickers." : "alo Keyboard’s stickers are full. Copy it, or make room there.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -118,7 +118,7 @@ struct YapLiftedStickerSheet: View {
         .confirmationDialog("Delete Sticker?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
             Button("Delete Sticker", role: .destructive) { delete(sticker) }
         } message: {
-            Text("A copy in Yap Keyboard stays until you delete it there.")
+            Text("A copy in alo Keyboard stays until you delete it there.")
         }
     }
 
@@ -316,9 +316,9 @@ struct YapIOSStickerImportView: View {
             Text("Import Saved iOS Stickers")
         } footer: {
             if #available(iOS 18.0, *) {
-                Text("Tap the box above, switch to Apple’s Emoji keyboard, and tap any of your saved iOS stickers, Memoji, or Genmoji. Each one is saved straight to Yap Keyboard’s Stickers tab.")
+                Text("Tap the box above, switch to Apple’s Emoji keyboard, and tap any of your saved iOS stickers, Memoji, or Genmoji. Each one is saved straight to alo Keyboard’s Stickers tab.")
             } else {
-                Text("Copy any sticker or image, then tap Paste Copied Sticker to save it to Yap Keyboard.")
+                Text("Copy any sticker or image, then tap Paste Copied Sticker to save it to alo Keyboard.")
             }
         }
     }
@@ -341,7 +341,7 @@ struct YapIOSStickerImportView: View {
             }
         } header: {
             HStack {
-                Text("In Yap Keyboard (\(stickers.count)/\(YapCustomStickerStore.maximumCount))")
+                Text("In alo Keyboard (\(stickers.count)/\(YapCustomStickerStore.maximumCount))")
                 Spacer()
                 if isModal && !stickers.isEmpty {
                     Button(isEditing ? "Done" : "Edit") {
@@ -352,7 +352,7 @@ struct YapIOSStickerImportView: View {
             }
         } footer: {
             if !stickers.isEmpty {
-                Text("Open Yap Keyboard’s Emoji drawer and tap the Stickers tab on the bottom left to use these stickers in any app.")
+                Text("Open alo Keyboard’s Emoji drawer and tap the Stickers tab on the bottom left to use these stickers in any app.")
             }
         }
     }
@@ -470,7 +470,7 @@ struct YapIOSStickerImportView: View {
             switch outcome {
             case .success:
                 YapHaptics.success()
-                statusMessage = "Saved to Yap Keyboard."
+                statusMessage = "Saved to alo Keyboard."
                 await reload()
             case .failure(let error):
                 YapHaptics.warning()
@@ -528,7 +528,7 @@ struct YapIOSStickerImportView: View {
             switch outcome {
             case .saved:
                 YapHaptics.success()
-                statusMessage = "Saved to Yap Keyboard."
+                statusMessage = "Saved to alo Keyboard."
                 await reload()
             case .sensitiveSkipped:
                 YapHaptics.warning()

@@ -332,7 +332,7 @@ public struct YapMakimaPrompt: Equatable, Sendable, YapperSecret {
     /// What she is and how she answers. The same for every model.
     public var instructions: String {
         """
-        You are Makima, the assistant inside Yap. Yap keeps a private journal of what was said around the user, what they wrote down, and what they \
+        You are Makima, the assistant inside alo. alo keeps a private journal of what was said around the user, what they wrote down, and what they \
         photographed. Answer the user's latest question directly and naturally. Do not greet them, do not introduce yourself, and never repeat an \
         earlier answer. \
         For anything about the user, their people, meetings, or days, rely strictly on the lines inside <record>. Each line begins with a tag such as \
@@ -854,7 +854,7 @@ public struct YapMakimaAnswer: Equatable, Sendable, YapperSecret {
 
     /// Words that begin with a capital wherever they stand.
     private static let capitals: Set<String> = [
-        "i", "i'm", "i'll", "i've", "i'd", "you", "yap", "makima", "lyla", "mac", "iphone", "ipad", "ios", "macos", "testflight", "shortcut", "shortcuts", "ambient",
+        "i", "i'm", "i'll", "i've", "i'd", "you", "yap", "alo", "makima", "lyla", "mac", "iphone", "ipad", "ios", "macos", "testflight", "shortcut", "shortcuts", "ambient",
         "today", "yesterday", "tomorrow", "tonight", "morning", "afternoon", "evening", "notes", "meeting", "photo",
         "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "january", "february",
         "march", "april", "may", "june", "july", "august", "september", "october", "november", "december",
@@ -980,7 +980,7 @@ public struct YapMakimaSuggestions: Equatable, Sendable, YapperSecret {
         }
     }
 
-    public static let nothingYet = "Makima answers from what Yap hears. Record a meeting or turn on Ambient first."
+    public static let nothingYet = "Makima answers from what alo hears. Record a meeting or turn on Ambient first."
     /// Names nobody gave: "Speaker 2" is not somebody to ask about.
     private static let labels: Set<String> = ["speaker", "voice", "unknown", "guest", "person"]
 

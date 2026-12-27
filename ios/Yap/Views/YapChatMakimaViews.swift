@@ -127,7 +127,7 @@ struct YapChatMakimaStart: View {
         VStack(spacing: 10) {
             YapChatAvatar(card: YapMakima.card, size: 72)
             Text("Makima").font(.yap(20, .bold, relativeTo: .title3, limit: 2.4))
-            Text("Ask about anything Yap heard, or that you wrote down or took a photo of, and go on from there. Every answer shows where it’s from.")
+            Text("Ask about anything alo heard, or that you wrote down or took a photo of, and go on from there. Every answer shows where it’s from.")
                 .font(.yap(15, relativeTo: .subheadline, limit: 2.6)).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             if let note = suggestions?.note { quiet(note).accessibilityIdentifier("makima_nothing_yet") }

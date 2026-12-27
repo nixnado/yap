@@ -4,6 +4,6 @@
 <dict>
   <!-- Ghost Mode, and the user's watch. Without it macOS ends whoever uses Bluetooth. -->
   <key>NSBluetoothAlwaysUsageDescription</key>
-  <string>Ghost Mode asks people nearby who use Yap not to record you, and lets this Mac notice when they ask the same. Yap also uses it to connect to your Pebble, if you pair one. It never sends your name or anything that says who you are.</string>
+  <string>Ghost Mode asks people nearby who use alo not to record you, and lets this Mac notice when they ask the same. alo also uses it to connect to your Pebble, if you pair one. It never sends your name or anything that says who you are.</string>
 </dict>
 </plist>

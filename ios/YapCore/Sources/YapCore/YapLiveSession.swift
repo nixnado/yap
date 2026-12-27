@@ -17,7 +17,7 @@ public enum YapLiveSessionMode: String, Codable, CaseIterable, Sendable {
         switch self {
         case .ambient: return "Ambient"
         case .meeting: return "Meeting"
-        case .voiceBridge: return "Yap Keyboard"
+        case .voiceBridge: return "alo Keyboard"
         case .dictating: return "Dictating"
         case .completed: return "Done"
         }
@@ -165,7 +165,7 @@ public struct YapDictationCompletion: Codable, Hashable, Sendable {
         } else {
             kind = .copied
             title = "\(YapPasteFeedback.clipboardTitle) · \(YapLiveActivityFormat.wordCountLabel(words))"
-            detail = "Saved to Yap history"
+            detail = "Saved to alo history"
         }
     }
 
@@ -195,7 +195,7 @@ public struct YapDictationCompletion: Codable, Hashable, Sendable {
         return YapDictationCompletion(
             kind: .meetingSaved,
             title: meetingSavedTitle,
-            detail: "Saved to Yap · \(YapLiveActivityFormat.turnCount(turnCount)) · \(length)"
+            detail: "Saved to alo · \(YapLiveActivityFormat.turnCount(turnCount)) · \(length)"
         )
     }
 
@@ -222,7 +222,7 @@ public struct YapDictationCompletion: Codable, Hashable, Sendable {
     public static let nothingHeard = YapDictationCompletion(
         kind: .nothingHeard,
         title: nothingHeardTitle,
-        detail: "Yap didn't hear anything to copy"
+        detail: "alo didn't hear anything to copy"
     )
 
     // MARK: Paired Mac Compute
@@ -244,7 +244,7 @@ public struct YapDictationCompletion: Codable, Hashable, Sendable {
         switch kind {
         case .copied:
             // The words are counted in the title.
-            noted.detail = "Processed on \(mac) · saved to Yap history"
+            noted.detail = "Processed on \(mac) · saved to alo history"
         case .pastedOnMac, .insertedInKeyboard:
             noted.detail = "Processed on \(mac) · \(YapLiveActivityFormat.wordCountLabel(wordCount))"
         case .meetingSaved, .nothingHeard, .failed:
@@ -267,7 +267,7 @@ public struct YapDictationCompletion: Codable, Hashable, Sendable {
         switch kind {
         case .copied:
             title = "Copied"
-            detail = "Saved to Yap history"
+            detail = "Saved to alo history"
         case .pastedOnMac:
             title = "Pasted"
             detail = "Also copied to clipboard"
@@ -276,13 +276,13 @@ public struct YapDictationCompletion: Codable, Hashable, Sendable {
             detail = "Also copied to clipboard"
         case .meetingSaved:
             title = "Meeting saved"
-            detail = "Saved to Yap"
+            detail = "Saved to alo"
         case .nothingHeard:
             title = "Nothing heard"
             detail = "Nothing was saved"
         case .failed:
             title = "Couldn't dictate"
-            detail = "Open Yap to try again"
+            detail = "Open alo to try again"
         }
         return YapDictationCompletion(kind: kind, title: title, detail: detail)
     }
@@ -312,7 +312,7 @@ public struct YapDictationCompletion: Codable, Hashable, Sendable {
         return YapDictationCompletion(
             kind: .failed,
             title: "Couldn't Dictate",
-            detail: trimmed.isEmpty ? "Open Yap to try again" : trimmed
+            detail: trimmed.isEmpty ? "Open alo to try again" : trimmed
         )
     }
 
@@ -544,9 +544,9 @@ public struct YapLiveActivityLine: Equatable, Sendable {
         switch mode {
         case .ambient: return "Listening for conversation"
         case .meeting: return "Recording this meeting"
-        case .voiceBridge: return "Dictate in any app without opening Yap"
+        case .voiceBridge: return "Dictate in any app without opening alo"
         case .dictating: return "Listening…"
-        case .completed: return "Saved to Yap history"
+        case .completed: return "Saved to alo history"
         }
     }
 }

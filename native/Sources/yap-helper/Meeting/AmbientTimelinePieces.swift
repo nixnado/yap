@@ -583,7 +583,7 @@ struct AmbientSpeakerRenamePopover: View {
                             kind: .plain,
                             action: onMarkUnknown
                         )
-                        .help("Nobody I know. Yap stops guessing this voice here.")
+                        .help("Nobody I know. alo stops guessing this voice here.")
                     }
                 }
                 .padding(.horizontal, -6)

@@ -625,7 +625,7 @@ struct YapStudioPage<Rows: View>: View {
             .alert("That Couldn’t Be Saved", isPresented: $session.couldNotSave) {
                 Button("OK", role: .cancel) {}
             } message: {
-                Text("Yap couldn’t write the change to this iPhone. Check that there is storage free, then try again.")
+                Text("alo couldn’t write the change to this iPhone. Check that there is storage free, then try again.")
             }
     }
 
@@ -963,7 +963,7 @@ struct YapStudioOverrideRow: View {
     }
 
     private var detail: String {
-        let source = active.sourceLabel.map { "Set by \($0)" } ?? "Set outside Yap"
+        let source = active.sourceLabel.map { "Set by \($0)" } ?? "Set outside alo"
         guard let end = active.expiresAt else { return source }
         return "\(source), until \(end.formatted(date: .omitted, time: .shortened))"
     }

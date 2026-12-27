@@ -145,7 +145,7 @@ struct YapDictationProvider: AppIntentTimelineProvider {
     /// Made-up dictations for the gallery and the placeholder.
     private static func sample(now: Date, showPreview: Bool = true) -> YapDictationWidgetSnapshot {
         let rows: [(text: String, words: Int, minutesAgo: Double, symbol: String, label: String)] = [
-            ("Let's move the design review to Thursday afternoon so everyone can make it.", 13, 3, "mic", "Yap"),
+            ("Let's move the design review to Thursday afternoon so everyone can make it.", 13, 3, "mic", "alo"),
             ("Thanks for the quick turnaround, the new build feels much faster.", 11, 42, "keyboard", "Keyboard"),
             ("Remember to book the room for the planning session next week.", 11, 95, "mic.badge.plus", "Quick Dictate"),
             ("Draft the release notes and send them over before lunch.", 10, 180, "desktopcomputer", "Computer"),

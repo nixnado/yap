@@ -630,7 +630,7 @@ final class YapWidgetFoundationTests: XCTestCase {
         XCTAssertEqual(locked.turnCount, 0)
         XCTAssertEqual(locked.speakerCount, 0)
         XCTAssertEqual(locked.visualNoteCount, 0)
-        XCTAssertEqual(locked.headline, "Locked in Yap")
+        XCTAssertEqual(locked.headline, "Locked in alo")
         XCTAssertEqual(locked.timeSpan, "")
         XCTAssertNil(locked.oldestEventExpiresAt)
         XCTAssertFalse(locked.canCopy)
@@ -744,7 +744,7 @@ final class YapWidgetFoundationTests: XCTestCase {
         let text = try XCTUnwrap(Builder.catchUpShareableText(
             turns: turns(), window: .tenMinutes, privacyLockEnabled: false, now: now
         ))
-        XCTAssertTrue(text.hasPrefix("Yap Catch-Up (Last 10m)"), text)
+        XCTAssertTrue(text.hasPrefix("alo Catch-Up (Last 10m)"), text)
         XCTAssertTrue(text.contains("ship the keyboard update"))
         XCTAssertNil(Builder.catchUpShareableText(turns: turns(), window: .tenMinutes, privacyLockEnabled: true, now: now))
         XCTAssertNil(Builder.catchUpShareableText(turns: [], window: .tenMinutes, privacyLockEnabled: false, now: now))
@@ -755,9 +755,9 @@ final class YapWidgetFoundationTests: XCTestCase {
         store.saveTurns(turns())
         store.selectWidgetCatchUpWindow(minutes: 5)
         let five = try XCTUnwrap(store.widgetCatchUpCopyText(now: now))
-        XCTAssertTrue(five.hasPrefix("Yap Catch-Up (Last 5m)"), five)
+        XCTAssertTrue(five.hasPrefix("alo Catch-Up (Last 5m)"), five)
         let fifteen = try XCTUnwrap(store.widgetCatchUpCopyText(minutes: 15, now: now))
-        XCTAssertTrue(fifteen.hasPrefix("Yap Catch-Up (Last 15m)"), fifteen)
+        XCTAssertTrue(fifteen.hasPrefix("alo Catch-Up (Last 15m)"), fifteen)
     }
 
     // MARK: - Today's Vibe
@@ -1153,7 +1153,7 @@ final class YapWidgetFoundationTests: XCTestCase {
             history: all, privacyLockEnabled: false, now: now, calendar: utc, limit: 10
         ).items
         XCTAssertEqual(rows.map(\.sourceSymbol), ["mic", "keyboard", "desktopcomputer", "mic.badge.plus", "mic", "desktopcomputer"])
-        XCTAssertEqual(rows.map(\.sourceLabel), ["Yap", "Keyboard", "Computer", "Quick Dictate", "Yap", "Computer"])
+        XCTAssertEqual(rows.map(\.sourceLabel), ["alo", "Keyboard", "Computer", "Quick Dictate", "alo", "Computer"])
     }
 
     func testRecentDictationsMarksTheRowThatWasCopied() {

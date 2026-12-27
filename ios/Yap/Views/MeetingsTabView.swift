@@ -428,7 +428,7 @@ private struct MeetingsLibraryView: View {
                 .padding(.bottom, 8)
             Text("No Meetings Yet")
                 .font(.yap(18, .semibold, relativeTo: .headline))
-            Text("Tap Record and put the iPhone on the table. Yap writes down who said what, and keeps the decisions and the things to do.")
+            Text("Tap Record and put the iPhone on the table. alo writes down who said what, and keeps the decisions and the things to do.")
                 .font(.yap(15, relativeTo: .subheadline))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

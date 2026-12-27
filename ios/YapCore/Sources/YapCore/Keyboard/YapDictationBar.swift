@@ -27,7 +27,7 @@ public struct YapDictationBar: Equatable, Sendable {
             switch self {
             case .cancel: return "Cancel"
             case .talkIntoDraft: return "Talk Into a Draft"
-            case .continueInYap: return "Continue in Yap"
+            case .continueInYap: return "Continue in alo"
             }
         }
     }
@@ -234,7 +234,7 @@ public enum YapDraftBar: Equatable, Sendable {
         public var title: String {
             switch self {
             case .paste: return "Paste"
-            case .continueInYap: return "Continue in Yap"
+            case .continueInYap: return "Continue in alo"
             case .undo: return "Undo"
             case .markDone: return "Mark Done"
             }

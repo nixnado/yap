@@ -190,7 +190,7 @@ class YapMeetingLink(
         val code = (e as? com.google.android.gms.common.api.ApiException)?.statusCode
         _state.value = LinkState.Failed(
             when (code) {
-                in 8029..8039 -> "Yap needs the \"Nearby devices\" permission for this."
+                in 8029..8039 -> "alo needs the \"Nearby devices\" permission for this."
                 ConnectionsStatusCodes.STATUS_RADIO_ERROR -> "Turn on Bluetooth and Wi-Fi, then try again."
                 ConnectionsStatusCodes.STATUS_ENDPOINT_UNKNOWN, ConnectionsStatusCodes.STATUS_ENDPOINT_IO_ERROR -> "That phone went out of reach. Try again."
                 else -> "Couldn't connect (${code ?: e.javaClass.simpleName}). Try again."

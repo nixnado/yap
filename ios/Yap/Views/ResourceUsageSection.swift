@@ -111,7 +111,7 @@ struct YapResourceUsageSection: View {
     }
 
     private var footerText: String {
-        let kept = "Yap measures its own memory, CPU, heat and battery a few times a minute, and keeps a week of it on this iPhone. Numbers only: never what you said."
+        let kept = "alo measures its own memory, CPU, heat and battery a few times a minute, and keeps a week of it on this iPhone. Numbers only: never what you said."
         guard sync.isPaired else { return kept }
         guard sendsToMac else { return kept + " Nothing is sent to your Mac while Sync Diagnostic Logs to Mac is off." }
         return kept + " They go to your Mac along with the diagnostic log, to Settings → Resources there."

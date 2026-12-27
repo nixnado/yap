@@ -92,7 +92,7 @@ struct ComputeServerDetailView: View {
             .accessibilityIdentifier("server_detail_compute")
         } footer: {
             Text(sync.shownComputeGate.allows(server)
-                ? "Yap may send what you dictate to this server, an excerpt of a meeting to give it a title, and, when you ask Makima something, the lines that fit your question. It keeps none of it. Recordings, photos, and your history never go there."
+                ? "alo may send what you dictate to this server, an excerpt of a meeting to give it a title, and, when you ask Makima something, the lines that fit your question. It keeps none of it. Recordings, photos, and your history never go there."
                 : "Privacy Lock is on, and nothing is sent here while it is. Privacy Lock Details, in Privacy & Data, can change that.")
         }
 
@@ -300,7 +300,7 @@ struct AddLinuxServerSheet: View {
         case .unreachable, .timedOut:
             return "Couldn’t reach your server. Check the address, that yap server is running, and that its firewall lets this port in."
         case .notYap, .badResponse:
-            return "Yap Server isn’t running at that address."
+            return "alo Server isn’t running at that address."
         case .unauthenticatedRefusal:
             return "What answered isn’t the server that showed this QR code. Nothing was paired."
         case .server(403, _):

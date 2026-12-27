@@ -265,7 +265,7 @@ public struct YapSpacePinStyle: Codable, Equatable, Hashable, Sendable {
     }
 
     public static let swatches: [Swatch] = [
-        .init(name: "Yap Orange", rgb: 0xFF5A1F),
+        .init(name: "Orange", rgb: 0xFF5A1F),
         .init(name: "Amber", rgb: 0xD9A21B),
         .init(name: "Coral", rgb: 0xE04F5F),
         .init(name: "Rose", rgb: 0xC94F6D),

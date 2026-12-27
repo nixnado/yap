@@ -219,7 +219,7 @@ final class LocalAttachmentsModel: ObservableObject {
             reload()
         }
         if let failure {
-            let text = failure.errorDescription ?? "Yap couldn’t attach that."
+            let text = failure.errorDescription ?? "alo couldn’t attach that."
             say(attached.isEmpty ? text : "Attached \(attached.count) of \(asked). \(text)", isError: true)
         } else if !attached.isEmpty {
             let what = attached.count == 1 ? "Attached \(attached[0].kindLabel.lowercased())" : "Attached \(attached.count) files"

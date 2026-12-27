@@ -45,16 +45,16 @@ The lag-100 row was measured with the final fused binary, which includes Neon's 
 
 - **Punctuation depends on trailing silence.** Speculating with only the 160 ms pad dropped or added the final period relative to the real flush. Fixed by giving both paths the same 460 ms virtual pad, after which SPEC WER equals BASE.
 - **Clock-down.** In real-time takes the encoder, decoder and formatter run 1.5–2× slower than in a hot benchmark loop. Real key-up compute is therefore about 23–30 ms, not 16 ms.
-- **AUHAL VAD semantics.** At 64-frame callbacks the per-buffer RMS VAD would have shifted the speech threshold and marker behaviour. It now integrates over 20 ms windows. AUHAL is opt-in because it has not been verified with a live microphone. The 64-frame I/O size is requested per process, but while Yap records, the device runs at the smallest size any client asks for. Bluetooth inputs skip AUHAL, and a crash marker restores the size after an unclean exit.
+- **AUHAL VAD semantics.** At 64-frame callbacks the per-buffer RMS VAD would have shifted the speech threshold and marker behaviour. It now integrates over 20 ms windows. AUHAL is opt-in because it has not been verified with a live microphone. The 64-frame I/O size is requested per process, but while alo records, the device runs at the smallest size any client asks for. Bluetooth inputs skip AUHAL, and a crash marker restores the size after an unclean exit.
 - **Accessibility.** This shell is not AX-trusted, so the cross-app paste round trip, the TextEdit test, and the AX direct-insert comparison were not measured.
 
 ## Try it (does not touch /Applications)
 
 ```sh
-node scripts/build-native.mjs          # → dist/Yap.app (no --install)
-# quit the installed Yap first, then:
-YAP_LAB_SPECULATE=1 [YAP_LAB_AUHAL=1] dist/Yap.app/Contents/MacOS/Yap
+node scripts/build-native.mjs          # → dist/alo.app (no --install)
+# quit the installed alo first, then:
+YAP_LAB_SPECULATE=1 [YAP_LAB_AUHAL=1] dist/alo.app/Contents/MacOS/Yap
 tail -f ~/Library/Logs/yap/yap.log | grep -E "speculative (hit|join)|from key-up"
 ```
 
-Requires the `parakeet-unified-streaming` model. If `dist/Yap.app` is ad-hoc signed (no Developer ID on the machine), macOS will ask for Microphone and Accessibility again. Re-run the benches with `yap-helper lab e2e --native --lag 150 [--spec-silence 30]`, then summarize with `python3 lab/summ.py out.jsonl`. Other modes: `lab rnnt|format|audio|paste|apple|livetype`.
+Requires the `parakeet-unified-streaming` model. If `dist/alo.app` is ad-hoc signed (no Developer ID on the machine), macOS will ask for Microphone and Accessibility again. Re-run the benches with `yap-helper lab e2e --native --lag 150 [--spec-silence 30]`, then summarize with `python3 lab/summ.py out.jsonl`. Other modes: `lab rnnt|format|audio|paste|apple|livetype`.

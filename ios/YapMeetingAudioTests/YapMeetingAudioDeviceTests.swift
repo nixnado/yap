@@ -410,7 +410,7 @@ final class YapMeetingAudioDeviceTests: XCTestCase {
         XCTAssertNil(MPNowPlayingInfoCenter.default().nowPlayingInfo)
         player.play()
         let info = try XCTUnwrap(MPNowPlayingInfoCenter.default().nowPlayingInfo)
-        XCTAssertEqual(info[MPMediaItemPropertyTitle] as? String, "Yap Meeting")
+        XCTAssertEqual(info[MPMediaItemPropertyTitle] as? String, "alo Meeting")
         XCTAssertEqual(info[MPNowPlayingInfoPropertyPlaybackRate] as? Double, 1)
         XCTAssertTrue(player.acceptsRemoteCommands)
         player.pause()

@@ -26,7 +26,7 @@ enum YapSpaceTrouble: Equatable {
     var title: String {
         switch self {
         case .locked: return "Privacy Lock Is On"
-        case .denied: return "Yap Can’t Use the Camera"
+        case .denied: return "alo Can’t Use the Camera"
         case .restricted: return "The Camera Is Restricted"
         case .unsupported: return "This Device Has No AR Camera"
         case .stalled: return "The Camera Didn’t Start"
@@ -37,7 +37,7 @@ enum YapSpaceTrouble: Equatable {
     var text: String {
         switch self {
         case .locked: return "The camera is off. Turn Privacy Lock off to go on."
-        case .denied: return "Allow the camera for Yap in Settings. What it sees stays on this iPhone."
+        case .denied: return "Allow the camera for alo in Settings. What it sees stays on this iPhone."
         case .restricted: return "Screen Time or a profile on this iPhone keeps apps from using the camera."
         case .unsupported: return "Look around the room in 3D instead."
         case .stalled: return "Something else may be using it. Close other camera apps, then try again."
@@ -345,7 +345,7 @@ class YapSpaceEye: NSObject, ObservableObject {
         case .cameraUnauthorized: return .denied
         case .unsupportedConfiguration: return .unsupported
         case .sensorUnavailable, .sensorFailed: return .stalled
-        default: return .failed("Try again. If it goes on like this, close Yap and open it once more.")
+        default: return .failed("Try again. If it goes on like this, close alo and open it once more.")
         }
     }
 

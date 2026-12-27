@@ -204,7 +204,7 @@ enum HookCLI {
             "added": true,
             "hook": obj,
             "hooksPath": store.url.path,
-            "message": "Hook \"\(id)\" is pending. Approve it in Yap → Settings → Agents → Event Hooks before it runs.",
+            "message": "Hook \"\(id)\" is pending. Approve it in alo → Settings → Agents → Event Hooks before it runs.",
         ])
     }
 
@@ -354,13 +354,13 @@ enum LoopsCLI {
                 printJSON(["ok": true, "id": id, "change": change.rawValue, "message": resp.message ?? ""])
                 return
             }
-            if MeetingIPC.isDaemonListening() { fail("Yap is busy and did not confirm the change. Try again in a moment.") }
+            if MeetingIPC.isDaemonListening() { fail("alo is busy and did not confirm the change. Try again in a moment.") }
             switch change {
             case .completed, .reopened: AmbientOpenLoopStore.setCompleted(id: id, completed: change == .completed, in: url)
             case .dismissed: AmbientOpenLoopStore.delete(id: id, in: url)
             case .created: break
             }
-            printJSON(["ok": true, "id": id, "change": change.rawValue, "message": "Updated (Yap is not running)."])
+            printJSON(["ok": true, "id": id, "change": change.rawValue, "message": "Updated (alo is not running)."])
         case "help", "--help", "-h":
             print(usage)
         default:

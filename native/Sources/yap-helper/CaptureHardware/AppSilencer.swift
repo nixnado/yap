@@ -48,14 +48,14 @@ final class AppSilencer {
         defer { if !succeeded { tearDown() } }
 
         let description = CATapDescription(monoMixdownOfProcesses: objects)
-        description.name = "Yap Muted Apps"
+        description.name = "alo Muted Apps"
         description.isPrivate = true
         description.muteBehavior = .mutedWhenTapped
         guard let tap = system.makeTap(description) else { return nil }
         self.tap = tap
 
         var aggregate: [String: Any] = [
-            kAudioAggregateDeviceNameKey as String: "Yap Muted Apps",
+            kAudioAggregateDeviceNameKey as String: "alo Muted Apps",
             kAudioAggregateDeviceUIDKey as String: "com.yap-dictate.muted-apps.\(UUID().uuidString)",
             kAudioAggregateDeviceIsPrivateKey as String: true,
             kAudioAggregateDeviceIsStackedKey as String: false,

@@ -227,8 +227,14 @@ enum UpdateParser {
 /// work, which never touches the main thread so the hotkey path is unaffected.
 @MainActor
 final class Updater {
-    nonisolated static let repository = "xrehpicx/yap"
-    nonisolated static let feedURL = URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!
+    nonisolated static let repository = "xrehpicx/alo"
+    /// The repository's name while the app was called Yap. GitHub forwards it to the present one, and
+    /// answers to it alone for as long as the repository is not renamed.
+    nonisolated static let formerRepository = "xrehpicx/yap"
+    /// Asked in this order, the next one only when there is no such repository or release.
+    nonisolated static let feedURLs = [repository, formerRepository].map {
+        URL(string: "https://api.github.com/repos/\($0)/releases/latest")!
+    }
     nonisolated static let releasesPageURL = URL(string: "https://github.com/\(repository)/releases")!
     static let checkInterval: TimeInterval = 6 * 60 * 60
     static let initialDelay: TimeInterval = 8
@@ -326,13 +332,14 @@ final class Updater {
 
     // MARK: Public API
 
-    func start(checkForUpdates: Bool, autoUpdate: Bool) {
+    /// - Parameter announcesUpdate: false when the launch has something else to say (`RenameNotice`).
+    func start(checkForUpdates: Bool, autoUpdate: Bool, announcesUpdate: Bool = true) {
         checkForUpdatesEnabled = checkForUpdates
         autoUpdateEnabled = autoUpdate
         guard isAppBundle, !started else { return }
         started = true
         configureNotifications()
-        handleRelaunchAfterUpdate()
+        handleRelaunchAfterUpdate(announces: announcesUpdate)
         Self.removeLeftovers(besides: Bundle.main.bundleURL)
         rescheduleChecks(runSoon: true)
     }
@@ -449,21 +456,21 @@ final class Updater {
         case .checking:
             return answer(.checking, "Checking for updates…")
         case .upToDate:
-            return answer(.upToDate, "Yap \(currentVersionString) is the latest version.")
+            return answer(.upToDate, "alo \(currentVersionString) is the latest version.")
         case .available(let release):
-            return answer(.idle, "Yap \(release.version) is available.", release)
+            return answer(.idle, "alo \(release.version) is available.", release)
         case .downloading(let release, let progress):
-            return answer(.downloading, "Downloading Yap \(release.version)…", release, progress: progress)
+            return answer(.downloading, "Downloading alo \(release.version)…", release, progress: progress)
         case .installing(let release):
             return answer(.downloading, "Checking the download…", release, progress: 1)
         case .waitingForIdle(let release):
             let message =
                 blockedRestartNotice != nil
-                ? "Yap restarts as soon as your Mac is done with what it’s doing."
-                : installRequestedByUser ? "Restarting Yap to finish the update…" : "Yap \(release.version) is ready to install."
+                ? "alo restarts as soon as your Mac is done with what it’s doing."
+                : installRequestedByUser ? "Restarting alo to finish the update…" : "alo \(release.version) is ready to install."
             return answer(.readyToInstall, message, release)
         case .failed(_, let release):
-            return answer(.failed, "The update didn’t go through. Open Yap on your Mac to see why.", release)
+            return answer(.failed, "The update didn’t go through. Open alo on your Mac to see why.", release)
         }
     }
 
@@ -509,7 +516,7 @@ final class Updater {
 
     // MARK: Checking
 
-    private var userAgent: String { "Yap/\(currentVersionString) (macOS; auto-update)" }
+    private var userAgent: String { "alo/\(currentVersionString) (macOS; auto-update)" }
 
     private func nextGeneration() -> Int {
         taskGeneration += 1
@@ -545,8 +552,19 @@ final class Updater {
         checkTimer = timer
     }
 
-    nonisolated private static func fetchLatestRelease(userAgent: String) async throws -> UpdateRelease {
-        var request = URLRequest(url: feedURL)
+    nonisolated static func fetchLatestRelease(
+        userAgent: String, from feeds: [URL] = feedURLs,
+        load: @Sendable (URL, String) async throws -> UpdateRelease = { try await fetchRelease(at: $0, userAgent: $1) }
+    ) async throws -> UpdateRelease {
+        for feed in feeds.dropLast() {
+            do { return try await load(feed, userAgent) } catch UpdateError.httpStatus(404) { continue }
+        }
+        guard let last = feeds.last else { throw UpdateError.invalidFeed }
+        return try await load(last, userAgent)
+    }
+
+    nonisolated private static func fetchRelease(at feed: URL, userAgent: String) async throws -> UpdateRelease {
+        var request = URLRequest(url: feed)
         request.timeoutInterval = 15
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
@@ -613,19 +631,19 @@ final class Updater {
         let app = Bundle.main.bundleURL.resolvingSymlinksInPath()
         let path = app.path
         if path.contains("/AppTranslocation/") {
-            return "Move Yap to the Applications folder, then open it from there to install updates."
+            return "Move alo to the Applications folder, then open it from there to install updates."
         }
         let readOnly = (try? app.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly ?? false
         if readOnly || path.hasPrefix("/Volumes/") && !FileManager.default.isWritableFile(atPath: path) {
-            return "Yap is running from the disk image. Drag it to Applications to install updates."
+            return "alo is running from the disk image. Drag it to Applications to install updates."
         }
         if !FileManager.default.isWritableFile(atPath: app.deletingLastPathComponent().path)
             || !FileManager.default.isWritableFile(atPath: path)
         {
-            return "Yap can’t replace itself in \(app.deletingLastPathComponent().path). Install the update by hand."
+            return "alo can’t replace itself in \(app.deletingLastPathComponent().path). Install the update by hand."
         }
         if Self.teamIdentifier(of: app) != Self.officialTeamID {
-            return "This copy of Yap is a local build. Update from source or install the official release DMG."
+            return "This copy of alo is a local build. Update from source or install the official release DMG."
         }
         return nil
     }
@@ -637,7 +655,7 @@ final class Updater {
             return
         }
         guard isAppBundle else {
-            status = .failed("Updates install only when Yap runs as Yap.app.", release: release)
+            status = .failed("Updates install only when alo runs as alo.app.", release: release)
             return
         }
         if let problem = installLocationProblem() {
@@ -778,6 +796,7 @@ final class Updater {
     }
 
     private func handOff(_ staged: StagedUpdate, relaunch: Bool, background: Bool) throws {
+        if isAppBundle { AppRename.rememberLoginItem() }
         try swapLauncher(staged, ProcessInfo.processInfo.processIdentifier, relaunch, background)
         handedOff = true
         if isAppBundle {
@@ -902,10 +921,13 @@ final class Updater {
         }
     }
 
-    /// `Yap.app` at the root of the image, or else any app there with Yap's bundle identifier.
+    /// `alo.app` at the root of the image, `Yap.app` in one from before the rename, or else any app
+    /// there with the bundle identifier, which is how a Yap finds the first alo.
     nonisolated static func findApp(in directory: URL, bundleID: String) -> URL? {
-        let direct = directory.appendingPathComponent("Yap.app", isDirectory: true)
-        if FileManager.default.fileExists(atPath: direct.path) { return direct }
+        for name in [AppRename.name, AppRename.formerName] {
+            let direct = directory.appendingPathComponent(name, isDirectory: true)
+            if FileManager.default.fileExists(atPath: direct.path) { return direct }
+        }
         let items = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         return items.first { $0.pathExtension == "app" && Bundle(url: $0)?.bundleIdentifier == bundleID }
     }
@@ -919,7 +941,7 @@ final class Updater {
         guard !expectedID.isEmpty,
             let info = NSDictionary(contentsOf: stagedApp.appendingPathComponent("Contents/Info.plist")),
             info["CFBundleIdentifier"] as? String == expectedID
-        else { throw UpdateError.invalidSignature("The download isn’t Yap.") }
+        else { throw UpdateError.invalidSignature("The download isn’t alo.") }
 
         guard let raw = info["CFBundleShortVersionString"] as? String,
             let version = SemVer(raw),
@@ -981,12 +1003,14 @@ final class Updater {
     // MARK: Swap
 
     /// The installer outlives Yap: it waits for this process to exit, renames the old app aside,
-    /// renames the staged one into place, and reopens it. Keeps the backup until `/usr/bin/open`
-    /// succeeds; any failure restores the old app.
+    /// renames the staged one into place (`alo.app`, also when the old one was `Yap.app`), and reopens
+    /// it. Keeps the backup until `/usr/bin/open` succeeds; any failure restores the old app.
     nonisolated static let swapScript = """
         #!/bin/sh
-        # Yap updater: swap the staged app in once Yap has quit.
+        # alo updater: swap the staged app in once alo has quit.
+        # HOME_APP is where the new app belongs: beside TARGET when that still has the former name.
         PID="$1"; STAGED="$2"; TARGET="$3"; BACKUP="$4"; WORKDIR="$5"; RELAUNCH="$6"; BACKGROUND="$7"
+        HOME_APP="${8:-$TARGET}"
         i=0
         while kill -0 "$PID" 2>/dev/null; do
           if [ "$i" -ge 300 ]; then rm -rf "$STAGED" "$WORKDIR"; exit 1; fi
@@ -995,15 +1019,17 @@ final class Updater {
         done
         rm -rf "$BACKUP"
         if mv "$TARGET" "$BACKUP"; then
-          if mv "$STAGED" "$TARGET"; then
+          # Never into, or over, something that turned up there since.
+          if [ -e "$HOME_APP" ] || [ -L "$HOME_APP" ]; then HOME_APP="$TARGET"; fi
+          if mv "$STAGED" "$HOME_APP"; then
             if [ "$RELAUNCH" = "1" ]; then
               if [ "$BACKGROUND" = "1" ]; then
-                /usr/bin/open -n "$TARGET" --args --background
+                /usr/bin/open -n "$HOME_APP" --args --background
               else
-                /usr/bin/open -n "$TARGET"
+                /usr/bin/open -n "$HOME_APP"
               fi
               if [ "$?" -ne 0 ]; then
-                rm -rf "$TARGET"
+                rm -rf "$HOME_APP"
                 mv "$BACKUP" "$TARGET"
                 rm -rf "$WORKDIR"
                 /usr/bin/open -n "$TARGET"
@@ -1031,7 +1057,7 @@ final class Updater {
         proc.executableURL = URL(fileURLWithPath: "/bin/sh")
         proc.arguments = [
             scriptURL.path, String(pid), staged.stagedApp.path, staged.targetApp.path, backupApp.path,
-            staged.workDir.path, relaunch ? "1" : "0", background ? "1" : "0",
+            staged.workDir.path, relaunch ? "1" : "0", background ? "1" : "0", AppRename.home(for: staged.targetApp).path,
         ]
         proc.standardInput = FileHandle.nullDevice
         proc.standardOutput = FileHandle.nullDevice
@@ -1150,7 +1176,7 @@ final class Updater {
         }
     }
 
-    private func handleRelaunchAfterUpdate() {
+    private func handleRelaunchAfterUpdate(announces: Bool) {
         guard let tag = UserDefaults.standard.string(forKey: Self.justUpdatedKey) else { return }
         UserDefaults.standard.removeObject(forKey: Self.justUpdatedKey)
         guard SemVer(tag) == currentVersion else {
@@ -1158,8 +1184,9 @@ final class Updater {
             return
         }
         Log.info("updater: now running \(tag)")
+        guard announces else { return }
         postNotification(
-            id: "yap.updated.\(tag)", title: "Yap updated to v\(currentVersion)",
+            id: "yap.updated.\(tag)", title: "alo updated to v\(currentVersion)",
             body: "You’re on the latest version.", categoryIdentifier: nil)
     }
 
@@ -1168,8 +1195,8 @@ final class Updater {
         UserDefaults.standard.set(release.tagName, forKey: Self.notifiedVersionKey)
         postNotification(
             id: "yap.update.\(release.tagName)",
-            title: "Yap \(release.displayVersion) is available",
-            body: "Click Restart Now to install it. Yap restarts in a second or two.",
+            title: "alo \(release.displayVersion) is available",
+            body: "Click Restart Now to install it. alo restarts in a second or two.",
             categoryIdentifier: Self.updateReadyCategoryIdentifier)
     }
 
@@ -1178,8 +1205,8 @@ final class Updater {
         UserDefaults.standard.set(release.tagName, forKey: Self.notifiedVersionKey)
         postNotification(
             id: "yap.update.\(release.tagName)",
-            title: "Yap \(release.displayVersion) is ready to install",
-            body: "Click Restart Now to update, or Yap will restart automatically once idle.",
+            title: "alo \(release.displayVersion) is ready to install",
+            body: "Click Restart Now to update, or alo will restart automatically once idle.",
             categoryIdentifier: Self.updateReadyCategoryIdentifier)
     }
 
@@ -1292,12 +1319,12 @@ enum UpdateError: LocalizedError, Equatable {
         case .httpStatus(403), .httpStatus(429): return "GitHub is rate-limiting update checks. Try again later."
         case .httpStatus(404): return "No published release was found."
         case .httpStatus(let code): return "Couldn’t reach GitHub (HTTP \(code))."
-        case .invalidFeed: return "The latest release has no Yap disk image."
+        case .invalidFeed: return "The latest release has no alo disk image."
         case .downloadFailed: return "The download didn’t finish."
         case .checksumMissing: return "The release has no checksum, so it can’t be verified."
         case .checksumMismatch: return "The download didn’t match its published checksum."
         case .mountFailed: return "Couldn’t open the downloaded disk image."
-        case .missingAppBundle: return "The disk image doesn’t contain Yap.app."
+        case .missingAppBundle: return "The disk image doesn’t contain alo.app."
         case .invalidSignature(let reason): return reason
         case .commandFailed(let detail): return "The update failed: \(detail)"
         }

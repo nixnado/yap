@@ -468,7 +468,7 @@ struct DictateContentView: View {
 
         if model.history.isEmpty {
             canvasRow(bottom: 24) {
-                Text("Dictations from Yap, Yap Keyboard, the Action Button and your Mac appear here.")
+                Text("Dictations from alo, alo Keyboard, the Action Button and your Mac appear here.")
                     .font(.yap(14, relativeTo: .subheadline))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)

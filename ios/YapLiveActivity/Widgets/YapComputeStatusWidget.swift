@@ -387,7 +387,7 @@ struct YapComputeStatusWidgetView: View {
                     .widgetAccentable()
                 caption(deviceLine)
                 Spacer(minLength: 0)
-                caption("Pair in Yap")
+                caption("Pair in alo")
             }
         }
         .frame(maxHeight: .infinity, alignment: .topLeading)

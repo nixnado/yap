@@ -161,7 +161,7 @@ final class YapPocketService: ObservableObject {
         switch error as? YapPocketError {
         case .privacyLocked: return "Privacy Lock is on."
         case .full: return "Your Pocket is full. Use or delete a draft first."
-        case .empty, .storage, nil: return "Yap couldn’t save that. Try again."
+        case .empty, .storage, nil: return "alo couldn’t save that. Try again."
         }
     }
 
@@ -254,7 +254,7 @@ final class YapPocketService: ObservableObject {
         guard ticket == id else { return }
         guard !rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             ended()
-            problem = "Yap didn’t hear anything."
+            problem = "alo didn’t hear anything."
             return
         }
         guard mayBeRead else { return ended() }

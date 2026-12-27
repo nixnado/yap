@@ -1427,12 +1427,13 @@ final class YapAppModel: ObservableObject {
     // `yap://vibes`, `yap://history`, `yap://ambient` and `yap://compute`, which name a
     // place in Yap (`YapWidgetLink.destination(for:)`). And `yap://notes`, the wall of notes.
     // `yap://id/…`, the same card as `https://yap.raj.how/id#…`, and a `.yapper` file are somebody's
-    // Yapper ID (`openYapperID`).
+    // Yapper ID (`openYapperID`). `alo://` in place of `yap://` is the same link (`YapWidgetLink.canonical`).
     // `yap://pebble/pair` comes from alo's settings in the Pebble app, and leads to Settings → Pebble.
     // `yap://pair-server?…` is the QR code of `yap server pair`: it fills in Add Linux Server.
     // From Spotlight: `yap://meeting/<uuid>?t=<seconds>`, and `yap://moment/<uuid>`.
 
     func handleIncomingURL(_ url: URL) {
+        let url = YapWidgetLink.canonical(url)
         if openYapperID(url) { return }
         guard url.scheme?.lowercased() == "yap" else { return }
         let host = url.host?.lowercased() ?? ""
@@ -3222,7 +3223,7 @@ final class YapAppModel: ObservableObject {
                 self.bridgeWarmUntil = nil
                 self.bridgeStartedAt = nil
                 self.store.clearBridgeStatus()
-                let message = "Yap needs microphone access to dictate from the keyboard."
+                let message = "alo needs microphone access to dictate from the keyboard."
                 self.dictationStatusBanner = message
                 self.voiceBridgeMessage = message
                 yapLog(.app, "bridge.start_failed")

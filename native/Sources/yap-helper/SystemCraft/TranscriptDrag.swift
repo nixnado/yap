@@ -55,7 +55,7 @@ final class TranscriptClipPromise: NSFilePromiseProvider, NSFilePromiseProviderD
     // MARK: The file
 
     func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
-        clip?.fileName ?? "Yap"
+        clip?.fileName ?? "alo"
     }
 
     func operationQueue(for provider: NSFilePromiseProvider) -> OperationQueue { Self.queue }

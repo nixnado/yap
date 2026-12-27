@@ -173,7 +173,7 @@ struct MacSyncView: View {
             Section {
                 MacUpdateCheckRow()
             } footer: {
-                Text("Your Mac looks for a new version of Yap and installs it. It finishes a dictation or meeting first.")
+                Text("Your Mac looks for a new version of alo and installs it. It finishes a dictation or meeting first.")
             }
         }
 
@@ -183,7 +183,7 @@ struct MacSyncView: View {
                 set: { model.settings.autoSyncEnabled = $0; model.saveSettings() }
             ))
         } footer: {
-            Text("Dictations, vocabulary and snippets sync after each dictation, after edits, and when you open Yap. Ambient and meeting turns sync one way: this iPhone gets the last 30 minutes from your Mac. Data goes straight to your Mac over your own network.")
+            Text("Dictations, vocabulary and snippets sync after each dictation, after edits, and when you open alo. Ambient and meeting turns sync one way: this iPhone gets the last 30 minutes from your Mac. Data goes straight to your Mac over your own network.")
         }
 
         Section {
@@ -193,7 +193,7 @@ struct MacSyncView: View {
             ))
             .accessibilityIdentifier("mac_sync_diagnostic_logs")
         } footer: {
-            Text("Sends diagnostic events (no transcripts) to ~/Library/Logs/yap/iphone.log on your Mac, and Yap’s memory, CPU, thermal and battery readings to Settings → Resources there.")
+            Text("Sends diagnostic events (no transcripts) to ~/Library/Logs/yap/iphone.log on your Mac, and alo’s memory, CPU, thermal and battery readings to Settings → Resources there.")
         }
 
         Section {
@@ -238,7 +238,7 @@ struct MacSyncView: View {
                 ? "Not synced yet"
                 : YapSyncStatusFormatter.syncedLabel(lastSyncedAt: sync.state.lastSyncedAt, now: now)
         case .updateRequired:
-            return "Paused until Yap is updated"
+            return "Paused until alo is updated"
         case .idle:
             return YapSyncStatusFormatter.syncedLabel(lastSyncedAt: sync.state.lastSyncedAt, now: now)
         }
@@ -560,7 +560,7 @@ struct PairedMacDetailView: View {
         } header: {
             Text("Icon")
         } footer: {
-            Text("Shown wherever this Mac appears in Yap and on its Live Activity. In the Dynamic Island the icon stands for this Mac by itself.")
+            Text("Shown wherever this Mac appears in alo and on its Live Activity. In the Dynamic Island the icon stands for this Mac by itself.")
         }
 
         Section {
@@ -591,7 +591,7 @@ struct PairedMacDetailView: View {
             ))
             .accessibilityIdentifier("mac_detail_compute")
         } footer: {
-            Text("When on, Yap may send what you dictate to this Mac to be transcribed and cleaned up by its models.")
+            Text("When on, alo may send what you dictate to this Mac to be transcribed and cleaned up by its models.")
         }
 
         Section {
@@ -615,7 +615,7 @@ struct PairedMacDetailView: View {
                 let saved = sync.awayHostText(for: mac)
                 Text("That doesn't look like an address yet. \(saved.isEmpty ? "Nothing is saved." : "Still using \(saved).")")
             } else {
-                Text("Optional. This Mac's Tailscale name or address, used when it can't be found on the local network. Yap fills this in when the Mac is on Tailscale.")
+                Text("Optional. This Mac's Tailscale name or address, used when it can't be found on the local network. alo fills this in when the Mac is on Tailscale.")
             }
         }
 
@@ -768,7 +768,7 @@ struct MacDiscoverySections: View {
                         ProgressView()
                             .tint(YapTheme.textSecondary)
                     }
-                    Text(sync.browseError ?? "Looking for Macs running Yap…")
+                    Text(sync.browseError ?? "Looking for Macs running alo…")
                         .foregroundStyle(.secondary)
                 }
             } else {
@@ -784,7 +784,7 @@ struct MacDiscoverySections: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(mac.name)
                                     if sync.isTooOld(mac) {
-                                        Text("Needs a newer Yap to sync")
+                                        Text("Needs a newer alo to sync")
                                             .font(.footnote)
                                             .foregroundStyle(.secondary)
                                     }
@@ -806,7 +806,7 @@ struct MacDiscoverySections: View {
         } header: {
             Text("Nearby")
         } footer: {
-            Text("On your Mac, open Yap → Settings → iPhone Sync and choose Pair iPhone to show a 6-digit PIN. Your Mac doesn't have to be on the same Wi-Fi: close by, with Wi-Fi and Bluetooth on, is enough.")
+            Text("On your Mac, open alo → Settings → iPhone Sync and choose Pair iPhone to show a 6-digit PIN. Your Mac doesn't have to be on the same Wi-Fi: close by, with Wi-Fi and Bluetooth on, is enough.")
         }
 
         Section {
@@ -1021,9 +1021,9 @@ struct MacPinForm: View {
                         saysCodesMatch
                             ? "Choose Pair on \(target.macName) to finish." : "Pairing with \(target.macName)…")
                 } else if !target.pairingActive {
-                    Text("On your Mac, open Yap → Settings → iPhone Sync and choose Pair iPhone to show the PIN.")
+                    Text("On your Mac, open alo → Settings → iPhone Sync and choose Pair iPhone to show the PIN.")
                 } else {
-                    Text("Enter the 6-digit PIN from Yap on your Mac.")
+                    Text("Enter the 6-digit PIN from alo on your Mac.")
                 }
             }
         }

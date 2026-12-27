@@ -313,7 +313,7 @@ final class YapLiveActivityActionCenter {
 /// "Mark": drops a timestamped bookmark into the running Ambient or Meeting session.
 struct YapMarkMomentIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Mark Moment"
-    static let description = IntentDescription("Bookmarks this moment in the conversation Yap is capturing.")
+    static let description = IntentDescription("Bookmarks this moment in the conversation alo is capturing.")
     static let isDiscoverable: Bool = false
 
     @MainActor
@@ -328,7 +328,7 @@ struct YapMarkMomentIntent: LiveActivityIntent {
 /// Yap stays closed.
 struct YapRefreshCatchUpLiveIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Show Catch-Up"
-    static let description = IntentDescription("Shows a short Catch-Up of the conversation Yap is capturing in place of the latest line, or switches back.")
+    static let description = IntentDescription("Shows a short Catch-Up of the conversation alo is capturing in place of the latest line, or switches back.")
     static let isDiscoverable: Bool = false
     /// Never brings Yap forward: the bullets appear where the button was pressed.
     static let openAppWhenRun: Bool = false
@@ -355,7 +355,7 @@ struct YapRefreshCatchUpLiveIntent: LiveActivityIntent {
 /// microphone is already running for Ambient Listening and simply carries on.
 struct YapStartMeetingLiveIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Start Meeting Recording"
-    static let description = IntentDescription("Starts recording a meeting from the Ambient Listening session Yap is running.")
+    static let description = IntentDescription("Starts recording a meeting from the Ambient Listening session alo is running.")
     static let isDiscoverable: Bool = false
     static let openAppWhenRun: Bool = false
 
@@ -398,7 +398,7 @@ struct YapStopSessionIntent: LiveActivityIntent {
 /// computer". The computer's own name is only ever shown in the activity itself.
 struct YapRemoteSessionControlIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Control Paired Computer Session"
-    static let description = IntentDescription("Sends a control to the session Yap is running on your paired computer, or hides its Live Activity.")
+    static let description = IntentDescription("Sends a control to the session alo is running on your paired computer, or hides its Live Activity.")
     static let isDiscoverable: Bool = false
     /// Never brings Yap forward: the result appears where the button was pressed.
     static let openAppWhenRun: Bool = false
@@ -515,7 +515,7 @@ struct YapSetDictationIntent: SetValueIntent, LiveActivityIntent, AudioRecording
 /// returns once the text has been delivered.
 struct FinishDictationLiveIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Finish Dictation"
-    static let description = IntentDescription("Finishes the dictation Yap is recording and copies the text.")
+    static let description = IntentDescription("Finishes the dictation alo is recording and copies the text.")
     static let isDiscoverable: Bool = false
 
     @MainActor
@@ -530,7 +530,7 @@ struct FinishDictationLiveIntent: LiveActivityIntent {
 /// and Done transcribes all of it together.
 struct YapTogglePauseDictationLiveIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Pause or Resume Dictation"
-    static let description = IntentDescription("Pauses the dictation Yap is recording, or carries on with it.")
+    static let description = IntentDescription("Pauses the dictation alo is recording, or carries on with it.")
     static let isDiscoverable: Bool = false
     static let openAppWhenRun: Bool = false
 
@@ -555,7 +555,7 @@ struct YapTogglePauseDictationLiveIntent: LiveActivityIntent {
 /// "Pause" and "Resume" on the meeting Live Activity: nothing said in between is recorded.
 struct YapTogglePauseSessionLiveIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Pause or Resume Meeting Recording"
-    static let description = IntentDescription("Pauses the meeting Yap is recording, or carries on with it.")
+    static let description = IntentDescription("Pauses the meeting alo is recording, or carries on with it.")
     static let isDiscoverable: Bool = false
     static let openAppWhenRun: Bool = false
 
@@ -655,7 +655,7 @@ struct YapSetAmbientIntent: SetValueIntent, LiveActivityIntent, AudioRecordingIn
 @available(iOS 18.0, *)
 struct YapSetGhostIntent: SetValueIntent, LiveActivityIntent {
     static let title: LocalizedStringResource = "Set Ghost Mode"
-    static let description = IntentDescription("Asks nearby devices with Yap not to record, or no longer.")
+    static let description = IntentDescription("Asks nearby devices with alo not to record, or no longer.")
     static let isDiscoverable: Bool = false
     static let openAppWhenRun: Bool = false
 
@@ -816,7 +816,7 @@ extension YapToggleMeetingIntent: AudioRecordingIntent {}
 /// "Cancel" on the dictation Live Activity: nothing is kept.
 struct CancelDictationLiveIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Cancel Dictation"
-    static let description = IntentDescription("Stops the dictation Yap is recording and discards it.")
+    static let description = IntentDescription("Stops the dictation alo is recording and discards it.")
     static let isDiscoverable: Bool = false
 
     @MainActor

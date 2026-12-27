@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Builds a signed macOS DMG (dist/Yap-<version>-arm64.dmg) containing Yap.app and an Applications symlink.
+// Builds a signed macOS DMG (dist/alo-<version>-arm64.dmg) containing alo.app and an Applications symlink.
 //
 // Usage:
-//   node scripts/build-dmg.mjs                # builds dist/Yap.app + dist/Yap-<version>-arm64.dmg
-//   node scripts/build-dmg.mjs --skip-build   # packages existing dist/Yap.app into a DMG
+//   node scripts/build-dmg.mjs                # builds dist/alo.app + dist/alo-<version>-arm64.dmg
+//   node scripts/build-dmg.mjs --skip-build   # packages existing dist/alo.app into a DMG
 //   YAP_REQUIRE_SIGNING=1 node scripts/build-dmg.mjs
 //   YAP_NOTARIZE=1 APPLE_ID=... APPLE_APP_SPECIFIC_PASSWORD=... APPLE_TEAM_ID=... node scripts/build-dmg.mjs
 
@@ -20,10 +20,10 @@ const requireSigning = process.env.YAP_REQUIRE_SIGNING === '1' || process.env.YA
 
 const root = path.resolve(import.meta.dirname, '..')
 const distDir = process.env.YAP_APP_DIR ?? path.join(root, 'dist')
-const appPath = path.join(distDir, 'Yap.app')
+const appPath = path.join(distDir, 'alo.app')
 const { version: pkgVersion } = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))
 const version = process.env.YAP_VERSION || pkgVersion
-const dmgName = `Yap-${version}-arm64.dmg`
+const dmgName = `alo-${version}-arm64.dmg`
 const dmgPath = path.join(distDir, dmgName)
 
 function run(cmd, cmdArgs, options = {}) {
@@ -92,16 +92,16 @@ function notarizeArtifact(artifactPath, label) {
 
 run('codesign', ['--verify', '--deep', '--strict', appPath])
 
-// Notarize and staple Yap.app itself BEFORE packaging the DMG so the app bundle inside the
+// Notarize and staple alo.app itself BEFORE packaging the DMG so the app bundle inside the
 // DMG carries its own embedded notarization ticket (`Contents/CodeResources`). This allows
-// Yap's in-app updater (`SecStaticCodeCheckValidityWithErrors` with `and notarized`) to verify
+// alo's in-app updater (`SecStaticCodeCheckValidityWithErrors` with `and notarized`) to verify
 // staged updates cleanly on any Mac, even without an online ticket lookup.
 if (notarize) {
   const appZip = path.join(tmpdir(), `yap-app-${process.pid}.zip`)
   rmSync(appZip, { force: true })
   try {
     run('ditto', ['-c', '-k', '--keepParent', appPath, appZip])
-    notarizeArtifact(appZip, 'Yap.app')
+    notarizeArtifact(appZip, 'alo.app')
     run('xcrun', ['stapler', 'staple', appPath])
     run('xcrun', ['stapler', 'validate', appPath])
   } finally {
@@ -122,14 +122,14 @@ mkdirSync(distDir, { recursive: true })
 let mountedDev = null
 try {
   // Preserve code signature extended attributes, stapled ticket, and symlinks via `ditto`.
-  run('ditto', [appPath, path.join(staging, 'Yap.app')])
+  run('ditto', [appPath, path.join(staging, 'alo.app')])
   symlinkSync('/Applications', path.join(staging, 'Applications'))
 
   // Render Retina (@2x) background artwork matching the hero DMG design.
   const bgPath = path.join(staging, '.background', 'background.png')
   run('swift', [path.join(root, 'scripts', 'make-dmg-bg.swift'), bgPath])
 
-  // Copy Yap's app icon as the mounted DMG's volume icon.
+  // Copy alo's app icon as the mounted DMG's volume icon.
   const appIconPath = path.join(appPath, 'Contents', 'Resources', 'AppIcon.icns')
   if (existsSync(appIconPath)) {
     run('cp', [appIconPath, path.join(staging, '.VolumeIcon.icns')])
@@ -140,7 +140,7 @@ try {
   run('hdiutil', [
     'create',
     '-volname',
-    'Yap',
+    'alo',
     '-srcfolder',
     staging,
     '-fs',
@@ -151,9 +151,9 @@ try {
     rwDmgPath,
   ])
 
-  // Detach any stale `/Volumes/Yap` before attaching our writable image so Finder resolves `disk "Yap"`.
-  if (existsSync('/Volumes/Yap')) {
-    spawnSync('hdiutil', ['detach', '-force', '/Volumes/Yap'], { stdio: 'ignore' })
+  // Detach any stale `/Volumes/alo` before attaching our writable image so Finder resolves `disk "alo"`.
+  if (existsSync('/Volumes/alo')) {
+    spawnSync('hdiutil', ['detach', '-force', '/Volumes/alo'], { stdio: 'ignore' })
   }
 
   const attach = spawnSync(
@@ -168,7 +168,7 @@ try {
   const devMatch = (attach.stdout ?? '').match(/^(\/dev\/\S+)/m)
   mountedDev = devMatch ? devMatch[1] : null
   const volMatch = (attach.stdout ?? '').match(/(\/Volumes\/[^\r\n]+)$/m)
-  const actualMount = volMatch ? volMatch[1].trim() : '/Volumes/Yap'
+  const actualMount = volMatch ? volMatch[1].trim() : '/Volumes/alo'
   const volName = path.basename(actualMount)
 
   // Mark custom volume icon bit (`SetFile -a C`) if developer tools provide SetFile.
@@ -194,7 +194,7 @@ try {
         set icon size of opts to 128
         set text size of opts to 13
         set background picture of opts to file ".background:background.png"
-        set position of item "Yap.app" to {175, 172}
+        set position of item "alo.app" to {175, 172}
         set position of item "Applications" to {485, 172}
         close
         open

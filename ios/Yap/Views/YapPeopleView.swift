@@ -522,7 +522,7 @@ struct YapPersonView: View {
                 dismiss()
             }
         } message: {
-            Text("Yap forgets what they sound like, here and on your paired Mac if you have one. Names already in your transcripts stay. This can’t be undone.")
+            Text("alo forgets what they sound like, here and on your paired Mac if you have one. Names already in your transcripts stay. This can’t be undone.")
         }
     }
 

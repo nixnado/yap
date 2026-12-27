@@ -133,7 +133,7 @@ internal fun SnippetsDrawer(ime: YapInputMethodService) {
         EmptyDrawerState(
             icon = Icons.Rounded.Bolt,
             title = "No snippets yet",
-            subtitle = "Add triggers in Yap Settings to drop full replies in one tap."
+            subtitle = "Add triggers in alo Settings to drop full replies in one tap."
         )
         return
     }

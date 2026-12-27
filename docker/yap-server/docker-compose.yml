@@ -1,7 +1,7 @@
-# Yap Server with a speech model (whisper.cpp) and a language model (Ollama), on the processor.
+# alo Server with a speech model (whisper.cpp) and a language model (Ollama), on the processor.
 # For a graphics card, put docker-compose.nvidia.yml or docker-compose.rocm.yml on top: see .env.example.
 #
-# Only Yap Server can be reached from outside. The two model servers have no port, no way out to the
+# Only alo Server can be reached from outside. The two model servers have no port, no way out to the
 # internet, and no log: what they print could quote what somebody said.
 
 name: yap-server
@@ -34,7 +34,7 @@ services:
       - "${YAP_SERVER_PORT:-48391}:${YAP_SERVER_PORT:-48391}"
     environment:
       YAP_SERVER_PORT: ${YAP_SERVER_PORT:-48391}
-      YAP_SERVER_NAME: ${YAP_SERVER_NAME:-Yap Server}
+      YAP_SERVER_NAME: ${YAP_SERVER_NAME:-alo Server}
       YAP_SERVER_HARDWARE: ${YAP_SERVER_HARDWARE:-}
       YAP_SERVER_LAN_HOST: ${YAP_SERVER_LAN_HOST:-}
       YAP_SERVER_TAILSCALE_HOST: ${YAP_SERVER_TAILSCALE_HOST:-}

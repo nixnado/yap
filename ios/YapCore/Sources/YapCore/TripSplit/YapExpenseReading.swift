@@ -21,7 +21,7 @@ struct YapExpenseReading {
     private static let fillers: Set<String> = [
         "so", "okay", "ok", "um", "uh", "hey", "and", "then", "just", "also", "actually", "yeah", "yes", "well",
         "have", "has", "had", "oh", "right", "today", "yesterday", "tonight", "earlier", "already", "i've",
-        "that", "add", "log", "note", "yap"
+        "that", "add", "log", "note", "yap", "alo"
     ]
     /// Words that end what an expense was for.
     private static let descriptionEnds: Set<String> = [

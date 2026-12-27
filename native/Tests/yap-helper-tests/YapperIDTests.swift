@@ -164,7 +164,7 @@ final class YapperIDTests: XCTestCase {
             return try XCTUnwrap(NSDictionary(contentsOf: url) as? [String: Any])
         }
         let types = try XCTUnwrap(plist("links")["CFBundleURLTypes"] as? [[String: Any]])
-        XCTAssertEqual(types.map { $0["CFBundleURLSchemes"] as? [String] }, [["yap"]])
+        XCTAssertEqual(types.map { $0["CFBundleURLSchemes"] as? [String] }, [["yap", "alo"]])
         let documents = try plist("documents")
         let declared = try XCTUnwrap(documents["UTExportedTypeDeclarations"] as? [[String: Any]]).last
         XCTAssertEqual(declared?["UTTypeIdentifier"] as? String, YapperShare.typeIdentifier)

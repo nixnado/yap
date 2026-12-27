@@ -1,6 +1,6 @@
 # Choosing a speech model
 
-Yap needs a model that is accurate on everyday and technical English, runs on the Mac, and returns text fast enough that dictation feels instant. That rules out anything that needs a server or a large GPU.
+alo needs a model that is accurate on everyday and technical English, runs on the Mac, and returns text fast enough that dictation feels instant. That rules out anything that needs a server or a large GPU.
 
 ## What was compared
 
@@ -35,9 +35,9 @@ FluidAudio's own notes found the GPU slightly faster for Parakeet v3 on an M4 Pr
 - About 4× faster for Parakeet Ultra's int8 encoder.
 - About 25% faster for v2.
 
-Yap uses the Neural Engine. To compare on your own Mac: `yap transcribe <file> --runs 5 --compute gpu` against `--compute ane`.
+alo uses the Neural Engine. To compare on your own Mac: `yap transcribe <file> --runs 5 --compute gpu` against `--compute ane`.
 
-## The options in Yap
+## The options in alo
 
 | Model | Languages | Download | Pick it when |
 | --- | --- | --- | --- |
@@ -53,7 +53,7 @@ None of them cover Hindi, Chinese, Japanese or Korean. Parakeet models are licen
 Makima, dictation polish, Read Aloud rewording, and meeting summaries run strictly **on-device**:
 
 - **Allowed models:** Apple Foundation Models (on-device iPhone/Mac) and local open-weight models on your paired Mac (`Qwen 3.5 0.8B`, `Gemma 4 E2B`, or `LFM 2.5 8B-A1B` via `yap-mlx`, with `LFM 2.5 1.2B` GGUF fallback).
-- **Never external cloud LLMs:** Yap does not call external LLM APIs and will not add cloud or BYOK escalation toggles.
+- **Never external cloud LLMs:** alo does not call external LLM APIs and will not add cloud or BYOK escalation toggles.
 
 ### Images and audio
 
@@ -68,9 +68,9 @@ Memory: the language weights are shared with the text model. The encoders load o
 
 ### Why local LLMs stay on MLX (GPU) instead of the Neural Engine (ANE)
 
-We evaluated running `Gemma 4 E2B` on the Apple Neural Engine (CoreML/ANE) vs. keeping it on MLX (GPU). While ANE benchmarks show faster prompt prefill (~1.8× faster reading long prompts), lower peak RAM (~1.2 GB vs. ~3.0 GB), and lower CPU overhead, Yap **intentionally keeps local LLMs on MLX (GPU)** and reserves the ANE for speech/audio:
+We evaluated running `Gemma 4 E2B` on the Apple Neural Engine (CoreML/ANE) vs. keeping it on MLX (GPU). While ANE benchmarks show faster prompt prefill (~1.8× faster reading long prompts), lower peak RAM (~1.2 GB vs. ~3.0 GB), and lower CPU overhead, alo **intentionally keeps local LLMs on MLX (GPU)** and reserves the ANE for speech/audio:
 
-1. **Zero contention with live dictation:** Yap reserves the Neural Engine for latency-critical speech and audio models (`Parakeet TDT`, `SenseVoice`, `Gradium Phonon`, `yap-formatter-65m`, `yap-repair-22m`) and even warms the ANE during the 150 ms key-release tail. Keeping multi-billion-parameter LLM inference on the GPU means live dictation, ambient transcription, and local LLM work can run concurrently without fighting over the ANE.
+1. **Zero contention with live dictation:** alo reserves the Neural Engine for latency-critical speech and audio models (`Parakeet TDT`, `SenseVoice`, `Gradium Phonon`, `yap-formatter-65m`, `yap-repair-22m`) and even warms the ANE during the 150 ms key-release tail. Keeping multi-billion-parameter LLM inference on the GPU means live dictation, ambient transcription, and local LLM work can run concurrently without fighting over the ANE.
 2. **~2× faster interactive token generation:** MLX on GPU is roughly 2× faster at writing tokens (~105 tok/s vs. ~58 tok/s on ANE). For interactive dictation polish, Read Aloud streaming, and Makima answers, token-generation speed dominates perceived latency.
 3. **Idle memory is already reclaimed:** `yap-mlx` automatically exits when idle so its unified memory returns to macOS, minimizing the GPU RAM advantage of ANE in day-to-day use.
 

@@ -36,7 +36,7 @@ public extension YapPeerSyncClient {
     static let approvalTimeout: TimeInterval = 75
 
     internal static let needsNewerMac = YapPeerSyncError.server(
-        status: 426, message: "Update Yap on your Mac to pair with it nearby, or pair using its Tailscale name or address.")
+        status: 426, message: "Update alo on your Mac to pair with it nearby, or pair using its Tailscale name or address.")
     internal static let declinedOnMac = YapPeerSyncError.server(
         status: 403, message: "The pairing wasn't approved on your Mac. Choose Pair iPhone there to try again.")
     internal static let declinedHere = YapPeerSyncError.server(

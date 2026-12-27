@@ -324,7 +324,7 @@ private struct YapStudioCraftPage: View {
                 note: "The key you just tapped glows for a moment", name: \.studioTitle)
                 .yapSettingRow("studio_reactive_ink")
             Toggle(isOn: session.binding(\.craft.underglow.isEnabled, showing: .voice)) {
-                YapStudioLabel(title: "Underglow", note: "Soft light behind the keys while Yap is listening to you")
+                YapStudioLabel(title: "Underglow", note: "Soft light behind the keys while alo is listening to you")
             }
                 .yapSettingRow("studio_underglow")
             if craft.underglow.isEnabled {
@@ -557,7 +557,7 @@ private struct YapStudioCanvasPage: View {
             slider("Decay", "How long it stays before it fades away", \.decaySeconds, YapGlideTrailPhysics.decayRange) { "\(Int(($0 * 1_000).rounded())) ms" }
             slider("Taper", "How much it thins out toward its tail", \.taper, YapGlideTrailPhysics.taperRange) { "\(Int(($0 * 100).rounded()))%" }
             Toggle(isOn: session.binding(\.craft.glideTrailNodes)) {
-                YapStudioLabel(title: "Glide Trail Nodes", note: "After a swipe, a ring opens on each letter Yap read from it")
+                YapStudioLabel(title: "Glide Trail Nodes", note: "After a swipe, a ring opens on each letter alo read from it")
             }
             .yapSettingRow("studio_trail_nodes")
         } header: {

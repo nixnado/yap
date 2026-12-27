@@ -231,7 +231,7 @@ final class MakimaSafetyGate: @unchecked Sendable {
         if let snap = snapshot, snap.pid == selfPID {
             switch action {
             case .clickPoint, .clickIndex, .clickLabel, .type, .press, .menu:
-                return .deny(reason: "Rejected self-target action on Yap window.")
+                return .deny(reason: "Rejected self-target action on alo window.")
             default:
                 break
             }
@@ -253,7 +253,7 @@ final class MakimaSafetyGate: @unchecked Sendable {
         // Reject self-clicks on Yap overlays & password fields; gate risky UI labels.
         if case .clickPoint(let x, let y, _, _) = action {
             if overlayFrames.contains(where: { $0.contains(x: x, y: y) }) {
-                return .deny(reason: "Rejected self-click on Yap overlay.")
+                return .deny(reason: "Rejected self-click on alo overlay.")
             }
             if let hitEl = snapshot?.elements.first(where: { $0.frame.contains(x: x, y: y) }) {
                 if hitEl.isSecure {
@@ -267,7 +267,7 @@ final class MakimaSafetyGate: @unchecked Sendable {
 
         if case .clickIndex(let idx, _) = action, let el = snapshot?.element(atIndex: idx) {
             if overlayFrames.contains(where: { $0.contains(x: el.frame.midX, y: el.frame.midY) }) {
-                return .deny(reason: "Rejected self-click on Yap overlay.")
+                return .deny(reason: "Rejected self-click on alo overlay.")
             }
             if el.isSecure {
                 return .deny(reason: "Blocked clicking password/secure field (\(el.label)).")
@@ -282,7 +282,7 @@ final class MakimaSafetyGate: @unchecked Sendable {
                 let (match, _) = MakimaAXReader.match(query: label, in: snap.elements)
                 if let el = match {
                     if overlayFrames.contains(where: { $0.contains(x: el.frame.midX, y: el.frame.midY) }) {
-                        return .deny(reason: "Rejected self-click on Yap overlay.")
+                        return .deny(reason: "Rejected self-click on alo overlay.")
                     }
                     if el.isSecure {
                         return .deny(reason: "Blocked clicking password/secure field (\(el.label)).")

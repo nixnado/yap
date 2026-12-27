@@ -94,7 +94,7 @@ struct ChatListView: View {
         PeopleCard {
             VStack(alignment: .leading, spacing: 7) {
                 Text("Chat with people near you").font(.system(size: 12.5, weight: .semibold))
-                YapperHint("Yap has no server. Messages go straight between your devices and your contacts’ when you’re near each other. Only people whose card you have can tell it’s you.")
+                YapperHint("alo has no server. Messages go straight between your devices and your contacts’ when you’re near each other. Only people whose card you have can tell it’s you.")
                 HStack(spacing: 8) {
                     Button("Start Chatting") { desk.startChatting() }.buttonStyle(MatteButtonStyle(prominent: true))
                     Button("Stay Hidden") { desk.answerNearby() }.buttonStyle(QuietButtonStyle()).font(.system(size: 11.5))
@@ -140,7 +140,7 @@ struct ChatListView: View {
                 // Never asked: the card under Makima does.
                 EmptyView()
             } else if desk.status.isNetworkUnavailable {
-                YapperHint("Yap can’t look for people nearby. Allow it in System Settings → Privacy & Security → Local Network.")
+                YapperHint("alo can’t look for people nearby. Allow it in System Settings → Privacy & Security → Local Network.")
             } else if !near.isEmpty {
                 NearbyLine(names: near.map(\.name)).padding(.horizontal, 4)
             }

@@ -210,7 +210,7 @@ private struct YapDrawerTabs: View {
                 model.close()
                 onLipRead()
             }
-            .accessibilityHint("Opens Yap to read your lips")
+            .accessibilityHint("Opens alo to read your lips")
             .accessibilityIdentifier("yap_keyboard_drawer_lip_read")
         }
     }
@@ -450,7 +450,7 @@ private struct YapEmojiInlineStickersView: View {
             .frame(height: YapEmojiGrid.headerHeight)
 
             if !model.hasStorage {
-                YapDrawerMessage(text: "Stickers need Full Access: Settings → Keyboards → Yap Keyboard.", palette: palette)
+                YapDrawerMessage(text: "Stickers need Full Access: Settings → Keyboards → alo Keyboard.", palette: palette)
             } else if model.stickers.isEmpty {
                 YapAppleStickersEmptyState(
                     palette: palette,
@@ -680,7 +680,7 @@ private struct YapClipboardDrawer: View {
                 }
             }
         } else {
-            YapDrawerMessage(text: "The clipboard needs Full Access: Settings → Keyboards → Yap Keyboard.", palette: palette)
+            YapDrawerMessage(text: "The clipboard needs Full Access: Settings → Keyboards → alo Keyboard.", palette: palette)
         }
     }
 
@@ -956,7 +956,7 @@ private struct YapStickerDrawer: View {
                 if isEmpty { isEditing = false }
             }
         } else {
-            YapDrawerMessage(text: "Stickers need Full Access: Settings → Keyboards → Yap Keyboard.", palette: palette)
+            YapDrawerMessage(text: "Stickers need Full Access: Settings → Keyboards → alo Keyboard.", palette: palette)
         }
     }
 }

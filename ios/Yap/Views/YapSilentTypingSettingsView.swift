@@ -77,9 +77,9 @@ private struct YapSilentTypingPage: View {
             YapStudioPicker("Keep Drafts For", YapPocketKeep.allCases, selection: session.binding(\.silent.pocketKeep), name: \.title)
                 .disabled(!config.isOn(.pocket))
                 .yapSettingRow("silent_pocket_keep")
-            toggle(.burst, "Blind Burst", "Hold two fingers on the keys, type a sentence without looking, and Yap fixes it at once")
+            toggle(.burst, "Blind Burst", "Hold two fingers on the keys, type a sentence without looking, and alo fixes it at once")
                 .yapSettingRow("silent_burst")
-            toggle(.burstTicks, "Doubt Ticks", "One tap you can feel for each word Yap isn’t sure of")
+            toggle(.burstTicks, "Doubt Ticks", "One tap you can feel for each word alo isn’t sure of")
                 .yapSettingRow("silent_burst_ticks")
             toggle(.replyPad, "Reply Pad", "Copy a message, tap Reply, slide between No and Yes, Brief and Warm")
                 .yapSettingRow("silent_reply_pad")
@@ -138,7 +138,7 @@ private struct YapSilentTypingPage: View {
             Text("Sensors (Beta)")
         } footer: {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Murmur and Backbeat need Full Access, and the microphone and motion sensor that only Yap has. In other apps they work while Voice Bridge or Ambient Listening is on.")
+                Text("Murmur and Backbeat need Full Access, and the microphone and motion sensor that only alo has. In other apps they work while Voice Bridge or Ambient Listening is on.")
                 if hasSensorOn, model.settings.privacyLockEnabled {
                     warning("None of these work while Privacy Lock is on.")
                 }

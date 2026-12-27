@@ -137,7 +137,7 @@ struct YapperPage: View {
                     side(theirs, nil, "On \(name)")
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    numbered(1, "Open Yap on \(name)")
+                    numbered(1, "Open alo on \(name)")
                     numbered(2, "Choose the one to keep")
                     numbered(3, "Click Allow here when both show the same four digits")
                 }
@@ -146,7 +146,7 @@ struct YapperPage: View {
                     Text("Waiting for \(name)…").font(.system(size: 11.5)).foregroundStyle(.secondary)
                     Spacer(minLength: 6)
                     Button("Check Again") { desk.ask() }.buttonStyle(MatteButtonStyle())
-                        .help("Asks \(name) again. Yap has to be open there.")
+                        .help("Asks \(name) again. alo has to be open there.")
                 }
             }
         }
@@ -218,7 +218,7 @@ struct YapperPage: View {
                                 .accessibilityElement()
                                 .accessibilityLabel("QR code of your Yapper ID")
                         }
-                        Text("Let them scan this with Yap on an iPhone.")
+                        Text("Let them scan this with alo on an iPhone.")
                             .font(.system(size: 10.5)).foregroundStyle(.secondary).multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true).frame(width: 148)
                     }
@@ -303,7 +303,7 @@ struct YapperPage: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Who Can Find You").font(.system(size: 12.5, weight: .semibold)).accessibilityAddTraits(.isHeader)
                 WhoCanFindYouPicker(desk: store.mesh, yapper: yapper)
-                Text("Everyone shows your name to nearby Yaps whenever you’re open. Contacts Only limits discovery to people whose card you have. As Nobody you’re a Ghost: this Mac isn’t announced at all, except that Ambient is listening, without saying whose Mac it is. While People is locked this Mac is a Ghost.")
+                Text("Everyone shows your name to nearby alo devices whenever you’re open. Contacts Only limits discovery to people whose card you have. As Nobody you’re a Ghost: this Mac isn’t announced at all, except that Ambient is listening, without saying whose Mac it is. While People is locked this Mac is a Ghost.")
                     .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }

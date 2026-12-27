@@ -114,7 +114,7 @@ struct ChangelogView: View {
     private func release(_ entry: ChangelogEntry) -> some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
-                Text("Yap \(entry.version)").font(.title3.weight(.semibold))
+                Text("alo \(entry.version)").font(.title3.weight(.semibold))
                 if entry.version == installedVersion {
                     Text("Installed").font(.caption.weight(.medium))
                         .padding(.horizontal, 7).padding(.vertical, 3)

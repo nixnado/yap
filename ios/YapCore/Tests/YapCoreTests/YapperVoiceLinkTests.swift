@@ -445,7 +445,7 @@ final class YapperVoiceLinkTests: XCTestCase {
             "One ID on Both Devices", "Checking \\(macName)…", "already share your Yapper ID.", "Sync Contacts & Photos Now",
             "You have two Yapper IDs. Pick the one to keep on both.", "Your contacts stay. People who have the other card follow you when they next get your card.",
             "has no Yapper ID yet.", "Put Mine on \\(macName)", "Neither has a Yapper ID yet.", "Create My Yapper ID",
-            "click Allow if it shows this number. Yap must be open there.", "and this iPhone now share one Yapper ID.",
+            "click Allow if it shows this number. alo must be open there.", "and this iPhone now share one Yapper ID.",
             #"Text("1 Passphrase")"#, #"Text("2 Save the kit")"#, "This replaces the ID on this iPhone. Your contacts stay.",
         ] { XCTAssertTrue(sheets.contains(words), words) }
         for words in ["Be \\(received.card.name) on This iPhone", "The other signs that it moved", "Bring Contacts and Photos in Step"] {

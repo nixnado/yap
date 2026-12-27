@@ -232,7 +232,7 @@ final class YapMediaViewerTests: XCTestCase {
         XCTAssertEqual(
             YapClipSoundPolicy.state(hasAudio: true, wantsSound: true, microphoneInUse: true, privacyLocked: false), .heldByMicrophone
         )
-        XCTAssertEqual(YapClipSoundPolicy.heldNotice, "Sound is off while Yap is listening.")
+        XCTAssertEqual(YapClipSoundPolicy.heldNotice, "Sound is off while alo is listening.")
     }
 
     // MARK: - The Line Over the Picture

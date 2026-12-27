@@ -632,7 +632,7 @@ private struct YapLipCalibrationView: View {
 
     private var introduction: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Say ten short lines out loud, as you normally would. Yap notes how your lips move for each and uses it to read you when you are silent.")
+            Text("Say ten short lines out loud, as you normally would. alo notes how your lips move for each and uses it to read you when you are silent.")
                 .font(.yap(16, relativeTo: .body))
             Text("Only numbers are kept, on this iPhone. No picture, no video and no sound is recorded, and Reset erases it all.")
                 .font(.yap(14, relativeTo: .subheadline))
@@ -702,7 +702,7 @@ private struct YapLipCalibrationView: View {
                 .foregroundStyle(YapTheme.success)
             Text("Calibrated")
                 .font(.yap(22, .bold, relativeTo: .title2))
-            Text("Yap knows \(service.calibrationSummary.phrases.count) of your lines. Calibrate again in other light, or with glasses or a new beard, to add to them.")
+            Text("alo knows \(service.calibrationSummary.phrases.count) of your lines. Calibrate again in other light, or with glasses or a new beard, to add to them.")
                 .font(.yap(15, relativeTo: .subheadline))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

@@ -493,7 +493,7 @@ struct YapCameraSurfaceKey<Face: View>: View {
 
     private var hint: String {
         guard surface == .scan else { return "Takes photos and clips" }
-        return state.shootsOnEverySurface ? "Takes a page that Yap reads once you unlock" : "Reads text and codes, and keeps nothing"
+        return state.shootsOnEverySurface ? "Takes a page that alo reads once you unlock" : "Reads text and codes, and keeps nothing"
     }
 }
 

@@ -320,7 +320,7 @@ final class DayCardModel: ObservableObject {
                     let isSaved = zip(files, places).allSatisfy { data, place in
                         (try? data.write(to: place, options: place == url ? .atomic : [.withoutOverwriting])) != nil
                     }
-                    model.say(isSaved ? "Saved" : "Yap couldn’t save it there")
+                    model.say(isSaved ? "Saved" : "alo couldn’t save it there")
                 }
             }
         }

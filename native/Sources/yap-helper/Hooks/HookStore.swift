@@ -247,7 +247,7 @@ struct HookStore: Sendable {
         if let version = top["schemaVersion"] {
             guard let v = version as? Int else { return .failed("schemaVersion in \(url.path) is not a number") }
             guard v <= HookStoreDocument.currentSchemaVersion else {
-                return .failed("\(url.path) uses schemaVersion \(v); update Yap to use it")
+                return .failed("\(url.path) uses schemaVersion \(v); update alo to use it")
             }
             doc.schemaVersion = HookStoreDocument.currentSchemaVersion
         }

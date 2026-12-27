@@ -356,7 +356,7 @@ private struct AutoSendScene: View {
                     Image(systemName: "paperplane.fill").foregroundStyle(Palette.accent)
                     Text("Auto-Send").font(.system(size: 17, weight: .semibold)).foregroundStyle(Art.ink)
                 }
-                Text("Yap presses Return after pasting, in the apps you choose: dictate straight into Slack, Messages or Claude Code.")
+                Text("alo presses Return after pasting, in the apps you choose: dictate straight into Slack, Messages or Claude Code.")
                     .font(.system(size: 14))
                     .foregroundStyle(Art.muted)
                     .lineSpacing(3)

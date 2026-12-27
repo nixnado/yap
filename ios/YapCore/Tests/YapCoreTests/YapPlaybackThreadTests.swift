@@ -200,7 +200,7 @@ final class YapPlaybackThreadTests: XCTestCase {
         XCTAssertFalse(watches(["Speaker"], isPlaying: false))
         XCTAssertFalse(watches(["Speaker"], hasAudio: false))
         XCTAssertFalse(watches(["Speaker"], owns: false))
-        XCTAssertFalse(watches(["Speaker"], mic: true), "Yap is recording")
+        XCTAssertFalse(watches(["Speaker"], mic: true), "alo is recording")
         for outputs in [["Receiver"], ["Headphones"], ["BluetoothA2DPOutput"], ["BluetoothHFP"], ["BluetoothLE"]] {
             XCTAssertTrue(YapPlaybackEar.isPrivate(outputs: outputs), "\(outputs)")
         }
@@ -231,7 +231,7 @@ final class YapPlaybackThreadTests: XCTestCase {
         XCTAssertEqual(card(locked: false, at: .nan)?.elapsed, 0)
         XCTAssertEqual(card(locked: false, at: 99)?.elapsed, 60)
         // Not the meeting's own title, locked or not.
-        XCTAssertEqual(YapNowPlaying.title, "Yap Meeting")
+        XCTAssertEqual(YapNowPlaying.title, "alo Meeting")
         let player = try source("Yap/Services/YapMeetingAudio.swift")
         XCTAssertTrue(player.contains("MPMediaItemPropertyTitle: YapNowPlaying.title,"))
         XCTAssertTrue(player.contains("guard player.acceptsRemoteCommands else {"))

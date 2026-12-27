@@ -112,7 +112,7 @@ enum MeetingReminderExporter {
 
     private static func noteHeader(_ meetingTitle: String) -> String {
         let title = meetingTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        return "From Yap meeting: \(title.isEmpty ? "Meeting" : String(title.prefix(120)))"
+        return "From alo meeting: \(title.isEmpty ? "Meeting" : String(title.prefix(120)))"
     }
 
     // MARK: Calendar events (pure)
@@ -229,7 +229,7 @@ enum MeetingReminderExporter {
         }
         guard granted else {
             throw ExportError(
-                errorDescription: "Allow Yap in System Settings > Privacy & Security > Calendars, then try again.")
+                errorDescription: "Allow alo in System Settings > Privacy & Security > Calendars, then try again.")
         }
         guard let calendar = store.defaultCalendarForNewEvents else {
             throw ExportError(errorDescription: "No default calendar. Create one in the Calendar app.")

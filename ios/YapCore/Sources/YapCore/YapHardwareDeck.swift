@@ -558,7 +558,7 @@ public enum YapClipAudio {
     public static func explanation(for track: Track) -> String? {
         switch track {
         case .sound: return nil
-        case .pictureOnly(.recorderHasMicrophone): return "Clips have no sound: Yap is already recording it"
+        case .pictureOnly(.recorderHasMicrophone): return "Clips have no sound: alo is already recording it"
         case .pictureOnly(.microphoneDenied): return "Clips have no sound: microphone access is off"
         case .pictureOnly(.chosen): return "Clips have no sound: sound is switched off"
         case .pictureOnly(.ghostMode): return "Clips are silent"

@@ -176,7 +176,7 @@ class YapApplication : Application() {
 
     fun copyToClipboard(text: String, sensitive: Boolean = false) {
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val clip = ClipData.newPlainText("Yap", text)
+        val clip = ClipData.newPlainText("alo", text)
         if (sensitive && Build.VERSION.SDK_INT >= 33) {
             clip.description.extras = PersistableBundle().apply {
                 putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)

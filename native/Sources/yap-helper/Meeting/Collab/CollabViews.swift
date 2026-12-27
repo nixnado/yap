@@ -78,7 +78,7 @@ struct CollabRoomBadge: View {
             switch verification {
             case .unverified where listening:
                 ProgressView().controlSize(.mini)
-                Text("Listening for their Yap chime…").foregroundStyle(.secondary)
+                Text("Listening for their alo chime…").foregroundStyle(.secondary)
             case .unverified:
                 Text(verification.badge).foregroundStyle(.orange)
             case .trustedMac:
@@ -266,7 +266,7 @@ struct CollabGuestRoomCheckView: View {
                 case .chiming:
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
-                        Text("Playing the Yap chime so \(check.peerName)’s Mac can hear you’re in the room…")
+                        Text("Playing the alo chime so \(check.peerName)’s Mac can hear you’re in the room…")
                             .font(.system(size: 12.5, weight: .medium))
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -322,8 +322,8 @@ struct YourVoiceIDCard: View {
                             }
                         }
                         Text(profile?.hasVoiceprint == true
-                            ? "Yap labels you as you in meetings and on Macs you sync with."
-                            : "Read one sentence for 10 seconds so Yap knows it’s you, here and with other Yappers.")
+                            ? "alo labels you as you in meetings and on Macs you sync with."
+                            : "Read one sentence for 10 seconds so alo knows it’s you, here and with other Yappers.")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -571,9 +571,9 @@ struct VoiceprintSyncSheet: View {
                 if peers.isEmpty {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
-                        Text("Looking for Macs running Yap…").font(.system(size: 12))
+                        Text("Looking for Macs running alo…").font(.system(size: 12))
                     }
-                    CollabNote(symbol: "info.circle", text: "Open Yap on the other Mac with Nearby on. Works over the same Wi-Fi or directly nearby (Wi-Fi & Bluetooth on).")
+                    CollabNote(symbol: "info.circle", text: "Open alo on the other Mac with Nearby on. Works over the same Wi-Fi or directly nearby (Wi-Fi & Bluetooth on).")
                 } else {
                     Text("Nearby Macs")
                         .font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
@@ -695,7 +695,7 @@ private struct NearbyPeerRow: View {
     }
 
     private var statusText: String {
-        guard peer.isCompatible else { return "Needs a newer Yap" }
+        guard peer.isCompatible else { return "Needs a newer alo" }
         let base: String
         switch peer.status {
         case .idle:
@@ -760,7 +760,7 @@ struct LocalNetworkDeniedCard: View {
                     Image(systemName: "wifi.exclamationmark").foregroundStyle(.orange)
                     Text("Local Network access is off").font(.system(size: 12.5, weight: .semibold))
                 }
-                Text("Yap can’t see other Yappers. Turn on Yap in System Settings ▸ Privacy & Security ▸ Local Network.")
+                Text("alo can’t see other Yappers. Turn on alo in System Settings ▸ Privacy & Security ▸ Local Network.")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Button("Open System Settings") { store.onOpenSystemSettings?("Privacy_LocalNetwork") }
@@ -887,14 +887,14 @@ struct NearbySettingsSection: View {
 
     private var footerText: String {
         guard store.config.collabEnabled else {
-            return "Off. Yap doesn’t look for or announce itself to other Yappers."
+            return "Off. alo doesn’t look for or announce itself to other Yappers."
         }
         let count = store.nearbySnapshot.peers.count
         if !store.nearbySnapshot.isBrowsing { return "Nearby turns on after the walkthrough." }
         switch count {
-        case 0: return "Looking for Macs running Yap on this network."
+        case 0: return "Looking for Macs running alo on this network."
         case 1: return "1 Yapper nearby."
-        default: return "\(count) Macs running Yap nearby."
+        default: return "\(count) Macs running alo nearby."
         }
     }
 

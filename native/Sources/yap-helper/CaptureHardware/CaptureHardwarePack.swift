@@ -42,16 +42,16 @@ final class CaptureHardwarePack: MacSystemPack {
     /// What to say of slides that could not be sealed. Nothing when all were.
     static func message(_ swept: AmbientLocalAttachmentStore.SlideSweep) -> (title: String, detail: String)? {
         if swept.readable > 0 {
-            return ("A locked recording has readable slides", "Yap could neither encrypt nor delete \(swept.readable) of them")
+            return ("A locked recording has readable slides", "alo could neither encrypt nor delete \(swept.readable) of them")
         }
         if swept.isUnread {
-            return ("Slides of locked recordings were not checked", "Yap could not read its attachments folder")
+            return ("Slides of locked recordings were not checked", "alo could not read its attachments folder")
         }
         if swept.unplaced > 0 {
-            return ("A locked recording may have readable slides", "Yap can’t tell whose \(swept.unplaced) of its attachments are")
+            return ("A locked recording may have readable slides", "alo can’t tell whose \(swept.unplaced) of its attachments are")
         }
         guard swept.removed > 0 else { return nil }
-        return ("Slides of a locked recording were deleted", "Yap could not encrypt \(swept.removed) of them")
+        return ("Slides of a locked recording were deleted", "alo could not encrypt \(swept.removed) of them")
     }
 
     private func watch(_ center: NotificationCenter, _ name: Notification.Name, _ then: @escaping (CaptureHardwarePack) -> Void) {

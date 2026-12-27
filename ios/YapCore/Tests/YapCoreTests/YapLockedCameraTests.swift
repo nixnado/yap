@@ -908,13 +908,13 @@ final class YapLockedCameraTests: XCTestCase {
     func testEachPhaseSaysWhatItIsAndWhatToDo() throws {
         let camera = try code("YapLockedCameraCapture/YapLockedCameraCaptureExtension.swift")
         try assertInOrder([
-            "case .locked:", "symbol: \"lock.fill\", title: \"Camera Is Off\"", "detail: \"Privacy Lock is on. Turn it off in Yap to take photos and clips.\"",
+            "case .locked:", "symbol: \"lock.fill\", title: \"Camera Is Off\"", "detail: \"Privacy Lock is on. Turn it off in alo to take photos and clips.\"",
             "primary: open,",
-            "case .unknown:", "symbol: \"lock.fill\", title: \"Open Yap First\"",
-            "detail: \"Yap couldn’t confirm that Privacy Lock is off. Unlock and open Yap once.\"", "primary: open, secondary: again,",
+            "case .unknown:", "symbol: \"lock.fill\", title: \"Open alo First\"",
+            "detail: \"alo couldn’t confirm that Privacy Lock is off. Unlock and open alo once.\"", "primary: open, secondary: again,",
             "case .unavailable:", "title: \"Camera Unavailable\"", "primary: again, secondary: open,"
         ], in: camera)
-        XCTAssertTrue(camera.contains("YapCameraNotice.Action(title: \"Open Yap\", identifier: \"locked_camera_notice_open_app\", isDisabled: isOpeningApp, perform: openYap)"))
+        XCTAssertTrue(camera.contains("YapCameraNotice.Action(title: \"Open alo\", identifier: \"locked_camera_notice_open_app\", isDisabled: isOpeningApp, perform: openYap)"))
         XCTAssertTrue(camera.contains("YapCameraNotice.Action(title: \"Try Again\", identifier: \"locked_camera_try_again\", perform: tryAgain)"))
         try assertInOrder(["private func tryAgain() {", "gate.comeBack()", "readAgain()"], in: camera)
         // Left, it says that there is no telling, as the gate does, and never nothing. A press then is

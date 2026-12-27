@@ -89,7 +89,7 @@ import java.util.Date
 private enum class HistoryFilter(val label: String) {
     ALL("All"),
     KEYBOARD("Keyboard"),
-    APP("Yap"),
+    APP("alo"),
     MAC("Mac"),
     POLISHED("Polished"),
 }

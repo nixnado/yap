@@ -487,7 +487,7 @@ struct YapVisualNotesWidgetView: View {
     }
 
     private var noTextLine: String {
-        entry.showRecognizedText ? "No text found in this note" : "Open Yap to read this note"
+        entry.showRecognizedText ? "No text found in this note" : "Open alo to read this note"
     }
 
     private func ago(_ row: YapWidgetVisualRow) -> String {

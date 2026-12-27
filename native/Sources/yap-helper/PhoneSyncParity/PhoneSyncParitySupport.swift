@@ -84,7 +84,7 @@ enum PhoneSyncParityRefusal: String, Codable, CaseIterable, Sendable {
     var message: String {
         switch self {
         case .disabled: return "This is switched off on this Mac."
-        case .paused: return "Yap is switched off on this Mac."
+        case .paused: return "alo is switched off on this Mac."
         case .privacyLocked: return "Privacy Mute is on, so this Mac keeps to itself."
         case .vaultLocked: return "The Ambient Vault is on, so this Mac keeps what was said to itself."
         case .screenLocked: return "This Mac is locked."

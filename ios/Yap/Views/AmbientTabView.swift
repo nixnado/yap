@@ -885,7 +885,7 @@ struct AmbientTabView: View {
     private func searchResults() -> some View {
         let related = isPrivacyLocked || ![.all, .ambient, .thisDay].contains(timelineSearch.scope) ? [] : search.relatedMoments
         if timelineSearch.isUnavailable {
-            YapSearchNote(title: "Search Isn’t Ready", detail: "Yap is still putting its index together. Try again in a moment.")
+            YapSearchNote(title: "Search Isn’t Ready", detail: "alo is still putting its index together. Try again in a moment.")
         } else if let results = timelineSearch.results {
             if results.isEmpty, related.isEmpty {
                 if timelineSearch.isAnswered {
@@ -1012,7 +1012,7 @@ struct AmbientTabView: View {
                 Text(filter == .bookmarked ? "No Bookmarks" : "No Photos")
                     .font(YapJournalType.headline)
                 Text(filter == .bookmarked
-                    ? "Tap Mark while Yap is listening, or Bookmark on a moment."
+                    ? "Tap Mark while alo is listening, or Bookmark on a moment."
                     : "Snap a whiteboard or a slide and it sits here in the day.")
                     .font(YapJournalType.excerpt)
                     .foregroundStyle(YapEditorialPalette.ink2)
@@ -1022,7 +1022,7 @@ struct AmbientTabView: View {
                     .font(YapJournalType.headline)
                 Text(isCapturePaused ? "Nothing is recorded while paused." : isCapturing
                     ? "What's said shows up here, a moment at a time."
-                    : "Tap Listen and leave the iPhone out. Yap keeps what is said as moments you can come back to.")
+                    : "Tap Listen and leave the iPhone out. alo keeps what is said as moments you can come back to.")
                     .font(YapJournalType.excerpt)
                     .foregroundStyle(YapEditorialPalette.ink2)
                     .multilineTextAlignment(.center)
