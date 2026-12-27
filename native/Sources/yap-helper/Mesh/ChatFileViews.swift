@@ -61,7 +61,7 @@ struct ChatFileCard: View {
             HStack(spacing: 8) {
                 Group {
                     if let image = NSImage(data: attachment.thumbnail) { Image(nsImage: image).resizable().scaledToFill() } else {
-                        Image(systemName: YapMeshWords.symbol(attachment.kind)).font(.system(size: 15, weight: .medium)).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        Image(systemName: YapMeshWords.fileSymbol(attachment)).font(.system(size: 15, weight: .medium)).frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(ink.opacity(0.1))
                     }
                 }
@@ -76,8 +76,8 @@ struct ChatFileCard: View {
                 }
             }
             .contentShape(Rectangle())
-            .onTapGesture { if media.standing == .here || attachment.kind == .meeting { onOpen(message) } else { press() } }
-            if let progress = YapMeshWords.progress(media, name: name, isNear: isNear) {
+            .onTapGesture { guard !thread.isLockedNow else { return }; if media.standing == .here || attachment.kind == .meeting { onOpen(message) } else { press() } }
+            if let progress = YapMeshWords.progress(media, name: name, isNear: isNear), progress != detail {
                 Text(progress).font(.system(size: 10.5)).foregroundStyle(quiet).fixedSize(horizontal: false, vertical: true)
             }
             if !media.caption.isEmpty { Text(media.caption).font(.system(size: 12)).lineLimit(4).fixedSize(horizontal: false, vertical: true) }
@@ -96,19 +96,9 @@ struct ChatFileCard: View {
                             Button("Save") { model.saveToDownloads(message) }
                         }
                     }
-                    if mayWait { Button("Get It When Nearby") { thread.attempt { try await $0.fetch(message.id) } } }
+                    if mayWait { Button("Get It When Nearby", action: press) }
                 }
                 .buttonStyle(QuietButtonStyle())
-            }
-        }
-        .contextMenu {
-            if media.standing == .here, MeshKeeper.mayKeep(message) != nil, attachment.kind != .meeting {
-                if model.savedFile(for: message.id) != nil {
-                    Button("Show in Finder") { model.revealInFinder(message) }
-                } else {
-                    Button("Save to Downloads") { model.saveToDownloads(message) }
-                }
-                Button("Save As…") { model.download(message) }
             }
         }
         .onReceive(model.$keptRevision.dropFirst()) { if $0 != kept { kept = $0 } }
@@ -137,11 +127,12 @@ struct ChatFileCard: View {
         switch media.standing {
         case .coming, .waiting: return "Pause"
         case .paused: return "Resume"
-        default: return "Get It"
+        default: return attachment.kind == .file && MeshKeeper.mayKeep(message) != nil ? "Save to Downloads" : "Get It"
         }
     }
 
     private func press() {
+        guard !thread.isLockedNow else { return }
         let id = message.id
         switch media.standing {
         case .coming, .waiting: thread.attempt { try await $0.pause(id) }
@@ -207,10 +198,12 @@ struct ChatFileViewer: View {
     }
 
     private func open() async {
+        guard !model.desk.isLockedNow else { return }
         let engine = model.desk.engine
         do {
             if media.attachment.kind == .meeting {
-                meeting = try YapMeshMeeting(head: await engine.head(of: message.id))
+                let read = try YapMeshMeeting(head: await engine.head(of: message.id))
+                if !model.desk.isLockedNow, !Task.isCancelled { meeting = read }
                 return
             }
             let place = try MeshKeeper.place(media.attachment.name.isEmpty ? "Video.mov" : media.attachment.name)

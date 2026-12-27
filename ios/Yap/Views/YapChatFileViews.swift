@@ -86,7 +86,7 @@ struct YapChatFileCard: View {
                 YapEditorialCoverSleeve(
                     seed: "\(attachment.attribution.ownerID)-\(Int(attachment.attribution.time.timeIntervalSince1970))", style: .crispThumb, glyph: "person.2.wave.2")
             } else {
-                Image(systemName: YapMeshWords.symbol(attachment.kind)).font(.system(size: 20, weight: .medium)).frame(width: 44, height: 44)
+                Image(systemName: YapMeshWords.fileSymbol(attachment)).font(.system(size: 20, weight: .medium)).frame(width: 44, height: 44)
                     .background(ink.opacity(0.1), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             VStack(alignment: .leading, spacing: 2) {
@@ -190,6 +190,7 @@ struct YapChatFileCard: View {
     }
 
     private func press() {
+        guard !thread.isLockedNow else { return }
         let id = message.id
         switch media.standing {
         case .coming, .waiting: thread.attempt { try await $0.pause(id) }
@@ -199,6 +200,7 @@ struct YapChatFileCard: View {
     }
 
     private func open() {
+        guard !thread.isLockedNow else { return }
         // The words of a meeting can be read before its sound is here.
         if isHere || attachment.kind == .meeting { onOpen(message) } else { press() }
     }
@@ -210,10 +212,12 @@ struct YapChatFileCard: View {
     }
 
     private func keep(_ body: @escaping (YapChatKeeper) async throws -> Void) {
+        guard !thread.isLockedNow else { return }
         let keeper = YapChatKeeper(app: model, chats: chats)
         Task {
             do {
                 try await body(keeper)
+                guard !thread.isLockedNow else { return }
                 YapHaptics.light()
                 if attachment.kind == .meeting { await look() } else { kept = .whole }
             } catch { thread.show(YapMeshWords.problem(error)) }
@@ -274,8 +278,8 @@ struct YapChatFileViewer: View {
                     ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
                     if let url, media?.attachment.kind == .file, YapChatKeeper.mayKeep(message) != nil {
                         ToolbarItem(placement: .primaryAction) {
-                            Button("Save to Files", systemImage: "square.and.arrow.down") { isExporting = true }.accessibilityIdentifier("chat_file_download")
-                                .sheet(isPresented: $isExporting) { YapChatDownload(url: url).ignoresSafeArea() }
+                            Button("Save to Files", systemImage: "folder") { if !thread.isLockedNow { isExporting = true } }.accessibilityIdentifier("chat_file_download")
+                                .sheet(isPresented: $isExporting) { if !thread.isLockedNow { YapChatDownload(url: url).ignoresSafeArea() } }
                         }
                     }
                 }
@@ -293,17 +297,17 @@ struct YapChatFileViewer: View {
     }
 
     private func open() async {
-        guard let media, !isLocked else { return }
+        guard let media, !isLocked, !thread.isLockedNow else { return }
         do {
             if media.attachment.kind == .meeting {
                 let read = try YapMeshMeeting(head: await chats.engine.head(of: message.id))
-                if !isLocked, !Task.isCancelled { meeting = read }
+                if !isLocked, !thread.isLockedNow, !Task.isCancelled { meeting = read }
                 return
             }
             let kind = media.attachment.kind, name = media.attachment.name
             let place = try chats.opened.place(for: message.id, name: name.isEmpty ? kind == .video ? "Video.mov" : "File" : name)
             try await chats.engine.open(message.id, into: place)
-            guard !isLocked, !Task.isCancelled else { return chats.opened.remove(place) }
+            guard !isLocked, !thread.isLockedNow, !Task.isCancelled else { return chats.opened.remove(place) }
             url = place
         } catch { problem = YapMeshWords.problem(error) }
     }

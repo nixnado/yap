@@ -173,6 +173,7 @@ struct YapChatComposerView: View {
         // Privacy Lock as it is saved: what the chat was last handed is not sent under it either, and the field is empty.
         guard !thread.isLockedNow else { return (text, told) = ("", nil) }
         settle()
+        if canSend { YapHaptics.light() }
         thread.sendText()
         // Out of the field at once, as it is out of the chat's.
         (text, told) = (thread.draft, nil)
@@ -188,7 +189,7 @@ struct YapChatComposerView: View {
                 .padding(.horizontal, 16)
                 .onKeyPress(keys: [.return], phases: .down) { press in
                     // Shift-Return makes a line.
-                    guard !press.modifiers.contains(.shift) else { return .ignored }
+                    guard press.modifiers.isDisjoint(with: [.shift, .option]) else { return .ignored }
                     send()
                     return .handled
                 }
@@ -208,9 +209,9 @@ struct YapChatComposerView: View {
         Button(action: send) {
             Image(systemName: thread.editing == nil ? "arrow.up" : "checkmark").font(.system(size: 17, weight: .bold))
                 .contentTransition(.symbolEffect(.replace))
-                .foregroundStyle(YapEditorialPalette.canvas)
+                .foregroundStyle(.white)
                 .frame(width: 44, height: 44)
-                .background(YapEditorialPalette.ink, in: Circle())
+                .background(YapChatPalette.mine, in: Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(thread.editing == nil ? "Send" : "Save Changes")

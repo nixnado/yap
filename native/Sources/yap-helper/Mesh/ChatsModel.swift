@@ -30,6 +30,7 @@ final class ChatsModel: ObservableObject {
     /// Keepable files already saved to Downloads during this unlocked session.
     private var savedFiles: [Data: URL] = [:]
     /// Keepable files the user clicked the download icon on; saved straight to Downloads when transfer completes.
+    private var saving: Set<Data> = []
     private var saveOnArrival: Set<Data> = []
     /// Photos of chats, decoded.
     private let pictures = NSCache<NSData, NSImage>()
@@ -116,9 +117,10 @@ final class ChatsModel: ObservableObject {
     private func keep(_ body: @escaping @MainActor (MeshKeeper) async throws -> Void) {
         let turn = turn
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, self.turn == turn, !self.desk.isLockedNow else { return }
             do {
                 try await body(self.keeper)
+                guard self.turn == turn, !self.desk.isLockedNow else { return }
                 self.keptRevision += 1
             } catch { if self.turn == turn, !self.desk.isLockedNow { self.thread?.show(YapMeshWords.problem(error)) } }
         }
@@ -155,10 +157,15 @@ final class ChatsModel: ObservableObject {
     }
 
     func saveToDownloads(_ message: YapMeshMessage) {
+        guard !desk.isLockedNow, MeshKeeper.mayKeep(message) != nil, savedFile(for: message.id) == nil else { return }
+        let turn = turn
         keep { [weak self] keeper in
+            guard let self, self.saving.insert(message.id).inserted else { return }
+            defer { self.saving.remove(message.id) }
             let url = try await keeper.saveToDownloads(message)
-            self?.savedFiles[message.id] = url
-            self?.thread?.show("Saved to Downloads")
+            guard self.turn == turn, !self.desk.isLockedNow else { return }
+            self.savedFiles[message.id] = url
+            self.thread?.show("Saved to Downloads")
         }
     }
 
@@ -171,7 +178,10 @@ final class ChatsModel: ObservableObject {
         }
     }
 
-    func download(_ message: YapMeshMessage) { keep { try await $0.download(message, in: NSApp.keyWindow) } }
+    func download(_ message: YapMeshMessage) {
+        guard !desk.isLockedNow, MeshKeeper.mayKeep(message) != nil else { return }
+        keep { try await $0.download(message, in: NSApp.keyWindow) }
+    }
 
     /// Said by the page of a chat: whether it is there, and nothing hides it. A window that gets narrower draws the
     /// same chat on another page, and the one before may say that it is gone after the new one has come.
@@ -467,10 +477,10 @@ final class ChatThreadModel: YapMeshThread, @unchecked Sendable {
         show(YapMeshWords.detail(state, name: name))
     }
 
-    func copy(_ message: YapMeshMessage) {
+    func copy(_ message: YapMeshMessage, code: String? = nil) {
         guard case .text(let text) = message.body, !isLockedNow else { return }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        NSPasteboard.general.setString(code ?? text, forType: .string)
         show("Copied")
     }
 }

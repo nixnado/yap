@@ -86,9 +86,10 @@ struct YapChatBubble: View, Equatable {
     }
 
     private func love() {
+        guard !thread.isLockedNow else { return }
         // Only where it leaves one: the same again takes it back.
         if !message.reactions.contains(where: { $0.isMine && $0.emoji == "❤️" }) { hearts += 1 }
-        thread.react(message, "❤️")
+        thread.reactWithFeedback(message, "❤️")
     }
 
     /// One heart that swells and goes, in less than half a second.
@@ -152,14 +153,8 @@ struct YapChatBubble: View, Equatable {
         .padding(.vertical, 8)
     }
 
-    /// The time stands on the last line where there is room for it: as much is kept free at the end of the words, in
-    /// the face of the time itself. Two em for the mark and what is between them: an em is as wide as that face is
-    /// high, and the mark is 1.6 of them.
     private func withFooter(_ text: String) -> some View {
-        (Text(text).font(.yap(17, relativeTo: .body, limit: 3.2))
-            + Text("  \(footerText)\(message.state == nil ? "" : "\u{2003}\u{2003}")").font(footerFont).foregroundStyle(.clear))
-            .fixedSize(horizontal: false, vertical: true)
-            .overlay(alignment: .bottomTrailing) { footer }
+        YapMeshMessageText(text, mine: isMine, isLocked: { thread.isLockedNow }, copy: { thread.copy(message, code: $0) }) { footer }
     }
 
     private func stub(_ text: String) -> some View {
@@ -194,9 +189,9 @@ struct YapChatBubble: View, Equatable {
 
     /// As high as its two lines are, and no higher.
     private func quoted(_ quote: YapMeshQuote) -> some View {
-        Button { doing.quote(quote.id) } label: {
+        Button { if !thread.isLockedNow { doing.quote(quote.id) } } label: {
             HStack(spacing: 8) {
-                RoundedRectangle(cornerRadius: 1).fill(quote.isMine ? ink : tint).frame(width: 2)
+                RoundedRectangle(cornerRadius: 1).fill(isMine || quote.isMine ? ink : tint).frame(width: 2)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(quote.isMine ? "You" : quoteName(quote)).font(.yap(13, .semibold, relativeTo: .footnote, limit: 2.6))
                     Text(quote.body.map { YapMeshWords.line($0, isMine: quote.isMine, name: quoteName(quote)).text } ?? "Message not available")
@@ -346,7 +341,7 @@ struct YapChatBubble: View, Equatable {
         let groups = Dictionary(grouping: message.reactions, by: \.emoji).sorted { $0.key < $1.key }
         return HStack(spacing: 6) {
             ForEach(groups, id: \.key) { emoji, all in
-                YapChatReactionChip(emoji: emoji, count: all.count, isMine: all.contains(where: \.isMine), isNew: isSettled) { thread.react(message, emoji) }
+                YapChatReactionChip(emoji: emoji, count: all.count, isMine: all.contains(where: \.isMine), isNew: isSettled) { thread.reactWithFeedback(message, emoji) }
             }
         }
         // The chips are lower than what a thumb hits.
@@ -508,7 +503,9 @@ struct YapChatSpoken: ViewModifier {
 
     func body(content: Content) -> some View {
         let one = content.accessibilityElement(children: .ignore).accessibilityLabel(YapMeshWords.spoken(message, name: name))
-        if let attachment, attachment.kind == .photo || attachment.kind.isFile {
+        if case .text = message.body {
+            content.accessibilityElement(children: .contain).accessibilityLabel(YapMeshWords.spoken(message, name: name))
+        } else if let attachment, attachment.kind == .photo || attachment.kind.isFile {
             one.accessibilityAddTraits(.isButton).accessibilityAction { onOpen(message) }
         } else if let attachment, attachment.bytes > 0 {
             one.modifier(YapChatSpokenTime(clock: player.clock(of: message.id), isCurrent: player.current == message.id, length: attachment.duration))
@@ -743,4 +740,132 @@ private struct YapChatZoom: UIViewRepresentable {
     }
 
     func updateUIView(_ view: Zoom, context: Context) { if view.picture.image !== image { view.picture.image = image } }
+}
+
+/// The receipt is measured with its actual glyphs. Only a single line can share its baseline.
+struct YapMeshMessageText<Footer: View>: View {
+    private let rich: YapMeshRichText
+    private let mine: Bool
+    private let isLocked: () -> Bool
+    private let copy: (String) -> Void
+    private let footer: Footer
+    @Environment(\.colorScheme) private var scheme
+
+    init(_ source: String, mine: Bool, isLocked: @escaping () -> Bool, copy: @escaping (String) -> Void, @ViewBuilder footer: () -> Footer) {
+        rich = YapMeshRichText(source)
+        self.mine = mine
+        self.isLocked = isLocked
+        self.copy = copy
+        self.footer = footer()
+    }
+
+    private var linkColor: Color {
+        if mine { return .white }
+        return scheme == .dark ? Color(red: 0.53, green: 0.75, blue: 1) : Color(red: 0.05, green: 0.27, blue: 0.74)
+    }
+
+    var body: some View {
+        Group {
+            if rich.blocks.count == 1, let block = rich.blocks.first, block.kind == .paragraph,
+               !rich.isJumboEmoji, !block.text.contains(where: \.isNewline) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .lastTextBaseline, spacing: 10) {
+                        inline(block).fixedSize()
+                        footer
+                    }
+                    stacked
+                }
+            } else { stacked }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .tint(linkColor)
+        .environment(\.openURL, OpenURLAction { url in
+            guard YapMeshRichText.canOpen(url, isLocked: isLocked) else { return .discarded }
+            return .systemAction
+        })
+    }
+
+    private var stacked: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            if rich.isJumboEmoji {
+                Text(verbatim: rich.plainText.trimmingCharacters(in: .whitespacesAndNewlines)).font(.system(size: 40))
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(rich.blocks.indices, id: \.self) { i in
+                        blockView(rich.blocks[i])
+                    }
+                }
+            }
+            footer
+        }
+    }
+
+    @ViewBuilder private func blockView(_ block: YapMeshRichText.Block) -> some View {
+        switch block.kind {
+        case .paragraph: inline(block)
+        case .heading(let level):
+            inline(block, font: .system(level == 1 ? .title3 : level == 2 ? .headline : .body).weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+        case .quote:
+            inline(block).padding(.leading, 10)
+                .overlay(alignment: .leading) { Capsule().fill(linkColor.opacity(0.75)).frame(width: 3) }
+        case .item(let marker):
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(verbatim: marker).monospacedDigit().fixedSize().frame(minWidth: 14, alignment: .trailing)
+                inline(block)
+            }
+        case .code(let language):
+            code(block.text, language: language)
+        }
+    }
+
+    private func inline(_ block: YapMeshRichText.Block, font: Font = .body) -> Text {
+        var value = AttributedString()
+        for run in block.runs {
+            let code = run.style.contains(.code)
+            var part = AttributedString(code ? "\u{2009}\(run.text)\u{2009}" : run.text)
+            var face = code ? Font.system(.callout, design: .monospaced) : font
+            if run.style.contains(.bold) { face = face.bold() }
+            if run.style.contains(.italic) { face = face.italic() }
+            part.font = face
+            if run.style.contains(.strike) { part.strikethroughStyle = .single }
+            if code { part.backgroundColor = linkColor.opacity(mine ? 0.12 : 0.14) }
+            if let url = run.link {
+                part.link = url
+                part.foregroundColor = linkColor
+                part.underlineStyle = .single
+            }
+            value += part
+        }
+        return Text(value)
+    }
+
+    private func code(_ text: String, language: String?) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                if let language {
+                    Text(verbatim: language).font(.caption.monospaced().weight(.medium)).lineLimit(1)
+                        .padding(.horizontal, 6).padding(.vertical, 3).background(linkColor.opacity(0.10), in: Capsule())
+                }
+                Spacer(minLength: 4)
+                Button {
+                    if !isLocked() { copy(text) }
+                } label: {
+                    Label("Copy", systemImage: "doc.on.doc").font(.caption.weight(.semibold))
+                        #if os(iOS)
+                        .frame(minWidth: 44, minHeight: 44)
+                        #else
+                        .frame(minHeight: 24)
+                        #endif
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).fixedSize().accessibilityLabel("Copy code")
+            }
+            Text(verbatim: text).font(.system(.callout, design: .monospaced))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(linkColor.opacity(mine ? 0.09 : 0.07), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(linkColor.opacity(0.18), lineWidth: 0.5))
+    }
 }

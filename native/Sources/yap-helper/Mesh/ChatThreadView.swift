@@ -27,6 +27,7 @@ struct ChatThreadView: View {
     @State private var isAtEnd = true
     /// The page goes along with what Makima writes, until somebody moves it.
     @State private var isFollowing = false
+    @State private var newWhileAway = 0
     /// Before macOS 15 nothing says that somebody moves the page. There the end going out of sight has to stand for it,
     /// or nobody could read further up while she writes.
     private static var tellsWhoMoves: Bool { if #available(macOS 15.0, *) { true } else { false } }
@@ -71,7 +72,16 @@ struct ChatThreadView: View {
                 YapperHint("\(name) isn’t in your contacts any more.").padding(14)
             } else { ChatComposerView(thread: thread, recorder: thread.recorder, voice: model.voice, player: model.player, name: name, store: store, isPicking: $isPicking) }
         }
-        .overlay { if isDropping { RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.accent, lineWidth: 2).padding(6) } }
+        .overlay {
+            if isDropping, thread.makima == nil, !desk.isLockedNow {
+                RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.accent, lineWidth: 2).padding(6)
+                    .overlay {
+                        Label("Drop to attach", systemImage: "paperclip").font(.headline)
+                            .padding(12).chatGlass(in: Capsule())
+                    }
+                    .allowsHitTesting(false)
+            }
+        }
         .overlay { if let viewing { viewer(viewing) } }
         .tabAwareChatShield(!thread.allowsScreenshots, visibility: tab)
         .onDrop(of: [.image, .fileURL], isTargeted: $isDropping, perform: drop)
@@ -147,7 +157,7 @@ struct ChatThreadView: View {
             if let makima = thread.makima {
                 ChatMakimaMenu(makima: makima, isClearing: $isClearing)
             } else { Button { model.showsInfo.toggle() } label: { Image(systemName: "info.circle").frame(width: 28, height: 26) }
-                .buttonStyle(.plain).keyboardShortcut("i", modifiers: .command).help("Chat Info").accessibilityLabel("Chat Info") }
+                .buttonStyle(.plain).keyboardShortcut("i", modifiers: [.command, .shift]).help("Chat Info").accessibilityLabel("Chat Info") }
         }
         .padding(.horizontal, 12).frame(height: 46)
     }
@@ -192,7 +202,7 @@ struct ChatThreadView: View {
     /// What the lines are drawn from. A key in the field, a toast and a tick of what plays change nothing of it.
     private func seen(_ width: CGFloat) -> ChatSeen {
         ChatSeen(
-            rows: thread.rowsRevision, finding: finding.trimmingCharacters(in: .whitespaces), width: min(width * 0.72, 520),
+            rows: thread.rowsRevision, finding: finding.trimmingCharacters(in: .whitespaces), width: min(width * 0.72, max(140, width - 152), 520),
             typing: (group == nil ? desk.status.live[id] : nil) ?? (thread.makima.map { $0.isAnswering && $0.partial == nil } == true ? .typing : nil), name: name,
             names: group?.members.map { desk.contact($0.id)?.name ?? $0.name } ?? [], near: desk.status.linked, hasMore: thread.hasMore,
             isReady: thread.hasLoaded, hasRecord: !store.meetingSessions.isEmpty)
@@ -205,9 +215,11 @@ struct ChatThreadView: View {
                     ChatMessageList(
                         seen: seen(place.size.width), thread: thread, model: model, desk: desk,
                         does: .init(
-                            open: { viewing = $0 }, info: { details = $0 }, remove: { asking = $0 },
+                            open: { if !desk.isLockedNow { viewing = $0 } },
+                            info: { if !desk.isLockedNow { details = $0 } },
+                            remove: { if !desk.isLockedNow { asking = $0 } },
                             source: { if !store.open($0) { thread.show("That isn’t there any more.") } }, atEnd: { isEnd in
-                                if isEnd { return (isAtEnd, isFollowing) = (true, thread.makima != nil) }
+                                if isEnd { return (isAtEnd, isFollowing, newWhileAway) = (true, thread.makima != nil, 0) }
                                 if !Self.tellsWhoMoves { isFollowing = false }
                                 if !isFollowing { isAtEnd = false }
                             }))
@@ -221,16 +233,38 @@ struct ChatThreadView: View {
                 .onChange(of: thread.hasLoaded, initial: true) { _, hasLoaded in
                     if hasLoaded, thread.firstNew != nil { DispatchQueue.main.async { scroller.scrollTo("new", anchor: .top) } }
                 }
-                .onChange(of: thread.messages.last?.id) { _, _ in
-                    // Her answer does not take somebody away from what they read further up. A question does.
-                    if thread.makima != nil {
-                        guard isAtEnd || thread.messages.last?.isMine == true else { return }
-                        (isFollowing, isAtEnd) = (true, true)
-                    }
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { scroller.scrollTo("end", anchor: .bottom) }
+                .onChange(of: thread.messages.last?.id) { old, _ in
+                    guard let old, let index = thread.messages.lastIndex(where: { $0.id == old }),
+                          let last = thread.messages.last, !desk.isLockedNow else { return }
+                    if !isAtEnd, !last.isMine {
+                        newWhileAway += thread.messages[(index + 1)...].filter { !$0.isMine }.count
+                    } else { jump(scroller) }
                 }
+                .overlay(alignment: .bottomTrailing) {
+                    if !isAtEnd, thread.hasLoaded, finding.isEmpty {
+                        Button { jump(scroller) } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "chevron.down")
+                                if newWhileAway > 0 { Text("\(newWhileAway)").monospacedDigit() }
+                            }
+                            .font(.system(size: 12, weight: .semibold)).padding(.horizontal, 10)
+                            .frame(minHeight: 32).chatGlass(in: Capsule())
+                        }
+                        .buttonStyle(.plain).padding(12)
+                        .transition(.scale(scale: 0.9).combined(with: .opacity))
+                        .help("Jump to latest")
+                        .accessibilityLabel(newWhileAway > 0 ? "\(newWhileAway) new messages. Jump to latest" : "Jump to latest")
+                    }
+                }
+                .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: isAtEnd)
             }
         }
+    }
+
+    private func jump(_ scroller: ScrollViewProxy) {
+        guard !desk.isLockedNow else { return }
+        (isFollowing, isAtEnd, newWhileAway) = (thread.makima != nil, true, 0)
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.24)) { scroller.scrollTo("end", anchor: .bottom) }
     }
 
     private var question: String {
@@ -260,7 +294,7 @@ struct ChatThreadView: View {
     private func isText(_ message: YapMeshMessage) -> Bool { if case .text = message.body { return true } else { return false } }
 
     private func drop(_ items: [NSItemProvider]) -> Bool {
-        guard contact != nil || group.map({ !$0.isOver }) == true else { return false }
+        guard !desk.isLockedNow, thread.makima == nil, contact != nil || group.map({ !$0.isOver }) == true else { return false }
         let desk = desk, thread = thread
         return ChatMedia.take(items, isLocked: { desk.isLockedNow }, done: { thread.preview($0) })
     }
@@ -322,12 +356,14 @@ private struct ChatHoverRow<Bubble: View, Tools: View>: View {
                 Spacer(minLength: 0)
             }
         }
+        .contentShape(Rectangle())
         .onHover { isOver = $0 }
     }
 
     private var pill: some View {
         HStack(spacing: 0) { tools }
             .font(.system(size: 11.5)).foregroundStyle(.secondary)
+            .fixedSize()
             .background(Capsule().fill(Surface.card(scheme)))
             .overlay(Capsule().strokeBorder(Surface.hairline(scheme), lineWidth: 0.5))
             .opacity(isShown ? 1 : 0)
@@ -421,7 +457,7 @@ private struct ChatMessageList: View, Equatable {
         switch row.content {
         case .day(let day):
             // As in Messages: a quiet line in the middle, and nothing around it.
-            Text(day).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
+            Text(day).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity).padding(.top, 12).padding(.bottom, 4).accessibilityAddTraits(.isHeader)
         case .new:
             HStack(spacing: 6) {
@@ -457,25 +493,40 @@ private struct ChatMessageList: View, Equatable {
     private func isText(_ message: YapMeshMessage) -> Bool { if case .text = message.body { return true } else { return false } }
     private func isRemoved(_ message: YapMeshMessage) -> Bool { if case .removed = message.body { return true } else { return false } }
 
-    /// Reply and React, each 26 by 24. To Makima there is only Reply, and the pill is as wide as that.
     @ViewBuilder private func tools(_ message: YapMeshMessage) -> some View {
         if !isRemoved(message) {
-            Button { thread.answering = message } label: { Image(systemName: "arrowshape.turn.up.left").frame(width: 26, height: 24).contentShape(Rectangle()) }
+            Button { if !thread.isLockedNow { thread.answering = message } } label: { Image(systemName: "arrowshape.turn.up.left").frame(width: 26, height: 24).contentShape(Rectangle()) }
                 .buttonStyle(.plain).help("Reply").accessibilityHidden(true)
             if thread.makima == nil { Menu {
-                ForEach(ChatInk.emoji, id: \.emoji) { one in Button("\(one.emoji)  \(one.name)") { thread.react(message, one.emoji) } }
+                ForEach(ChatInk.emoji, id: \.emoji) { one in Button("\(one.emoji)  \(one.name)") { if !thread.isLockedNow { thread.react(message, one.emoji) } } }
             } label: { Image(systemName: "face.smiling") }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).tint(.secondary).frame(width: 26, height: 24).help("React").accessibilityHidden(true) }
+            if isText(message) {
+                Button { thread.copy(message) } label: { Image(systemName: "doc.on.doc").frame(width: 26, height: 24).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).help("Copy").accessibilityHidden(true)
+            }
+            Menu { menu(message) } label: { Image(systemName: "ellipsis") }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).tint(.secondary).frame(width: 26, height: 24).help("More").accessibilityHidden(true)
         }
     }
 
     @ViewBuilder private func menu(_ message: YapMeshMessage) -> some View {
         if !isRemoved(message) {
-            Button("Reply") { thread.answering = message }
-            if thread.makima == nil { Menu("React") { ForEach(ChatInk.emoji, id: \.emoji) { one in Button("\(one.emoji)  \(one.name)") { thread.react(message, one.emoji) } } } }
+            Button("Reply") { if !thread.isLockedNow { thread.answering = message } }
+            if thread.makima == nil { Menu("React") { ForEach(ChatInk.emoji, id: \.emoji) { one in Button("\(one.emoji)  \(one.name)") { if !thread.isLockedNow { thread.react(message, one.emoji) } } } } }
             if isText(message) { Button("Copy") { thread.copy(message) } }
+            if case .media(let media) = message.body, media.standing == .here, media.attachment.kind != .meeting,
+               media.attachment.kind.isFile || media.attachment.kind == .photo {
+                Button("Quick Look") { does.open(message) }
+                if MeshKeeper.mayKeep(message) != nil {
+                    if model.savedFile(for: message.id) != nil {
+                        Button("Show in Finder") { model.revealInFinder(message) }
+                    } else { Button("Save to Downloads") { model.saveToDownloads(message) } }
+                    Button("Save As…") { model.download(message) }
+                }
+            }
             if thread.makima == nil { Button("Info") { does.info(message) } }
-            if thread.makima == nil, message.isMine, isText(message) { Button("Edit") { thread.edit(message) } }
+            if thread.makima == nil, message.isMine, isText(message) { Button("Edit") { if !thread.isLockedNow { thread.edit(message) } } }
             Divider()
         }
         if thread.makima == nil, message.isMine, case .media = message.body { Button("Take Back…") { does.remove(message) } } else { Button("Delete…") { does.remove(message) } }

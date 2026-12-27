@@ -117,8 +117,9 @@ struct YapChatThreadView: View {
 
     private func does(_ scroller: ScrollViewProxy) -> YapChatMessageList.Does {
         .init(
-            open: { viewing = $0 }, quote: { show($0, scroller) }, info: { details = $0 }, delete: { asking = .delete($0) },
-            takeBack: { asking = .takeBack($0) }, atEnd: { $0 ? arrivedAtEnd() : leftEnd() })
+            open: { if !thread.isLockedNow { viewing = $0 } }, quote: { if !thread.isLockedNow { show($0, scroller) } },
+            info: { if !thread.isLockedNow { details = $0 } }, delete: { if !thread.isLockedNow { asking = .delete($0) } },
+            takeBack: { if !thread.isLockedNow { asking = .takeBack($0) } }, atEnd: { $0 ? arrivedAtEnd() : leftEnd() })
     }
 
     private func leftEnd() {
@@ -142,9 +143,9 @@ struct YapChatThreadView: View {
     private var showsScrollToBottom: Bool {
         guard thread.hasLoaded, !thread.recorder.isRecording else { return false }
         if #available(iOS 18.0, *) {
-            return showJumpButton
+            return showJumpButton || cameMeanwhile > 0
         } else {
-            return !isAtEnd && thread.messages.count > 6
+            return !isAtEnd
         }
     }
 
@@ -174,7 +175,7 @@ struct YapChatThreadView: View {
                 }
                 .overlay(alignment: .bottomTrailing) {
                     if showsScrollToBottom {
-                        Button { jumpToEnd(scroller) } label: {
+                        Button { if !thread.isLockedNow { jumpToEnd(scroller) } } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "chevron.down")
                                     .font(.system(size: 15, weight: .semibold))
@@ -835,7 +836,7 @@ private struct YapChatMessageList: View, Equatable {
     private func bubble(_ sent: YapMeshMessage, _ isFirst: Bool, _ isLast: Bool) -> some View {
         let message = shown(sent), isGone = isRemoved(message), isMakima = thread.makima != nil
         let doing = YapChatBubbleDoing(thread: thread, chats: chats, player: player, open: does.open, quote: does.quote, menu: { AnyView(menu($0)) })
-        return YapChatSwipeToReply(isOn: !isGone, answer: { thread.answering = message }) {
+        return YapChatSwipeToReply(isOn: !isGone, answer: { if !thread.isLockedNow { thread.answering = message } }) {
             YapChatBubble(
                 message: message, name: author(message), isFirst: isFirst, isLast: isLast, maxWidth: maxWidth, isFlashing: seen.flashing == message.id,
                 tint: thread.contact.tint, isNear: group == nil ? seen.isNear : seen.near.contains(message.author), isProtected: seen.isProtected,
@@ -864,18 +865,18 @@ private struct YapChatMessageList: View, Equatable {
 
     @ViewBuilder private func menu(_ message: YapMeshMessage) -> some View {
         if thread.makima != nil {
-            Button("Reply", systemImage: "arrowshape.turn.up.left") { thread.answering = message }
+            Button("Reply", systemImage: "arrowshape.turn.up.left") { if !thread.isLockedNow { thread.answering = message } }
             if isText(message) { Button("Copy", systemImage: "doc.on.doc") { thread.copy(message) } }
         } else if !isRemoved(message), !thread.recorder.isRecording {
             ControlGroup {
                 ForEach(YapChatEmoji.all, id: \.emoji) { one in
-                    Button { thread.react(message, one.emoji) } label: {
+                    Button { thread.reactWithFeedback(message, one.emoji) } label: {
                         Label { Text(one.name) } icon: { Image(uiImage: YapChatEmoji.image(one.emoji)) }
                     }
                 }
             }
             .controlGroupStyle(.palette)
-            Button("Reply", systemImage: "arrowshape.turn.up.left") { thread.answering = message }
+            Button("Reply", systemImage: "arrowshape.turn.up.left") { if !thread.isLockedNow { thread.answering = message } }
             if isText(message) { Button("Copy", systemImage: "doc.on.doc") { thread.copy(message) } }
             Button("Info", systemImage: "info.circle") { does.info(message) }
             if message.isMine, isText(message) { Button("Edit", systemImage: "pencil") { thread.edit(message) } }
@@ -893,11 +894,11 @@ private struct YapChatMessageList: View, Equatable {
     /// All of it without a swipe, a double tap or a hold.
     @ViewBuilder private func spokenActions(_ message: YapMeshMessage) -> some View {
         if thread.makima != nil {
-            Button("Reply") { thread.answering = message }
+            Button("Reply") { if !thread.isLockedNow { thread.answering = message } }
             if isText(message) { Button("Copy") { thread.copy(message) } }
         } else if !isRemoved(message) {
-            Button("Reply") { thread.answering = message }
-            ForEach(YapChatEmoji.all, id: \.emoji) { one in Button("React with \(one.name)") { thread.react(message, one.emoji) } }
+            Button("Reply") { if !thread.isLockedNow { thread.answering = message } }
+            ForEach(YapChatEmoji.all, id: \.emoji) { one in Button("React with \(one.name)") { thread.reactWithFeedback(message, one.emoji) } }
             if isText(message) { Button("Copy") { thread.copy(message) } }
             Button("Info") { does.info(message) }
             if message.isMine, isText(message) { Button("Edit") { thread.edit(message) } }

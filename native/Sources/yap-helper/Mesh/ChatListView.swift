@@ -234,7 +234,7 @@ struct ChatRow: View {
     }
 
     private var preview: Text {
-        if !chat.draft.isEmpty { return Text("Draft: \(chat.draft)").foregroundColor(ChatInk.ochre) }
+        if !chat.draft.isEmpty { return Text("Draft: \(YapMeshRichText.plainSnippet(chat.draft))").foregroundColor(ChatInk.ochre) }
         guard let last = chat.lastMessage else { return Text(invitation).foregroundColor(.secondary) }
         let author = chat.group == nil ? name : desk.contact(last.author)?.name ?? last.authorName
         let line = YapMeshWords.line(last.body, isMine: last.isMine, name: author).text

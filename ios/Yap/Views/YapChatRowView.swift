@@ -95,7 +95,7 @@ struct YapChatRowView: View {
     private var preview: some View {
         Group {
             if !chat.draft.isEmpty {
-                Text("Draft: \(chat.draft)").foregroundStyle(YapEditorialPalette.ochre)
+                Text("Draft: \(YapMeshRichText.plainSnippet(chat.draft))").foregroundStyle(YapEditorialPalette.ochre)
             } else if let last = chat.lastMessage {
                 let line = YapMeshWords.line(last.body, isMine: last.isMine, name: author(last))
                 HStack(spacing: 4) {
@@ -142,7 +142,7 @@ struct YapChatRowView: View {
         if chat.isPinned { parts.append("Pinned") }
         if chat.isMuted { parts.append("Muted") }
         if !chat.draft.isEmpty {
-            parts.append("Draft: \(chat.draft)")
+            parts.append("Draft: \(YapMeshRichText.plainSnippet(chat.draft))")
         } else if let last = chat.lastMessage {
             parts.append(prefix(last) + YapMeshWords.line(last.body, isMine: last.isMine, name: author(last)).text)
             if let state = last.state { parts.append(YapMeshWords.state(state).word) }

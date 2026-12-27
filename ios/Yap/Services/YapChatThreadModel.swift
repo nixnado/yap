@@ -248,9 +248,16 @@ final class YapChatThreadModel: YapMeshThread, @unchecked Sendable {
         show(YapMeshWords.detail(state, name: name))
     }
 
-    func copy(_ message: YapMeshMessage) {
+    func reactWithFeedback(_ message: YapMeshMessage, _ emoji: String) {
+        guard !isLockedNow else { return }
+        YapHaptics.light()
+        react(message, emoji)
+    }
+
+    func copy(_ message: YapMeshMessage, code: String? = nil) {
         guard case .text(let text) = message.body, !app.yapperLock.isLocked else { return }
-        app.copyToClipboard(text)
+        app.copyToClipboard(code ?? text)
+        YapHaptics.light()
         show("Copied")
     }
 }

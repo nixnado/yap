@@ -3,19 +3,12 @@ import UIKit
 import YapCore
 import YapMesh
 
-// How Chats looks: yours is ink, theirs is paper, and orange is what is live and now, and the two ticks of a message
-// that was read. Glass is what floats over the page. Before iOS 26 that is the thin material, and with Reduce
-// Transparency a card.
-
 enum YapChatPalette {
-    /// `#121212` in Light and `#3A3A3D` in Dark; black and white themselves with Increase Contrast.
-    static let mine = dynamic(0x121212, 0x3A3A3D, contrast: (0x000000, 0xFFFFFF))
-    static let mineText = dynamic(0xF7F3EA, 0xF5F5F5, contrast: (0xFFFFFF, 0x000000))
-    /// Under what is quiet in a bubble: the time, a strip. 4.5 to 1 on either.
-    static let mineQuiet = dynamic(0xB9B5AC, 0xC9C9CC, contrast: (0xFFFFFF, 0x000000))
+    static let mine = dynamic(0x1561FE, 0x1561FE, contrast: (0x0F4ED8, 0x0F4ED8))
+    static let mineText = Color.white
+    static let mineQuiet = Color.white.opacity(0.97)
     static let theirsQuiet = dynamic(0x66635D, 0xA9A9AE, contrast: (0x000000, 0xFFFFFF))
-    /// The ticks of a message that was read, in its bubble: `#458EFF` on dark ink bubbles, `#1561FE` in light.
-    static let read = dynamic(0x458EFF, 0x458EFF, contrast: (0xFFFFFF, 0x000000))
+    static let read = Color.white
     /// The same in the list, on pearl paper: `#0F4ED8` in Light, `#458EFF` in Dark.
     static let readOnPaper = dynamic(0x0F4ED8, 0x458EFF, contrast: (0x000000, 0xFFFFFF))
 
@@ -128,13 +121,21 @@ struct YapChatBubbleShape: InsettableShape {
     func path(in rect: CGRect) -> Path {
         let box = rect.insetBy(dx: inset, dy: inset)
         let radius = min(YapChatMetrics.radius - inset, box.height / 2, box.width / 2)
-        guard isLast, box.height >= 30 else { return Path(roundedRect: box, cornerRadius: radius, style: .continuous) }
+        let joined = min(radius, 7)
+        if !isLast {
+            let top = isFirst ? radius : joined
+            return UnevenRoundedRectangle(cornerRadii: .init(
+                topLeading: isMine ? radius : top, bottomLeading: isMine ? radius : joined,
+                bottomTrailing: isMine ? joined : radius, topTrailing: isMine ? top : radius)).path(in: box)
+        }
+        guard box.height >= 30 else { return Path(roundedRect: box, cornerRadius: radius, style: .continuous) }
         // Drawn for a tail at the right, and turned over for one at the left.
         let (w, h) = (box.width, box.height), tail = YapChatMetrics.tail
         var path = Path()
         path.move(to: CGPoint(x: radius, y: 0))
-        path.addLine(to: CGPoint(x: w - radius, y: 0))
-        path.addArc(tangent1End: CGPoint(x: w, y: 0), tangent2End: CGPoint(x: w, y: radius), radius: radius)
+        let top = isFirst ? radius : joined
+        path.addLine(to: CGPoint(x: w - top, y: 0))
+        path.addArc(tangent1End: CGPoint(x: w, y: 0), tangent2End: CGPoint(x: w, y: top), radius: top)
         path.addLine(to: CGPoint(x: w, y: h - 11))
         // Down the side, out to the tip, and back under the bubble.
         path.addCurve(to: CGPoint(x: w + tail, y: h), control1: CGPoint(x: w, y: h - 4), control2: CGPoint(x: w + tail * 0.4, y: h - 0.5))
@@ -173,7 +174,7 @@ struct YapChatTicks: Shape {
     }
 }
 
-/// Waiting, delivered, read or not sent: told by its shape. Two ticks are orange as well, which is never the only sign.
+/// Waiting, delivered, read or not sent: told by its shape. Two ticks mean read.
 /// It is as wide for each of them, so the time beside it stays where it is.
 struct YapChatStateGlyph: View {
     let state: YapMeshDeliveryState
@@ -193,7 +194,7 @@ struct YapChatStateGlyph: View {
         let line = StrokeStyle(lineWidth: YapMeshTicks.stroke * unit, lineCap: .round, lineJoin: .round)
         Group {
             if isNotSent {
-                Image(systemName: YapMeshWords.state(state).symbol).font(.system(size: height, weight: .semibold)).foregroundStyle(YapEditorialPalette.ochre)
+                Image(systemName: YapMeshWords.state(state).symbol).font(.system(size: height, weight: .semibold)).foregroundStyle(isOnPaper ? YapEditorialPalette.ochre : Color.white)
             } else if isRead {
                 YapChatTicks(state: state).stroke(isOnPaper ? YapChatPalette.readOnPaper : YapChatPalette.read, style: line)
             } else { YapChatTicks(state: state).stroke(style: line) }

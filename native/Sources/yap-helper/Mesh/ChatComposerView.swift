@@ -151,7 +151,7 @@ struct ChatComposerView: View {
             TextField(thread.makima == nil ? "Message" : "Ask Makima", text: $text, axis: .vertical).lineLimit(1...6).textFieldStyle(.plain).font(.system(size: 13))
                 .focused($isWriting).padding(.vertical, 7)
                 .onKeyPress(keys: [.return], phases: .down) { press in
-                    guard !press.modifiers.contains(.shift) else { return .ignored }
+                    guard !press.modifiers.contains(.shift), !press.modifiers.contains(.option) else { return .ignored }
                     sendText()
                     return .handled
                 }

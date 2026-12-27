@@ -1,12 +1,11 @@
 import AppKit
 import SwiftUI
 
-/// Yours is ink, theirs is paper, and orange is what is live and now, and the two ticks of a message that was read.
 enum ChatInk {
-    static func mine(_ scheme: ColorScheme) -> Color { scheme == .dark ? Color(red: 0.227, green: 0.227, blue: 0.239) : Color(white: 0.071) }
-    static func mineText(_ scheme: ColorScheme) -> Color { scheme == .dark ? Color(white: 0.96) : Color(red: 0.969, green: 0.961, blue: 0.980) }
+    static func mine(_ scheme: ColorScheme) -> Color { Color(red: 21 / 255, green: 97 / 255, blue: 254 / 255) }
+    static func mineText(_ scheme: ColorScheme) -> Color { .white }
     static func quiet(_ isMine: Bool, _ scheme: ColorScheme) -> Color {
-        isMine ? Color(white: scheme == .dark ? 0.79 : 0.72) : Color(white: scheme == .dark ? 0.67 : 0.38)
+        isMine ? .white.opacity(0.97) : Color(white: scheme == .dark ? 0.71 : 0.37)
     }
     static let ochre = Color(nsColor: NSColor(name: nil) {
         $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(red: 0.847, green: 0.690, blue: 0.416, alpha: 1)
@@ -70,6 +69,7 @@ struct ChatHug: Layout {
 /// stands on the same line, with or without one.
 struct ChatBubbleShape: InsettableShape {
     let isMine: Bool
+    let isFirst: Bool
     let isLast: Bool
     var inset: CGFloat = 0
 
@@ -79,13 +79,21 @@ struct ChatBubbleShape: InsettableShape {
     func path(in rect: CGRect) -> Path {
         let box = rect.insetBy(dx: inset, dy: inset)
         let radius = min(Self.radius - inset, box.height / 2, box.width / 2)
-        guard isLast, box.height >= 24 else { return Path(roundedRect: box, cornerRadius: radius, style: .continuous) }
+        let joined = min(radius, 7)
+        if !isLast {
+            let top = isFirst ? radius : joined
+            return UnevenRoundedRectangle(cornerRadii: .init(
+                topLeading: isMine ? radius : top, bottomLeading: isMine ? radius : joined,
+                bottomTrailing: isMine ? joined : radius, topTrailing: isMine ? top : radius)).path(in: box)
+        }
+        guard box.height >= 24 else { return Path(roundedRect: box, cornerRadius: radius, style: .continuous) }
         // Drawn for a tail at the right, and turned over for one at the left.
         let (w, h) = (box.width, box.height), tail = Self.tail
         var path = Path()
         path.move(to: CGPoint(x: radius, y: 0))
-        path.addLine(to: CGPoint(x: w - radius, y: 0))
-        path.addArc(tangent1End: CGPoint(x: w, y: 0), tangent2End: CGPoint(x: w, y: radius), radius: radius)
+        let top = isFirst ? radius : joined
+        path.addLine(to: CGPoint(x: w - top, y: 0))
+        path.addArc(tangent1End: CGPoint(x: w, y: 0), tangent2End: CGPoint(x: w, y: top), radius: top)
         path.addLine(to: CGPoint(x: w, y: h - 9))
         // Down the side, out to the tip, and back under the bubble.
         path.addCurve(to: CGPoint(x: w + tail, y: h), control1: CGPoint(x: w, y: h - 3.5), control2: CGPoint(x: w + tail * 0.4, y: h - 0.5))
@@ -124,7 +132,7 @@ struct ChatTicks: Shape {
     }
 }
 
-/// Waiting, delivered, read or not sent: told by its shape. Two ticks are orange as well, which is never the only sign.
+/// Waiting, delivered, read or not sent: told by its shape. Two ticks mean read.
 /// It is as wide for each of them, so the time beside it stays where it is.
 struct ChatStateGlyph: View {
     let state: YapMeshDeliveryState
@@ -140,15 +148,15 @@ struct ChatStateGlyph: View {
     static let size: CGFloat = 10.5
 
     private var read: Color {
-        if contrast == .increased { return isInBubble ? ChatInk.mineText(scheme) : Palette.ink(scheme) }
-        return isInBubble || scheme == .dark ? Color(red: 0.271, green: 0.557, blue: 1.0) : Color(red: 0.059, green: 0.306, blue: 0.847)
+        if isInBubble || contrast == .increased { return isInBubble ? ChatInk.mineText(scheme) : Palette.ink(scheme) }
+        return scheme == .dark ? Color(red: 0.271, green: 0.557, blue: 1.0) : Color(red: 0.059, green: 0.306, blue: 0.847)
     }
 
     var body: some View {
         let unit = Self.size / YapMeshTicks.height, line = StrokeStyle(lineWidth: YapMeshTicks.stroke * unit, lineCap: .round, lineJoin: .round)
         Group {
             switch state {
-            case .notSent: Image(systemName: YapMeshWords.state(state).symbol).font(.system(size: Self.size, weight: .semibold)).foregroundStyle(ChatInk.ochre)
+            case .notSent: Image(systemName: YapMeshWords.state(state).symbol).font(.system(size: Self.size, weight: .semibold)).foregroundStyle(isInBubble ? Color.white : ChatInk.ochre)
             case .read: ChatTicks(state: state).stroke(read, style: line)
             default: ChatTicks(state: state).stroke(style: line)
             }
@@ -224,7 +232,7 @@ struct ChatBubble: View, Equatable {
     private var ink: Color { isMine ? ChatInk.mineText(scheme) : Palette.ink(scheme) }
     private var quiet: Color { ChatInk.quiet(isMine, scheme) }
 
-    private var shape: ChatBubbleShape { ChatBubbleShape(isMine: isMine, isLast: isLast) }
+    private var shape: ChatBubbleShape { ChatBubbleShape(isMine: isMine, isFirst: isFirst, isLast: isLast) }
 
     private var isRemoved: Bool { if case .removed = message.body { return true } else { return false } }
 
@@ -247,11 +255,7 @@ struct ChatBubble: View, Equatable {
         switch message.body {
         case .text(let text):
             padded {
-                // As much is kept free at the end of the words as the time takes, in its own face. Two em for the
-                // mark and what is between them: an em is as wide as that face is high, and the mark is 1.6 of them.
-                (Text(text).font(.system(size: 13)) + Text("  \(footerText)\(message.state == nil ? "" : "\u{2003}\u{2003}")").font(footerFont).foregroundColor(.clear))
-                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                    .overlay(alignment: .bottomTrailing) { footer }
+                YapMeshMessageText(text, mine: isMine, isLocked: { thread.isLockedNow }, copy: { thread.copy(message, code: $0) }) { footer }
             }
         case .media(let media):
             if media.attachment.kind == .photo { photo(media) } else if media.attachment.kind.isFile {
@@ -288,7 +292,7 @@ struct ChatBubble: View, Equatable {
 
     private func quoted(_ quote: YapMeshQuote) -> some View {
         HStack(spacing: 6) {
-            Rectangle().fill(quote.isMine ? ink : tint).frame(width: 2)
+            Rectangle().fill(isMine || quote.isMine ? ink : tint).frame(width: 2)
             VStack(alignment: .leading, spacing: 1) {
                 Text(quote.isMine ? "You" : other(quote)).font(.system(size: 11, weight: .semibold))
                 Text(quote.body.map { YapMeshWords.line($0, isMine: quote.isMine, name: other(quote)).text } ?? "Message not available")
@@ -385,7 +389,7 @@ struct ChatBubble: View, Equatable {
         let width = min(maxWidth, 300)
         return VStack(alignment: .leading, spacing: 0) {
             if let quote = message.quote { quoted(quote).padding(.horizontal, 10).padding(.top, 6) }
-            Button { media.standing == .asks ? thread.attempt { try await $0.fetch(message.id) } : doing.open(message) } label: {
+            Button { guard !thread.isLockedNow else { return }; media.standing == .asks ? thread.attempt { try await $0.fetch(message.id) } : doing.open(message) } label: {
                 ChatPicture(message: message, media: media, model: model).frame(width: width, height: width / ratio).clipped().contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -521,5 +525,133 @@ struct ChatPicture: View {
             }
         }
         .task(id: media.standing == .here) { if media.standing == .here { picture = await model.picture(message) } }
+    }
+}
+
+/// The receipt is measured with its actual glyphs. Only a single line can share its baseline.
+struct YapMeshMessageText<Footer: View>: View {
+    private let rich: YapMeshRichText
+    private let mine: Bool
+    private let isLocked: () -> Bool
+    private let copy: (String) -> Void
+    private let footer: Footer
+    @Environment(\.colorScheme) private var scheme
+
+    init(_ source: String, mine: Bool, isLocked: @escaping () -> Bool, copy: @escaping (String) -> Void, @ViewBuilder footer: () -> Footer) {
+        rich = YapMeshRichText(source)
+        self.mine = mine
+        self.isLocked = isLocked
+        self.copy = copy
+        self.footer = footer()
+    }
+
+    private var linkColor: Color {
+        if mine { return .white }
+        return scheme == .dark ? Color(red: 0.53, green: 0.75, blue: 1) : Color(red: 0.05, green: 0.27, blue: 0.74)
+    }
+
+    var body: some View {
+        Group {
+            if rich.blocks.count == 1, let block = rich.blocks.first, block.kind == .paragraph,
+               !rich.isJumboEmoji, !block.text.contains(where: \.isNewline) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .lastTextBaseline, spacing: 10) {
+                        inline(block).fixedSize()
+                        footer
+                    }
+                    stacked
+                }
+            } else { stacked }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .tint(linkColor)
+        .environment(\.openURL, OpenURLAction { url in
+            guard YapMeshRichText.canOpen(url, isLocked: isLocked) else { return .discarded }
+            return .systemAction
+        })
+    }
+
+    private var stacked: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            if rich.isJumboEmoji {
+                Text(verbatim: rich.plainText.trimmingCharacters(in: .whitespacesAndNewlines)).font(.system(size: 40))
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(rich.blocks.indices, id: \.self) { i in
+                        blockView(rich.blocks[i])
+                    }
+                }
+            }
+            footer
+        }
+    }
+
+    @ViewBuilder private func blockView(_ block: YapMeshRichText.Block) -> some View {
+        switch block.kind {
+        case .paragraph: inline(block)
+        case .heading(let level):
+            inline(block, font: .system(level == 1 ? .title3 : level == 2 ? .headline : .body).weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+        case .quote:
+            inline(block).padding(.leading, 10)
+                .overlay(alignment: .leading) { Capsule().fill(linkColor.opacity(0.75)).frame(width: 3) }
+        case .item(let marker):
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(verbatim: marker).monospacedDigit().fixedSize().frame(minWidth: 14, alignment: .trailing)
+                inline(block)
+            }
+        case .code(let language):
+            code(block.text, language: language)
+        }
+    }
+
+    private func inline(_ block: YapMeshRichText.Block, font: Font = .body) -> Text {
+        var value = AttributedString()
+        for run in block.runs {
+            let code = run.style.contains(.code)
+            var part = AttributedString(code ? "\u{2009}\(run.text)\u{2009}" : run.text)
+            var face = code ? Font.system(.callout, design: .monospaced) : font
+            if run.style.contains(.bold) { face = face.bold() }
+            if run.style.contains(.italic) { face = face.italic() }
+            part.font = face
+            if run.style.contains(.strike) { part.strikethroughStyle = .single }
+            if code { part.backgroundColor = linkColor.opacity(mine ? 0.12 : 0.14) }
+            if let url = run.link {
+                part.link = url
+                part.foregroundColor = linkColor
+                part.underlineStyle = .single
+            }
+            value += part
+        }
+        return Text(value)
+    }
+
+    private func code(_ text: String, language: String?) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                if let language {
+                    Text(verbatim: language).font(.caption.monospaced().weight(.medium)).lineLimit(1)
+                        .padding(.horizontal, 6).padding(.vertical, 3).background(linkColor.opacity(0.10), in: Capsule())
+                }
+                Spacer(minLength: 4)
+                Button {
+                    if !isLocked() { copy(text) }
+                } label: {
+                    Label("Copy", systemImage: "doc.on.doc").font(.caption.weight(.semibold))
+                        #if os(iOS)
+                        .frame(minWidth: 44, minHeight: 44)
+                        #else
+                        .frame(minHeight: 24)
+                        #endif
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).fixedSize().accessibilityLabel("Copy code")
+            }
+            Text(verbatim: text).font(.system(.callout, design: .monospaced))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(linkColor.opacity(mine ? 0.09 : 0.07), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(linkColor.opacity(0.18), lineWidth: 0.5))
     }
 }
