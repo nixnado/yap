@@ -60,7 +60,7 @@ final class ChatAPITests: XCTestCase {
             {"model":"local","stream":true,"temperature":0.3,"max_tokens":28,
              "assistant_prefill":"<think>\\n</think>\\n","enable_thinking":false,
              "messages":[{"role":"system","content":"S"},
-                         {"role":"user","content":[{"type":"text","text":"hello"},{"type":"image_url"}]}]}
+                         {"role":"user","content":[{"type":"text","text":"hello"},{"type":"something_new"}]}]}
             """
         let r = try ChatCompletionRequest.decode(Data(body.utf8))
         XCTAssertTrue(r.stream)

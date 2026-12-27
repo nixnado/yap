@@ -52,7 +52,13 @@ public actor GPUScheduler {
 
     private var nextID: UInt64 = 0
     private var active: Active?
-    private var waiters: [Waiter] = []
+    private var waiters: [Waiter] = [] {
+        didSet {
+            pressure.update(
+                highest: waiters.map(\.priority).max(), hasDictation: waiters.contains { $0.group != nil })
+        }
+    }
+    private let pressure = QueuePressure()
     /// Latest sequence number seen per group so out-of-order stale arrivals abort immediately.
     private var latestGroupSeq: [String: Int] = [:]
 
@@ -105,6 +111,12 @@ public actor GPUScheduler {
             flag.cancel()
             Task { await self.cancelWaiter(id: id) }
         }
+    }
+
+    /// Whether a long job at `priority` should step aside: something more urgent, or any live dictation,
+    /// is waiting. Cheap and synchronous, for checking between tokens.
+    public nonisolated func shouldYield(at priority: RequestPriority) -> Bool {
+        pressure.isAbove(priority)
     }
 
     public func release(_ lease: Lease) {
@@ -160,6 +172,24 @@ public actor GPUScheduler {
     }
 }
 
+/// What is waiting in the `GPUScheduler`, readable without entering the actor.
+private final class QueuePressure: @unchecked Sendable {
+    private let lock = NSLock()
+    private var highest: RequestPriority?
+    private var hasDictation = false
+
+    func update(highest: RequestPriority?, hasDictation: Bool) {
+        lock.withLock {
+            self.highest = highest
+            self.hasDictation = hasDictation
+        }
+    }
+
+    func isAbove(_ priority: RequestPriority) -> Bool {
+        lock.withLock { hasDictation || (highest.map { $0 > priority } ?? false) }
+    }
+}
+
 /// The model behind the server. `yap-mlx` plugs in MLX; tests plug in a fake.
 public protocol ChatEngine: Sendable {
     var modelID: String { get }
@@ -194,6 +224,8 @@ public struct HTTPRequest: Equatable, Sendable {
 
     public static let maxHeaderBytes = 32 * 1024
     public static let maxBodyBytes = 4 * 1024 * 1024
+    /// Chat requests may carry base64 images and clips.
+    public static let maxChatBodyBytes = 64 * 1024 * 1024
 
     /// Parses a request from the bytes received so far.
     public static func parse(_ data: Data) -> ParseResult {
@@ -226,12 +258,14 @@ public struct HTTPRequest: Equatable, Sendable {
         } else {
             length = 0
         }
-        guard length <= maxBodyBytes else { return .invalid(413, "request body too large") }
+        var path = String(requestLine[1])
+        if let q = path.firstIndex(of: "?") { path = String(path[..<q]) }
+        guard length <= (path == "/v1/chat/completions" ? maxChatBodyBytes : maxBodyBytes) else {
+            return .invalid(413, "request body too large")
+        }
         let bodyStart = headerEnd.upperBound
         guard data.endIndex - bodyStart >= length else { return .incomplete }
         let body = Data(data[bodyStart..<(bodyStart + length)])
-        var path = String(requestLine[1])
-        if let q = path.firstIndex(of: "?") { path = String(path[..<q]) }
         return .complete(HTTPRequest(method: String(requestLine[0]).uppercased(), path: path, headers: headers, body: body))
     }
 }
@@ -272,6 +306,7 @@ public final class LoopbackServer: @unchecked Sendable {
     private let musicEngine: (any MusicEngine)?
     private let imageEngine: (any ImageEngine)?
     private let activity: ActivityTracker
+    private let media: MediaAccess
     private let queue = DispatchQueue(label: "yap-mlx.server")
     private var listener: NWListener?
 
@@ -279,12 +314,14 @@ public final class LoopbackServer: @unchecked Sendable {
         engine: any ChatEngine,
         musicEngine: (any MusicEngine)? = nil,
         imageEngine: (any ImageEngine)? = nil,
-        activity: ActivityTracker = ActivityTracker()
+        activity: ActivityTracker = ActivityTracker(),
+        media: MediaAccess = .standard()
     ) {
         self.engine = engine
         self.musicEngine = musicEngine
         self.imageEngine = imageEngine
         self.activity = activity
+        self.media = media
     }
 
     /// Binds `127.0.0.1:<port>` (`0` = ephemeral) and returns the bound port.
@@ -324,19 +361,18 @@ public final class LoopbackServer: @unchecked Sendable {
 
     private func accept(_ connection: NWConnection) {
         connection.start(queue: queue)
-        receive(on: connection, buffer: Data())
+        receive(on: connection, buffer: ReceiveBuffer())
     }
 
-    private func receive(on connection: NWConnection, buffer: Data) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) {
+    private func receive(on connection: NWConnection, buffer: ReceiveBuffer) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 1024 * 1024) {
             [weak self] content, _, isComplete, error in
             guard let self else {
                 connection.cancel()
                 return
             }
-            var buffer = buffer
-            if let content { buffer.append(content) }
-            switch HTTPRequest.parse(buffer) {
+            if let content { buffer.data.append(content) }
+            switch HTTPRequest.parse(buffer.data) {
             case .complete(let request):
                 let writer = ResponseWriter(connection: connection)
                 self.activity.begin()
@@ -531,7 +567,11 @@ public final class LoopbackServer: @unchecked Sendable {
         do {
             request = try ChatCompletionRequest.decode(http.body)
         } catch {
-            writer.sendJSON(status: 400, body: ChatAPI.error(String(describing: error)))
+            Self.refuse(error, writer: writer)
+            return
+        }
+        guard !request.hasMedia else {
+            Self.refuse(MediaError.unsupported("only text prefixes can be warmed"), writer: writer)
             return
         }
         do {
@@ -549,18 +589,32 @@ public final class LoopbackServer: @unchecked Sendable {
     private func chatCompletions(_ http: HTTPRequest, writer: ResponseWriter) async {
         let request: ChatCompletionRequest
         do {
-            request = try ChatCompletionRequest.decode(http.body)
+            let decoded = try ChatCompletionRequest.decode(http.body)
+            if decoded.hasMedia {
+                try Self.requireLocalCaller(http)
+                request = try media.resolve(decoded)
+            } else {
+                request = decoded
+            }
         } catch {
-            writer.sendJSON(status: 400, body: ChatAPI.error(String(describing: error)))
+            Self.refuse(error, writer: writer)
             return
+        }
+        // What an image or a clip says stays behind the lock too, so it is read again for every piece.
+        let checkLock: @Sendable () throws -> Void = { [media] in
+            if request.hasMedia { try media.requireUnlocked() }
         }
         let created = Int(Date().timeIntervalSince1970)
         let model = engine.modelID
         let stream: AsyncThrowingStream<String, Error>
         do {
             stream = try await engine.generate(request)
+            try checkLock()
         } catch is CancellationError {
             writer.finish()
+            return
+        } catch let error as MediaError {
+            Self.refuse(error, writer: writer)
             return
         } catch {
             writer.sendJSON(status: 503, body: ChatAPI.error(error.localizedDescription, type: "model_unavailable"))
@@ -571,6 +625,7 @@ public final class LoopbackServer: @unchecked Sendable {
             do {
                 for try await piece in stream {
                     guard !writer.isClosed, !Task.isCancelled else { break }
+                    try checkLock()
                     writer.sendBody(ChatAPI.streamChunk(model: model, content: piece, created: created))
                 }
                 if !writer.isClosed && !Task.isCancelled {
@@ -578,6 +633,8 @@ public final class LoopbackServer: @unchecked Sendable {
                 }
             } catch is CancellationError {
                 // Superseded or disconnected; close quietly.
+            } catch let error as MediaError {
+                writer.sendBody(ChatAPI.streamError(error.description, type: error.type))
             } catch {
                 writer.sendBody(ChatAPI.streamError(error.localizedDescription))
             }
@@ -587,8 +644,10 @@ public final class LoopbackServer: @unchecked Sendable {
             do {
                 for try await piece in stream {
                     if writer.isClosed || Task.isCancelled { break }
+                    try checkLock()
                     text += piece
                 }
+                try checkLock()
                 if writer.isClosed || Task.isCancelled {
                     writer.finish()
                 } else {
@@ -596,11 +655,36 @@ public final class LoopbackServer: @unchecked Sendable {
                 }
             } catch is CancellationError {
                 writer.finish()
+            } catch let error as MediaError {
+                Self.refuse(error, writer: writer)
             } catch {
                 writer.sendJSON(status: 500, body: ChatAPI.error(error.localizedDescription, type: "server_error"))
             }
         }
     }
+
+    private static func refuse(_ error: Error, writer: ResponseWriter) {
+        if let error = error as? MediaError {
+            writer.sendJSON(status: error.httpStatus, body: ChatAPI.error(error.description, type: error.type))
+        } else {
+            writer.sendJSON(status: 400, body: ChatAPI.error(String(describing: error)))
+        }
+    }
+
+    /// The listener is loopback only, but a web page can still post to it. Browsers send `Origin`, and a
+    /// rebound DNS name shows up in `Host`; Yap sends neither.
+    static func requireLocalCaller(_ http: HTTPRequest) throws {
+        let host = http.headers["host"]?.split(separator: ":", omittingEmptySubsequences: false).first.map(String.init)
+        guard http.headers["origin"] == nil, host == nil || host == "127.0.0.1" || host == "localhost" else {
+            throw MediaError.forbidden("images and audio are only accepted from this Mac")
+        }
+    }
+}
+
+/// Bytes received so far on one connection. A class, so a large body is not copied for every packet.
+/// Only touched on the server's queue.
+private final class ReceiveBuffer: @unchecked Sendable {
+    var data = Data()
 }
 
 /// Writes an HTTP response onto one `NWConnection`, then closes it.
@@ -650,10 +734,12 @@ final class ResponseWriter: @unchecked Sendable {
         switch status {
         case 200: return "OK"
         case 400: return "Bad Request"
+        case 403: return "Forbidden"
         case 404: return "Not Found"
         case 405: return "Method Not Allowed"
         case 411: return "Length Required"
         case 413: return "Payload Too Large"
+        case 423: return "Locked"
         case 431: return "Request Header Fields Too Large"
         case 500: return "Internal Server Error"
         case 503: return "Service Unavailable"

@@ -37,6 +37,7 @@ Confirm both directories exist before packaging; otherwise `build-native.mjs` wi
 `build-native.mjs` also builds the standalone `native/mlx-llm` package with `xcodebuild` and ships it as `Yap.app/Contents/MacOS/yap-mlx`, with its Metal library in `Contents/Resources/mlx-swift_Cmlx.bundle` (MLX finds it through the app bundle; a bare `mlx.metallib` inside `Contents/MacOS` fails `codesign --verify --strict`). `yap-mlx` is signed first, with Hardened Runtime and a timestamp, before the app.
 
 - The build is cached in `~/Library/Caches/yap/mlx-build/`, keyed by a SHA-256 of `native/mlx-llm/Package.swift`, `Package.resolved`, and `Sources/**`, so it only rebuilds when `native/mlx-llm` changes (the first build takes a few minutes).
+- It needs Xcode 26.4 or later (Swift 6.3), because `mlx-swift` 0.33 does. Xcode 26.3 cannot read the package.
 - It needs Xcode's Metal Toolchain once per machine: `xcodebuild -downloadComponent MetalToolchain`.
 - `YAP_REQUIRE_MODELS=1` (production) also requires `yap-mlx`; set `YAP_REQUIRE_MLX=0` to override. Dev builds warn and fall back to `llama-server` if it fails, and `YAP_SKIP_MLX=1` skips it entirely.
 

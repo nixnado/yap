@@ -55,6 +55,17 @@ Makima, dictation polish, Read Aloud rewording, and meeting summaries run strict
 - **Allowed models:** Apple Foundation Models (on-device iPhone/Mac) and local open-weight models on your paired Mac (`Qwen 3.5 0.8B`, `Gemma 4 E2B`, or `LFM 2.5 8B-A1B` via `yap-mlx`, with `LFM 2.5 1.2B` GGUF fallback).
 - **Never external cloud LLMs:** Yap does not call external LLM APIs and will not add cloud or BYOK escalation toggles.
 
+### Images and audio
+
+`yap-mlx` also reads images (`Gemma 4`, `Qwen 3.5`) and short audio clips (`Gemma 4 E2B`; E4B has the same encoder but is untested) with weights that are already in the text download. `POST /v1/chat/completions` takes these OpenAI-style parts in a user message:
+
+- `image_url` with a `data:image/…;base64,` URI or a local `file://` path. Up to 4 images of 20 MB.
+- `input_audio` with base64 `data`, or `audio_url` with a data URI or local path. Up to 4 clips of 30 s; longer clips are refused, not cut.
+
+Rules: Privacy Lock refuses every such request (HTTP 423) and stops a running answer. Remote URLs are never fetched. Local files must be inside `~/Library/Application Support/yap` or a `--media-root` folder. Live dictation requests (`request_group`, `draft_hint`) cannot carry media, and a media answer hands the GPU to a waiting dictation between two tokens.
+
+Memory: the language weights are shared with the text model. The encoders load on first use (E2B: about 335 MB for vision, 611 MB for audio) and are dropped after 15 s without requests, so dictation alone costs what it did before. Gemma 4's audio encoder lives in `native/mlx-llm/Sources/yap-mlx/Multimodal`, because `mlx-swift-lm` 3.33.0 does not connect it to Gemma 4 E2B yet.
+
 ### Why local LLMs stay on MLX (GPU) instead of the Neural Engine (ANE)
 
 We evaluated running `Gemma 4 E2B` on the Apple Neural Engine (CoreML/ANE) vs. keeping it on MLX (GPU). While ANE benchmarks show faster prompt prefill (~1.8× faster reading long prompts), lower peak RAM (~1.2 GB vs. ~3.0 GB), and lower CPU overhead, Yap **intentionally keeps local LLMs on MLX (GPU)** and reserves the ANE for speech/audio:

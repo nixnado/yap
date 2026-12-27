@@ -17,6 +17,8 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first for Yap's **life journal** product
 3. **macOS native build (`native/`):**
    - Preserve `YapObjCBridge` dependency in `native/Package.swift` for `AVAudioEngine` Obj-C exception safety.
    - Keep code compiling cleanly under Xcode 26.3 / Swift 6.2.4+ (`.swiftLanguageMode(.v5)`).
+   - Exception: `native/mlx-llm` (`yap-mlx`) needs **Xcode 26.4+ / Swift 6.3+** since `mlx-swift-lm` 3.33.0. With an older Xcode, dev builds warn and fall back to `llama-server`; production builds stop.
+   - Images and audio reach `yap-mlx` only through `MediaAccess` (Privacy Lock, folder check, no remote URLs), and never with live dictation requests.
    - Nested extensions (`native/Extensions/`, e.g. `YapQuickLook.appex`) must remain cleanly isolated and signed inside-out during packaging.
 4. **No secrets or personal data:** Never print, log, or commit `.p8` keys, `.p12` certs, passwords, tokens, JWTs, or personal user dictations/transcripts.
 5. **Do not touch release metadata in feature branches:** Leave `package.json` version, `CURRENT_PROJECT_VERSION` / `MARKETING_VERSION`, `CHANGELOG.md`, and `YapChangelog.swift` untouched unless explicitly cutting a release.
