@@ -134,6 +134,7 @@ public final class YapSharedStore: @unchecked Sendable {
         case meetingAnnotations = "yap.shared.meetingAnnotations.v1"
         case pendingMediaRemovals = "yap.shared.pendingMediaRemovals.v1"
         case playbackPlaces = "yap.shared.playbackPlaces.v1"
+        case meetingUploadCursors = "yap.shared.meetingUploadCursors.v1"
     }
 
     public let appGroupID: String
@@ -1088,6 +1089,19 @@ public final class YapSharedStore: @unchecked Sendable {
 
     public func saveSyncState(_ state: YapSyncState) {
         save(state, for: .syncState)
+    }
+
+    public func loadMeetingUploadCursors() -> [String: [String: YapMeetingSyncCursor]] {
+        load([String: [String: YapMeetingSyncCursor]].self, for: .meetingUploadCursors) ?? [:]
+    }
+
+    public func saveMeetingUploadCursors(_ cursors: [String: YapMeetingSyncCursor]?, for macID: UUID) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !Task.isCancelled else { return }
+        var all = loadUnlocked([String: [String: YapMeetingSyncCursor]].self, for: .meetingUploadCursors) ?? [:]
+        all[macID.uuidString] = cursors
+        saveUnlocked(all, for: .meetingUploadCursors, mirrorToDefaults: false)
     }
 
     // MARK: - Paired Macs & Compute

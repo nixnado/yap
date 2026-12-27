@@ -62,6 +62,7 @@ final class YapGlobalSearchIndex: @unchecked Sendable {
 
     private struct PendingSession {
         var doc: MeetingTranscriptDocument
+        var mayIndex: (@Sendable () -> Bool)?
         var directory: URL
         var revision: String
     }
@@ -408,8 +409,8 @@ final class YapGlobalSearchIndex: @unchecked Sendable {
     }
 
     /// A session was saved: `doc` is what is in `directory` now. Turns that are the same are left alone.
-    func upsertSession(_ doc: MeetingTranscriptDocument, in directory: URL) {
-        let pending = PendingSession(doc: doc, directory: directory, revision: Self.revision(of: directory) ?? "")
+    func upsertSession(_ doc: MeetingTranscriptDocument, in directory: URL, mayIndex: (@Sendable () -> Bool)? = nil) {
+        let pending = PendingSession(doc: doc, mayIndex: mayIndex, directory: directory, revision: Self.revision(of: directory) ?? "")
         let (background, isWaiting) = state.withLock {
             // Turns that are not in `doc` any more are not found from here on (`allows`).
             let isWaiting = shared.pending.updateValue(pending, forKey: doc.id) != nil
@@ -432,7 +433,8 @@ final class YapGlobalSearchIndex: @unchecked Sendable {
                 else if shared.pending[id] != nil { writer.async { self.writePending(id) } }
             }
         }
-        guard let db = openWriter() else { return }
+        // A phone upload can have been muted while it waited for the background writer.
+        guard pending.mayIndex?() != false, let db = openWriter() else { return }
         _ = index(pending.doc, id: id, directory: pending.directory, revision: pending.revision, in: db)
     }
 

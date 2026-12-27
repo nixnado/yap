@@ -2779,14 +2779,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     private func phoneSyncMeetingUploadHost() -> PhoneSyncMeetingUploadHost {
-        let ambient = ambientController
-        return PhoneSyncMeetingUploadHost(gate: { [weak self] in
-            guard let self else { return PhoneSyncMeetingAudioGate() }
-            let config = await MainActor.run { self.config }
-            return PhoneSyncMeetingAudioGate(
-                vaultLocked: config.ambientEncryptWithSecureEnclave || ambient.liveRecapInput().isVaultLocked,
-                privacyLocked: ambient.isPrivacyMutedOrAboutToBe || ambient.isForgetting)
-        }, onChanged: { [weak self] in
+        let ambient = ambientController, vault = ambientVaultSwitch
+        let gate: @Sendable () -> PhoneSyncMeetingAudioGate = {
+            PhoneSyncMeetingAudioGate(
+                vaultLocked: vault.isOn || ambient.liveRecapInput().isVaultLocked,
+                privacyLocked: ambient.isPrivacyMutedOrAboutToBe || ambient.isForgetting || JournalCLI.isPersistedPrivacyLocked())
+        }
+        return PhoneSyncMeetingUploadHost(gate: gate, onChanged: { [weak self] in
+            guard gate().refusal == nil else { return }
             self?.store?.reloadMeetings()
         })
     }

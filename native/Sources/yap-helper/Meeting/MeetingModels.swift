@@ -1360,7 +1360,10 @@ enum MeetingStore {
     /// Saves `transcript.json`, `summary.json`, `transcript.md`, and `transcript.rttm` atomically.
     /// Uses compact JSON (`sortedKeys` without pretty-printing) to keep Tier 3 storage small.
     /// All four are readable, so a session the Ambient Vault has sealed is refused.
-    static func saveTranscript(_ doc: MeetingTranscriptDocument, in sessionDir: URL) throws {
+    static func saveTranscript(
+        _ doc: MeetingTranscriptDocument, in sessionDir: URL, checkAccess: () throws -> Void = {},
+        mayIndex: (@Sendable () -> Bool)? = nil
+    ) throws {
         guard !AmbientVault.refusesPlaintext("transcript", in: sessionDir) else {
             throw AmbientVaultError.plaintextRefused
         }
@@ -1370,12 +1373,17 @@ enum MeetingStore {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let jsonData = try encoder.encode(doc)
+        try checkAccess()
         try folder.write(jsonData, to: "transcript.json")
         let summary = summaryRecord(for: doc, directoryPath: sessionDir.path)
+        try checkAccess()
         try saveSummary(summary, in: sessionDir)
-        MeetingSearchIndex.holding(sessionDir.deletingLastPathComponent())?.upsert(summary, doc: doc, in: sessionDir)
+        try checkAccess()
         try folder.write(Data(doc.renderMarkdown().utf8), to: "transcript.md")
+        try checkAccess()
         try folder.write(Data(doc.renderRTTM().utf8), to: "transcript.rttm")
+        try checkAccess()
+        MeetingSearchIndex.holding(sessionDir.deletingLastPathComponent())?.upsert(summary, doc: doc, in: sessionDir, mayIndex: mayIndex)
     }
 
     static func summaryRecord(for doc: MeetingTranscriptDocument, directoryPath: String) -> MeetingSessionRecord {

@@ -66,9 +66,12 @@ final class MeetingSearchIndex: @unchecked Sendable {
     }
 
     /// `doc` was saved in `directory`, and `record` is its summary.
-    func upsert(_ record: MeetingSessionRecord, doc: MeetingTranscriptDocument, in directory: URL) {
+    func upsert(
+        _ record: MeetingSessionRecord, doc: MeetingTranscriptDocument, in directory: URL,
+        mayIndex: (@Sendable () -> Bool)? = nil
+    ) {
         forget(record.id, now: record)
-        index.upsertSession(doc, in: directory)
+        index.upsertSession(doc, in: directory, mayIndex: mayIndex)
     }
 
     /// Only the record is at hand.

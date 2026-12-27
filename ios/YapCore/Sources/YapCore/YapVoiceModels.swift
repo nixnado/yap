@@ -685,7 +685,7 @@ public struct YapSettings: Codable, Equatable, Sendable {
     public var cameraTheme: YapCameraThemeID
     /// Keep the audio of each meeting on this iPhone, so its page can play it back. On
     /// unless it is switched off: a meeting is then kept as its transcript alone. The audio
-    /// stays here: it is never synced or uploaded, and goes when the meeting is deleted.
+    /// syncs with the primary Mac. Deleting the meeting removes the local copy.
     public var keepMeetingAudio: Bool
     /// Let a squeeze of an AirPods stem do something in Yap while a meeting is recorded. Off
     /// unless it is switched on: until then Yap does not listen for one.

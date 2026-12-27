@@ -43,12 +43,6 @@ struct PhoneSyncMeetingAudioHost: Sendable {
     var made: @Sendable () -> Void = {}
 }
 
-struct PhoneSyncMeetingUploadHost: Sendable {
-    var meetingsRoot: URL = MeetingStore.rootDirectory
-    var gate: @Sendable () async -> PhoneSyncMeetingAudioGate = { PhoneSyncMeetingAudioGate() }
-    var onChanged: @MainActor @Sendable () -> Void = {}
-}
-
 /// What both requests say. `revision` is what the iPhone already has: of the playback, which is then
 /// not sent again, or of the sound the piece is to be from.
 struct PhoneSyncMeetingAudioRequest: Codable, Equatable, Sendable {

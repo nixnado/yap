@@ -2858,6 +2858,8 @@ final class PhoneSyncEngine: @unchecked Sendable {
         case YapperHandoff.path: return min(YapperHandoff.maxBodyBytes, PhoneSyncProtocol.maxBodyBytes)
         case YapSealedParcel.path: return YapSealedParcel.maxBodyBytes
         case PhoneSyncMeetingAudio.playbackPath, PhoneSyncMeetingAudio.audioPath: return PhoneSyncMeetingAudio.maxBodyBytes
+        case PhoneSyncMeetingUpload.metadataPath: return PhoneSyncMeetingUpload.maxMetadataBytes
+        case let path where PhoneSyncMeetingUpload.isAudioPath(path): return PhoneSyncMeetingUpload.maxChunkBytes
         default: return PhoneSyncProtocol.maxBodyBytes
         }
         guard head.method == "POST", head.headers["origin"] == nil, authenticateHead(head) != nil

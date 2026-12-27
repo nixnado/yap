@@ -24,7 +24,7 @@ import YapCore
 // A meeting from the paired Mac is played by the same player, a piece at a time
 // (`YapMacMeetingStream`).
 //
-// The audio never leaves this iPhone. Nothing here logs a title, a file name or a word.
+// Saved audio can sync to the primary Mac. Nothing here logs a title, a file name or a word.
 
 // MARK: - Recorder
 

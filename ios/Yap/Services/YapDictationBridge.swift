@@ -763,6 +763,7 @@ final class YapAppModel: ObservableObject {
         speechService.onInterruptionEnded = { [weak self] systemAllowsResume in
             self?.microphoneCameBack(systemAllowsResume: systemAllowsResume) ?? systemAllowsResume
         }
+        sync.finishingMeetingID = { [weak self] in self?.finishingMeeting?.id }
         sync.isAutoSyncEnabled = { [weak self] in
             self?.settings.autoSyncEnabled ?? true
         }
@@ -4118,6 +4119,7 @@ final class YapAppModel: ObservableObject {
         if let uuid = YapMeetingLibrary.sessionID(fromLocalID: id),
            !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             stopNamingMeeting(uuid)
+            sync.requestAutoSync()
         }
     }
 
@@ -4208,6 +4210,7 @@ final class YapAppModel: ObservableObject {
                   YapMeetingTitle.apply(title, to: id, in: &all, replacing: version, isAsked: isAsked) else { return false }
             self.meetings = all
             self.store.saveMeetings(all)
+            self.sync.requestAutoSync()
             YapWidgetReloader.shared.note(.sessionChanged)
             // Where it came from and how long it is. Never the title: it says what was said.
             yapLog(.app, "meeting.auto_title", ["source": source.rawValue, "chars": title.count])
@@ -4275,6 +4278,7 @@ final class YapAppModel: ObservableObject {
             return
         }
         meetingAnnotations = store.setMeetingNotes(id: id, notes)
+        if YapMeetingLibrary.sessionID(fromLocalID: id) != nil { sync.requestAutoSync() }
         meetings = store.loadMeetings()
     }
 
@@ -4295,6 +4299,7 @@ final class YapAppModel: ObservableObject {
         guard isListChanged else { return }
         meetings = all
         store.saveMeetings(all)
+        if active?.id != id { sync.requestAutoSync() }
     }
 
     /// "+ 12:34" in the live workspace: a line in the notes that starts with where the
@@ -4815,6 +4820,7 @@ final class YapAppModel: ObservableObject {
 
     func deleteBookmark(_ bookmark: YapMomentBookmark) {
         store.deleteBookmark(id: bookmark.id)
+        if bookmark.source == .meeting { sync.requestAutoSync() }
         search.forget(YapSearchForgotten(uids: [YapSearchIndexer.uid(bookmark: bookmark.id)]))
         bookmarks = store.loadBookmarks()
         YapWidgetReloader.shared.note(.bookmarksChanged)
@@ -4927,6 +4933,7 @@ final class YapAppModel: ObservableObject {
             offsetSeconds: offset
         )
         store.appendBookmark(bookmark)
+        sync.requestAutoSync()
         bookmarks = store.loadBookmarks()
         YapWidgetReloader.shared.note(.bookmarksChanged)
         YapHaptics.light()
