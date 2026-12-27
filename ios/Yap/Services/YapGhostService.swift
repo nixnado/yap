@@ -28,6 +28,7 @@ final class YapGhostService: ObservableObject {
     private let store: YapSharedStore
     private var timer: Timer?
     private var isCapturing = false
+    private var mayAsk = false
     private var protectedData: NSObjectProtocol?
     #if DEBUG
     private var visitor: YapGhostFakeTransport?
@@ -136,7 +137,7 @@ final class YapGhostService: ObservableObject {
     /// Once, and not before there is a reason: something is being recorded, and somebody nearby may be
     /// asking not to be. Or Ghost Mode came on this iPhone with a backup.
     private func askIfNeeded() {
-        guard isCapturing || isOn, transport?.needsAsking == true, Self.isInFront else { return }
+        guard (isCapturing && mayAsk) || isOn, transport?.needsAsking == true, Self.isInFront else { return }
         transport?.prepare(isAsking: true)
     }
 
@@ -148,8 +149,11 @@ final class YapGhostService: ObservableObject {
 
     // MARK: - The Recording
 
-    func setCapturing(_ isCapturing: Bool) {
+    /// - Parameter hearsPeople: what is said is taken in, and not only a picture. The user is asked for Bluetooth
+    ///   for that, and not as the camera is opened.
+    func setCapturing(_ isCapturing: Bool, hearsPeople: Bool = true) {
         self.isCapturing = isCapturing
+        mayAsk = hearsPeople
         receiver.setCapturing(isCapturing)
         askIfNeeded()
         schedule()

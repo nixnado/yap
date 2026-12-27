@@ -186,7 +186,7 @@ final class YapAppleSDKQuickWinsTests: XCTestCase {
         XCTAssertLessThan(guarded.lowerBound, try XCTUnwrap(see.range(of: "YapVisualImageProcessor.decode")).lowerBound)
         XCTAssertTrue(service.contains("guard !isPrivacyLocked(), let confidence = await YapPhotoKeeperService.smudge(in: picture)"))
         let camera = try source("Yap/Views/YapCameraCaptureView.swift")
-        XCTAssertEqual(camera.components(separatedBy: "{ [store = visual.store] in !store.isPrivacyLockConfirmedOff() }").count, 3, "frames, and photos")
+        XCTAssertEqual(camera.components(separatedBy: "{ [store = visual.store] in !store.isPrivacyLockConfirmedOff() }").count, 4, "frames, the histogram, and photos")
         XCTAssertTrue(try source("Yap/Views/YapVisualMomentViews.swift").contains(
             "model.settings.privacyLockEnabled || visual.isPrivacyLocked || !visual.store.isPrivacyLockConfirmedOff()"
         ))
@@ -714,7 +714,9 @@ final class YapAppleSDKQuickWinsTests: XCTestCase {
         XCTAssertTrue(chrome.contains("if YapStickerLift.isOffered(for: moment, isPrivacyLocked: model.isPrivacyLocked) {"))
         let camera = try source("Yap/Views/YapCameraCaptureView.swift")
         XCTAssertTrue(camera.contains("if locked { lens.purge() }"))
-        XCTAssertTrue(camera.contains("lens.isShowing, !isPrivacyLocked"))
+        // It is a word beside the caret, which has none under the lock.
+        XCTAssertTrue(camera.contains("sense.lensHint = isShowing ? YapLensSmudgePolicy.hint : nil"))
+        XCTAssertTrue(camera.contains("guard surface == .capture, !isPrivacyLocked else { return .nothing }"))
         XCTAssertTrue(try source("Yap/Views/YapScanSurfaceView.swift").contains("if isLensSmudged, !isPrivacyLocked"))
         XCTAssertTrue(try source("Yap/Views/VibesTabView.swift").contains("model.settings.privacyLockEnabled ? [] : tagger.shelf.circling("))
         XCTAssertTrue(try source("Yap/Views/YapNodToKeepCard.swift").contains("!model.settings.privacyLockEnabled"))

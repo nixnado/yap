@@ -36,7 +36,8 @@ enum YapPageVision {
         let width = Double(image.width), height = Double(image.height)
         // From iOS 26 the system's own document detector finds a page with a hand over one edge.
         if #available(iOS 26.0, *),
-           let found = try? await DetectDocumentSegmentationRequest().perform(on: image), found.confidence > 0.7 {
+           let request = YapVisionCompute.keptOffNeuralEngine(DetectDocumentSegmentationRequest()),
+           let found = try? await request.perform(on: image), found.confidence > 0.7 {
             let quad = YapPageQuad(
                 topLeft: flipped(found.topLeft.cgPoint), topRight: flipped(found.topRight.cgPoint),
                 bottomRight: flipped(found.bottomRight.cgPoint), bottomLeft: flipped(found.bottomLeft.cgPoint)
@@ -56,6 +57,7 @@ enum YapPageVision {
         request.minimumConfidence = 0.65
         request.quadratureTolerance = 28
         request.maximumObservations = 4
+        YapVisionCompute.keepOffNeuralEngine(request, preferring: .cpu)
         return request
     }
 
@@ -106,6 +108,7 @@ enum YapPageVision {
         text.recognitionLevel = .accurate
         text.usesLanguageCorrection = true
         let people = VNDetectFaceRectanglesRequest()
+        for request in [text, people] as [VNRequest] { YapVisionCompute.keepOffNeuralEngine(request) }
         let handler = VNImageRequestHandler(cgImage: image, orientation: .up, options: [:])
         // One at a time: faces that cannot be looked for do not cost the text.
         try? handler.perform([text])

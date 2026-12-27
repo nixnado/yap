@@ -660,6 +660,8 @@ struct YapCameraZoomControl<Face: View>: View {
 
 /// The lenses as keys of their own, however a housing arranges them.
 struct YapCameraLensKey<Face: View>: View {
+    /// The row is being held (`YapCameraByHandHold`): the finger on it is not choosing the lens it is on.
+    @Environment(\.yapIsLensRowHeld) private var isRowHeld
     let state: YapCameraDeckState
     let actions: YapCameraDeckActions
     let option: YapCameraLensOption
@@ -669,6 +671,7 @@ struct YapCameraLensKey<Face: View>: View {
     var body: some View {
         let isActive = option.id == state.activeLensID
         Button {
+            guard !isRowHeld else { return }
             if state.hapticsEnabled { YapHaptics.camera(state.feel.key) }
             actions.selectLens(option)
         } label: {
@@ -678,6 +681,47 @@ struct YapCameraLensKey<Face: View>: View {
         .disabled(!state.isOperable)
         .yapCameraLens(option, isActive: isActive, value: state.zoomLabel)
         .accessibilityShowsLargeContentViewer { Label("\(option.label)×", systemImage: "camera.aperture") }
+    }
+}
+
+/// Holding the row of lenses gives the focus to the hand.
+struct YapCameraByHandHold: ViewModifier {
+    let isOn: Bool
+    let begin: () -> Void
+
+    @GestureState private var isDown = false
+    @State private var isHeld = false
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.yapIsLensRowHeld, isHeld)
+            .simultaneousGesture(
+                LongPressGesture(minimumDuration: 0.45).sequenced(before: DragGesture(minimumDistance: 0)).updating($isDown) { value, isDown, _ in
+                    if case .second(true, _) = value { isDown = true }
+                },
+                including: isOn ? .all : .none)
+            .onChange(of: isDown) { _, isDown in
+                guard !isDown else {
+                    isHeld = true
+                    begin()
+                    return
+                }
+                // The key under the finger is let go of in the same moment.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(150))
+                    isHeld = false
+                }
+            }
+            .accessibilityAction(named: "Focus by Hand") { if isOn { begin() } }
+    }
+}
+
+private struct YapLensRowHeldKey: EnvironmentKey { static let defaultValue = false }
+
+private extension EnvironmentValues {
+    var yapIsLensRowHeld: Bool {
+        get { self[YapLensRowHeldKey.self] }
+        set { self[YapLensRowHeldKey.self] = newValue }
     }
 }
 
@@ -933,5 +977,145 @@ struct YapCameraWaiting: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("camera_starting")
+    }
+}
+
+// MARK: - The Shutter's Shape
+
+/// What the shutter is about to do: a photo, a page laid flat, something that is locked as it is taken, or a photo
+/// beside somebody who asked not to be recorded.
+struct YapCameraShutterFace: View {
+    let shape: YapCameraShutterShape
+
+    var body: some View {
+        ZStack {
+            switch shape {
+            case .circle:
+                Circle().fill(.white).frame(width: 64, height: 64).transition(.opacity.combined(with: .scale(scale: 0.8)))
+            case .sheet:
+                YapSheetShape().fill(.white, style: FillStyle(eoFill: true)).frame(width: 36, height: 47)
+                    .transition(.opacity.combined(with: .scale(scale: 0.8)))
+            case .closedLock:
+                Image(systemName: "lock.fill").font(.system(size: 34, weight: .semibold)).foregroundStyle(.white)
+                    .transition(.opacity.combined(with: .scale(scale: 0.8)))
+            case .hollow:
+                Circle().strokeBorder(.white, lineWidth: 2).frame(width: 60, height: 60).transition(.opacity.combined(with: .scale(scale: 0.8)))
+            }
+        }
+        .frame(width: 64, height: 64)
+    }
+}
+
+/// A sheet of paper with one corner turned down.
+private struct YapSheetShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let fold = rect.width * 0.32, corner = rect.width * 0.09
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + corner, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX - fold, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + fold))
+        for (from, to) in [
+            (CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.maxY)), (CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.minY)),
+            (CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX - fold, y: rect.minY))
+        ] { path.addArc(tangent1End: from, tangent2End: to, radius: corner) }
+        path.closeSubpath()
+        // The turned corner, a hairline apart from the sheet.
+        path.move(to: CGPoint(x: rect.maxX - fold + 1, y: rect.minY + 2.5))
+        path.addLine(to: CGPoint(x: rect.maxX - fold + 1, y: rect.minY + fold - 1))
+        path.addLine(to: CGPoint(x: rect.maxX - 2.5, y: rect.minY + fold - 1))
+        path.closeSubpath()
+        return path
+    }
+}
+
+// MARK: - The Caret
+
+/// The orange caret, and the line it has written when the scene has earned one. Still, breathing while Ambient hears
+/// what is said, and hollow beside somebody in Ghost Mode.
+struct YapCameraCaretLine: View {
+    let state: YapCameraDeckState
+    let actions: YapCameraDeckActions
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @GestureState private var isHeld = false
+
+    var body: some View {
+        let line = state.isRecording ? nil : state.understanding.line
+        HStack(spacing: 7) {
+            caret
+            if let line {
+                Text(line.text)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .underline(line.tap != nil, pattern: .dot, color: .white.opacity(0.6))
+                    .shadow(color: .black.opacity(0.55), radius: 3)
+                    .transition(.opacity)
+                    .id(line.text)
+            }
+        }
+        .frame(minHeight: 44)
+        .padding(.horizontal, 16)
+        .contentShape(Rectangle())
+        .onTapGesture { if line?.tap != nil { actions.tapLine() } }
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.25).sequenced(before: DragGesture(minimumDistance: 0)).updating($isHeld) { value, isHeld, _ in
+                if case .second(true, _) = value { isHeld = true }
+            },
+            including: line?.showsEarlierPhoto == true ? .all : .none)
+        .onChange(of: isHeld) { _, isHeld in actions.holdLine(isHeld) }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: line)
+        .padding(.vertical, -9)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(line?.text ?? "")
+        .accessibilityHint(hint(line))
+        .accessibilityAddTraits(line?.tap == nil ? .isStaticText : .isButton)
+        .accessibilityAction { if line?.tap != nil { actions.tapLine() } }
+        .accessibilityHidden(line == nil)
+        .accessibilityIdentifier("camera_status_line")
+    }
+
+    private func hint(_ line: YapCameraStatusLine?) -> String {
+        switch line?.tap {
+        case .refuseLock: return "Takes it without a lock"
+        case .takePageAsItIs: return "Takes it as a photo"
+        case .openRoom: return "Opens this Space"
+        case .keepRoom: return "Scans this room"
+        case .startLongExposure: return "Turns long exposure on"
+        case nil: return line?.showsEarlierPhoto == true ? "Touch and hold to see that photo" : ""
+        }
+    }
+
+    private var caret: some View {
+        let caret = state.understanding.caret
+        return RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+            .fill(YapDeckInk.orange.opacity(caret == .hollow ? 0 : 1))
+            .overlay { if caret == .hollow { RoundedRectangle(cornerRadius: 1.5, style: .continuous).strokeBorder(YapDeckInk.orange, lineWidth: 1) } }
+            .frame(width: caret == .hollow ? 5 : 3, height: 20)
+            .phaseAnimator(caret == .breathing && !reduceMotion ? [1.0, 0.35] : [1.0]) { view, opacity in
+                view.opacity(opacity)
+            } animation: { _ in .easeInOut(duration: 1.3) }
+            .shadow(color: .black.opacity(0.35), radius: 2)
+            .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Saying Something About the Last One
+
+/// Held down, the last capture hears what is said about it, until the finger is up. Only in Yap's own camera.
+struct YapCameraWhisper: ViewModifier {
+    let state: YapCameraDeckState
+    let actions: YapCameraDeckActions
+    @GestureState private var isHeld = false
+
+    func body(content: Content) -> some View {
+        content
+            .simultaneousGesture(
+                LongPressGesture(minimumDuration: 0.4).sequenced(before: DragGesture(minimumDistance: 0)).updating($isHeld) { value, isHeld, _ in
+                    if case .second(true, _) = value { isHeld = true }
+                },
+                including: state.showsSurfaces || state.last == nil ? .none : .all)
+            .onChange(of: isHeld) { _, isHeld in actions.whisper(isHeld) }
     }
 }

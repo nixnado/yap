@@ -5,6 +5,7 @@ import SwiftUI
 import UIKit
 import Vision
 import YapCore
+import YapVision
 
 /// What Apple Vision makes of a photo, on this iPhone: how good it looks, whether it is a picture of
 /// something useful, how the faces in it came out, and whether the lens was dirty. What follows from
@@ -49,9 +50,10 @@ final class YapPhotoKeeperService {
 
     @available(iOS 18.0, *)
     nonisolated private static func score(_ image: CGImage) async -> YapKeeperScore? {
-        guard let look = try? await CalculateImageAestheticsScoresRequest().perform(on: image) else { return nil }
+        guard let request = YapVisionCompute.keptOffNeuralEngine(CalculateImageAestheticsScoresRequest()),
+              let look = try? await request.perform(on: image) else { return nil }
         // Without the faces there is still the picture.
-        let faces = (try? await DetectFaceCaptureQualityRequest().perform(on: image)) ?? []
+        let faces = (try? await YapVisionCompute.keptOffNeuralEngine(DetectFaceCaptureQualityRequest())?.perform(on: image)) ?? []
         return YapKeeperScore(
             aesthetics: Double(look.overallScore), isUtility: look.isUtility,
             faceQualities: faces.compactMap { $0.captureQuality.map { Double($0.score) } }
@@ -61,7 +63,8 @@ final class YapPhotoKeeperService {
     /// How sure Vision is that the lens was dirty, 0 to 1. `nil` before iOS 26 and when it cannot tell.
     nonisolated static func smudge(in image: CGImage) async -> Double? {
         guard #available(iOS 26.0, *) else { return nil }
-        return (try? await DetectLensSmudgeRequest().perform(on: image)).map { Double($0.confidence) }
+        guard let request = YapVisionCompute.keptOffNeuralEngine(DetectLensSmudgeRequest()) else { return nil }
+        return (try? await request.perform(on: image)).map { Double($0.confidence) }
     }
 }
 

@@ -45,7 +45,6 @@ struct SettingsTabView: View {
                     resultsSection
                 } else {
                     appearanceSection
-                    cameraSection
                     soundSection
                     featuresSection
                     peopleSection
@@ -139,8 +138,9 @@ struct SettingsTabView: View {
             YapPrivacyLockDetailView()
         case .sounds:
             SoundPackSettingsView()
+        // Where the camera's themes were chosen, and what is left to choose of it.
         case .camera:
-            YapCameraThemeSettingsView()
+            VibesSettingsView()
         case .yapperID:
             YapYapperIDView(yapper: model.yapper, autoSync: model.yapperSync)
         }
@@ -222,7 +222,7 @@ struct SettingsTabView: View {
 
     // MARK: - Appearance
 
-    /// Which hardware the camera, the Ambient tab, a live meeting and a saved conversation
+    /// Which hardware the Ambient tab, a live meeting and a saved conversation
     /// are drawn as. Chosen here, on three cards, and they follow at once, with the sounds
     /// and the keyboard theme that go with the deck.
     private var appearanceSection: some View {
@@ -234,26 +234,8 @@ struct SettingsTabView: View {
         } header: {
             Text("Appearance")
         } footer: {
-            Text("Applies to Camera, Ambient, and Meetings. Each deck brings its own sounds and keyboard theme, except one you chose yourself.")
+            Text("Applies to Ambient and Meetings. Each deck brings its own sounds and keyboard theme, except one you chose yourself.")
                 .accessibilityIdentifier("settings_deck_style_footer")
-        }
-    }
-
-    // MARK: - Camera
-
-    /// What the camera's own controls are drawn as. Classic goes with the deck above.
-    private var cameraSection: some View {
-        Section {
-            YapSettingsLink(
-                .camera, "Camera Theme",
-                systemImage: "camera",
-                value: model.settings.cameraTheme.displayName,
-                identifier: "settings_camera_theme"
-            )
-        } header: {
-            Text("Camera")
-        } footer: {
-            Text("Classic matches your hardware deck. The other themes stay the same with any deck.")
         }
     }
 

@@ -579,14 +579,14 @@ final class YapCameraLensAndSyncTests: XCTestCase {
         XCTAssertTrue(select.contains("try? device.lockForConfiguration()"))
         let pinch = block(in: camera, from: "func setPinchZoom(rawFactor: CGFloat) {")
         XCTAssertTrue(pinch.contains("min(max(rawFactor, minRawZoom), max(minRawZoom, maxPinchRawZoom))"))
-        XCTAssertTrue(camera.contains("addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:))))"))
-        XCTAssertTrue(camera.contains("onPinchZoom?(zoomAtPinchStart * pinch.scale)"))
+        XCTAssertTrue(camera.contains("setPinchZoom(rawFactor: start * scale)"))
+        XCTAssertTrue(camera.contains("camera.pinch(by: value.magnification)"))
 
         // The decks are given the back camera's stops and none for the front camera's, and
         // every housing puts each of them where it can be pressed.
         XCTAssertTrue(camera.contains("lenses: camera.position == .back ? camera.lensOptions : []"))
-        XCTAssertTrue(camera.contains("selectLens: { camera.selectLens($0) }"))
-        XCTAssertTrue(camera.contains("zoom: { camera.setPinchZoom(rawFactor: CGFloat($0)) }"))
+        XCTAssertTrue(camera.contains("selectLens: {\n                camera.selectLens($0)"))
+        XCTAssertTrue(camera.contains("zoom: { zoom(to: CGFloat($0)) }"))
         let decks = code(try source("Yap/Views/YapCameraDecks.swift"))
         XCTAssertTrue(decks.contains(".accessibilityIdentifier(\"camera_lens_dial\")"))
         XCTAssertEqual(decks.components(separatedBy: ".accessibilityIdentifier(\"camera_lens_picker\")").count - 1, 2)
@@ -643,7 +643,7 @@ final class YapCameraLensAndSyncTests: XCTestCase {
         }
         // A clip is the meeting's it was begun in.
         XCTAssertTrue(camera.contains("let meetingId = model.activeMeeting?.id\n        YapHaptics.camera(feel.transport)"))
-        XCTAssertTrue(camera.contains("visual.capture(clip: clip, kind: kind, meetingId: meetingId, look: look, permit: permit)"))
+        XCTAssertTrue(camera.contains("visual.capture(clip: clip, kind: kind, meetingId: meetingId, look: look, session: reel.session?.id, permit: permit)"))
     }
 
     func testTheShutterSavesAtOnceAndASmallPillOffersUndo() throws {
@@ -655,8 +655,9 @@ final class YapCameraLensAndSyncTests: XCTestCase {
         XCTAssertFalse(camera.contains("reviewID"))
 
         // Saved as the shutter is pressed, with where it went.
-        let save = block(in: camera, from: "private func save(_ photoData: Data, flattensPage: Bool, look: YapCaptureLook) {")
-        XCTAssertTrue(save.contains("photoData: photoData, kind: kind, flattensPage: flattensPage, look: look, undoFor: seconds"))
+        let save = block(in: camera, from: "private func save(_ taken: YapTakenPhoto, _ shot: Shot) {")
+        XCTAssertTrue(save.contains("photoData: taken.photo, kind: kind, flattensPage: shot.isPage, look: shot.look, original: taken.original, session: shot.session,"))
+        XCTAssertTrue(save.contains("locks: shot.shape.locksPhoto, checksPaper: shot.mayLock, undoFor: seconds"))
         XCTAssertTrue(save.contains("visual.captureDestinationLabel(for: kind)"))
         XCTAssertTrue(save.contains(".saved(id: moment.id, destination: destination)"))
 

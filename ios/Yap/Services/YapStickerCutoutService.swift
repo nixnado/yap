@@ -5,6 +5,7 @@ import ImageIO
 import UniformTypeIdentifiers
 import Vision
 import YapCore
+import YapVision
 
 /// "Lift Sticker": Apple Vision finds what stands out in a photo, and it is cut out and drawn on a
 /// sticker with a clear edge. All of it on this iPhone, with no Mac and no network.
@@ -39,6 +40,7 @@ enum YapStickerCutoutService {
     /// Everything in front, cut close, with nothing behind it.
     private static func subject(of picture: CGImage) throws -> CGImage {
         let request = VNGenerateForegroundInstanceMaskRequest()
+        YapVisionCompute.keepOffNeuralEngine(request)
         let handler = VNImageRequestHandler(cgImage: picture, orientation: .up, options: [:])
         try? handler.perform([request])
         guard let found = request.results?.first, !found.allInstances.isEmpty,

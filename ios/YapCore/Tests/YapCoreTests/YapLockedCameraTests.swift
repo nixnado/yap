@@ -337,7 +337,7 @@ final class YapLockedCameraTests: XCTestCase {
         XCTAssertTrue(service.contains("look: file.shutterLook, capturedWhileLocked: file.capturedWhileLocked,"))
         // Told again whenever any of it changes, with the lock read from the saved settings.
         for part in [
-            "context.isPrivacyLocked = isLockedNow()", "AnyHashable($0.cameraTheme), AnyHashable($0.hardwareDeckStyle), AnyHashable($0.privacyLockEnabled)",
+            "context.isPrivacyLocked = isLockedNow()", "AnyHashable($0.hardwareDeckStyle), AnyHashable($0.privacyLockEnabled)",
             ".combineLatest($isPrivacyLocked)", "YapLockedCameraHandoff.publishContext(meetingId: app?.activeMeeting?.id)"
         ] {
             XCTAssertTrue(service.contains(part), part)

@@ -135,6 +135,10 @@ struct YapCameraDeckState: Equatable {
     var isOnPages = false
     /// The user's library is there to import from at all.
     var hasLibrary = true
+    /// What the camera made of the scene: the shutter's shape, the caret and the line beside it.
+    var understanding = YapCameraUnderstanding.nothing
+    /// Snap, Scan and Pages are keys of the deck. In Yap's own camera they are on its rail.
+    var showsSurfaces = true
     var hapticsEnabled = true
     /// The deck's width, and the room under it the home indicator needs.
     var width: CGFloat
@@ -197,6 +201,13 @@ struct YapCameraDeckActions {
     var pickLook: (String?) -> Void = { _ in }
     var importPhotos: () -> Void = {}
     var craft: YapCameraCraftActions?
+    /// The line beside the caret was tapped, or is held down.
+    var tapLine: () -> Void = {}
+    var holdLine: (Bool) -> Void = { _ in }
+    /// The zoom was held down: the focus by hand.
+    var byHand: () -> Void = {}
+    /// The last capture is held down, to say something about it.
+    var whisper: (Bool) -> Void = { _ in }
 }
 
 /// A deck that is left as it is while its state is the same.
@@ -345,7 +356,7 @@ struct YapCameraShutter<Label: View>: View {
             .allowsHitTesting(state.isOperable)
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
-            .accessibilityLabel(state.isRecording ? "Stop Recording" : "Take Photo")
+            .accessibilityLabel(state.isRecording ? "Stop Recording" : state.understanding.shutter.spoken)
             .accessibilityHint(state.isRecording ? "" : "Touch and hold for a clip")
             .accessibilityAction {
                 actions.shutter(.began)

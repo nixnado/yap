@@ -576,6 +576,8 @@ final class YapAmbientCaptureBox: @unchecked Sendable {
             if let meeting = core.meetingId {
                 YapMeetingAudioRecorder.shared.append(audio.samples, meeting: meeting)
             }
+            // And of the camera's reel, while there is one that may have it.
+            YapSessionReelTap.shared.pass(audio.samples)
         }
         for captured in finished {
             deliver(captured, to: continuation)

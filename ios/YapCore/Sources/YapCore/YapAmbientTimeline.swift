@@ -720,7 +720,8 @@ public enum YapAmbientTimeline {
     /// an empty query: the caller shows the day as it is.
     ///
     /// With `trace`, `redaction at the office` also finds what was said about redaction while there.
-    /// With `tags` (`YapShelfTags.words`, by the moment's id) a moment is found by those too.
+    /// With `tags` (`YapShelfTags.words`, by the moment's id) a moment is found by those too, and a photo by what
+    /// is in them under its own (`YapCameraSessionGrouping.tags`).
     public static func search(
         _ items: [YapAmbientTimelineItem], for query: String, trace: [YapTraceEvent] = [], tags: [String: [String]] = [:]
     ) -> [YapAmbientTimelineItem] {
@@ -750,7 +751,9 @@ public enum YapAmbientTimeline {
             case .meeting(let meeting):
                 return has(meeting.title)
             case .visual(let moment):
+                // And what was said while the camera was open, under its reel (`YapSessionReelCaption`).
                 return has(moment.caption) || has(moment.ocrText) || has(moment.kind.displayLabel)
+                    || (!moment.isLocked && (tags[item.id] ?? []).contains(where: has))
             case .saved(let card):
                 return card.contains(needle)
             case .bookmark, .quiet:

@@ -3,6 +3,9 @@ import YapCore
 
 /// Glass: no housing. The lenses in a glass capsule, the surfaces as words with the one in use in
 /// the middle, and under them the last capture, a ring shutter and Flip, straight on the picture.
+///
+/// In Yap's own camera the words are the caret's: what the camera has understood is written beside it, over a
+/// shutter that has the shape of what it is about to do (`YapCameraUnderstandingPolicy`).
 struct YapCameraGlassDeck: View {
     let state: YapCameraDeckState
     let actions: YapCameraDeckActions
@@ -12,11 +15,12 @@ struct YapCameraGlassDeck: View {
     var body: some View {
         VStack(spacing: 14) {
             if !state.lenses.isEmpty { YapCameraZoomed { lenses } }
-            words
+            if state.showsSurfaces { words } else { YapCameraCaretLine(state: state, actions: actions) }
             HStack(spacing: 0) {
                 YapCameraLastCapture(
                     state: state, action: actions.openLast, width: 48, height: 48, radius: 24, shape: Circle())
                     .overlay(Circle().strokeBorder(Color.white.opacity(0.3), lineWidth: 1).allowsHitTesting(false))
+                    .modifier(YapCameraWhisper(state: state, actions: actions))
                     .frame(maxWidth: .infinity)
                 shutter
                 YapCameraFlipKey(state: state, actions: actions) {
@@ -71,6 +75,7 @@ struct YapCameraGlassDeck: View {
         .padding(.horizontal, 4)
         .yapCameraGlass(in: Capsule(), isPlain: state.isOnStage)
         .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: state.activeLensID)
+        .modifier(YapCameraByHandHold(isOn: !state.showsSurfaces, begin: actions.byHand))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("camera_lens_picker")
     }
@@ -101,15 +106,18 @@ struct YapCameraGlassDeck: View {
         YapCameraShutter(state: state, actions: actions, ring: 76) {
             ZStack {
                 Circle().strokeBorder(.white, lineWidth: 4).opacity(state.isRecording ? 0 : 1)
-                RoundedRectangle(cornerRadius: state.isRecording ? 7 : 32, style: .continuous)
-                    .fill(state.isRecording ? YapDeckInk.red : .white)
-                    .frame(width: state.isRecording ? 30 : 64, height: state.isRecording ? 30 : 64)
-                    .scaleEffect(state.isBusy ? 0.92 : 1)
+                if state.isRecording {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous).fill(YapDeckInk.red).frame(width: 30, height: 30)
+                } else {
+                    YapCameraShutterFace(shape: state.understanding.shutter).scaleEffect(state.isBusy ? 0.92 : 1)
+                }
             }
             .frame(width: 78, height: 78)
             .background(Color.black.opacity(0.22), in: Circle())
             .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.8), value: state.isRecording)
             .animation(.easeOut(duration: 0.12), value: state.isBusy)
+            .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.82), value: state.understanding.shutter)
         }
+        .opacity(state.isPrivacyLocked ? 0.35 : 1)
     }
 }

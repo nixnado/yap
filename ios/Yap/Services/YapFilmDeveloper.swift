@@ -23,6 +23,31 @@ struct YapFilmOrder: Equatable, Sendable {
 
     /// The photo is to be other than the camera takes it.
     var isAnything: Bool { recipe != nil || isNatural || ratio != .native || rebate != .none }
+
+    /// What is kept of it beside the negative, for all of it to be done again or taken back.
+    var kept: YapDevelopRecipe {
+        YapDevelopRecipe(film: recipe, isNatural: isNatural, ratio: ratio, rebate: rebate, stockCode: stockCode, viewport: viewport)
+    }
+
+    init(
+        recipe: YapFilmRecipe? = nil, isNatural: Bool = false, ratio: YapCameraAspectRatio = .native, rebate: YapFilmRebateStyle = .none,
+        stockCode: String? = nil, capturedAt: Date = Date(), viewport: YapFramelineViewport
+    ) {
+        self.recipe = recipe
+        self.isNatural = isNatural
+        self.ratio = ratio
+        self.rebate = rebate
+        self.stockCode = stockCode
+        self.capturedAt = capturedAt
+        self.viewport = viewport
+    }
+
+    /// Another print of a negative.
+    init(_ kept: YapDevelopRecipe, takenAt: Date) {
+        self.init(
+            recipe: kept.film, isNatural: kept.isNatural, ratio: kept.ratio, rebate: kept.rebate, stockCode: kept.stockCode,
+            capturedAt: takenAt, viewport: kept.viewport)
+    }
 }
 
 /// Puts a film recipe, Natural and the shape into a photo from the shutter, before Yap keeps it.

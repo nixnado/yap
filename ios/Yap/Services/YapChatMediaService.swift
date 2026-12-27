@@ -275,7 +275,9 @@ final class YapChatMediaService {
     }
 
     /// A photo Yap has taken. One that is locked stays where it is.
-    func draft(visual moment: YapVisualMoment) async -> YapChatDraft? {
+    func draft(visual taken: YapVisualMoment) async -> YapChatDraft? {
+        // The faces in it are asked about on its way out (`YapPhotoDoor`).
+        guard !isLocked(), !taken.isLocked, let moment = await YapPhotoDoor.shared.ask([taken], from: { UIApplication.yapTopController })?.first else { return nil }
         guard !isLocked(), !moment.isLocked, !moment.isVideo,
               let image = await YapVisualImageLoader.shared.image(filename: moment.imageFilename, maxPixel: Self.longestEdge, look: moment.look),
               let data = image.jpegData(compressionQuality: 0.95) else { return nil }

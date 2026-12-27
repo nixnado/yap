@@ -26,6 +26,15 @@ struct VibesSettingsView: View {
             }
 
             Section {
+                Toggle(YapSessionReelPolicy.settingTitle, isOn: model.settingBinding(\.cameraSessionReelEnabled))
+                    .yapSettingRow("vibes_settings_session_reel")
+            } header: {
+                Text("Camera")
+            } footer: {
+                Text(YapSessionReelPolicy.settingFooter)
+            }
+
+            Section {
                 Toggle("Day Look", isOn: model.settingBinding(\.dayLookEnabled))
                     .yapSettingRow("vibes_settings_day_look")
                 Toggle("Look Off for Documents", isOn: model.settingBinding(\.lookOffForDocuments))

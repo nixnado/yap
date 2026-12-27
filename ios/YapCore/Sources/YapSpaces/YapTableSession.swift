@@ -103,6 +103,12 @@ public final class YapTableSession: ObservableObject, @unchecked Sendable {
     public var readForOthers: ((Data) async -> String?)?
     /// Whether the whole table may be recorded has changed.
     public var onWholeTable: (Bool) -> Void = { _ in }
+    /// Somebody else at the table took a photo, whose Yapper ID is `author`. Nothing of the photo is known.
+    public var onSnapped: (_ photo: UUID, _ author: String, _ takenAt: Date) -> Void = { _, _, _ in }
+    /// They give `theirs` for `mine`, and wait for the same word from here.
+    public var onSwapOffered: (_ mine: UUID, _ theirs: UUID) -> Void = { _, _ in }
+    /// Their photo, after both have said so.
+    public var onSwapped: (_ photo: YapTablePhoto, _ mine: UUID) -> Void = { _, _ in }
 
     public private(set) var id: UUID?
     /// Another one whenever this person sits down, stands up or goes into Ghost Mode. What began in an earlier one, and
@@ -135,6 +141,11 @@ public final class YapTableSession: ObservableObject, @unchecked Sendable {
     private var cleared: (table: UUID, before: Date)?
     private var wasWhole = false
     private var hasGaps = false
+    /// Photos taken by the others a moment ago, and what was said here about giving one's own for them.
+    private var snaps: [UUID: (author: String, takenAt: Date)] = [:]
+    private var given: [UUID: UUID] = [:]
+    /// Theirs, by its own name, that something was given for: no other photo is taken in.
+    private var awaited: [UUID: UUID] = [:]
 
     /// What is known of a device that is linked.
     public struct YapMeshNearDevice: Equatable, Sendable {
@@ -313,6 +324,7 @@ public final class YapTableSession: ObservableObject, @unchecked Sendable {
         (audio, reader, offersMac, isOut, isSomebodyNearbyOut, wasEnded, hasGaps) = (.off, nil, false, false, false, false, false)
         (seen, all, allPhotos, sounds, ownLevels, tableSounds) = ([:], [:], [:], [:], [], [])
         certain = []
+        (snaps, given, awaited) = ([:], [:], [:])
         heard = YapTableLevels()
         clock = YapTableClock()
         lastBeat = .distantPast
@@ -511,6 +523,35 @@ public final class YapTableSession: ObservableObject, @unchecked Sendable {
         show()
     }
 
+    // MARK: - A photo for a photo
+
+    /// A photo was taken here. The others hear that, and nothing else of it.
+    public func snapped(_ photo: UUID, at date: Date) {
+        guard isSeated, !isOut, !isSomebodyNearbyOut, !gate.isLocked else { return }
+        post(.snapped(photo, at: YapSpaces.whole(date)))
+    }
+
+    /// The user gives `mine` for `theirs`. For this one photo, and only whoever took the other hears of it.
+    public func offerSwap(mine: UUID, theirs: UUID) {
+        guard isSeated, !isOut, !gate.isLocked, let device = device(whoTook: theirs) else { return }
+        given[mine] = theirs
+        awaited[theirs] = mine
+        post(.offersSwap(mine: mine, theirs: theirs), to: [device])
+    }
+
+    /// Sends the photo that was given, and only that one. `jpeg` is a copy to look at (`YapSpacePicture`).
+    public func swap(mine: UUID, theirs: UUID, jpeg: Data, takenAt: Date) throws {
+        try gate.check()
+        guard isSeated, !isOut, let me, given[mine] == theirs, let device = device(whoTook: theirs) else { throw YapSpaces.Failure.notAllowed }
+        guard jpeg.count <= YapTablePhoto.maxBytes else { throw YapSpaces.Failure.tooLarge }
+        given[mine] = nil
+        post(.swapped(YapTablePhoto(id: mine, author: me.card.yapperID, takenAt: YapSpaces.whole(takenAt), jpeg: jpeg), theirs: theirs), to: [device])
+    }
+
+    private func device(whoTook photo: UUID) -> Data? {
+        snaps[photo].flatMap { snap in seats.first { $0.id == snap.author && $0.state == .here }?.device }
+    }
+
     /// The sound of a turn, when whoever said it shares that.
     public func sound(of turn: UUID) -> Data? { gate.isLocked || !turns.contains { $0.id == turn } ? nil : sounds[turn] }
 
@@ -595,6 +636,16 @@ public final class YapTableSession: ObservableObject, @unchecked Sendable {
             }
         case .wasRead(let id, let text, let asker):
             if asker == myID, letter.card.yapperID == reader { answer(id, text) }
+        case .offersSwap(let theirs, let mine):
+            guard isSeated, letter.table == id, !isOut, snaps[theirs]?.author == letter.card.yapperID else { return }
+            onSwapOffered(mine, theirs)
+        case .swapped(let photo, let mine):
+            // Only for one that was given for it from here.
+            guard isSeated, letter.table == id, !isOut, awaited[photo.id] == mine,
+                  photo.author == letter.card.yapperID, snaps[photo.id]?.author == photo.author, photo.jpeg.count <= YapTablePhoto.maxBytes, YapSpaceAsset.Format.jpeg.fits(photo.jpeg) else { return }
+            // Once. Whose it is stays known: the one given for it may still be on its way out.
+            awaited[photo.id] = nil
+            onSwapped(photo, mine)
         default: break
         }
     }
@@ -679,6 +730,13 @@ public final class YapTableSession: ObservableObject, @unchecked Sendable {
             // Of one's own words and of nobody else's.
             guard !wasOut, all[id]?.author == author, seats[place].audio != .off, data.count <= YapTablePhoto.maxBytes else { return }
             sounds[id] = data
+        case .snapped(let photo, let at):
+            guard !wasOut, snaps.count < 200 else { return }
+            let taken = at.addingTimeInterval(clock.offset(letter.device))
+            // Only what was taken just now can be given for one that is taken now.
+            snaps = snaps.filter { abs(now().timeIntervalSince($0.value.takenAt)) < 300 }
+            snaps[photo] = (author, taken)
+            onSnapped(photo, author, taken)
         case .takeBack(let ids):
             forget(ids.filter { all[$0]?.author == author || allPhotos[$0]?.author == author })
         case .leave:

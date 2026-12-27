@@ -31,6 +31,16 @@ enum YapLookRenderer {
         return filter
     }
 
+    /// The look over the frames of the camera's reel. A filter of its own, for one queue.
+    static func reelStage(_ look: YapLookRecipe) -> ((CIImage) -> CIImage)? {
+        guard let filter = filter(look, CGColorSpace(name: CGColorSpace.sRGB)) else { return nil }
+        return { image in
+            filter.setValue(image, forKey: kCIInputImageKey)
+            defer { filter.setValue(nil, forKey: kCIInputImageKey) }
+            return filter.outputImage ?? image
+        }
+    }
+
     /// `image` in `look`, or as it is without one, and when it cannot be drawn.
     static func image(_ image: CGImage, in look: YapLookRecipe?) -> CGImage {
         guard let look, let space = space(of: image), let filter = filter(look, space) else { return image }

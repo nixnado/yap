@@ -323,6 +323,10 @@ final class YapAppModel: ObservableObject {
     /// Somebody nearby is in Ghost Mode, and neither Ambient Listening nor a meeting records.
     /// Only for the screen: what is saved and sent says "paused", as for the Pause button.
     @Published private(set) var isGhostPaused = false
+    /// The camera is up, and whether its clips are to have sound. A clip, and the reel of the camera, are held to
+    /// Ghost Mode as Ambient Listening is.
+    @Published var isCameraUp = false
+    @Published var cameraWantsSound = false
     /// Nothing said is taken into the meeting, whoever paused it.
     var isMeetingHeld: Bool { isMeetingPaused || isGhostPaused }
     private(set) lazy var ghost = YapGhostService(
@@ -3792,10 +3796,11 @@ final class YapAppModel: ObservableObject {
             $isAmbientListening.removeDuplicates(), $activeMeeting.map { $0 != nil }.removeDuplicates(), $isAtTable.removeDuplicates()
         )
         .map { $0 || $1 || $2 }
+        .combineLatest($isCameraUp, $cameraWantsSound) { [$0 || $1, $0 || ($1 && $2)] }
         .removeDuplicates()
         // A turn later, when whatever changed is done changing.
         .receive(on: DispatchQueue.main)
-        .sink { [weak self] in self?.ghost.setCapturing($0) }
+        .sink { [weak self] in self?.ghost.setCapturing($0[0], hearsPeople: $0[1]) }
     }
 
     /// The meeting's clock stands still for Ghost Mode as for the Pause button. Without a line in
@@ -4590,6 +4595,7 @@ final class YapAppModel: ObservableObject {
 
     func clearAmbientTurns() {
         store.clearTurns()
+        YapVisualCaptureService.shared.forgetAllCaptions()
         // The photos, notes and dictations that stay are handed to it again.
         search.forgetEverything()
         forgetAmbientVoices()
@@ -4618,6 +4624,7 @@ final class YapAppModel: ObservableObject {
         gone.forEach { ambientSpeakers.remove(turnID: $0) }
         YapOfflineTranslationService.shared.forget(turns: gone)
         YapShareInboxCoordinator.shared.forget(turns: gone)
+        YapVisualCaptureService.shared.forgetCaptions(ofTurns: Set(gone))
         search.forget(YapSearchForgotten(items: Set(gone.map(\.uuidString))))
         turns = store.loadTurns()
         recapEngine.clearCache()
@@ -4631,6 +4638,7 @@ final class YapAppModel: ObservableObject {
         gone.forEach { ambientSpeakers.remove(turnID: $0) }
         YapOfflineTranslationService.shared.forget(turns: gone)
         YapShareInboxCoordinator.shared.forget(turns: gone)
+        YapVisualCaptureService.shared.forgetCaptions(ofTurns: Set(gone))
         search.forget(YapSearchForgotten(items: Set(gone.map(\.uuidString))))
         turns = store.loadTurns()
         // Ambient Listening keeps no audio. Any that is filed under what is forgotten, and
@@ -4760,23 +4768,6 @@ final class YapAppModel: ObservableObject {
         settings.hardwareDeckStyle = style
         saveSettings()
         yapLog(.app, "deck.style", ["style": style.rawValue])
-    }
-
-    /// What the camera's controls are drawn as. The camera follows at once, open or not.
-    func setCameraTheme(_ theme: YapCameraThemeID) {
-        guard settings.cameraTheme != theme else { return }
-        // Something else could not be saved, and it may be Privacy Lock: that is not put off.
-        let isUrgent = settingsSaveRetry != nil && !isThemeSavePutOff
-        settings.cameraTheme = theme
-        if isUrgent {
-            saveSettings()
-        } else {
-            // Themes are swiped through. Saving has the whole store read again on the main thread, and
-            // nothing else in Yap goes by the theme: it is done once, when the swiping is over.
-            retrySettingsSave(unless: false, putOffFor: Self.themeSaveWait)
-            isThemeSavePutOff = true
-        }
-        yapLog(.app, "camera.theme", ["theme": theme.rawValue])
     }
 
     // MARK: - Sound Effects
@@ -5764,29 +5755,21 @@ final class YapAppModel: ObservableObject {
     /// The store saves nothing while Yap Keyboard is in the middle of saving. What the user
     /// chose here, Privacy Lock above all, is saved a moment later then, and is not replaced
     /// by the stored settings before that (`adoptStoredSettings`).
-    ///
-    /// - Parameter putOffFor: nothing has failed, and the first try is only made after this long.
-    private func retrySettingsSave(unless isSaved: Bool, putOffFor wait: TimeInterval? = nil) {
+    private func retrySettingsSave(unless isSaved: Bool) {
         settingsSaveRetry?.cancel()
         settingsSaveRetry = nil
-        isThemeSavePutOff = false
         guard !isSaved else {
             settingsWereSaved()
             return
         }
-        if wait == nil { yapLog(.app, "settings.save_retry") }
+        yapLog(.app, "settings.save_retry")
         settingsSaveRetry = Task { @MainActor [weak self] in
-            await YapSaveRetry.run(firstWait: wait ?? 0.5) {
+            await YapSaveRetry.run {
                 guard let self else { return true }
                 return self.saveWaitingSettings()
             }
         }
     }
-
-    /// How long a theme waits to be saved after the last one was chosen.
-    private static let themeSaveWait: TimeInterval = 1.5
-    /// All that waits to be saved is a theme.
-    private var isThemeSavePutOff = false
 
     /// Saves what waits to be saved. True once nothing does.
     @discardableResult
@@ -5797,7 +5780,6 @@ final class YapAppModel: ObservableObject {
         guard store.saveSettings(settings, explicitUnlock: self.unlockWaitsToBeSaved) else { return false }
         settingsSaveRetry?.cancel()
         settingsSaveRetry = nil
-        isThemeSavePutOff = false
         settingsWereSaved()
         return true
     }
@@ -6149,6 +6131,7 @@ extension YapAppModel: YapGhostCapture {
         // Nothing more comes in, nor out of what came in since.
         let heard = Set(speechService.dropAmbientWindow(from: cutoff))
         YapMeetingAudioRecorder.shared.dropWindow(from: cutoff)
+        YapVisualCaptureService.shared.somebodyNearbyIsOut(since: cutoff)
         holdMeetingClockForGhost(true, at: now)
         noteTimelineGap(at: now)
 
@@ -6165,6 +6148,8 @@ extension YapAppModel: YapGhostCapture {
         summaryTickets.invalidate()
         liveActivityCatchUp = nil
         notifier.withdraw(since: cutoff)
+        // A caption that was made of one of them as well.
+        YapVisualCaptureService.shared.dropCaptions(madeOf: Set(gone.map(\.id)))
         if !gone.isEmpty { deleteTurns(gone) }
         refreshLiveActivity()
         YapWidgetReloader.shared.note(.sessionChanged)

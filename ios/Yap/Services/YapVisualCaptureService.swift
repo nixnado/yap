@@ -28,6 +28,19 @@ final class YapVisualCaptureService: ObservableObject {
 
     /// Newest first.
     @Published private(set) var moments: [YapVisualMoment] = []
+    /// What was taken from opening the camera to closing it, by the id its photos have. None under Privacy Lock.
+    @Published private(set) var cameraSessions: [UUID: YapSharedStore.ShownCameraSession] = [:]
+    /// The camera that is open. Ghost Mode is told to it and to its clips in the same turn it is known in.
+    weak var reel: YapCameraSessionReelRecorder?
+    weak var clipRecorder: YapClipRecorder?
+    /// Openings of the camera that are over, and whose reel is being made.
+    var finishingReels: [UUID: YapCameraSessionReelRecorder.Take] = [:]
+    /// Photos and clips that are being kept. A camera that is closed meanwhile waits for them with its reel.
+    private(set) var capturesUnderWay = 0
+    /// Pages the user has said are not to be locked for what is on them.
+    var openPapers: Set<UUID> = []
+    /// When Ghost Mode last reached back to, for a clip that was still being kept then. In memory only.
+    var ghostCutoff: Date?
     /// Goes up whenever a photo is added, changed or removed.
     private(set) var revision = 0
     /// The camera is on screen. Set by the Ambient tab's camera button, the capture intent
@@ -73,7 +86,7 @@ final class YapVisualCaptureService: ObservableObject {
     let mediaSync: YapVisualMediaSync
     let images = YapVisualImageLoader.shared
 
-    private weak var app: YapAppModel?
+    private(set) weak var app: YapAppModel?
     private var subscriptions = Set<AnyCancellable>()
     private var captionStop: Task<Void, Never>?
     /// The Primary Sync Mac the photos were last sent to, to see when it becomes another.
@@ -131,6 +144,7 @@ final class YapVisualCaptureService: ObservableObject {
         self.app = app
         subscriptions.removeAll()
         YapStagedMoment.removeLeftovers()
+        YapSessionReelWriter.removeLeftovers()
         YapLookSwitches.shared.attach(to: app)
         mediaSync.isAutoSyncEnabled = { [weak app] in
             app?.settings.autoSyncEnabled ?? true
@@ -144,7 +158,11 @@ final class YapVisualCaptureService: ObservableObject {
         readHold()
         mediaSync.captureHold = { [weak self] in
             self?.readHold()
-            return self?.hold ?? .unread
+            guard let self else { return .unread }
+            // A page the camera took is read before it goes: it may be one that is locked for what is on it.
+            var hold = self.hold
+            for id in self.readingIDs where self.moment(id)?.isUncheckedPage == true { hold.holdOpen(id) }
+            return hold
         }
         // Clips from the locked camera, which are too large to be handed over as photos are.
         YapLockedCaptureIntake.takeClip = { [weak self] url, file in
@@ -171,6 +189,14 @@ final class YapVisualCaptureService: ObservableObject {
                     self?.mediaSync.takeBackPending()
                 }
             }
+            .store(in: &subscriptions)
+        // "Behind-the-Shot Reel" off: whatever is being filmed or made is deleted here and now.
+        app.$settings
+            .map(\.cameraSessionReelEnabled)
+            .removeDuplicates()
+            .dropFirst()
+            .filter { !$0 }
+            .sink { [weak self] _ in self?.dropReels() }
             .store(in: &subscriptions)
         // And whatever was still to be taken back when Yap last ran, with what a lock or blocks
         // were still to be followed by.
@@ -216,7 +242,7 @@ final class YapVisualCaptureService: ObservableObject {
         // And how the user's camera is drawn, and whether Privacy Lock is on: here, or as another
         // process saved it.
         app.$settings
-            .map { [AnyHashable($0.cameraTheme), AnyHashable($0.hardwareDeckStyle), AnyHashable($0.privacyLockEnabled)] }
+            .map { [AnyHashable($0.hardwareDeckStyle), AnyHashable($0.privacyLockEnabled)] }
             .combineLatest($isPrivacyLocked)
             .removeDuplicates { $0.0 == $1.0 && $0.1 == $1.1 }
             .dropFirst()
@@ -313,13 +339,23 @@ final class YapVisualCaptureService: ObservableObject {
     /// was called back since, or is held, locked or covered by now, whatever could be written down
     /// of that at the time.
     private func finishProtecting() {
-        guard store.finishProtectingVisualMoments(hold: hold) else { return }
+        // The reels are locked with their photos, and a clip loses the sound it was not to have.
+        store.settleCameraSessions(keys: momentKeys)
+        silenceClips()
+        guard store.finishProtectingVisualMoments(hold: hold) else { return reloadSessions() }
         yapLog(.app, "camera.protecting_finished", [:])
         reload()
         mediaSync.takeBackPending()
     }
 
+    /// Reads the sessions again: a photo of one was locked, covered or deleted, or Privacy Lock was switched.
+    func reloadSessions() {
+        let sessions = isPrivacyLocked ? [:] : store.cameraSessions()
+        if sessions != cameraSessions { cameraSessions = sessions }
+    }
+
     func reload() {
+        defer { reloadSessions() }
         let loaded = YapPendingMomentDeletion.visible(store.loadVisualMoments().reversed(), pending: pendingDeletion)
         if loaded != moments {
             // A photo that is gone (deleted, cleared, or removed to make room for a new
@@ -347,7 +383,7 @@ final class YapVisualCaptureService: ObservableObject {
         let defaults = UserDefaults.standard
         // Asked of the saved settings: with no telling, it is on.
         context.isPrivacyLocked = isLockedNow()
-        context.selectedThemeID = app?.settings.cameraTheme ?? .default
+        context.selectedThemeID = .standard
         context.deckStyle = app?.settings.hardwareDeckStyle ?? .default
         context.opticsNatural = defaults.bool(forKey: YapCameraCraft.naturalKey)
         context.aspectRatio = defaults.string(forKey: YapCameraCraft.ratioKey).flatMap(YapCameraAspectRatio.init(rawValue:)) ?? .native
@@ -493,7 +529,10 @@ final class YapVisualCaptureService: ObservableObject {
         let isLocked = enabled ?? (app?.settings.privacyLockEnabled != false) || !store.isPrivacyLockConfirmedOff()
         guard isPrivacyLocked != isLocked else { return }
         isPrivacyLocked = isLocked
+        if !isLocked { reloadSessions() }
         guard isLocked else { return }
+        cameraSessions = [:]
+        dropReels()
         images.forgetAll()
         commitDeletion()
     }
@@ -544,6 +583,11 @@ final class YapVisualCaptureService: ObservableObject {
     ///
     /// - Parameter undoFor: how long "Saved · Undo · Lock" will be up for it. The photo goes
     ///   nowhere until `releaseCapture`. `nil`, for a photo with no pill, holds nothing.
+    /// - Parameter original: the camera's own file and what was done to it. The negative is made of it.
+    /// - Parameter session: which opening of the camera it is from.
+    /// - Parameter locks: the shutter was a closed lock. It is locked before it is in the timeline for anybody.
+    /// - Parameter checksPaper: a page in it is read for something private before it is kept, and locked when
+    ///   there is any. Not when the user has said that it is not to be.
     @discardableResult
     func capture(
         photoData: Data,
@@ -557,9 +601,16 @@ final class YapVisualCaptureService: ObservableObject {
         capturedWhileLocked: Bool = false,
         isFromLibrary: Bool = false,
         sharedBy: String? = nil,
+        original: YapCameraOriginal? = nil,
+        session: UUID? = nil,
+        place: YapPhotoPlace? = nil,
+        locks: Bool = false,
+        checksPaper: Bool = false,
         undoFor: TimeInterval? = nil
     ) async -> YapVisualMoment? {
         guard !isLockedNow() else { return nil }
+        capturesUnderWay += 1
+        defer { capturesUnderWay -= 1 }
         let startedAt = Date()
         let looksForPage = flattensPage ?? requestedKind.isMeetingMaterial
         // What is kept on Scan was there to be read. As the lamp is while the shutter is pressed.
@@ -572,7 +623,7 @@ final class YapVisualCaptureService: ObservableObject {
         // off for good, even when the lock is off again by the time the photo is ready.
         let photoSave = isFromLibrary ? nil : beginPhotoSave()
         let prepared = await Task.detached(priority: .userInitiated) {
-            await Self.prepare(photoData, looksForPage: looksForPage)
+            await Self.prepare(photoData, looksForPage: looksForPage, original: original, checksPaper: checksPaper && !locks)
         }.value
         guard let prepared else {
             abandonPhotoSave(photoSave)
@@ -605,15 +656,29 @@ final class YapVisualCaptureService: ObservableObject {
             look: look.look(under: lookPermit()),
             subject: subject,
             capturedWhileLocked: capturedWhileLocked,
-            sharedBy: sharedBy
+            sharedBy: sharedBy,
+            negative: original.map { YapPhotoNegative(recipe: $0.recipe, kelvin: $0.kelvin, iso: $0.iso) },
+            cameraSessionID: session,
+            place: place
         )
         // Before it is in the store, where a pass that is running would find it.
         if let undoFor { holdCapture(moment.id, for: undoFor) }
-        guard store.addVisualMoment(moment, jpegData: photo.jpegData, otherJPEG: prepared.original?.jpegData) else {
+        // Before its text is read: the user has said already that it is not to be locked.
+        if !checksPaper { openPapers.insert(moment.id) }
+        guard store.addVisualMoment(moment, jpegData: photo.jpegData, otherJPEG: prepared.original?.jpegData, negativeJPEG: prepared.negative) else {
             abandonPhotoSave(photoSave)
             dropHold(moment.id)
             yapLog(.app, "camera.capture_failed", ["kind": kind.rawValue, "stage": "store"])
             return nil
+        }
+        // In the same turn: nothing has shown it, sent it or read it yet. One that cannot be locked goes nowhere
+        // either (`lockFailed`), and its pill says so.
+        if locks || prepared.isPrivate {
+            abandonPhotoSave(photoSave)
+            let isLocked = lock(moment)
+            reload()
+            yapLog(.app, "camera.paper_locked", ["locked": isLocked, "asked": locks])
+            return self.moment(moment.id) ?? moment
         }
         reload()
         // Sizes and timings only.
@@ -676,6 +741,22 @@ final class YapVisualCaptureService: ObservableObject {
         var original: YapVisualImageProcessor.Prepared?
         var quad: YapPageQuad?
         var palette: YapVibesPalette?
+        /// The picture as the camera took it, upright, with nothing in it of when and where.
+        var negative: Data?
+        /// There is something on it that is nobody else's to see (`YapSensitivePaperPolicy`).
+        var isPrivate = false
+    }
+
+    private nonisolated static func prepare(
+        _ photoData: Data, looksForPage: Bool, original shot: YapCameraOriginal?, checksPaper: Bool
+    ) async -> PreparedPhoto? {
+        guard var prepared = await prepare(photoData, looksForPage: looksForPage) else { return nil }
+        if let shot { prepared.negative = YapPhotoNegative.jpeg(of: shot.file) }
+        // Of the whole photo, and not only of what the viewfinder had of it.
+        if checksPaper, prepared.quad != nil, let page = YapVisualImageProcessor.decode(prepared.photo.jpegData) {
+            prepared.isPrivate = YapCameraVision.quickLines(in: page).map(YapSensitivePaperPolicy.isSensitive) ?? false
+        }
+        return prepared
     }
 
     private nonisolated static func prepare(_ photoData: Data, looksForPage: Bool) async -> PreparedPhoto? {
@@ -894,8 +975,11 @@ final class YapVisualCaptureService: ObservableObject {
         look shutterLook: YapCaptureLook? = nil,
         capturedWhileLocked: Bool = false,
         sharedBy: String? = nil,
+        session: UUID? = nil,
         permit: YapLookPermit?
     ) async -> YapVisualMoment? {
+        capturesUnderWay += 1
+        defer { capturesUnderWay -= 1 }
         let look = shutterLook ?? lookAtShutter()
         // A day's cover is a picture, and the Mac's cover of the day is a photo it was
         // sent. A clip taken with Cover selected is a moment.
@@ -947,7 +1031,8 @@ final class YapVisualCaptureService: ObservableObject {
                 ))
             },
             capturedWhileLocked: capturedWhileLocked,
-            sharedBy: sharedBy
+            sharedBy: sharedBy,
+            cameraSessionID: session
         )
         guard store.addVisualMoment(moment, posterJPEG: prepared.poster.jpegData, movieAt: clip.url) else {
             yapLog(.app, "camera.capture_failed", ["kind": kind.rawValue, "stage": "store", "video": true])
@@ -960,6 +1045,11 @@ final class YapVisualCaptureService: ObservableObject {
             reload()
             yapLog(.app, "camera.clip_discarded", ["kind": kind.rawValue, "stored": !isDeleted])
             return nil
+        }
+        // Somebody was near while it was filmed, and that was found out while it was being kept.
+        if let ghostCutoff, clip.hasAudio, sharedBy == nil {
+            store.silenceClips(since: ghostCutoff)
+            silenceClips()
         }
         reload()
         // Sizes and timings only.
@@ -1313,6 +1403,12 @@ final class YapVisualCaptureService: ObservableObject {
             ])
             // Undone while it was being read: there is nothing left to add the text to.
             guard let current = self.moment(moment.id) else { return }
+            // All of it was read now, and carefully. Not one the user has said is not to be locked.
+            if let text, current.isUncheckedPage, !self.openPapers.contains(current.id),
+               YapSensitivePaperPolicy.isSensitive(text.components(separatedBy: .newlines)) {
+                yapLog(.app, "camera.paper_locked", ["locked": self.lock(current), "asked": false])
+                return
+            }
             if let text, current.redaction == moment.redaction {
                 if current.isLocked {
                     // Locked meanwhile: the text goes where the rest of it is.
@@ -1330,7 +1426,7 @@ final class YapVisualCaptureService: ObservableObject {
     // MARK: - Changing a Moment
 
     /// Changes a moment, then brings Catch-Up, Vibes and the Mac up to date with it.
-    private func change(_ id: UUID, _ edit: (inout YapVisualMoment) -> Void) {
+    func change(_ id: UUID, _ edit: (inout YapVisualMoment) -> Void) {
         guard store.updateVisualMoment(id: id, edit) != nil else { return }
         reload()
         app?.refreshCatchUp()
@@ -1347,14 +1443,28 @@ final class YapVisualCaptureService: ObservableObject {
         mediaSync.uploadPendingSoon(reason: .afterEdit)
     }
 
-    func setCaption(_ id: UUID, _ caption: String?) {
+    ///
+    /// - Parameter turn: the line of Ambient it is made of. Taken back there, it is no caption either.
+    func setCaption(_ id: UUID, _ caption: String?, madeOf turn: UUID? = nil) {
         guard !isLockedNow() else { return }
         let trimmed = caption?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        func note(_ context: inout YapSnapContext?) {
+            guard turn != nil || context?.captionTurnID != nil else { return }
+            var next = context ?? YapSnapContext()
+            next.captionTurnID = trimmed.isEmpty ? nil : turn
+            context = next.isEmpty ? nil : next
+        }
         guard moment(id)?.isLocked != true else {
-            amendLockedWords(id) { $0.caption = trimmed.isEmpty ? nil : trimmed }
+            amendLockedWords(id) {
+                $0.caption = trimmed.isEmpty ? nil : trimmed
+                note(&$0.context)
+            }
             return
         }
-        change(id) { $0.caption = trimmed.isEmpty ? nil : trimmed }
+        change(id) {
+            $0.caption = trimmed.isEmpty ? nil : trimmed
+            note(&$0.context)
+        }
         mediaSync.uploadPendingSoon(reason: .afterEdit)
     }
 
@@ -1387,6 +1497,7 @@ final class YapVisualCaptureService: ObservableObject {
             return false
         }
         mediaSync.deleteRemote(moment: current)
+        reel?.forget(moment.id)
         dropHold(moment.id)
         images.forget(filename: moment.imageFilename)
         readingIDs.remove(moment.id)
@@ -1523,6 +1634,16 @@ final class YapVisualCaptureService: ObservableObject {
         return true
     }
 
+    /// The reel of a session one of whose photos is locked. Its own Face ID: a grant for a photo is for that photo.
+    func openLockedReel(_ session: UUID) async -> Bool {
+        guard !isLockedNow() else { return false }
+        if access.open.contains(session) { return true }
+        guard await YapMomentAuthenticator.authenticate("Open this locked reel.") else { return false }
+        guard !isLockedNow(), cameraSessions[session] != nil, UIApplication.shared.applicationState != .background else { return false }
+        access.grant(session)
+        return true
+    }
+
     /// The page of a moment is closed, or shows another: what it was opened for is over.
     func closeLockedMoment(_ id: UUID) {
         guard access.open.contains(id) else { return }
@@ -1538,6 +1659,12 @@ final class YapVisualCaptureService: ObservableObject {
     @discardableResult
     func removeLock(_ id: UUID) -> Bool {
         guard let restored = store.unlockVisualMoment(id: id, access: access, keys: momentKeys) else { return false }
+        // Its reel too, when this was the last photo that kept it in the vault.
+        if let session = restored.cameraSessionID {
+            var opened = YapMomentAccess()
+            opened.grant(session)
+            store.unlockCameraSession(session, access: opened, keys: momentKeys)
+        }
         access.close(id)
         reload()
         app?.refreshCatchUp()
@@ -1618,6 +1745,8 @@ final class YapVisualCaptureService: ObservableObject {
             return false
         }
         access.close(moment.id)
+        // The reel shows what is under the blocks.
+        store.settleCameraSessions(keys: momentKeys)
         images.forget(filename: current.imageFilename)
         mediaSync.takeBack(moment.id)
         hold.settle(moment.id)

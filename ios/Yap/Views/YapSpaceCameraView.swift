@@ -7,6 +7,7 @@ import RoomPlan
 import SwiftUI
 import Vision
 import YapCore
+import YapVision
 import YapSpaces
 
 // Everything in Spaces that has the camera on: a Dimension over the picture of the room, and the scan that a room is
@@ -2978,6 +2979,7 @@ private enum YapSpaceVisionMatcher {
 
     private static func computeFeaturePrint(cgImage: CGImage) -> [Float]? {
         let request = VNGenerateImageFeaturePrintRequest()
+        YapVisionCompute.keepOffNeuralEngine(request)
         let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
         do {
             try handler.perform([request])

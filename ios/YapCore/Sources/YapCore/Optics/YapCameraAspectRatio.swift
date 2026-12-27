@@ -24,7 +24,7 @@ public struct YapFrameRect: Equatable, Sendable {
 }
 
 /// Where the camera's picture is shown.
-public struct YapFramelineViewport: Equatable, Sendable {
+public struct YapFramelineViewport: Codable, Equatable, Sendable {
     /// What of the screen the picture fills, in points.
     public var width: Double
     public var height: Double

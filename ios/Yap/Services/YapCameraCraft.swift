@@ -58,8 +58,6 @@ final class YapCameraCraft: ObservableObject {
     /// The recipe that is chosen, by its number. What it is called is only asked for to be shown.
     @AppStorage("yap.camera.recipe") private(set) var recipeID = ""
 
-    /// The row under the button at the top is open.
-    @Published var isOpen = false
     /// The page with the recipes is up.
     @Published var isShowingRecipes = false
     /// The recipe for the viewfinder. `nil` without one, and nothing is drawn then.
@@ -93,7 +91,6 @@ final class YapCameraCraft: ObservableObject {
 
     /// Privacy Lock came on. What is chosen stays chosen, and nothing of its table is kept in memory.
     func close() {
-        isOpen = false
         isShowingRecipes = false
         loading?.cancel()
         if stage != nil { stage = nil }
@@ -119,12 +116,19 @@ final class YapCameraCraft: ObservableObject {
         choose(kit.stockID)
     }
 
+    /// Everything a kit sets is as it sets it.
+    func has(_ kit: YapCameraKit) -> Bool {
+        ratio == kit.ratio && rebate == kit.rebate && isNatural == kit.isNatural && recipeID == (kit.stockID?.uuidString ?? "")
+    }
+
     /// What the photo that is about to be taken is to become.
     ///
     /// - Parameter kind: what it is taken as. What is there to be read is taken as it is, as Day Look
     ///   leaves it: the recipe could not be taken out of it again, and its text is read from the photo.
     /// - Parameter hasPage: a page's edge is on the screen. It is laid flat, and there is no shape to cut.
-    func atShutter(kind: YapVisualMomentKind, hasPage: Bool) -> YapFilmOrder? {
+    ///
+    /// The camera's own picture is kept beside it whatever this is (`YapPhotoNegative`), so that none of it is for good.
+    func atShutter(kind: YapVisualMomentKind, hasPage: Bool) -> YapFilmOrder {
         let isBypassed = YapFilmRecipe.isBypassed(kind: kind, hasPage: hasPage)
         let activeRecipe = isBypassed ? nil : recipe
         let stockCode: String? = activeRecipe.map { rec in
@@ -139,7 +143,7 @@ final class YapCameraCraft: ObservableObject {
             capturedAt: Date(),
             viewport: viewport
         )
-        return order.isAnything ? order : nil
+        return order
     }
 
     private func recipesChanged() {

@@ -667,6 +667,8 @@ public struct YapSettings: Codable, Equatable, Sendable {
     public var moodAnalysisEnabled: Bool
     /// Offer to open a QR code the camera sees while it is there to take a photo.
     public var cameraLiveQREnabled: Bool
+    /// Film the camera being used, small, and keep that with the photos that were taken (`YapSessionReelPolicy`).
+    public var cameraSessionReelEnabled: Bool
     /// The payment app a UPI code is opened in.
     public var defaultUPIApp: YapUPIApp
     /// Which hardware the camera, Ambient, a live meeting and a saved conversation are
@@ -749,6 +751,7 @@ public struct YapSettings: Codable, Equatable, Sendable {
         soundTaggingEnabled: Bool = true,
         moodAnalysisEnabled: Bool = true,
         cameraLiveQREnabled: Bool = true,
+        cameraSessionReelEnabled: Bool = true,
         defaultUPIApp: YapUPIApp = .automatic,
         hardwareDeckStyle: YapHardwareDeckStyle = .default,
         cameraTheme: YapCameraThemeID = .default,
@@ -798,6 +801,7 @@ public struct YapSettings: Codable, Equatable, Sendable {
         self.soundTaggingEnabled = soundTaggingEnabled
         self.moodAnalysisEnabled = moodAnalysisEnabled
         self.cameraLiveQREnabled = cameraLiveQREnabled
+        self.cameraSessionReelEnabled = cameraSessionReelEnabled
         self.defaultUPIApp = defaultUPIApp
         self.hardwareDeckStyle = hardwareDeckStyle
         self.cameraTheme = cameraTheme
@@ -869,6 +873,9 @@ public struct YapSettings: Codable, Equatable, Sendable {
         soundTaggingEnabled = flag(.soundTaggingEnabled, d.soundTaggingEnabled)
         moodAnalysisEnabled = flag(.moodAnalysisEnabled, d.moodAnalysisEnabled)
         cameraLiveQREnabled = flag(.cameraLiveQREnabled, d.cameraLiveQREnabled)
+        // One that is there and cannot be read may have been switched off. Nothing is filmed on a guess.
+        cameraSessionReelEnabled = c.contains(.cameraSessionReelEnabled)
+            ? (try? c.decode(Bool.self, forKey: .cameraSessionReelEnabled)) ?? false : d.cameraSessionReelEnabled
         // An app that a later build knows and this one does not reads as Automatic.
         defaultUPIApp = (try? c.decodeIfPresent(YapUPIApp.self, forKey: .defaultUPIApp)) ?? d.defaultUPIApp
         // Added with the hardware decks. Settings from before have neither: the decks are

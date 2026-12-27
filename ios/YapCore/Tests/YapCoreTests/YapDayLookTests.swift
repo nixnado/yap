@@ -639,7 +639,7 @@ final class YapDayLookTests: XCTestCase {
         XCTAssertTrue(service.contains("self?.isLockedNow() ?? true"), "what is sent asks the saved settings too")
 
         let camera = try source("Views/YapCameraCaptureView.swift")
-        ordered(["let look = visual.lookAtShutter()", "camera.capturePhoto {", "look: look)"], in: camera[...])
+        ordered(["let look = visual.lookAtShutter()", "look: look,", "camera.capturePhoto {", "save(data, shot)", "look: shot.look"], in: camera[...])
         ordered(["let look = visual.lookAtShutter()", "camera.startRecording {", "look: look,"], in: camera[...])
         XCTAssertTrue(camera.contains(".onAppear {\n            visual.refreshPrivacyLock()"))
         let model = try source("Services/YapDictationBridge.swift")
@@ -657,8 +657,9 @@ final class YapDayLookTests: XCTestCase {
         XCTAssertFalse(service.contains("isPrivacyLocked: app.settings.privacyLockEnabled"))
         XCTAssertTrue(service.contains("var looks: [YapLookRecipe] { looks(isPrivacyLocked: isPrivacyLocked) }"))
         let camera = try source("Views/YapCameraCaptureView.swift")
-        // The lamp and the strip are both drawn from the looks there are, and there are none.
-        XCTAssertEqual(camera.components(separatedBy: "let looks = visual.looks\n        if !looks.isEmpty {").count - 1, 2)
+        // The key and the strip are both there for the looks there are, and there are none.
+        XCTAssertEqual(camera.components(separatedBy: "let looks = visual.looks\n        if !looks.isEmpty {").count - 1, 1)
+        XCTAssertTrue(camera.contains("hasLooks: !visual.looks.isEmpty"))
         XCTAssertTrue(camera.contains("if locked { isChoosingLook = false }"))
         XCTAssertTrue(camera.contains("model.settings.privacyLockEnabled || visual.isPrivacyLocked"))
         // The viewer: the picture in its look goes with its page, and the clip's look with the clip.

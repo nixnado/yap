@@ -579,9 +579,9 @@ final class YapCameraOpticsTests: XCTestCase {
         XCTAssertTrue(try block(".onChange(of: camera.lockRefusals) {", in: camera).contains("craft.close()"))
         // The button neither opens anything nor says that something is on.
         assertInOrder(
-            ["let isOn = !isPrivacyLocked && craft.state(", "guard !isLockedNow() else { return }", "craft.isOpen.toggle()", ".disabled(isPrivacyLocked)"],
-            in: try block("private var craftButton: some View {", in: camera))
-        XCTAssertEqual(camera.components(separatedBy: "craft.isOpen.toggle()").count - 1, 1)
+            ["if let open, !isPrivacyLocked {", ".disabled(isPrivacyLocked)", "isPrivacyLocked ? nil : value(of: key)", "guard !actions.isLockedNow() else { return }", "open = isOpen ? nil : key"],
+            in: try code("Yap/Views/YapCameraControlRail.swift"))
+        XCTAssertTrue(camera.contains("if locked { rail = nil }"))
     }
 
     func testAPhotoTheLockCameOnOverIsNotDeveloped() throws {
