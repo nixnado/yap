@@ -8,12 +8,15 @@ public enum YapStickerLiftError: Error, Equatable, Sendable {
     case privacyLocked
     /// There is nothing in the photo that stands out from what is behind it.
     case nothingToLift
+    /// There is something in the photo, and not where it was tapped.
+    case nothingThere
     case notSaved
 
     public var message: String {
         switch self {
         case .privacyLocked: return "Privacy Lock is on"
         case .nothingToLift: return "Nothing to lift in this photo"
+        case .nothingThere: return "Nothing to lift there"
         case .notSaved: return "The sticker couldn't be saved"
         }
     }

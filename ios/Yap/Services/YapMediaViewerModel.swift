@@ -13,6 +13,7 @@ protocol YapMediaViewerHost: AnyObject {
     func pagesChanged()
     func privacyLockChanged(isLocked: Bool)
     func redactingChanged()
+    func liftingChanged()
     /// Up or down with what is known about the moment. `isAtWords` when it was asked for from the
     /// words over the picture.
     func setInspector(open: Bool, isAtWords: Bool)
@@ -58,6 +59,10 @@ final class YapMediaViewerModel: ObservableObject {
     @Published private(set) var captioningID: UUID?
     @Published private(set) var captionPartial = ""
     @Published private(set) var isLiftingSticker = false
+    /// The photo, while what to lift out of it is being chosen.
+    @Published private(set) var lift: YapLiftSession? {
+        didSet { if (lift == nil) != (oldValue == nil) { host?.liftingChanged() } }
+    }
     /// The photo without blocks, while they are being placed.
     @Published private(set) var redacting: UIImage? {
         didSet {
@@ -84,7 +89,8 @@ final class YapMediaViewerModel: ObservableObject {
     /// The photo that goes nowhere for as long as blocks are placed on it.
     private var heldForBlocks: UUID?
     private var settling: Task<Void, Never>?
-    private var lifting: Task<Void, Never>?
+    private var opening: Task<Void, Never>?
+    private var saving: Task<YapStickerLift.Kept, Error>?
     private var subscriptions = Set<AnyCancellable>()
     private var isClosed = false
     private var hasBegun = false
@@ -297,9 +303,12 @@ final class YapMediaViewerModel: ObservableObject {
     }
 
     private func letGoOfSticker() {
-        lifting?.cancel()
-        lifting = nil
+        opening?.cancel()
+        opening = nil
+        saving?.cancel()
+        saving = nil
         isLiftingSticker = false
+        if lift != nil { lift = nil }
     }
 
     private func letGoOfWords() {
@@ -418,7 +427,7 @@ final class YapMediaViewerModel: ObservableObject {
 
     /// The line over the picture.
     var pill: YapMomentContextPill? {
-        guard !isPlacingBlocks, !isInspectorOpen else { return nil }
+        guard !isPlacingBlocks, lift == nil, !isInspectorOpen else { return nil }
         return YapMomentContextPill.make(
             transcript: transcript, caption: words.caption,
             clipSeconds: moment?.isVideo == true && clip.momentID == currentID ? clip.time : nil,
@@ -457,7 +466,7 @@ final class YapMediaViewerModel: ObservableObject {
     }
 
     func openInspector(atWords: Bool = false) {
-        guard !isPrivacyLocked, moment != nil, !isPlacingBlocks else { return }
+        guard !isPrivacyLocked, moment != nil, !isPlacingBlocks, lift == nil else { return }
         host?.setInspector(open: true, isAtWords: atWords)
     }
 
@@ -692,39 +701,61 @@ final class YapMediaViewerModel: ObservableObject {
         host?.showLiftedStickers(YapLiftedSticker())
     }
 
+    /// The page to tap what is to be lifted. Nothing is kept until Lift Sticker is tapped there.
     func liftSticker(_ moment: YapVisualMoment) {
-        guard mayAct, !visual.isLockedNow(),
-              YapStickerLift.isOffered(for: moment, isPrivacyLocked: isPrivacyLocked),
-              lifting == nil else { return }
+        guard mayAct, YapStickerLift.isOffered(for: moment, isPrivacyLocked: isPrivacyLocked),
+              opening == nil, lift == nil else { return }
         YapHaptics.light()
-        say("Lifting…")
         let store = visual.store
         let caption = words.caption
         let unlocked = store.confirmedUnlockedGeneration
         isLiftingSticker = true
-        lifting = Task { [weak self] in
-            defer {
-                self?.lifting = nil
-                self?.isLiftingSticker = false
-            }
-            guard let self,
-                  let pair = await self.picture(of: moment),
-                  let cgImage = (pair.graded ?? pair.original).cgImage else { return }
-            do {
-                let sticker = try await YapStickerCutoutService.lift(cgImage, caption: caption, store: store) {
-                    unlocked == nil || store.confirmedUnlockedGeneration != unlocked
-                }
-                guard !Task.isCancelled, self.mayAct, !self.visual.isLockedNow(), self.currentID == moment.id else { return }
-                self.notice = nil
-                YapHaptics.success()
-                self.host?.showLiftedStickers(YapLiftedSticker(newest: sticker.id, isOnKeyboard: sticker.isOnKeyboard))
-            } catch {
-                guard !Task.isCancelled, self.mayAct, !self.visual.isLockedNow(), self.currentID == moment.id else { return }
-                YapHaptics.warning()
-                self.say((error as? YapStickerLiftError ?? .notSaved).message)
+        opening = Task { [weak self] in
+            let pair = await self?.picture(of: moment)
+            // Let go of since: there may be another by now.
+            guard !Task.isCancelled, let self else { return }
+            self.opening = nil
+            self.isLiftingSticker = false
+            guard let pair, self.mayAct, self.currentID == moment.id,
+                  let current = self.moment, current.imageFilename == moment.imageFilename,
+                  YapStickerLift.isOffered(for: current, isPrivacyLocked: self.isPrivacyLocked) else { return }
+            self.host?.setInspector(open: false, isAtWords: false)
+            self.selection = ""
+            self.lift = YapLiftSession(picture: pair.graded ?? pair.original, caption: caption) {
+                unlocked == nil || store.confirmedUnlockedGeneration != unlocked
             }
         }
     }
+
+    /// Keeps the object at `point`, or everything without one, and shows it. Returns what went wrong.
+    func saveSticker(from photo: YapLiftPhoto, at point: CGPoint?) async -> YapStickerLiftError? {
+        guard let lift, saving == nil else { return nil }
+        guard mayAct else { return .privacyLocked }
+        let store = visual.store
+        let work = Task {
+            try await YapStickerCutoutService.liftSticker(
+                from: photo, at: point, caption: lift.caption, store: store, isPrivacyLocked: lift.isPrivacyLocked
+            )
+        }
+        saving = work
+        let result = await work.result
+        // Cancelled, the page is gone, and there may be another.
+        guard !work.isCancelled else { return nil }
+        saving = nil
+        switch result {
+        case .success(let sticker):
+            guard mayAct else { return .privacyLocked }
+            endLifting()
+            YapHaptics.success()
+            host?.showLiftedStickers(YapLiftedSticker(newest: sticker.id, isOnKeyboard: sticker.isOnKeyboard))
+            return nil
+        case .failure(let error):
+            YapHaptics.warning()
+            return error as? YapStickerLiftError ?? .notSaved
+        }
+    }
+
+    func endLifting() { letGoOfSticker() }
 
     // MARK: Elsewhere
 

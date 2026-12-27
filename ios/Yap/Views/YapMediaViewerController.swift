@@ -607,12 +607,7 @@ final class YapMediaViewerController: UIViewController, YapMediaViewerHost, UIGe
     }
 
     func redactingChanged() {
-        guard model.isPlacingBlocks, let moment = model.moment, !model.isPrivacyLocked else {
-            remove(editor)
-            editor = nil
-            settleChrome(animated: true)
-            return
-        }
+        guard model.isPlacingBlocks, let moment = model.moment, !model.isPrivacyLocked else { return hideEditor() }
         guard editor == nil else { return }
         let view: AnyView
         if let session = model.covering {
@@ -624,8 +619,28 @@ final class YapMediaViewerController: UIViewController, YapMediaViewerHost, UIGe
         } else {
             return
         }
+        showEditor(view)
+    }
+
+    func liftingChanged() {
+        guard let lift = model.lift, !model.isPrivacyLocked else { return hideEditor() }
+        guard editor == nil else { return }
+        showEditor(YapLiftStickerView(session: lift, onCancel: { [model] in model.endLifting() }) { [model] photo, point in
+            await model.saveSticker(from: photo, at: point)
+        })
+    }
+
+    private func hideEditor() {
+        remove(editor)
+        editor = nil
+        settleChrome(animated: true)
+    }
+
+    /// Over the whole page, which is out of VoiceOver's reach until it is gone.
+    private func showEditor(_ view: some View) {
         let host = UIHostingController(rootView: view.environment(\.colorScheme, .dark).tint(.white))
         host.view.backgroundColor = .black
+        host.view.accessibilityViewIsModal = true
         host.view.frame = self.view.bounds
         host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         addChild(host)
@@ -725,7 +740,7 @@ final class YapMediaViewerController: UIViewController, YapMediaViewerHost, UIGe
         gestures.isZooming = pager?.current?.canvas.isZooming == true
         gestures.isScrubbing = model.clip.isScrubbing
         gestures.hasSelection = !model.selection.isEmpty
-        gestures.isRedacting = model.isPlacingBlocks
+        gestures.isRedacting = model.isPlacingBlocks || model.lift != nil
         gestures.isInspectorOpen = inspector != nil
         return gestures
     }
