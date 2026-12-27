@@ -130,7 +130,7 @@ actor YapLiftPhoto: YapPointObjectSegmenter {
         self.picture = picture
         handler = VNImageRequestHandler(cgImage: picture, orientation: .up, options: [:])
         let request = VNGenerateForegroundInstanceMaskRequest()
-        Self.keepOffNeuralEngine(request)
+        YapVisionCompute.keepOffNeuralEngine(request)
         try? handler.perform([request])
         found = request.results?.first
         hits = found.flatMap { Self.hits($0.instanceMask, imageSize: CGSize(width: picture.width, height: picture.height)) }
@@ -160,16 +160,6 @@ actor YapLiftPhoto: YapPointObjectSegmenter {
         return nil
     }
 
-    /// The Neural Engine is for speech. Vision takes it unless it is told otherwise.
-    private static func keepOffNeuralEngine(_ request: VNRequest) {
-        guard let stages = try? request.supportedComputeStageDevices else { return }
-        for (stage, devices) in stages {
-            let gpu = devices.first { if case .gpu = $0 { return true } else { return false } }
-            let cpu = devices.first { if case .cpu = $0 { return true } else { return false } }
-            if let device = gpu ?? cpu { request.setComputeDevice(device, for: stage) }
-        }
-    }
-
     private static func hits(_ mask: CVPixelBuffer, imageSize: CGSize) -> YapInstanceMaskHitTester<UInt8>? {
         guard CVPixelBufferGetPixelFormatType(mask) == kCVPixelFormatType_OneComponent8,
               CVPixelBufferLockBaseAddress(mask, .readOnly) == kCVReturnSuccess else { return nil }
@@ -192,7 +182,9 @@ private struct YapIterativeSegmenter: YapPointObjectSegmenter, @unchecked Sendab
 
     func cutout(for mode: YapLiftSelectionMode) async throws -> YapObjectCutout? {
         guard case .singleObject(let point) = mode else { return nil }
-        let request = GenerateIterativeSegmentationRequest(seedPoint: NormalizedPoint(normalizedPoint: point.bottomLeft))
+        guard let request = YapVisionCompute.keptOffNeuralEngine(
+            GenerateIterativeSegmentationRequest(seedPoint: NormalizedPoint(normalizedPoint: point.bottomLeft))
+        ) else { return nil }
         guard await request.assetStatus == .ready, let found = try await request.perform(on: picture) else { return nil }
         return YapObjectCutter.cut(picture, mask: CIImage(cgImage: try found.cgImage, options: [.colorSpace: NSNull()]), instance: nil)
     }
