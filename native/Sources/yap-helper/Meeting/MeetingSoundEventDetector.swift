@@ -304,6 +304,15 @@ final class MeetingSoundEventDetector: @unchecked Sendable {
         return (events, Array(top.prefix(8)))
     }
 
+    /// What one window sounds like, for Ambient Events. Nil without the model.
+    func features(samples16k: [Float]) -> AmbientSoundFeatures? {
+        guard !samples16k.isEmpty, ensureLoaded(), let model else { return nil }
+        let count = min(samples16k.count, Self.windowSamples)
+        guard let probs = predictWindow(samples16k, offset: 0, count: count, model: model),
+              Self.isReadable(probs, classes: labels.count) else { return nil }
+        return AmbientSoundFeatures(probabilities: probs, labels: labels, samples16k: Array(samples16k.prefix(count)))
+    }
+
     private static let speechRawLabels: Set<String> = [
         "Speech", "Male speech", "Male speech, man speaking", "Female speech",
         "Female speech, woman speaking", "Child speech", "Child speech, kid speaking", "Conversation",

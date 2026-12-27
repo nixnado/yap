@@ -97,6 +97,30 @@ extension HookEvent {
             ambientTextKeys: ["snippet"])
     }
 
+    /// `ambient.event`: a rule of Ambient Events whose action is a hook. `--kind` takes the kind or the
+    /// id of the rule. What was said is only in it when the rule allows it, and then only for hooks
+    /// with `allowAmbientText`: the user said yes to both.
+    static func ambientEvent(_ firing: AmbientEventFiring, depth: Int = 0) -> HookEvent {
+        var data: [String: HookJSONValue] = [
+            "ruleId": .string(firing.ruleID),
+            "kind": .string(firing.kind.rawValue),
+            "stage": .string(firing.stage.rawValue),
+            "at": .string(HookClock.string(from: firing.heardAt)),
+            "rule": .optional(firing.source),
+            "sessionId": .optional(firing.sessionID),
+            "speaker": .optional(firing.speaker),
+            "word": .optional(firing.term),
+            "text": .optional(firing.text),
+        ]
+        data["confidence"] = firing.confidence.map { .double(($0 * 1000).rounded() / 1000) } ?? .null
+        return HookEvent(
+            type: .ambientEvent, id: firing.id, depth: depth, data: data,
+            context: HookFilterContext(
+                kinds: [firing.kind.rawValue, firing.ruleID], speakers: firing.speaker.map { [$0] }, confidence: firing.confidence,
+                source: .ambient, localHour: localHour(firing.heardAt)),
+            coalesceKey: firing.ruleID, ambientTextKeys: ["speaker", "word", "text"])
+    }
+
     /// `voice.command`: a trailing spoken phrase bound to a hook rule, after the paste.
     static func voiceCommand(
         rule: VoiceCommandRule, remainingText: String, appBundleID: String?, delivered: Bool, now: Date = Date()
@@ -197,6 +221,10 @@ extension HookEvent {
                 detail: "Heard in room · 91%", at: now, confidence: 0.91)
             alert.label = "Door knock"
             return .ambientAlert(alert)
+        case .ambientEvent:
+            return .ambientEvent(AmbientEventFiring(
+                id: makeID(), ruleID: "ev-test", kind: .topic, stage: .confirmed, actions: [.hook], heardAt: now, title: "", body: "",
+                source: "When Priya talks about the budget", speaker: "Priya", term: "budget", text: "The budget is ready."))
         case .voiceCommand:
             let rule = VoiceCommandRule(id: "test-rule", phrase: "log that", action: .hook)
             return .voiceCommand(

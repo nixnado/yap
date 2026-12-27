@@ -800,6 +800,7 @@ final class YapAppModel: ObservableObject {
         publishMeetingActivity(false)
         publishAmbientActivity(false)
         notifier.activate()
+        YapAmbientEventService.shared.attach(to: self)
         vibes.attach(to: self)
         YapVisualCaptureService.shared.attach(to: self)
         YapDeckMeter.shared.attach(to: self)
@@ -4507,6 +4508,7 @@ final class YapAppModel: ObservableObject {
         // The store keeps a rolling window of the most recent turns.
         store.appendTurn(turn)
         turns = store.loadTurns()
+        YapAmbientEventService.shared.hear(turn, voiceprint: acoustics.voiceprint)
         YapWidgetReloader.shared.note(.turnPersisted)
         // What was detected, never what was said.
         yapLog(.app, "turn.recorded", [
@@ -4721,6 +4723,18 @@ final class YapAppModel: ObservableObject {
         YapWidgetReloader.shared.note(.bookmarksChanged)
         YapHaptics.success()
         return true
+    }
+
+    /// Bookmarks a turn because an Ambient Event says so. Once, and not under Privacy Lock.
+    func markTurn(_ id: UUID) {
+        guard !settings.privacyLockEnabled, store.isPrivacyLockConfirmedOff(), let turn = turns.first(where: { $0.id == id }),
+              !bookmarks.contains(where: { abs($0.timestamp.timeIntervalSince(turn.timestamp)) < 1 }) else { return }
+        let meeting = turn.sessionId.flatMap { id in meetings.first { $0.id == id } }
+        store.appendBookmark(YapMomentBookmark(
+            timestamp: turn.timestamp, source: meeting == nil ? .ambient : .meeting, sessionId: meeting?.id,
+            offsetSeconds: meeting.map { max(0, turn.timestamp.timeIntervalSince($0.startedAt)) } ?? 0))
+        bookmarks = store.loadBookmarks()
+        YapWidgetReloader.shared.note(.bookmarksChanged)
     }
 
     var canMarkMoment: Bool {
@@ -6165,6 +6179,7 @@ extension YapAppModel: YapGhostCapture {
         summaryTickets.invalidate()
         liveActivityCatchUp = nil
         notifier.withdraw(since: cutoff)
+        YapAmbientEventService.shared.dropPending()
         if !gone.isEmpty { deleteTurns(gone) }
         refreshLiveActivity()
         YapWidgetReloader.shared.note(.sessionChanged)

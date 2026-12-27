@@ -91,6 +91,27 @@ final class YapLocalNotifier: NSObject, ObservableObject {
         }
     }
 
+    // MARK: Ambient Events
+
+    /// In the thread of the alerts, so that what is taken back of those takes these along.
+    func postEvent(id: String, title: String, body: String, isQuiet: Bool) {
+        guard permission == .allowed else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = isQuiet ? nil : .default
+        content.interruptionLevel = isQuiet ? .passive : .active
+        content.threadIdentifier = Self.threadIdentifier
+        center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { error in
+            if let error { yapLog(.app, "ambient_event.post_failed", ["code": YapDiagnosticLog.code(for: error)]) }
+        }
+    }
+
+    func withdrawEvent(id: String) {
+        center.removePendingNotificationRequests(withIdentifiers: [id])
+        center.removeDeliveredNotifications(withIdentifiers: [id])
+    }
+
     // MARK: Chats
 
     /// What `YapMeshNotices` begins its threads and identifiers with.

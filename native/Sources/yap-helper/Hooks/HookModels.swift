@@ -17,6 +17,7 @@ enum HookEventType: String, Codable, CaseIterable, Sendable, Identifiable {
     case voiceCommand = "voice.command"
     case dictationAnalyzed = "dictation.analyzed"
     case privacyForgotten = "privacy.forgotten"
+    case ambientEvent = "ambient.event"
 
     var id: String { rawValue }
 
@@ -25,7 +26,7 @@ enum HookEventType: String, Codable, CaseIterable, Sendable, Identifiable {
         case .dictationCompleted: return 10
         case .ambientAlert, .voiceCommand, .dictationAnalyzed: return 15
         case .privacyForgotten: return 30
-        case .openLoopChanged: return 60
+        case .openLoopChanged, .ambientEvent: return 60
         default: return 600  // 10 min: enough for LLM/coding-agent summarization
         }
     }
@@ -34,7 +35,7 @@ enum HookEventType: String, Codable, CaseIterable, Sendable, Identifiable {
         switch self {
         case .dictationCompleted, .ambientAlert, .voiceCommand, .dictationAnalyzed: return 60
         case .privacyForgotten: return 120
-        case .openLoopChanged: return 600
+        case .openLoopChanged, .ambientEvent: return 600
         default: return 1800  // 30 min hard cap
         }
     }
@@ -44,7 +45,7 @@ enum HookEventType: String, Codable, CaseIterable, Sendable, Identifiable {
     var isSensitive: Bool {
         switch self {
         case .dictationCompleted, .dictationAnalyzed, .voiceCommand, .ambientAlert, .openLoopChanged,
-            .privacyForgotten:
+            .privacyForgotten, .ambientEvent:
             return true
         default:
             return false
@@ -60,7 +61,7 @@ enum HookEventType: String, Codable, CaseIterable, Sendable, Identifiable {
     var supportedActions: Set<HookActionKind> {
         switch self {
         case .openLoopChanged: return [.notify, .hud, .speak, .annotate, .open]
-        case .ambientAlert, .voiceCommand: return [.notify, .hud, .speak, .open]
+        case .ambientAlert, .voiceCommand, .ambientEvent: return [.notify, .hud, .speak, .open]
         case .dictationAnalyzed: return [.notify, .hud]
         case .meetingFinalized, .ambientEpisodeFinalized, .meetingMomentAdded, .meetingTodoToggled:
             return [.notify, .hud, .open]
@@ -85,6 +86,7 @@ enum HookEventType: String, Codable, CaseIterable, Sendable, Identifiable {
         case .voiceCommand: return "Voice command"
         case .dictationAnalyzed: return "Dictation analyzed"
         case .privacyForgotten: return "Ambient forgotten"
+        case .ambientEvent: return "Ambient event"
         }
     }
 

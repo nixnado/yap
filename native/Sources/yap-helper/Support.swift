@@ -24,6 +24,8 @@ enum Paths {
     static let hooks = home.appendingPathComponent(".config/yap/hooks.json")
     /// Non-unlinked sidecar `flock` file that serializes every `hooks.json` writer.
     static let hooksLock = home.appendingPathComponent(".config/yap/.hooks.lock")
+    /// What Ambient Events listen for (`yap event`), sealed like the hooks.
+    static let ambientEvents = home.appendingPathComponent(".config/yap/ambient-events.json")
     /// Append-only JSONL log of hook runs (rotated at 2 MB).
     static let hookHistory = support.appendingPathComponent("hooks-history.jsonl")
     /// Append-only daily JSONL resource usage telemetry (`YYYY-MM-DD.jsonl`, 7-day retention).

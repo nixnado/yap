@@ -636,6 +636,12 @@ final class AmbientRecordingController: @unchecked Sendable {
     /// (Fast / Balanced tier, not dictating) so long conversations get a real title early.
     var onEpisodeEarlyTitle: ((MeetingTranscriptDocument) -> Void)?
     var onAmbientAlert: ((AmbientAlertEvent) -> Void)?
+    /// For Ambient Events (`MacAmbientEventRuntime`). Set once, at launch, before Ambient is on.
+    /// The transcript a slice was added to, where in it the slice begins, whether it is sealed with
+    /// the Vault, and whether it is still there. On `ioQueue`.
+    var onEventTurns: ((MeetingTranscriptDocument, Double, Bool, @escaping @Sendable () -> Bool) -> Void)?
+    /// The microphone, while room alerts would hear it too. On `workQueue`.
+    var onEventMicrophone: (([Float]) -> Void)?
     /// A Privacy Mute or a Forget was asked for: at the click, on the caller's thread, before any of
     /// it is done. Set once, at launch.
     var onPrivacyClosing: (@Sendable () -> Void)?
@@ -2486,6 +2492,8 @@ final class AmbientRecordingController: @unchecked Sendable {
             ? roomAwareness.ingestLiveMicChunk(micChunk)
             : nil
 
+        if !suppressOnset, !systemAudioPlaying { onEventMicrophone?(micChunk) }
+
         if let sysSpeech {
             if sysSpeech {
                 sysSilentSeconds = 0
@@ -4201,6 +4209,7 @@ final class AmbientRecordingController: @unchecked Sendable {
             let counters = roomAwareness.nameCalloutCounters
             if counters != before { Log.info("ambient: name calls \(counters.summary)") }
         }
+        onEventTurns?(doc, job.slice.episodeRelativeStartSeconds, vaulted) { [weak self] in self?.isForgotten(token) == false }
         if plan.extractOpenLoops, !vaulted {
             let updatedLoops = AmbientOpenLoopStore.ingestCommitments(
                 from: doc, youAliases: selfAliases, in: storage.loopsURL)

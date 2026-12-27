@@ -2147,6 +2147,7 @@ final class YapSpeechService: NSObject, ObservableObject {
                 captured = still
                 continue
             }
+            YapAmbientEventService.shared.hear(samples: still.utterance.samples, at: still.startedAt)
             if let text, !text.isEmpty {
                 let turn = onTurn(
                     text,

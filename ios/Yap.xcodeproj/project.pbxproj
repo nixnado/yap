@@ -389,6 +389,8 @@
 		56983AA1963935F9DCCFF708 /* YapOnDeviceRewriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2DAE67F34A82C655F3691D6 /* YapOnDeviceRewriter.swift */; };
 		3FFF3A368105A0B7CA1109E9 /* YapSoundEventDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1950408DB9E24F78C1E036B2 /* YapSoundEventDetector.swift */; };
 		93960D0CDDEBB2483851989D /* YapLocalNotifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39F7FA0D4261992C70CDCD4B /* YapLocalNotifier.swift */; };
+		AE7E20000000000000000002 /* YapAmbientEventAppleModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE7E10000000000000000002 /* YapAmbientEventAppleModel.swift */; };
+		AE7E20000000000000000001 /* YapAmbientEventService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE7E10000000000000000001 /* YapAmbientEventService.swift */; };
 		F49BD2E8BC16DA35356E5B15 /* YapNeuralPipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 386A9CF702B5EED5CC4A106A /* YapNeuralPipeline.swift */; };
 		B5B0A2000000000000000006 /* YapBuild5BTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5B0A1000000000000000006 /* YapBuild5BTests.swift */; };
 		B6B0A2000000000000000001 /* YapBuild6Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6B0A1000000000000000001 /* YapBuild6Tests.swift */; };
@@ -476,6 +478,7 @@
 		7ACEA2000000000000000004 /* AmbientTraceRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7ACEA1000000000000000004 /* AmbientTraceRows.swift */; };
 		DA7A42000000000000000001 /* AmbientDayNavigator.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA7A41000000000000000001 /* AmbientDayNavigator.swift */; };
 		7ACEA2000000000000000005 /* TraceSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7ACEA1000000000000000005 /* TraceSettingsView.swift */; };
+		AE7E20000000000000000003 /* AmbientEventsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE7E10000000000000000003 /* AmbientEventsView.swift */; };
 		7ACEA2000000000000000006 /* TracePlacesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7ACEA1000000000000000006 /* TracePlacesView.swift */; };
 		7ACEA2000000000000000007 /* YapTraceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7ACEA1000000000000000007 /* YapTraceTests.swift */; };
 		517EA2000000000000000001 /* YapSilentTypingCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 517EA1000000000000000001 /* YapSilentTypingCoordinator.swift */; };
@@ -909,6 +912,8 @@
 		F2DAE67F34A82C655F3691D6 /* YapOnDeviceRewriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapOnDeviceRewriter.swift"; path = "Yap/Services/YapOnDeviceRewriter.swift"; sourceTree = "<group>"; };
 		1950408DB9E24F78C1E036B2 /* YapSoundEventDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapSoundEventDetector.swift"; path = "Yap/Services/YapSoundEventDetector.swift"; sourceTree = "<group>"; };
 		39F7FA0D4261992C70CDCD4B /* YapLocalNotifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapLocalNotifier.swift"; path = "Yap/Services/YapLocalNotifier.swift"; sourceTree = "<group>"; };
+		AE7E10000000000000000002 /* YapAmbientEventAppleModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapAmbientEventAppleModel.swift"; path = "Yap/Services/YapAmbientEventAppleModel.swift"; sourceTree = "<group>"; };
+		AE7E10000000000000000001 /* YapAmbientEventService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapAmbientEventService.swift"; path = "Yap/Services/YapAmbientEventService.swift"; sourceTree = "<group>"; };
 		386A9CF702B5EED5CC4A106A /* YapNeuralPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapNeuralPipeline.swift"; path = "Yap/Services/YapNeuralPipeline.swift"; sourceTree = "<group>"; };
 		B5B0A1000000000000000006 /* YapBuild5BTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapBuild5BTests.swift"; path = "YapCore/Tests/YapCoreTests/YapBuild5BTests.swift"; sourceTree = "<group>"; };
 		B6B0A1000000000000000001 /* YapBuild6Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapBuild6Tests.swift"; path = "YapCore/Tests/YapCoreTests/YapBuild6Tests.swift"; sourceTree = "<group>"; };
@@ -995,6 +1000,7 @@
 		7ACEA1000000000000000004 /* AmbientTraceRows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AmbientTraceRows.swift"; path = "Yap/Views/AmbientTraceRows.swift"; sourceTree = "<group>"; };
 		DA7A41000000000000000001 /* AmbientDayNavigator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AmbientDayNavigator.swift"; path = "Yap/Views/AmbientDayNavigator.swift"; sourceTree = "<group>"; };
 		7ACEA1000000000000000005 /* TraceSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TraceSettingsView.swift"; path = "Yap/Views/TraceSettingsView.swift"; sourceTree = "<group>"; };
+		AE7E10000000000000000003 /* AmbientEventsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AmbientEventsView.swift"; path = "Yap/Views/AmbientEventsView.swift"; sourceTree = "<group>"; };
 		7ACEA1000000000000000006 /* TracePlacesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TracePlacesView.swift"; path = "Yap/Views/TracePlacesView.swift"; sourceTree = "<group>"; };
 		7ACEA1000000000000000007 /* YapTraceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapTraceTests.swift"; path = "YapCore/Tests/YapCoreTests/YapTraceTests.swift"; sourceTree = "<group>"; };
 		517EA1000000000000000001 /* YapSilentTypingCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapSilentTypingCoordinator.swift"; path = "Shared/Keyboard/YapSilentTypingCoordinator.swift"; sourceTree = "<group>"; };
@@ -1136,6 +1142,7 @@
 				5EA2CA100000000000000002 /* YapGlobalSearchSheet.swift */,
 				7ACEA1000000000000000006 /* TracePlacesView.swift */,
 				7ACEA1000000000000000005 /* TraceSettingsView.swift */,
+				AE7E10000000000000000003 /* AmbientEventsView.swift */,
 				7ACEA1000000000000000004 /* AmbientTraceRows.swift */,
 				DA7A41000000000000000001 /* AmbientDayNavigator.swift */,
 				7ACEA1000000000000000003 /* YapTraceService.swift */,
@@ -1357,6 +1364,8 @@
 				F2DAE67F34A82C655F3691D6 /* YapOnDeviceRewriter.swift */,
 				1950408DB9E24F78C1E036B2 /* YapSoundEventDetector.swift */,
 				39F7FA0D4261992C70CDCD4B /* YapLocalNotifier.swift */,
+				AE7E10000000000000000002 /* YapAmbientEventAppleModel.swift */,
+				AE7E10000000000000000001 /* YapAmbientEventService.swift */,
 				386A9CF702B5EED5CC4A106A /* YapNeuralPipeline.swift */,
 				8BB92A1617049B1429ED52F4 /* Assets.xcassets */,
 				819E54D4845F6E965029ED54 /* Yap_Info.plist */,
@@ -1925,6 +1934,7 @@
 				5EA2CA200000000000000002 /* YapGlobalSearchSheet.swift in Sources */,
 				7ACEA2000000000000000006 /* TracePlacesView.swift in Sources */,
 				7ACEA2000000000000000005 /* TraceSettingsView.swift in Sources */,
+				AE7E20000000000000000003 /* AmbientEventsView.swift in Sources */,
 				7ACEA2000000000000000004 /* AmbientTraceRows.swift in Sources */,
 				DA7A42000000000000000001 /* AmbientDayNavigator.swift in Sources */,
 				7ACEA2000000000000000003 /* YapTraceService.swift in Sources */,
@@ -2134,6 +2144,8 @@
 				56983AA1963935F9DCCFF708 /* YapOnDeviceRewriter.swift in Sources */,
 				3FFF3A368105A0B7CA1109E9 /* YapSoundEventDetector.swift in Sources */,
 				93960D0CDDEBB2483851989D /* YapLocalNotifier.swift in Sources */,
+				AE7E20000000000000000002 /* YapAmbientEventAppleModel.swift in Sources */,
+				AE7E20000000000000000001 /* YapAmbientEventService.swift in Sources */,
 				F49BD2E8BC16DA35356E5B15 /* YapNeuralPipeline.swift in Sources */,
 				422A6F3BB75447CA9DBF4854 /* YapLiveActivityAttributes.swift in Sources */,
 				5CF0940CEF7A149E7C6E3985 /* YapTheme.swift in Sources */,
