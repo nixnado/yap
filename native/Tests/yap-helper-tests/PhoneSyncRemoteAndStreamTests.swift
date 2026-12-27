@@ -1250,8 +1250,8 @@ final class PhoneSyncRemoteAndStreamTests: XCTestCase {
         typealias State = FakeSession.State
         // Known beforehand: neither switch is touched.
         let refusals: [(String, (inout State) -> Void)] = [
-            ("Yap is switched off on this Mac.", { $0.yapIsOff = true }),
-            ("Yap needs microphone access on this Mac.", { $0.microphoneAccess = false }),
+            ("alo is switched off on this Mac.", { $0.yapIsOff = true }),
+            ("alo needs microphone access on this Mac.", { $0.microphoneAccess = false }),
         ]
         for (index, refusal) in refusals.enumerated() {
             let rig = makeRig(name: "refused-\(index)")

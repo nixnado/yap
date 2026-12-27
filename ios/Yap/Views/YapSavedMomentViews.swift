@@ -269,7 +269,7 @@ struct YapSavedMomentDetailView: View {
                         .confirmationDialog("Delete This Item?", isPresented: $isConfirmingDelete, titleVisibility: .visible) {
                             Button("Delete", role: .destructive, action: delete)
                         } message: {
-                            Text("It’s removed from Yap on this iPhone. This can’t be undone.")
+                            Text("It’s removed from alo on this iPhone. This can’t be undone.")
                         }
                 }
                 ToolbarItem(placement: .topBarTrailing) {

@@ -20,7 +20,7 @@ struct YapYapperScanner: View {
             case .running: YapYapperPreview(session: camera.session)
             case .idle: EmptyView()
             case .denied:
-                message("Camera Access Is Off", "Allow the camera for Yap in Settings, or paste their link instead.")
+                message("Camera Access Is Off", "Allow the camera for alo in Settings, or paste their link instead.")
             case .unavailable:
                 message("No Camera Here", "Paste their link instead.")
             }

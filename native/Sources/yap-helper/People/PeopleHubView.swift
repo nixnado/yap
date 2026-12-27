@@ -153,7 +153,7 @@ struct PeopleHubView: View {
                 Text("People & Voices")
                     .font(.system(size: 17, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
-                Text("Tell Yap who somebody is once, and it knows their voice in every conversation.")
+                Text("Tell alo who somebody is once, and it knows their voice in every conversation.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -194,7 +194,7 @@ struct PeopleHubView: View {
                 if !name.isEmpty { store.onSaveSpeakerProfile?(nil, name, nil, nil, nil) }
             }
         } message: {
-            Text("Yap learns their voice when you name them in a conversation or in Quick Sort.")
+            Text("alo learns their voice when you name them in a conversation or in Quick Sort.")
         }
     }
 
@@ -603,8 +603,8 @@ private struct AgentApprovalCard: View {
                 Text("An agent sorted \(total) voice\(total == 1 ? "" : "s")")
                     .font(.system(size: 12.5, weight: .semibold))
                 Text(mismatchCount > 0
-                    ? "Play any clip or check quotes before approving. \(mismatchCount) voice\(mismatchCount == 1 ? "" : "s") look different from Yap’s Voice ID."
-                    : "Play clips, check quotes, and approve, reassign, or undo each one. Yap learns nothing until you approve.")
+                    ? "Play any clip or check quotes before approving. \(mismatchCount) voice\(mismatchCount == 1 ? "" : "s") look different from alo’s Voice ID."
+                    : "Play clips, check quotes, and approve, reassign, or undo each one. alo learns nothing until you approve.")
                     .font(.system(size: 11)).foregroundStyle(mismatchCount > 0 ? .orange : .secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -897,7 +897,7 @@ private struct PersonPage: View {
                 onBack()
             }
         } message: { other in
-            Text("Every conversation of \(person.name) is \(other.name)’s from now on, and Yap knows both voices as one.")
+            Text("Every conversation of \(person.name) is \(other.name)’s from now on, and alo knows both voices as one.")
         }
         .confirmationDialog("Forget \(person.name)?", isPresented: $isForgetting) {
             Button("Forget \(person.name)", role: .destructive) {
@@ -907,7 +907,7 @@ private struct PersonPage: View {
                 onBack()
             }
         } message: {
-            Text("Yap no longer knows this voice or how they talk. Names already in your transcripts stay. This can’t be undone.")
+            Text("alo no longer knows this voice or how they talk. Names already in your transcripts stay. This can’t be undone.")
         }
     }
 
@@ -968,7 +968,7 @@ private struct PersonPage: View {
                 if person.strength < .strong {
                     PeopleNote(symbol: "info.circle", text: isYou
                         ? "Another ten seconds in a different room makes your voice easier to recognise."
-                        : "Confirm this voice in Quick Sort after hearing a clip, and Yap knows it better.")
+                        : "Confirm this voice in Quick Sort after hearing a clip, and alo knows it better.")
                 }
             }
         }
@@ -1055,7 +1055,7 @@ private struct PersonPage: View {
         PeopleCard {
             VStack(alignment: .leading, spacing: 8) {
                 Text("How \(isYou ? "you" : "they") talk").font(.system(size: 12.5, weight: .semibold))
-                if !person.habits.words.isEmpty { line("Words Yap learned", person.habits.words.joined(separator: ", ")) }
+                if !person.habits.words.isEmpty { line("Words alo learned", person.habits.words.joined(separator: ", ")) }
                 if person.habits.languages.count > 1 { line("Languages", person.habits.languages.joined(separator: ", ")) }
                 if let pace = person.habits.pace { line("Pace", pace) }
                 if let tone = person.habits.tone { line("Often sounds", tone) }

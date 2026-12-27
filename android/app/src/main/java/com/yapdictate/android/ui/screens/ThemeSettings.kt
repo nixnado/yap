@@ -136,7 +136,7 @@ fun ThemeSettings(activity: MainActivity) {
         }
     }
     Text(
-        "Changes Yap, Yap Keyboard and your widgets together.",
+        "Changes alo, alo Keyboard and your widgets together.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 8.dp)

@@ -1454,7 +1454,7 @@ public struct YapKeyboardView: View {
                         actions.onInsertText(snippet.expansion + " ")
                     }
                 },
-                emptyText: "No snippets yet. Add some in Yap.", palette: palette, height: barHeight, feedback: typing.feedback,
+                emptyText: "No snippets yet. Add some in alo.", palette: palette, height: barHeight, feedback: typing.feedback,
                 onClose: { studio.panel = nil }
             )
         case .panel(.catchUp):
@@ -2303,7 +2303,7 @@ public struct YapKeyboardView: View {
         case .talkIntoDraft:
             stripButton(control, hint: "Takes the words out of the field and into a draft") { actions.drafts?.onTalkInto() }
         case .continueInYap:
-            stripButton(control, hint: "Opens Yap, and keeps it as a draft") { actions.drafts?.onContinueInYap() }
+            stripButton(control, hint: "Opens alo, and keeps it as a draft") { actions.drafts?.onContinueInYap() }
         }
     }
 
@@ -2349,7 +2349,7 @@ public struct YapKeyboardView: View {
                 ForEach(Array(draft.actions.enumerated()), id: \.element) { index, action in
                     if index > 0, draft.actions[index - 1] != .continueInYap { barDivider }
                     if action == .continueInYap {
-                        stripButton(.continueInYap, hint: "Opens the draft in Yap") { actions.drafts?.onBar(action) }
+                        stripButton(.continueInYap, hint: "Opens the draft in alo") { actions.drafts?.onBar(action) }
                     } else {
                         barButton(
                             action.title, systemImage: nil, compact: false, isOn: action == .paste || action == .undo,
@@ -2607,7 +2607,7 @@ public struct YapKeyboardView: View {
     @ViewBuilder
     private func catchUpBody(_ summary: YapCatchUpSummary) -> some View {
         if summary.isPrivacyLocked {
-            Label("Privacy Lock is on. Turn it off in Yap to see Catch-Up.", systemImage: "lock.fill")
+            Label("Privacy Lock is on. Turn it off in alo to see Catch-Up.", systemImage: "lock.fill")
                 .font(.system(size: 13))
                 .foregroundStyle(palette.secondaryLabel)
         } else if summary.isEmpty {
@@ -2636,7 +2636,7 @@ public struct YapKeyboardView: View {
     private var snippetsDrawer: some View {
         Group {
             if snippets.isEmpty {
-                Text("No snippets yet. Add some in Yap → Settings.")
+                Text("No snippets yet. Add some in alo → Settings.")
                     .font(.system(size: 13))
                     .foregroundStyle(palette.secondaryLabel)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -2931,7 +2931,7 @@ public struct YapKeyboardView: View {
             padIdle(
                 symbol: phase.micKey.symbolName,
                 showsDot: true,
-                title: "Open Yap to Wake Mic",
+                title: "Open alo to Wake Mic",
                 caption: "One tap, then come straight back and hold to talk"
             )
         case .needsFullAccess:
@@ -2939,7 +2939,7 @@ public struct YapKeyboardView: View {
                 symbol: phase.micKey.symbolName,
                 showsDot: true,
                 title: "Allow Full Access",
-                caption: "Settings → Keyboards → Yap Keyboard"
+                caption: "Settings → Keyboards → alo Keyboard"
             )
         case .connecting:
             padProgress(caption: "Starting…")

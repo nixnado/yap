@@ -756,7 +756,7 @@ final class YapBuild7IntegrationTests: XCTestCase {
         let copied = YapDictationCompletion(outcome: nil, text: text).processed(by: studio)
         XCTAssertEqual(copied.kind, .copied)
         XCTAssertEqual(copied.title, "Copied to Clipboard · 6 words")
-        XCTAssertEqual(copied.detail, "Processed on Mac Studio · saved to Yap history")
+        XCTAssertEqual(copied.detail, "Processed on Mac Studio · saved to alo history")
         XCTAssertEqual(copied.processedOn, "Mac Studio")
         XCTAssertTrue(copied.isSuccess)
         // The banner that opens the Dynamic Island (`AlertConfiguration`).
@@ -827,7 +827,7 @@ final class YapBuild7IntegrationTests: XCTestCase {
         // (by the widget extension of an earlier build) still reads.
         let coded = try JSONDecoder().decode(YapDictationCompletion.self, from: JSONEncoder().encode(copied))
         XCTAssertEqual(coded, copied)
-        let older = #"{"kind":"copied","title":"Copied to Clipboard · 6 words","detail":"Saved to Yap history","wordCount":6}"#
+        let older = #"{"kind":"copied","title":"Copied to Clipboard · 6 words","detail":"Saved to alo history","wordCount":6}"#
         XCTAssertNil(try JSONDecoder().decode(YapDictationCompletion.self, from: Data(older.utf8)).processedOn)
     }
 

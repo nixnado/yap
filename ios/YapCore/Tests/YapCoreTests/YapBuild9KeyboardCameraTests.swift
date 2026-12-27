@@ -510,7 +510,7 @@ final class YapBuild9KeyboardCameraTests: XCTestCase {
         XCTAssertTrue(cold.showsAttentionDot)
         XCTAssertFalse(cold.isAccentFilled)
         XCTAssertNotEqual(cold.symbolName, warm.symbolName)
-        XCTAssertEqual(cold.accessibilityLabel, "Open Yap to wake the microphone")
+        XCTAssertEqual(cold.accessibilityLabel, "Open alo to wake the microphone")
 
         // Live: on the accent, whichever way it was started. Hands-free it is the one thing that
         // finishes, and says so. Held, letting go does.
@@ -587,7 +587,7 @@ final class YapBuild9KeyboardCameraTests: XCTestCase {
         // The voice-only pad shows the same symbol and the same dot.
         let pad = block(in: view, from: "private var padContent: some View {")
         XCTAssertEqual(count(of: "symbol: phase.micKey.symbolName,", in: pad), 3)
-        XCTAssertTrue(pad.contains("title: \"Open Yap to Wake Mic\","))
+        XCTAssertTrue(pad.contains("title: \"Open alo to Wake Mic\","))
         XCTAssertTrue(pad.contains("caption: \"Hold to Talk  ·  Tap for Hands-Free\""))
     }
 
@@ -969,7 +969,7 @@ final class YapBuild9KeyboardCameraTests: XCTestCase {
         )
         XCTAssertEqual(
             Stage.resolve(isWarm: false, isStarting: false, isBridgeOn: false, failureMessage: nil),
-            .failed("Yap couldn’t turn on the microphone.")
+            .failed("alo couldn’t turn on the microphone.")
         )
 
         XCTAssertEqual(Stage.ready.title, "Mic Ready")
@@ -1132,7 +1132,7 @@ final class YapBuild9KeyboardCameraTests: XCTestCase {
         XCTAssertEqual(info["CFBundleIdentifier"] as? String, "$(PRODUCT_BUNDLE_IDENTIFIER)")
         XCTAssertEqual(info["CFBundleShortVersionString"] as? String, "$(MARKETING_VERSION)")
         XCTAssertEqual(info["CFBundleVersion"] as? String, "$(CURRENT_PROJECT_VERSION)")
-        XCTAssertEqual(info["CFBundleDisplayName"] as? String, "Yap")
+        XCTAssertEqual(info["CFBundleDisplayName"] as? String, "alo")
         XCTAssertFalse((info["NSCameraUsageDescription"] as? String ?? "").isEmpty)
 
         // A locked-camera extension runs while the device is locked and cannot access the
@@ -1411,7 +1411,7 @@ final class YapBuild9KeyboardCameraTests: XCTestCase {
         let entitlements = try plist("YapShareExtension/YapShareExtension.entitlements")
         XCTAssertEqual(Array(entitlements.keys), ["com.apple.security.application-groups"])
         let info = try plist("YapShareExtension/Info.plist")
-        XCTAssertEqual(info["CFBundleDisplayName"] as? String, "Yap")
+        XCTAssertEqual(info["CFBundleDisplayName"] as? String, "alo")
         XCTAssertEqual(info["CFBundleShortVersionString"] as? String, "$(MARKETING_VERSION)")
         XCTAssertEqual(info["CFBundleVersion"] as? String, "$(CURRENT_PROJECT_VERSION)")
         let point = try XCTUnwrap(info["NSExtension"] as? [String: Any])

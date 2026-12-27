@@ -419,7 +419,7 @@ struct YapSpaceAddPinSheet: View {
                     YapSpaceEmptyMediaPickerCard(
                         symbol: "face.smiling.inverse",
                         title: "Choose Image for Cut-Out",
-                        subtitle: "Yap automatically lifts the subject off its background."
+                        subtitle: "alo automatically lifts the subject off its background."
                     )
                 }
                 .buttonStyle(.plain)

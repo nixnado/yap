@@ -695,7 +695,7 @@ final class MediaViewerModel: ObservableObject, MediaCanvasDelegate {
             panel.begin { response in
                 guard response == .OK, let url = panel.url else { return }
                 let saved = data.map { (try? $0.write(to: url, options: .atomic)) != nil } ?? false
-                self?.say(saved ? "Exported" : "Yap couldn’t save it there", symbol: saved ? "checkmark" : "exclamationmark.triangle")
+                self?.say(saved ? "Exported" : "alo couldn’t save it there", symbol: saved ? "checkmark" : "exclamationmark.triangle")
             }
         }
         start { [weak self] isCurrent in

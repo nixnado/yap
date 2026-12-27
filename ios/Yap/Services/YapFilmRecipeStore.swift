@@ -25,10 +25,10 @@ final class YapFilmRecipeStore: ObservableObject {
             case .failed: return "That file couldn't be added."
             case .refused(let failure):
                 switch failure {
-                case .oneDimensional: return "Yap needs a 3D .cube file. This one is 1D."
+                case .oneDimensional: return "alo needs a 3D .cube file. This one is 1D."
                 case .tooLarge: return "That file is over 10 MB."
-                case .badSize: return "Yap reads 3D .cube files up to 65 points a side."
-                default: return "That isn't a .cube file Yap can read."
+                case .badSize: return "alo reads 3D .cube files up to 65 points a side."
+                default: return "That isn't a .cube file alo can read."
                 }
             }
         }

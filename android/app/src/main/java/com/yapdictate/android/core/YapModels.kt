@@ -5,7 +5,7 @@ import java.util.UUID
 
 @Serializable
 enum class YapDictationSource(val wireValue: String, val displayLabel: String) {
-    APP("app", "Yap"),
+    APP("app", "alo"),
     KEYBOARD("keyboard", "Keyboard"),
     WIDGET("actionButton", "Widget"),
     TILE("actionButton", "Quick Tile"),

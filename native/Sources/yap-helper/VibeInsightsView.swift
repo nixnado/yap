@@ -3804,9 +3804,9 @@ struct VibeExportSnapshot: View {
     private var masthead: some View {
         let brandTitle: String = {
             if let subject = report.subjectName, !subject.isEmpty {
-                return "Yap · \(Self.displayName(subject))"
+                return "alo · \(Self.displayName(subject))"
             }
-            return "Yap · Voice Vibes"
+            return "alo · Voice Vibes"
         }()
         return HStack(alignment: .center) {
             HStack(spacing: 7) {

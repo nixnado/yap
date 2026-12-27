@@ -89,8 +89,8 @@ extension PhoneSyncEngine {
         switch result {
         case .compatible: return nil
         // Not "iPhone": Android syncs here too, and an old one of either shows this as it is.
-        case .peerTooOld: message = "Update Yap on this phone to sync with your Mac."
-        case .selfTooOld: message = "Update Yap on your Mac to sync with this phone."
+        case .peerTooOld: message = "Update alo on this phone to sync with your Mac."
+        case .selfTooOld: message = "Update alo on your Mac to sync with this phone."
         }
         return .json(426, YapSyncUpdateRequired(error: message, peer: mac))
     }
@@ -106,11 +106,11 @@ extension PhoneSyncEngine {
         let mac = peerInfo
         guard let updates = host.updates else {
             let report = YapMacUpdateReport(
-                status: .idle, currentVersion: host.appVersion, message: "Update Yap on your Mac itself.", peer: mac)
+                status: .idle, currentVersion: host.appVersion, message: "Update alo on your Mac itself.", peer: mac)
             return .json(starts ? 501 : 200, report)
         }
         if starts, versions.admitTrigger(now: host.now()) {
-            Log.info("phone sync: a paired iPhone asked this Mac to update Yap")
+            Log.info("phone sync: a paired iPhone asked this Mac to update alo")
             await MainActor.run { updates.checkAndInstall() }
         }
         return .json(200, await MainActor.run { updates.report(mac) })

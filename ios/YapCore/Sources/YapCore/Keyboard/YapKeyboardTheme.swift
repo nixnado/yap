@@ -154,7 +154,7 @@ public enum YapKeyboardThemeID: String, CaseIterable, Codable, Identifiable, Sen
         case .atelierBraun: return "Putty, charcoal, orange"
         case .hhkbClassic: return "Two-tone electrostatic"
         case .leicaNoctilux: return "Camera body, red Return"
-        case .editorialPaper: return "Yap’s paper and ink"
+        case .editorialPaper: return "alo’s paper and ink"
         case .matchaBotanical: return "Sage, matcha and cream"
         case .nordicSlate: return "Frost and fjord blue"
         case .kyotoClay: return "Stoneware and terracotta"

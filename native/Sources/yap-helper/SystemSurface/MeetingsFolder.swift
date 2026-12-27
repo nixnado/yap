@@ -13,6 +13,7 @@ final class MeetingsFolder {
         var stamp: String
     }
 
+    /// Named before Yap was renamed alo. It is on people's disks, so it stays what it is.
     static let standard = Paths.home.appendingPathComponent("Yap Meetings", isDirectory: true)
 
     private static let markName = "com.yap-dictate.meeting"

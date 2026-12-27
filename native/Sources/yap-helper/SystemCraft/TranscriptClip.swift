@@ -67,7 +67,7 @@ struct TranscriptClip: Equatable, Sendable {
     }
 
     /// Says when, and neither who nor what.
-    var fileName: String { "Yap \(clock.replacingOccurrences(of: ":", with: "-")).\(hasAudio ? "wav" : "md")" }
+    var fileName: String { "alo \(clock.replacingOccurrences(of: ":", with: "-")).\(hasAudio ? "wav" : "md")" }
 
     /// The same clip as it can be taken out: without its sound when nobody can say that all of what
     /// must not be in it was written down. Nil when the recording cannot be read safely.

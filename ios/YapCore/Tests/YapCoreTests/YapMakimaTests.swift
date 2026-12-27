@@ -281,7 +281,7 @@ final class YapMakimaTests: XCTestCase {
         }
         let nothing = asks([])
         XCTAssertEqual(nothing.asks, [])
-        XCTAssertEqual(nothing.note, "Makima answers from what Yap hears. Record a meeting or turn on Ambient first.")
+        XCTAssertEqual(nothing.note, "Makima answers from what alo hears. Record a meeting or turn on Ambient first.")
         XCTAssertEqual(asks([heard(0, 9)]).asks, ["What happened today?"])
         XCTAssertNil(asks([heard(0, 9)]).note)
         XCTAssertEqual(asks([heard(-1, 9)]).asks, ["Summarize yesterday"])
@@ -1278,12 +1278,12 @@ final class YapMakimaTests: XCTestCase {
         ])
         // On a Mac "Mac" and "On-Device" would be the same thing.
         XCTAssertEqual(YapMakimaPriority.allCases.map { $0.title(onMac: true) }, [
-            "Yap’s Model → Apple Intelligence", "Yap’s Model → Private Cloud Compute → Apple Intelligence",
-            "Private Cloud Compute → Yap’s Model → Apple Intelligence", "Apple Intelligence Only",
+            "alo’s Model → Apple Intelligence", "alo’s Model → Private Cloud Compute → Apple Intelligence",
+            "Private Cloud Compute → alo’s Model → Apple Intelligence", "Apple Intelligence Only",
         ])
         #if os(macOS)
-        XCTAssertEqual(YapMakimaPriority.macDevice.title, "Yap’s Model → Apple Intelligence")
-        XCTAssertEqual(YapMakimaPriority.macDevice.spoken, "Yap’s Model, then Apple Intelligence")
+        XCTAssertEqual(YapMakimaPriority.macDevice.title, "alo’s Model → Apple Intelligence")
+        XCTAssertEqual(YapMakimaPriority.macDevice.spoken, "alo’s Model, then Apple Intelligence")
         #else
         XCTAssertEqual(YapMakimaPriority.macDevice.title, "Mac → On-Device")
         XCTAssertEqual(YapMakimaPriority.macDevice.spoken, "Mac, then On-Device")

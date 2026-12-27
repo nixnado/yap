@@ -1496,7 +1496,7 @@ final class YapTypingSessionCoordinatorTests: XCTestCase {
         h.keyInterval = 0.05
         host.dropsEveryInsert = true
         h.space()
-        XCTAssertNotNil(h.coordinator.punctuation.firstManualSpace, "the first Space was typed, as far as Yap knows")
+        XCTAssertNotNil(h.coordinator.punctuation.firstManualSpace, "the first Space was typed, as far as alo knows")
         let second = h.space()
         XCTAssertFalse(second.contains(.doubleSpacePeriod))
         XCTAssertEqual(h.memory.deleteCallCount, 0, "the \"o\" is not deleted in place of a space that never arrived")

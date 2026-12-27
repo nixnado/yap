@@ -263,7 +263,7 @@ struct YapContactsView: View {
         let heard = people == 0 ? nil : YapEditorialFormat.count(people, "person", "people")
         let sort = toSort == 0 ? nil : "\(YapEditorialFormat.count(toSort, "voice")) to sort"
         let parts = [heard, sort].compactMap { $0 }
-        return parts.isEmpty ? "Your voice, who Yap has heard, and Sync History" : "Heard in your meetings: " + parts.joined(separator: " · ")
+        return parts.isEmpty ? "Your voice, who alo has heard, and Sync History" : "Heard in your meetings: " + parts.joined(separator: " · ")
     }
 }
 

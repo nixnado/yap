@@ -1426,24 +1426,24 @@ public enum YapPeerSyncError: Error, Equatable, LocalizedError, Sendable {
         case .notPaired:
             return "Pair with your Mac first."
         case .unreachable:
-            return "Couldn't reach your Mac. Check that Yap is open on it, and that both are on the same network or close together with Wi-Fi and Bluetooth on."
+            return "Couldn't reach your Mac. Check that alo is open on it, and that both are on the same network or close together with Wi-Fi and Bluetooth on."
         case .timedOut:
             return "Your Mac didn't answer in time."
         case .badResponse:
-            return "Your Mac sent something Yap couldn't read."
+            return "Your Mac sent something alo couldn't read."
         case .notYap:
-            return "That address isn't running Yap Sync."
+            return "That address isn't running alo Sync."
         case .unauthorized:
             return "Your Mac didn't accept this iPhone. Pair again."
         case .unauthenticatedRefusal:
-            return "Yap couldn't confirm that this answer came from your Mac. If you unpaired this iPhone there, pair again."
+            return "alo couldn't confirm that this answer came from your Mac. If you unpaired this iPhone there, pair again."
         case .pairingNotActive:
-            return "Open Yap on your Mac and choose Pair iPhone to show a PIN."
+            return "Open alo on your Mac and choose Pair iPhone to show a PIN."
         case .server(let status, let message):
             if let message, !message.isEmpty { return message }
             return "Your Mac answered with an error (\(status))."
         case .updateRequired:
-            return "Yap needs an update before your iPhone and Mac can sync. See Paired Computers & Sync."
+            return "alo needs an update before your iPhone and Mac can sync. See Paired Computers & Sync."
         }
     }
 }

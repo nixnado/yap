@@ -205,7 +205,7 @@ struct OnboardingFlowView: View {
             // Somebody who has one, or typed a name, goes on. Anybody else says so by skipping.
             return model.yapper.snapshot.card != nil || !YapperName.name(yapperName).isEmpty ? "Continue" : "Skip for Now"
         case .triggers:
-            return "Start Using Yap"
+            return "Start Using alo"
         }
     }
 
@@ -410,7 +410,7 @@ private struct OnboardingWelcomeStep: View {
                 OnboardingHeader(
                     title: "Private voice, everywhere",
                     subtitle: isUpgrade
-                        ? "Yap has a setup guide now. It takes a minute, and you can tap Skip if you don’t need it."
+                        ? "alo has a setup guide now. It takes a minute, and you can tap Skip if you don’t need it."
                         : "Dictate into any app, and catch up on what was said. It runs on your own devices."
                 )
             }
@@ -584,7 +584,7 @@ private struct OnboardingPermissionsStep: View {
         VStack(alignment: .leading, spacing: 24) {
             OnboardingHeader(
                 title: "Permissions",
-                subtitle: "Yap asks for what it needs and nothing else. Audio is processed on your devices and never uploaded."
+                subtitle: "alo asks for what it needs and nothing else. Audio is processed on your devices and never uploaded."
             )
 
             OnboardingCard {
@@ -603,7 +603,7 @@ private struct OnboardingPermissionsStep: View {
                     symbol: "text.bubble",
                     title: "Speech Recognition",
                     tag: "On-device fallback",
-                    detail: "Lets iOS transcribe on this iPhone when Yap's own model isn't installed.",
+                    detail: "Lets iOS transcribe on this iPhone when alo's own model isn't installed.",
                     status: permissions.speech,
                     identifier: "onboarding_permission_speech"
                 ) {
@@ -622,7 +622,7 @@ private struct OnboardingPermissionsStep: View {
                 }
             }
 
-            Text("You can change any of these later in Settings → Yap.")
+            Text("You can change any of these later in Settings → alo.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 16)
@@ -842,7 +842,7 @@ private struct OnboardingMacStep: View {
                                 .tint(YapTheme.textSecondary)
                                 .frame(width: 30)
                         }
-                        Text(sync.browseError ?? (macs.isEmpty ? "Looking for Macs running Yap…" : "Looking for more Macs running Yap…"))
+                        Text(sync.browseError ?? (macs.isEmpty ? "Looking for Macs running alo…" : "Looking for more Macs running alo…"))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -902,7 +902,7 @@ private struct OnboardingMacStep: View {
                 .accessibilityIdentifier("onboarding_pair_by_address")
             }
 
-            Text(connectError ?? "On your Mac, open Yap → Settings → iPhone Sync and choose Pair iPhone to show a 6-digit PIN.")
+            Text(connectError ?? "On your Mac, open alo → Settings → iPhone Sync and choose Pair iPhone to show a 6-digit PIN.")
                 .font(.footnote)
                 .foregroundStyle(connectError == nil ? YapTheme.textSecondary : YapTheme.danger)
                 .padding(.horizontal, 16)
@@ -1052,20 +1052,20 @@ private struct OnboardingTriggersStep: View {
                     number: 1,
                     symbol: "lock.iphone",
                     title: "Lock Screen Shortcut",
-                    detail: "Touch and hold the Lock Screen, tap Customize, and search for Yap, and put Dictate or Record Meeting in a corner. Each toggles like Flashlight."
+                    detail: "Touch and hold the Lock Screen, tap Customize, and search for alo, and put Dictate or Record Meeting in a corner. Each toggles like Flashlight."
                 )
                 OnboardingDivider()
                 TriggerRow(
                     number: 2,
                     symbol: "button.horizontal.top.press",
                     title: "Action Button",
-                    detail: "In Settings → Action Button, swipe to Controls, search for Yap and choose Dictate. Press to talk, press again to finish."
+                    detail: "In Settings → Action Button, swipe to Controls, search for alo and choose Dictate. Press to talk, press again to finish."
                 )
                 OnboardingDivider()
                 TriggerRow(
                     number: 3,
                     symbol: "keyboard",
-                    title: "Yap Keyboard",
+                    title: "alo Keyboard",
                     detail: keyboardDetail
                 ) {
                     keyboardStatus
@@ -1091,11 +1091,11 @@ private struct OnboardingTriggersStep: View {
     private var keyboardDetail: String {
         switch model.keyboardSetup {
         case .ready:
-            return "Switch to Yap with the globe key in any app, then tap the microphone."
+            return "Switch to alo Keyboard with the globe key in any app, then tap the microphone."
         case .needsFullAccess:
-            return "Almost there: in Settings → Keyboards → Yap, turn on Allow Full Access so it can reach Yap's microphone."
+            return "Almost there: in Settings → Keyboards → alo Keyboard, turn on Allow Full Access so it can reach alo's microphone."
         case .notAdded:
-            return "In Settings → Keyboards, add Yap and turn on Allow Full Access. Then it dictates in any app."
+            return "In Settings → Keyboards, add alo Keyboard and turn on Allow Full Access. Then it dictates in any app."
         }
     }
 

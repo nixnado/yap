@@ -388,7 +388,7 @@ public final class YapperModel: ObservableObject, @unchecked Sendable {
         case YapperBook.Failure.full: return "There’s no room for more."
         case YapperBook.Failure.emptyName, YapperVault.Failure.emptyName: return "Type a name."
         case YapperBook.Failure.unknown: return "They’re not a contact any more."
-        case YapperID.Failure.unsupportedVersion: return "This was made by a newer Yap. Update Yap to open it."
+        case YapperID.Failure.unsupportedVersion: return "This was made by a newer alo. Update alo to open it."
         case is YapperID.Failure: return "That isn’t a valid Yapper ID."
         case YapperRecovery.Failure.weakPassphrase:
             return "Use a longer passphrase: \(YapperRecovery.minPassphraseLength) characters or more, not all the same."

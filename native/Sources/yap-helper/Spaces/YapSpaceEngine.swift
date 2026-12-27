@@ -22,7 +22,7 @@ public enum YapSplatPhotoChoice: String, Codable, CaseIterable, Sendable {
     public var explanation: String {
         switch self {
         case .keepEncrypted: return "On this Mac only. A better trainer can rebuild the room from them later."
-        case .discard: return "Yap keeps the 3D room and none of its photos."
+        case .discard: return "alo keeps the 3D room and none of its photos."
         }
     }
 }

@@ -76,11 +76,11 @@ data class SpeechPolicy(
             LocalSpeechProblem.Failed -> "Offline speech stopped working"
         }
         val ways = buildList {
-            if (problem.lasting) add("get offline speech in Yap Settings → On-device AI & Voices") else add("try again in a moment")
+            if (problem.lasting) add("get offline speech in alo Settings → On-device AI & Voices") else add("try again in a moment")
             if (macCanHelp) add("pair your Mac")
             if (!privateField) add("allow cloud recognition in Dictation & Formatting")
         }
-        val stopped = if (privateField) "Yap never uses the cloud in a private field" else "Yap didn't send your voice to the cloud"
+        val stopped = if (privateField) "alo never uses the cloud in a private field" else "alo didn't send your voice to the cloud"
         val list = if (ways.size < 2) ways.joinToString() else ways.dropLast(1).joinToString(", ") + ", or " + ways.last()
         return "$what. $stopped. ${list.replaceFirstChar { it.uppercase() }}."
     }

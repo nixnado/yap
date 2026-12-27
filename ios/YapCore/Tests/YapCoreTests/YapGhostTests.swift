@@ -458,10 +458,10 @@ final class YapGhostTests: XCTestCase {
 
     func testItSaysNeitherWhoNorHowMany() {
         XCTAssertEqual(YapGhostCopy.ambientPaused, "Ambient paused — Ghost Mode active nearby")
-        XCTAssertEqual(YapGhostCopy.announcing, "Announcing to nearby Yap devices")
+        XCTAssertEqual(YapGhostCopy.announcing, "Announcing to nearby alo devices")
         XCTAssertEqual(YapGhostDuration.allCases.map(\.label), ["1 hr", "2 hrs", "Until off"])
         let state = YapGhostState(active: true, expiresAt: at(60))
-        XCTAssertEqual(YapGhostCopy.status(state, at: at(0)) { _ in "3 PM" }, "Announcing to nearby Yap devices until 3 PM")
+        XCTAssertEqual(YapGhostCopy.status(state, at: at(0)) { _ in "3 PM" }, "Announcing to nearby alo devices until 3 PM")
         XCTAssertEqual(YapGhostCopy.status(state, at: at(61)) { _ in "3 PM" }, "Off")
     }
 

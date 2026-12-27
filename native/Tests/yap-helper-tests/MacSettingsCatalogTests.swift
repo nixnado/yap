@@ -45,7 +45,7 @@ final class MacSettingsCatalogTests: XCTestCase {
 
     func testTheSidebarHasFourGroupsOfPages() {
         typealias Group = AppStore.SettingsGroup
-        XCTAssertEqual(Group.allCases.map(\.title), ["Dictate", "Listen & Speak", "Connect", "Yap"])
+        XCTAssertEqual(Group.allCases.map(\.title), ["Dictate", "Listen & Speak", "Connect", "alo"])
         XCTAssertEqual(Group.allCases.map(\.categories), [
             [.shortcuts, .dictation, .vocabulary], [.meetings, .ambient, .voice], [.devices, .agents],
             [.appearance, .models, .general],

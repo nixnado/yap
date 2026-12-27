@@ -210,7 +210,7 @@ private fun NoteWall(
                 Icon(Icons.AutoMirrored.Rounded.StickyNote2, null, Modifier.size(44.dp), tint = colors.primary)
                 Text("Nothing here yet", Modifier.padding(top = 14.dp), style = MaterialTheme.typography.titleLarge, color = colors.onSurface)
                 Text(
-                    "Start one here, or from any app: tap the note on your Yap Keyboard and write right over what you're looking at.",
+                    "Start one here, or from any app: tap the note on your alo Keyboard and write right over what you're looking at.",
                     Modifier.padding(top = 6.dp),
                     style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center

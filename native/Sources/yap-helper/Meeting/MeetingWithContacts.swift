@@ -56,7 +56,7 @@ struct MeetingWithContactsRow: View {
 
     private var words: Words {
         // Nobody's name, and not that there is somebody.
-        if isLocked { return Words(line: "Off while Yap is locked", action: "") }
+        if isLocked { return Words(line: "Off while alo is locked", action: "") }
         if session.isSeated {
             return Words(title: session.title, line: session.isOut ? "Sitting out" : session.seats.count == 1 ? "Waiting for the others" : "\(session.present.count) here", action: "Open", isLive: true)
         }
@@ -157,7 +157,7 @@ struct MeetingWithContactsSheet: View {
                 MainActor.assumeIsolated { mesh.beVisible() }
             }
         case .noContacts:
-            nobody("person.2", "No Contacts Yet", "Add the people you meet. You both need Yap.", "My Yapper ID…") {
+            nobody("person.2", "No Contacts Yet", "Add the people you meet. You both need alo.", "My Yapper ID…") {
                 onClose()
                 mesh.onOpenIdentity()
             }
@@ -195,9 +195,9 @@ struct MeetingWithContactsSheet: View {
                     if circle.obstacle == .notLooking {
                         LabeledContent {
                             Button("Be Visible") { mesh.startChatting() }.buttonStyle(MatteButtonStyle())
-                        } label: { Text("Yap isn’t looking for people nearby.") }
+                        } label: { Text("alo isn’t looking for people nearby.") }
                     } else if circle.near.isEmpty {
-                        Text("Nobody you know is nearby yet. They need Yap open.").foregroundStyle(.secondary)
+                        Text("Nobody you know is nearby yet. They need alo open.").foregroundStyle(.secondary)
                     }
                     ForEach(circle.teams) { team in
                         let members = circle.members(of: team).map(\.id)

@@ -57,7 +57,7 @@ struct YapSilentReceiptStrip: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Yap wrote: \(edit.inserted)")
+        .accessibilityLabel("alo wrote: \(edit.inserted)")
         .accessibilityHint("Delete brings back what you typed")
     }
 

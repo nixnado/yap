@@ -200,11 +200,11 @@ extension HookEvent {
         case .voiceCommand:
             let rule = VoiceCommandRule(id: "test-rule", phrase: "log that", action: .hook)
             return .voiceCommand(
-                rule: rule, remainingText: "This is a test dictation from Yap.", appBundleID: "com.apple.TextEdit",
+                rule: rule, remainingText: "This is a test dictation from alo.", appBundleID: "com.apple.TextEdit",
                 delivered: true, now: now)
         case .dictationAnalyzed:
             return .dictationAnalyzed(
-                historyAt: HookClock.string(from: now), text: "This is a test dictation from Yap.",
+                historyAt: HookClock.string(from: now), text: "This is a test dictation from alo.",
                 appBundleID: "com.apple.TextEdit", emotion: "neutral", emotionScore: 0.82, isYou: true,
                 otherSpeaker: nil, sent: false, now: now)
         case .privacyForgotten:

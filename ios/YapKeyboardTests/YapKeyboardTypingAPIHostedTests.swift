@@ -606,7 +606,7 @@ final class YapKeyboardTypingAPIHostedTests: XCTestCase {
         field.textContentType = .oneTimeCode
         host.controller.textDidChange(nil)
         XCTAssertNil(host.viewModel.pendingText)
-        XCTAssertEqual(host.viewModel.note, "Not Typed Here · Still in Yap")
+        XCTAssertEqual(host.viewModel.note, "Not Typed Here · Still in alo")
         XCTAssertEqual(field.text, "")
     }
 

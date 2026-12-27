@@ -20,7 +20,7 @@ struct YapGhostControl: ControlWidget {
             .tint(.orange)
         }
         .displayName("Ghost Mode")
-        .description("Ask Yap devices around you not to record you, for an hour.")
+        .description("Ask alo devices around you not to record you, for an hour.")
     }
 
     struct Provider: ControlValueProvider {

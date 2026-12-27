@@ -504,7 +504,7 @@ final class YapGhostRadioTests: XCTestCase {
         let (radio, hardware) = ready(), ghost = session(radio)
         func status() -> String { YapGhostCopy.status(ghost.state, reach: ghost.reach, at: clock.date) { _ in "3 PM" } }
         ghost.turnOn(for: .oneHour)
-        XCTAssertEqual(status(), "Announcing to nearby Yap devices until 3 PM")
+        XCTAssertEqual(status(), "Announcing to nearby alo devices until 3 PM")
         hardware.say(.power(.resetting))
         XCTAssertEqual(status(), "Waiting for Bluetooth")
         hardware.say(.power(.off))

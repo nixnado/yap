@@ -665,7 +665,7 @@ struct KeyboardSandboxView: View {
             .frame(minHeight: 168, maxHeight: 220)
             .overlay(alignment: .topLeading) {
                 if sandbox.liveText.isEmpty {
-                    Text("Tap here to bring up the keyboard. Touch and hold the Globe key to switch to Yap.")
+                    Text("Tap here to bring up the keyboard. Touch and hold the Globe key to switch to alo Keyboard.")
                         .foregroundStyle(.tertiary)
                         .padding(12)
                         .allowsHitTesting(false)
@@ -780,14 +780,14 @@ struct KeyboardSandboxView: View {
 
     private static func keyboardStatus(_ setup: YapKeyboardSetupState) -> String {
         switch setup {
-        case .notAdded: return "Yap Keyboard Isn’t Added"
-        case .needsFullAccess, .ready: return "Yap Keyboard Is Added"
+        case .notAdded: return "alo Keyboard Isn’t Added"
+        case .needsFullAccess, .ready: return "alo Keyboard Is Added"
         }
     }
 
     private static func fullAccessStatus(_ setup: YapKeyboardSetupState) -> String {
         switch setup {
-        case .notAdded: return "Settings → Keyboards → turn on Yap Keyboard"
+        case .notAdded: return "Settings → Keyboards → turn on alo Keyboard"
         case .needsFullAccess: return "Full Access is off: voice needs it"
         case .ready: return "Full Access is on"
         }
@@ -886,7 +886,7 @@ struct KeyboardSandboxView: View {
         } header: {
             Text("Preview")
         } footer: {
-            Text("Native Keyboard is the default. Which one other apps get is set in Settings → Keyboard. Needs Wake shows the keys as they are before Yap has the microphone.")
+            Text("Native Keyboard is the default. Which one other apps get is set in Settings → Keyboard. Needs Wake shows the keys as they are before alo has the microphone.")
         }
     }
 
@@ -971,7 +971,7 @@ struct KeyboardSandboxView: View {
             .accessibilityIdentifier("keyboard_sandbox_bridge_status")
         } footer: {
             if sandbox.mode == .live {
-                Text("With the bridge on, hold the Mic key and talk. Off, one tap on it opens Yap to wake the microphone, and you come straight back.")
+                Text("With the bridge on, hold the Mic key and talk. Off, one tap on it opens alo to wake the microphone, and you come straight back.")
             }
         }
     }
@@ -1120,7 +1120,7 @@ struct KeyboardSandboxView: View {
             model.cancelDictation()
         case .wakeHost:
             // In another app this is where the keyboard opens Yap. Here Yap is in front.
-            sandbox.flash("Opens Yap to wake the mic")
+            sandbox.flash("Opens alo to wake the mic")
         case .openSettings, .none:
             break
         }

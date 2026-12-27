@@ -22,7 +22,7 @@ struct YapPrivacyLockDetailView: View {
             }
 
             Section {
-                fact("eye.slash", "Hidden", "Transcripts, summaries, photos, and covers, in Yap, Yap Keyboard, widgets, and Live Activities.")
+                fact("eye.slash", "Hidden", "Transcripts, summaries, photos, and covers, in alo, alo Keyboard, widgets, and Live Activities.")
                 fact("speaker.slash", "Stopped", "Read Aloud and meeting playback.")
                 fact("arrow.up.forward.circle", "Not sent", "What you dictate and what is heard around you. Saved meetings, to be named or summed up.")
                 fact("checkmark.circle", "Still works", "Dictation, on this iPhone. Syncing with your primary Mac.")
@@ -42,7 +42,7 @@ struct YapPrivacyLockDetailView: View {
             } header: {
                 Text("Allow While Locked")
             } footer: {
-                Text("Only for what you dictate, never for Ambient Listening, meetings, or anything saved. With both off, no audio leaves this iPhone while Privacy Lock is on.\n\nIf Yap can’t read its settings, it acts as if Privacy Lock is on and both of these are off.")
+                Text("Only for what you dictate, never for Ambient Listening, meetings, or anything saved. With both off, no audio leaves this iPhone while Privacy Lock is on.\n\nIf alo can’t read its settings, it acts as if Privacy Lock is on and both of these are off.")
             }
         }
         .yapSettingsPage()

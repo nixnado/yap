@@ -52,7 +52,7 @@ public enum YapDictationSource: String, Codable, Sendable {
 
     public var displayLabel: String {
         switch self {
-        case .app, .simulatorDemo: return "Yap"
+        case .app, .simulatorDemo: return "alo"
         case .keyboard: return "Keyboard"
         case .actionButton: return "Action Button"
         case .mac: return "Mac"
@@ -566,7 +566,7 @@ public struct YapCatchUpSummary: Codable, Equatable, Sendable {
         guard !bullets.isEmpty else {
             return "No spoken turns captured in the last \(window.displayTitle)."
         }
-        let header = "Yap Catch-Up (Last \(window.shortLabel)) · \(headline)"
+        let header = "alo Catch-Up (Last \(window.shortLabel)) · \(headline)"
         guard let card = digest?.card, !card.isEmpty else {
             return "\(header)\n" + bullets.map { "• \($0)" }.joined(separator: "\n")
         }

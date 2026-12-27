@@ -163,7 +163,7 @@ struct NotePageView: View {
                     .contentTransition(.numericText())
                     .accessibilityIdentifier("note_progress")
             } else if let draft = editing.draft {
-                Text(draft.state == .done ? "Done Draft" : "Draft · Ready on Yap Keyboard")
+                Text(draft.state == .done ? "Done Draft" : "Draft · Ready on alo Keyboard")
                     .accessibilityIdentifier("note_draft")
             }
         }

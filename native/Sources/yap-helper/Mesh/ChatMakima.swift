@@ -250,11 +250,11 @@ struct ChatMakimaStart: View {
         VStack(spacing: 8) {
             ChatAvatar(card: YapMakima.card, size: 52)
             Text("Makima").font(.system(size: 15, weight: .semibold))
-            YapperHint("Ask about anything Yap heard, or that you saved or photographed, and go on from there. Every answer shows where it’s from.")
+            YapperHint("Ask about anything alo heard, or that you saved or photographed, and go on from there. Every answer shows where it’s from.")
                 .multilineTextAlignment(.center).frame(maxWidth: 320)
             if let note = suggestions?.note { YapperHint(note).multilineTextAlignment(.center).frame(maxWidth: 320) }
             if !hasWriter {
-                YapperHint("To talk, Makima needs Apple Intelligence or Yap’s language model. Until then she shows the lines that fit.")
+                YapperHint("To talk, Makima needs Apple Intelligence or alo’s language model. Until then she shows the lines that fit.")
                     .multilineTextAlignment(.center).frame(maxWidth: 320)
             }
             ForEach(suggestions?.asks ?? [], id: \.self) { text in

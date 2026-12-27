@@ -75,7 +75,7 @@ fun HapticsLab(activity: MainActivity) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Haptics", style = MaterialTheme.typography.titleMedium, color = colors.primary)
-                    Text("Every moment in Yap has its own feel.", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                    Text("Every moment in alo has its own feel.", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                 }
                 Switch(settings.hapticFeedbackEnabled, { v -> repo.updateSettings { it.copy(hapticFeedbackEnabled = v) } })
             }

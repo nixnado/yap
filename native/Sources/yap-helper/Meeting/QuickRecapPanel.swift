@@ -619,8 +619,8 @@ struct QuickRecapPanelView: View {
                         .foregroundStyle(.primary)
                     Text(
                         lockedCount == 1
-                            ? "1 recent Ambient moment is encrypted with your Secure Enclave. Unlock with Touch ID in Yap to read it."
-                            : "\(lockedCount) recent Ambient moments are encrypted with your Secure Enclave. Unlock with Touch ID in Yap to read them."
+                            ? "1 recent Ambient moment is encrypted with your Secure Enclave. Unlock with Touch ID in alo to read it."
+                            : "\(lockedCount) recent Ambient moments are encrypted with your Secure Enclave. Unlock with Touch ID in alo to read them."
                     )
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
@@ -634,7 +634,7 @@ struct QuickRecapPanelView: View {
                 Button {
                     model.onOpenInYap?()
                 } label: {
-                    Label("Open & Unlock in Yap", systemImage: "touchid")
+                    Label("Open & Unlock in alo", systemImage: "touchid")
                         .font(.system(size: 12, weight: .medium))
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
@@ -951,7 +951,7 @@ struct QuickRecapPanelView: View {
             Button {
                 model.onOpenInYap?()
             } label: {
-                Label("Open in Yap", systemImage: "arrow.up.right")
+                Label("Open in alo", systemImage: "arrow.up.right")
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(Palette.accent)
                     .padding(.horizontal, 10)

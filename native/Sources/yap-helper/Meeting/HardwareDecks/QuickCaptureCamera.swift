@@ -61,10 +61,10 @@ final class QuickCaptureCamera: NSObject, ObservableObject, @unchecked Sendable 
             switch self {
             case .idle, .starting: return "Starting the camera…"
             case .live: return ""
-            case .needsPermission: return "Yap needs your permission to use the camera."
-            case .denied: return "Camera access is off for Yap. Turn it on in System Settings › Privacy & Security › Camera."
+            case .needsPermission: return "alo needs your permission to use the camera."
+            case .denied: return "Camera access is off for alo. Turn it on in System Settings › Privacy & Security › Camera."
             case .noCamera: return "No camera is connected."
-            case .unsupported: return "This build of Yap can’t use the camera. Rebuild the app to add camera access."
+            case .unsupported: return "This build of alo can’t use the camera. Rebuild the app to add camera access."
             case .failed: return "The camera couldn’t be started."
             }
         }
@@ -642,9 +642,9 @@ extension AppStore {
                 case .cancelled:
                     break
                 case .permissionDenied:
-                    self.attachments.say("Allow Yap to record the screen in System Settings › Privacy & Security › Screen & System Audio Recording, then try again.", isError: true)
+                    self.attachments.say("Allow alo to record the screen in System Settings › Privacy & Security › Screen & System Audio Recording, then try again.", isError: true)
                 case .failed:
-                    self.attachments.say("Yap couldn’t grab the screen.", isError: true)
+                    self.attachments.say("alo couldn’t grab the screen.", isError: true)
                 }
             }
         }

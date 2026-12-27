@@ -32,7 +32,7 @@ final class PersonalVoiceReader {
             case .notAllowed: return ("Personal Voice isn’t allowed yet", "Settings → Read Aloud & MAKIMA")
             case .noVoice: return ("No Personal Voice on this Mac", "Make one in System Settings → Accessibility")
             case .onCall: return ("Not during a call", "Personal Voice stays silent")
-            case .callUnknown: return ("Personal Voice stays silent", "Yap can’t tell if you’re on a call")
+            case .callUnknown: return ("Personal Voice stays silent", "alo can’t tell if you’re on a call")
             case .nothingToRead: return ("Nothing to read", nil)
             case .locked: return ("Personal Voice stays silent", "Privacy Lock, the Ambient Vault or this Mac is locked")
             }

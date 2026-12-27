@@ -263,7 +263,7 @@ private fun Header(ime: YapInputMethodService, paper: NotePaper, papers: PaperPi
             }
         }
 
-        HeaderButton(Icons.Rounded.OpenInFull, "Open in Yap", ink.text) { ime.openNoteInApp() }
+        HeaderButton(Icons.Rounded.OpenInFull, "Open in alo", ink.text) { ime.openNoteInApp() }
         HeaderButton(Icons.Rounded.ArrowUpward, "Put in the app", ink.text) { ime.sendNote() }
     }
     PaperRow(papers, Modifier.matchParentSize().padding(horizontal = 6.dp, vertical = 2.dp))

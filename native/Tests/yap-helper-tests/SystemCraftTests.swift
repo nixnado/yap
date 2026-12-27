@@ -698,7 +698,7 @@ final class SystemCraftTests: XCTestCase {
         let url = repository.appendingPathComponent("native/Resources/InfoPlist.d/services.plist")
         let services = try XCTUnwrap(NSDictionary(contentsOf: url)?["NSServices"] as? [[String: Any]])
         XCTAssertEqual(services.compactMap { ($0["NSMenuItem"] as? [String: String])?["default"] },
-                       ["Rewrite with Yap", "Read Aloud in Yap", "Pin Selection to Active Meeting", "Transcribe File in Yap"])
+                       ["Rewrite with alo", "Read Aloud in alo", "Pin Selection to Active Meeting", "Transcribe File in alo"])
         let provider = MacServicesProvider(MacServices(MacSystemActions()))
         for service in services {
             let message = try XCTUnwrap(service["NSMessage"] as? String)
@@ -806,7 +806,7 @@ final class SystemCraftTests: XCTestCase {
         XCTAssertEqual(promise.pasteboardPropertyList(forType: TranscriptClipPromise.markdownType) as? String,
                        "**Ada · 00:10**\n\n> The budget is final.\n")
         let name = promise.filePromiseProvider(promise, fileNameForType: promise.fileType)
-        XCTAssertEqual(name, "Yap 00-10.wav")
+        XCTAssertEqual(name, "alo 00-10.wav")
         let file = tmp.appendingPathComponent(name)
         try promise.fulfil(at: file)
         XCTAssertEqual(try seconds(file), 4, accuracy: 0.05)

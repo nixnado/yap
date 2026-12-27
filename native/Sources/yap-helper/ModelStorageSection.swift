@@ -118,7 +118,7 @@ struct ModelStorageSection: View {
                     Image(systemName: "internaldrive.fill")
                         .font(.system(size: 13))
                         .foregroundStyle(Palette.accent)
-                    Text("\(ModelTierRecommender.formatGB(totalUsed)) used by Yap models")
+                    Text("\(ModelTierRecommender.formatGB(totalUsed)) used by alo models")
                         .onOneLine()
                         .font(.system(size: 13, weight: .semibold).monospacedDigit())
                 }

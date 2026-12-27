@@ -26,7 +26,7 @@ final class YapPeopleModel: ObservableObject {
     }
 
     /// Something short enough to read, and long enough.
-    static let sentence = "Hi, it’s me. I’m reading this out loud so that Yap knows my voice, in a quiet room or in a noisy one."
+    static let sentence = "Hi, it’s me. I’m reading this out loud so that alo knows my voice, in a quiet room or in a noisy one."
 
     @Published private(set) var contents = YapPeopleContents()
     /// `contents` is what the files say. Until then nobody in it does not mean that there is nobody.
@@ -449,7 +449,7 @@ final class YapPeopleModel: ObservableObject {
     func startBoost() {
         guard !isLocked, !boost.isBusy, canBoost, let speech else { return }
         guard !isMicrophoneInUse() else {
-            boost = .failed("Yap is using the microphone. Stop that first.")
+            boost = .failed("alo is using the microphone. Stop that first.")
             return
         }
         player.stop()
@@ -462,7 +462,7 @@ final class YapPeopleModel: ObservableObject {
             guard let self, !Task.isCancelled else { return }
             defer { if !Task.isCancelled { self.boostStep = nil } }
             guard isAllowed else {
-                self.boost = .failed("Allow the microphone for Yap in iOS Settings.")
+                self.boost = .failed("Allow the microphone for alo in iOS Settings.")
                 return
             }
             // Yap is not active again the moment the question is gone.
@@ -489,7 +489,7 @@ final class YapPeopleModel: ObservableObject {
                     // A dictation or a meeting was started: the microphone is theirs.
                     recorder.cancel()
                     self.recorder = nil
-                    self.boost = .failed("Yap needed the microphone for something else. Try again.")
+                    self.boost = .failed("alo needed the microphone for something else. Try again.")
                     return
                 }
             }
@@ -508,7 +508,7 @@ final class YapPeopleModel: ObservableObject {
         self.scene = scene
         guard boostStep?.mustStop(scene: scene, isPrivacyLocked: isLocked) == true else { return }
         cancelBoost()
-        boost = .failed("Stopped, because Yap was no longer in front. Nothing was kept.")
+        boost = .failed("Stopped, because alo was no longer in front. Nothing was kept.")
     }
 
     func cancelBoost() {
@@ -532,7 +532,7 @@ final class YapPeopleModel: ObservableObject {
         await YapMobileDiarizer.shared.end(meeting: id)
         guard !Task.isCancelled, !isLocked else { return }
         guard let voice, voice.engine == .neural else {
-            boost = .failed("Yap couldn’t make out a voice. Try again somewhere quieter.")
+            boost = .failed("alo couldn’t make out a voice. Try again somewhere quieter.")
             return
         }
         guard let result = attempt({ try library.boost(voice.vector, speechSeconds: speechSeconds) }) else {
@@ -540,7 +540,7 @@ final class YapPeopleModel: ObservableObject {
             return
         }
         if case .keptOut = result {
-            boost = .failed("That didn’t sound like the voice Yap knows as you, so nothing was changed.")
+            boost = .failed("That didn’t sound like the voice alo knows as you, so nothing was changed.")
         } else {
             boost = .done
             onVoicesChanged(false)

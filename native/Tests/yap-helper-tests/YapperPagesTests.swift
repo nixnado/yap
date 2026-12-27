@@ -318,9 +318,9 @@ final class YapperPagesTests: XCTestCase {
     func testThePagesSayWhatWasAgreed() throws {
         let page = try source("YapperID/YapperPage.swift")
         for words in [
-            "Two Yapper IDs", #"numbered(1, "Open Yap on \(name)")"#, #"numbered(2, "Choose the one to keep")"#,
+            "Two Yapper IDs", #"numbered(1, "Open alo on \(name)")"#, #"numbered(2, "Choose the one to keep")"#,
             #"numbered(3, "Click Allow here when both show the same four digits")"#, #"Text("Waiting for \(name)…")"#,
-            #"Button("Check Again") { desk.ask() }"#, "Let them scan this with Yap on an iPhone.", ".frame(width: 148, height: 148)",
+            #"Button("Check Again") { desk.ask() }"#, "Let them scan this with alo on an iPhone.", ".frame(width: 148, height: 148)",
             #"Text("Share Card…")"#, #"Button("Copy Link") { copy(share.webLink) }"#, #"Text("AirDrop File…")"#, #"Menu("Add Contact")"#,
             #"Button("Open .yapper File…", action: openFile)"#, "Who Can Find You",
             "Your card has your name and your public keys. Never your photo, your voice or your contacts. Whoever gets it can pass it on.",
@@ -339,7 +339,7 @@ final class YapperPagesTests: XCTestCase {
         let setup = try source("People/MeAvatar.swift")
         for words in [
             "Your Card", "Who Can Find You", "You’re Set", "I already have one", "Everyone", "Contacts Only", "Nobody for Now", "Add Your First Contact", "Make a Recovery Kit…",
-            "Yap has no server. Messages go straight between your devices and nearby Yaps. Everyone is on by default so people nearby can find you right away, with no extra battery use.",
+            "alo has no server. Messages go straight between your devices and nearby alo devices. Everyone is on by default so people nearby can find you right away, with no extra battery use.",
             #""Found your Yapper ID on \($0). Your contacts and teams come with it.""#, "@State private var name = CollabNames.defaultDisplayName",
         ] { XCTAssertTrue(setup.contains(words), words) }
         XCTAssertTrue(setup.contains("if chosenReach.givesConsent { store.mesh.choose(chosenReach) } else { store.mesh.answerNearby() }"))
@@ -358,7 +358,7 @@ final class YapperPagesTests: XCTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let rig = try rig(name: "Raj Sharma", contacts: ["Maya Rao", "Dev Patel", "Sana", "Noor Aziz"], near: 3)
         await eventually("chats with people") { rig.mesh.hasIdentity }
-        _ = await rig.model.edit(name: "Raj Sharma", tagline: "Building Yap", color: 0, monogram: "RS")
+        _ = await rig.model.edit(name: "Raj Sharma", tagline: "Building alo", color: 0, monogram: "RS")
         rig.mesh.choose(.contactsOnly)
         rig.chats.setShown(true)
         await eventually("three near") { rig.mesh.status.linked.count == 3 }

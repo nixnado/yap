@@ -125,7 +125,7 @@ struct YapLockedCaptureReview: View {
                         .accessibilityIdentifier("locked_camera_review_place")
                 }
                 Spacer()
-                Text("In Yap after unlock")
+                Text("In alo after unlock")
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(.white.opacity(0.7))
                     .padding(.bottom, 12)

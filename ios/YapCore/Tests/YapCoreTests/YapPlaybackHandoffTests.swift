@@ -158,7 +158,7 @@ final class YapPlaybackHandoffTests: XCTestCase {
 
         playhead.position.send(93.5)
         publisher.userActivityWillSave(activity)
-        XCTAssertEqual(activity.title, "Yap Meeting")
+        XCTAssertEqual(activity.title, "alo Meeting")
         XCTAssertEqual(Set((activity.userInfo ?? [:]).keys), ["meetingID", "offsetSeconds", "v"])
         XCTAssertEqual(decode(activity.userInfo), YapPlaybackHandoff(meetingID: Self.id, offsetSeconds: 93.5))
         publisher.withdraw()

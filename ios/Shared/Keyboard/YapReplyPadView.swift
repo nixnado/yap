@@ -149,7 +149,7 @@ private struct YapReplyPad: View {
                 Text(isPrivate ? "What You Copied Looks Private" : "Copy a Message First")
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(palette.label)
-                Text(isPrivate ? "Yap doesn’t read passwords or codes." : "Then tap Reply to answer it here.")
+                Text(isPrivate ? "alo doesn’t read passwords or codes." : "Then tap Reply to answer it here.")
                     .font(.system(size: 13))
             }
             .foregroundStyle(palette.secondaryLabel)

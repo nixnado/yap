@@ -35,7 +35,7 @@ enum MakimaCLI {
             guard let reply = MeetingIPC.send(.init(command: "makima-status")), reply.ok,
                   let data = reply.message?.data(using: .utf8),
                   let status = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                throw HookStoreError(message: "MAKIMA status unavailable. Start or update Yap.")
+                throw HookStoreError(message: "MAKIMA status unavailable. Start or update alo.")
             }
             return status
         }

@@ -46,8 +46,8 @@ internal enum class Credit(val title: String, val about: String, val asset: Stri
     Voices("Telling voices apart", "3D-Speaker and sherpa-onnx (Apache 2.0), ONNX Runtime (MIT)", "models/ATTRIBUTION.txt"),
     Libraries("Libraries", "AndroidX, Kotlin, Google Play services, ML Kit and the MIT License", "licenses/LIBRARIES.txt"),
     // These two are the repository's own, copied in by app/build.gradle.kts.
-    Notice("Notices for all of Yap", "Everything Yap is built on, on every device", "licenses/NOTICE"),
-    License("Apache License 2.0", "Yap's own license, and that of much of the above", "licenses/LICENSE"),
+    Notice("Notices for all of alo", "Everything alo is built on, on every device", "licenses/NOTICE"),
+    License("Apache License 2.0", "alo's own license, and that of much of the above", "licenses/LICENSE"),
 }
 
 /** Settings → About & Licenses. */
@@ -56,10 +56,10 @@ internal fun AboutAndLicenses() {
     val colors = MaterialTheme.colorScheme
     Surface(shape = RoundedCornerShape(30.dp), color = colors.surfaceContainerLow) {
         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Yap for Android", style = MaterialTheme.typography.titleLarge)
+            Text("alo for Android", style = MaterialTheme.typography.titleLarge)
             Text("Version ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
             Text(
-                "Copyright 2026 Raj Sharma. Open source, under the Apache License 2.0. Yap stands on the work of the people below.",
+                "Copyright 2026 Raj Sharma. Open source, under the Apache License 2.0. alo stands on the work of the people below.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurfaceVariant
             )

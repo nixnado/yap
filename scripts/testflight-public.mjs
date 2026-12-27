@@ -92,7 +92,7 @@ function readWhatsNew() {
   const changelog = readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8')
   const header = `## ${pkg.version}`
   const start = changelog.indexOf(header)
-  if (start === -1) return `Yap iOS update (${pkg.version})`
+  if (start === -1) return `alo iOS update (${pkg.version})`
   const rest = changelog.slice(start)
   const next = rest.indexOf('\n## ', header.length)
   const section = (next === -1 ? rest : rest.slice(0, next))

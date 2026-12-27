@@ -156,7 +156,7 @@ class YapPillWidget : GlanceAppWidget() {
                 Spacer(GlanceModifier.width(10.dp))
                 Column(GlanceModifier.defaultWeight()) {
                     Text(
-                        text = "Tap to Yap",
+                        text = "Tap to talk",
                         maxLines = 1,
                         style = TextStyle(
                             color = text,
@@ -298,7 +298,7 @@ class YapDashboardWidget : GlanceAppWidget() {
                     .clickable(quickDictate)
             ) {
                 Text(
-                    text = last?.formattedText ?: "Tap the mic and start talking. Yap cleans it up and copies it for you.",
+                    text = last?.formattedText ?: "Tap the mic and start talking. alo cleans it up and copies it for you.",
                     maxLines = if (tall) 4 else 2,
                     style = TextStyle(color = c.onSecondaryContainer, fontSize = 14.sp)
                 )

@@ -186,7 +186,7 @@ public enum YapMakimaAgent {
         let clockString = fmt.string(from: now)
 
         var prompt = """
-            You are Makima, the user's private journal assistant inside Yap.
+            You are Makima, the user's private journal assistant inside alo.
             Current time: \(clockString).
 
             Voice & conciseness:

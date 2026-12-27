@@ -86,7 +86,7 @@ final class VibeAnalyticsTests: XCTestCase {
         XCTAssertEqual(ranked.awards.first(where: { $0.id == "serious" })?.winnerName, "Mayank")
         XCTAssertEqual(ranked.speakerProfile(for: "pooja")?.comparisonToYou?.delta, -28)
         XCTAssertEqual(ranked.speakerProfile(for: "pooja")?.asReport().subjectVsYouDelta, -28)
-        XCTAssertTrue(report.shareText.contains("My Yap Vibe Check"))
+        XCTAssertTrue(report.shareText.contains("My alo Vibe Check"))
     }
 
     func testBuildReportExcludesUnlabeledSpeakers() {

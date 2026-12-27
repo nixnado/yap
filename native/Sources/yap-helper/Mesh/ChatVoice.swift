@@ -6,7 +6,7 @@ import Foundation
 /// as every dictation. Not while Yap records something else.
 final class ChatVoice: YapMeshMicrophone {
     /// Why there can be none now, or nil. Until the app has said how it can be told, there is none.
-    var obstacle: () -> String? = { "Yap isn’t ready to record yet." }
+    var obstacle: () -> String? = { "alo isn’t ready to record yet." }
     /// What the recognizer makes of it, and which one it was.
     var transcribe: ([Float]) async -> (text: String, engine: String)? = { _ in nil }
     /// From now on, or no longer: Ambient does not take down what is said into a note.

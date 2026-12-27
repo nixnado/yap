@@ -242,7 +242,7 @@ enum CollabNames {
     static var defaultDisplayName: String {
         let full = NSFullUserName().trimmingCharacters(in: .whitespacesAndNewlines)
         let first = full.split(separator: " ").first.map(String.init) ?? ""
-        return first.isEmpty ? "Yap user" : first
+        return first.isEmpty ? "alo user" : first
     }
 }
 

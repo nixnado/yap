@@ -95,7 +95,7 @@ struct YapYapperIDView: View {
             Section {
                 Button("Pair \(mac.macName) Again…") { sheet = .pair }.accessibilityIdentifier("yapper_pair_again")
             } footer: {
-                Text("This pairing is from before Yap could sync your Yapper ID encrypted. Pair once more, and your ID, contacts and teams stay the same on both by themselves.")
+                Text("This pairing is from before alo could sync your Yapper ID encrypted. Pair once more, and your ID, contacts and teams stay the same on both by themselves.")
             }
         }
     }
@@ -299,7 +299,7 @@ struct YapYapperIDView: View {
         } header: {
             Text("Who Can Find You")
         } footer: {
-            Text("Everyone shows your name to nearby Yaps whenever you’re open. Contacts Only limits discovery to people whose card you have. As Nobody you’re a Ghost, and messages wait. With Privacy Lock on you’re always a Ghost.")
+            Text("Everyone shows your name to nearby alo devices whenever you’re open. Contacts Only limits discovery to people whose card you have. As Nobody you’re a Ghost, and messages wait. With Privacy Lock on you’re always a Ghost.")
         }
     }
 

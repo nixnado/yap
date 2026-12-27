@@ -56,7 +56,7 @@ struct DictationSettingsView: View {
     }
 
     private var deliveryFooter: String {
-        let stayReady = "Stay Ready For is how long the microphone is kept ready for Yap Keyboard after it was last used. Every dictation starts the time over."
+        let stayReady = "Stay Ready For is how long the microphone is kept ready for alo Keyboard after it was last used. Every dictation starts the time over."
         guard sync.isPaired else { return stayReady }
         let mac = sync.state.macName ?? "your Mac"
         return "Auto-Paste puts what you dictate from the Action Button into whatever you’re typing in on \(mac). It’s always copied on this iPhone too. \(stayReady)"
@@ -121,7 +121,7 @@ struct DictationSettingsView: View {
             stage(4, "Auto-Capitalization", isOn: model.settingBinding(\.formatting.autoCapitalize))
                 .yapSettingRow("settings_stage_capitalization")
         } footer: {
-            Text("Restarts are phrases like “at 3, wait no, 4”. Yap keeps the correction. These run before Neural Formatting, in this order.")
+            Text("Restarts are phrases like “at 3, wait no, 4”. alo keeps the correction. These run before Neural Formatting, in this order.")
         }
     }
 

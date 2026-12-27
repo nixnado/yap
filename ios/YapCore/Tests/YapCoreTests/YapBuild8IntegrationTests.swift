@@ -1158,7 +1158,7 @@ final class YapBuild8IntegrationTests: XCTestCase {
         let said = stringLiterals(in: remote)
         XCTAssertEqual(said, [
             "Control Paired Computer Session",
-            "Sends a control to the session Yap is running on your paired computer, or hides its Live Activity.",
+            "Sends a control to the session alo is running on your paired computer, or hides its Live Activity.",
             "Control", "Computer", "Session"
         ])
         for literal in said {
@@ -2808,7 +2808,7 @@ final class YapBuild8IntegrationTests: XCTestCase {
         // Build 9 took "Yap" off the front of each: the system lists them under Yap already.
         XCTAssertEqual(names("controls"), ["Dictate", "Record Meeting", "Ambient", "Snap Whiteboard"])
         XCTAssertEqual(names("widgets"), [
-            "Yap Launchpad", "Quick Catch-Up", "Recent Dictations", "Today\u{2019}s Vibe", "Voice Rhythm",
+            "alo Launchpad", "Quick Catch-Up", "Recent Dictations", "Today\u{2019}s Vibe", "Voice Rhythm",
             "Visual Notes", "Compute & Sync"
         ])
         XCTAssertEqual(names("shortcuts"), [

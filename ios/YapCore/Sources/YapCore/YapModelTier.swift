@@ -75,7 +75,7 @@ public enum YapModelTier: String, Codable, CaseIterable, Identifiable, Comparabl
     public var summary: String {
         switch self {
         case .core:
-            return "Apple on-device speech and Yap's formatter. Instant, on every iPhone."
+            return "Apple on-device speech and alo's formatter. Instant, on every iPhone."
         case .smart:
             return "Parakeet speech recognition, local formatting and Apple Intelligence Catch-Up."
         case .studio:

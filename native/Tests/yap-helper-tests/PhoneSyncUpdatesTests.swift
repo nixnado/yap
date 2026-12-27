@@ -66,7 +66,7 @@ final class PhoneSyncUpdatesTests: XCTestCase {
             let refusal = try XCTUnwrap(YapSyncUpdateRequired(body: answer.body), path)
             XCTAssertEqual(refusal.peer.appVersion, "0.1.90")
             // What Build 19 shows, as it is.
-            XCTAssertEqual(refusal.error, "Update Yap on this phone to sync with your Mac.")
+            XCTAssertEqual(refusal.error, "Update alo on this phone to sync with your Mac.")
         }
         XCTAssertNil(engine.devices.devices.first?.lastSyncedAt, "nothing was taken in")
         XCTAssertEqual(engine.versions.problems["A"], .peerTooOld(

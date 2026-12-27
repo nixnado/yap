@@ -356,7 +356,7 @@ struct SplatPhotosQuestion: View {
             .pickerStyle(.radioGroup)
             .labelsHidden()
             HStack {
-                Text("Yap asks this once.").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                Text("alo asks this once.").font(.system(size: 11.5)).foregroundStyle(.secondary)
                 Spacer()
                 Button("Cancel") { answer(nil) }.buttonStyle(MatteButtonStyle()).keyboardShortcut(.cancelAction)
                 Button("Continue") { answer(choice) }.buttonStyle(MatteButtonStyle(prominent: true)).keyboardShortcut(.defaultAction)

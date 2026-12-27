@@ -268,9 +268,9 @@ final class AgentSkillManagerTests: XCTestCase {
     }
 
     func testSkillVersionAndDocsCoverHooksAndPanels() {
-        XCTAssertEqual(AgentSkillManager.skillVersion, "1.5.3")
+        XCTAssertEqual(AgentSkillManager.skillVersion, "1.5.4")
         let md = AgentSkillManager.skillMarkdown
-        XCTAssertTrue(md.contains("<!-- yap-skill-version: 1.5.3 -->"))
+        XCTAssertTrue(md.contains("<!-- yap-skill-version: 1.5.4 -->"))
         for needle in [
             "yap journal day", "yap journal search", "yap journal chats",
             "yap meeting panel upsert", "yap meeting panel get", "agent_panel_state.json", "\"type\": \"checklist\"",

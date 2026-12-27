@@ -7,7 +7,7 @@ struct MakimaSettingsSection: View {
 
     private var guidance: String {
         if !store.config.ambientEnabled { return "Turn on Ambient to use voice commands." }
-        if !store.state.accessibility { return "Allow Yap in System Settings → Privacy & Security → Accessibility." }
+        if !store.state.accessibility { return "Allow alo in System Settings → Privacy & Security → Accessibility." }
         if !store.state.modelReady { return "Waiting for the local dictation model." }
         if !store.ambientSnapshot.isActivelyListening || !store.ambientSnapshot.activeMutedPeers.isEmpty {
             return "Voice commands are paused until Ambient can listen again."
@@ -108,7 +108,7 @@ struct MakimaSettingsSection: View {
 
     private static func standing(_ one: YapMakimaBackend) -> (String, String?) {
         switch one {
-        case .mac: return ("Yap’s Model", MakimaChatWriters.hasOwnModel ? nil : "Not downloaded. Get it in Models.")
+        case .mac: return ("alo’s Model", MakimaChatWriters.hasOwnModel ? nil : "Not downloaded. Get it in Models.")
         case .cloud: return (YapMakimaPlace.cloudName, YapMakimaAppleEngine.obstacle(.cloud))
         case .device: return ("Apple Intelligence", YapMakimaAppleEngine.obstacle(.device))
         }

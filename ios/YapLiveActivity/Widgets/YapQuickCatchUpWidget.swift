@@ -246,7 +246,7 @@ private struct YapCatchUpRectangularView: View {
                 Text("Quiet last \(snapshot.window.displayTitle)")
                     .font(.caption2)
                     .lineLimit(1)
-                Text("Tap to open Yap")
+                Text("Tap to open alo")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -485,7 +485,7 @@ private struct YapCatchUpQuietView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
             if showsDetail {
-                Text(snapshot.isLiveListening ? "Listening for what comes next" : "Start Ambient Listening or a meeting in Yap")
+                Text(snapshot.isLiveListening ? "Listening for what comes next" : "Start Ambient Listening or a meeting in alo")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
                     .multilineTextAlignment(.center)

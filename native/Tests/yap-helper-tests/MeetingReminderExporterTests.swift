@@ -22,7 +22,7 @@ final class MeetingReminderExporterTests: XCTestCase {
             meetingTitle: "Launch plan", meetingDate: now, now: now, calendar: cal)
         XCTAssertEqual(d.count, 1)
         XCTAssertEqual(d[0].title, "Send the deck to legal")
-        XCTAssertTrue(d[0].notes.contains("From Yap meeting: Launch plan"))
+        XCTAssertTrue(d[0].notes.contains("From alo meeting: Launch plan"))
         XCTAssertTrue(d[0].notes.contains("Owner: Sam"))
         XCTAssertEqual(d[0].due?.weekday, nil, "date-only components")
         XCTAssertNotNil(d[0].due?.day)

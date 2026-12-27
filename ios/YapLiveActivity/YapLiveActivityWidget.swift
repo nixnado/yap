@@ -524,7 +524,7 @@ private struct YapIslandLeading: View {
                 .font(.subheadline.weight(.semibold))
                 .opacity(state.pausedByUser ? 0.6 : 1)
             // A result's title is a sentence; it goes in the wide region below.
-            Text(state.mode == .completed ? "Yap" : state.titleText)
+            Text(state.mode == .completed ? "alo" : state.titleText)
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)

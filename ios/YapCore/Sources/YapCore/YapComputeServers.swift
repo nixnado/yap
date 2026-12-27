@@ -232,7 +232,7 @@ public extension YapComputeFailure {
     func summary(for kind: YapComputeNodeKind) -> String {
         guard kind == .linuxServer else { return summary }
         switch self {
-        case .unsupported: return "Update Yap Server"
+        case .unsupported: return "Update alo Server"
         case .unavailable: return "Speech model not answering"
         case .badResponse, .unauthorized: return "Not available. If it was unpaired there, pair it again."
         default: return summary

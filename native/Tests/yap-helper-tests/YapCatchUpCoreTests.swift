@@ -411,7 +411,7 @@ final class YapCatchUpCoreTests: XCTestCase {
             let result = await YapCatchUpRouter(engines: [apple, local]).run(request(talk))
             XCTAssertEqual(apple.prompts, [], "\(reason): not a word of it is shown to the model")
             XCTAssertEqual(result.digest.engine, .yapLocal, "\(reason)")
-            XCTAssertEqual(result.digest.engineLabel(on: "this Mac"), "Yap Local · Gemma 4 E2B")
+            XCTAssertEqual(result.digest.engineLabel(on: "this Mac"), "alo Local · Gemma 4 E2B")
             XCTAssertEqual(result.digest.notice, reason)
             XCTAssertNotNil(result.digest.engineExplanation, "\(reason)")
             XCTAssertEqual(result.attempts.map(\.failure), [reason, nil])

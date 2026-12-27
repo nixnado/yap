@@ -180,7 +180,7 @@ enum MacSettingsCatalog {
         Entry("meetings-storage", .meetingStorage, "Audio storage limit", "storage budget disk space gb recordings"),
         Entry("meetings-retention", .meetingStorage, "Keep meeting audio", "retention days forever delete recordings playback"),
         Entry("meetings-spotlight", .meetingSurfaces, "Show meetings in Spotlight", "spotlight search index macos find titles siri shortcuts"),
-        Entry("meetings-folder", .meetingSurfaces, "Keep copies in a Yap Meetings folder", "finder folder mirror copy export markdown files m4a quick look plain"),
+        Entry("meetings-folder", .meetingSurfaces, "Keep copies in a Meetings folder", "finder folder mirror copy export markdown files m4a quick look plain"),
         Entry("meetings-embedder", .meetingAdvanced, "Speaker matching in long meetings", "cam++ campplus wespeaker embedder advanced"),
         Entry("meetings-denoise", .meetingAdvanced, "Clean noisy room audio", "noise denoise localvqe echo reverb hum advanced"),
         Entry("meetings-music", .meetingAdvanced, "Leave music out of transcripts", "music singing suppression"),
@@ -210,7 +210,7 @@ enum MacSettingsCatalog {
         Entry("meetings-nearby", .nearby, "Nearby Yappers & Voice ID sync", "meetings nearby yappers collab collaborative multi-mic multi mic voice id voiceprint sync trusted mac pairing code local network bonjour other macs auto-sync speakers shared rooms"),
         Entry("spaces-host", .spaces, "Host Spaces & Dimensions", "host spaces dimensions ar room pins 3d scan splat share nearby group public"),
         // Agents
-        Entry("ai-skills", .ai, "Coding agents & Yap Skill", "ai skill agents claude code codex cursor antigravity opencode gemini copilot windsurf cline roo goose kiro droid symlink global install custom advanced hooks"),
+        Entry("ai-skills", .ai, "Coding agents & alo Skill", "ai skill agents claude code codex cursor antigravity opencode gemini copilot windsurf cline roo goose kiro droid symlink global install custom advanced hooks"),
         Entry("ambient-agents", .agentContext, "Share rolling 15m context with coding agents", "ambient agent context recent.md coding agents claude codex share rolling 15 minutes"),
         // Appearance & Sound
         Entry("ambient-deck", .hardwareDeck, "Hardware deck style", "hardware deck style appearance look monolith disc te composer sampler alabaster platter knob keys ambient meeting playback rotary dial theme"),

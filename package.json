@@ -1,7 +1,7 @@
 {
   "name": "yap-dictate",
   "version": "0.1.102",
-  "description": "Hold a key, talk, and the text lands where you are typing. Fully local dictation for macOS.",
+  "description": "alo: hold a key, talk, and the text lands where you are typing. Fully local dictation for macOS.",
   "keywords": [
     "dictation",
     "speech-to-text",
@@ -14,13 +14,13 @@
     "speech-recognition",
     "menu-bar"
   ],
-  "homepage": "https://github.com/xrehpicx/yap#readme",
+  "homepage": "https://github.com/xrehpicx/alo#readme",
   "bugs": {
-    "url": "https://github.com/xrehpicx/yap/issues"
+    "url": "https://github.com/xrehpicx/alo/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/xrehpicx/yap.git"
+    "url": "git+https://github.com/xrehpicx/alo.git"
   },
   "license": "Apache-2.0",
   "author": "Raj Sharma (https://github.com/xrehpicx)",

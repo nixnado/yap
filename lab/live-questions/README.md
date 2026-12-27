@@ -55,7 +55,7 @@ cd native
 swift test --jobs 4 --filter 'LiveQuestion|AmbientLiveSearch|AmbientWebAnswer'
 YAP_QUESTION_VOICES=Samantha,Rishi,Daniel \
 YAP_QUESTION_SUMMARIES=1 \
-YAP_MLX_PATH=/Applications/Yap.app/Contents/MacOS/yap-mlx \
+YAP_MLX_PATH=/Applications/alo.app/Contents/MacOS/yap-mlx \
 swift test --jobs 4 --filter LiveQuestionSimulationTests
 ```
 

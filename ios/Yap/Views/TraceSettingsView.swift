@@ -59,7 +59,7 @@ struct TraceSettingsView: View {
                     Text("What was in them is gone. If your settings or named places were, they start again: off, kept for 7 days, and with no places.")
                 }
         } footer: {
-            Text("Some of what Trace kept is damaged. Yap has left it as it is, and Trace may note and show nothing until it is deleted.")
+            Text("Some of what Trace kept is damaged. alo has left it as it is, and Trace may note and show nothing until it is deleted.")
         }
     }
 
@@ -81,7 +81,7 @@ struct TraceSettingsView: View {
                         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                     }
                 case .notAsked, .whileUsing:
-                    Button("Allow While Yap Is Closed") { trace.requestAccess() }
+                    Button("Allow While alo Is Closed") { trace.requestAccess() }
                 case .always: EmptyView()
                 }
             }
@@ -89,9 +89,9 @@ struct TraceSettingsView: View {
             Text("Places")
         } footer: {
             Text(trace.settings.places
-                ? "Yap notes when you arrive at a place and leave it, by name. Your position is never kept or sent to your Mac. Neighbourhood Names sends Apple Maps a position blurred to about a kilometre, for places you haven’t named."
-                    + (trace.access == .whileUsing ? " With While Using, only visits made while Yap is open are noted." : "")
-                : "Off, Yap never asks where this iPhone is.")
+                ? "alo notes when you arrive at a place and leave it, by name. Your position is never kept or sent to your Mac. Neighbourhood Names sends Apple Maps a position blurred to about a kilometre, for places you haven’t named."
+                    + (trace.access == .whileUsing ? " With While Using, only visits made while alo is open are noted." : "")
+                : "Off, alo never asks where this iPhone is.")
         }
     }
 
@@ -112,7 +112,7 @@ struct TraceSettingsView: View {
     private var keepingSection: some View {
         Section {
             Picker("Keep For", selection: binding(\.retentionDays)) {
-                Text("Until Yap Quits").tag(0)
+                Text("Until alo Quits").tag(0)
                 Text("7 Days").tag(7)
                 Text("30 Days").tag(30)
             }

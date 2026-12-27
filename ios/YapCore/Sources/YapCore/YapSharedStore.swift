@@ -126,6 +126,7 @@ public final class YapSharedStore: @unchecked Sendable {
         case ghostMode = "yap.shared.ghostMode.v1"
         case computePreference = "yap.shared.computePreference.v1"
         case onboarding = "yap.shared.onboarding.v1"
+        case renameNotice = "yap.shared.renameNotice.v1"
         case visualMoments = "yap.shared.visualMoments.v1"
         case formerPrivateCovers = "yap.shared.formerPrivateCovers.v1"
         case privateCoverDays = "yap.shared.privateCoverDays.v1"
@@ -1160,6 +1161,29 @@ public final class YapSharedStore: @unchecked Sendable {
             hasPairedMac: !loadSyncState().macs.isEmpty,
             hasUsedKeyboard: loadKeyboardSetupStatus() != nil
         )
+    }
+
+    // MARK: - "Yap is now alo"
+
+    /// What is on file about the notice: nothing until a version called alo first runs.
+    public func loadRenameNoticeState() -> YapRenameNotice.State? {
+        load(YapRenameNotice.State.self, for: .renameNotice)
+    }
+
+    /// Decides at the first launch of a version called alo who is to see the notice: somebody who had
+    /// Yap, and never a new install, which by its second launch has data as well.
+    public func settleRenameNotice() {
+        guard loadRenameNoticeState() == nil else { return }
+        let hadYap = hasCompletedOnboarding || isExistingUserForOnboarding
+        save(hadYap ? YapRenameNotice.State.pending : .done, for: .renameNotice, mirrorToDefaults: false)
+    }
+
+    /// Whether the notice is to come up now: for somebody who had Yap, once, and not while Privacy
+    /// Lock is on or cannot be read. It waits for the lock then. True only once what makes it the
+    /// last time is on disk.
+    public func takeRenameNotice() -> Bool {
+        guard loadRenameNoticeState() == .pending, !loadPrivacyLockEnabled(), !isPrivacyLockOnOrUnknown else { return false }
+        return save(YapRenameNotice.State.done, for: .renameNotice, mirrorToDefaults: false)
     }
 
     /// For store extensions in other files: posts only where this store posts at all.

@@ -149,7 +149,7 @@ struct YapYapperPhotoButton<Face: View>: View {
         }
         .alert("Camera Access Is Off", isPresented: $isCameraDenied) {
             Button("OK", role: .cancel) {}
-        } message: { Text("Allow the camera for Yap in Settings, or choose a photo instead.") }
+        } message: { Text("Allow the camera for alo in Settings, or choose a photo instead.") }
         .onChange(of: yapper.isLocked) { _, locked in
             guard locked else { return }
             work?.cancel()
@@ -677,7 +677,7 @@ struct YapYapperHandoffView: View {
                 .minimumScaleFactor(0.6).lineLimit(1)
                 .accessibilityLabel(code.map(String.init).joined(separator: " "))
                 .accessibilityIdentifier("yapper_handoff_code")
-            Text("On \(macName), click Allow if it shows this number. Yap must be open there.")
+            Text("On \(macName), click Allow if it shows this number. alo must be open there.")
                 .font(.yap(16, relativeTo: .callout, limit: 2)).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             ProgressView().padding(.top, 2)
             Button("Cancel") { restart() }.buttonStyle(YapMatteButtonStyle(height: 44)).padding(.top, 4)

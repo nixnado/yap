@@ -119,7 +119,7 @@ struct YapSpacesView: View {
             } footer: {
                 Text(spaces.contents.isHostOn && !spaces.isHosting
                     ? "On, and nobody is shown anything while you’re in Ghost Mode."
-                    : "People nearby get your Spaces from this iPhone while Yap is open. A Mac with Host on does it all the time.")
+                    : "People nearby get your Spaces from this iPhone while alo is open. A Mac with Host on does it all the time.")
             }
             .listRowBackground(YapEditorialPalette.card)
         }

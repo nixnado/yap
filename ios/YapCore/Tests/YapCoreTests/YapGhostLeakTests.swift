@@ -92,7 +92,7 @@ final class YapGhostLeakTests: XCTestCase {
             let info = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
             XCTAssertEqual(
                 info["NSBluetoothAlwaysUsageDescription"] as? String,
-                "Ghost Mode asks people nearby who use Yap not to record you, and lets this \(device) notice when they ask the same. Yap uses Bluetooth for that and nothing else. It never sends your name or anything that says who you are.")
+                "Ghost Mode asks people nearby who use alo not to record you, and lets this \(device) notice when they ask the same. alo uses Bluetooth for that and nothing else. It never sends your name or anything that says who you are.")
         }
     }
 

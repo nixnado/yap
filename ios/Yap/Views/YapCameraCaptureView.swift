@@ -2747,7 +2747,7 @@ struct YapCameraCaptureView: View {
         case .denied:
             return YapCameraNotice(
                 symbol: "camera.fill", title: "Camera Access Is Off",
-                detail: "Allow the camera for Yap in Settings to snap whiteboards, slides and moments.",
+                detail: "Allow the camera for alo in Settings to snap whiteboards, slides and moments.",
                 primary: .init(title: "Open Settings", identifier: "camera_open_settings") {
                     if let url = URL(string: UIApplication.openSettingsURLString) {
                         UIApplication.shared.open(url)
@@ -2759,7 +2759,7 @@ struct YapCameraCaptureView: View {
             return nil
             #else
             return YapCameraNotice(
-                symbol: "camera.fill", title: "No Camera", detail: "This device has no camera Yap can use.",
+                symbol: "camera.fill", title: "No Camera", detail: "This device has no camera alo can use.",
                 identifier: "camera_unavailable")
             #endif
         case .failed:

@@ -1,4 +1,5 @@
 import SwiftUI
+import YapCore
 
 struct YapRootView: View {
     @EnvironmentObject private var model: YapAppModel
@@ -12,6 +13,10 @@ private struct YapRootTabs: View {
     /// How many chats have something new.
     @ObservedObject var chats: YapChatsModel
     @Binding var isShowingOnboarding: Bool
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// "Yap is now alo", for somebody who had Yap.
+    @State private var isShowingRenameNotice = false
 
     var body: some View {
         // Five tabs. Meetings first: it is where Yap opens. Dictation is the second half of
@@ -63,6 +68,20 @@ private struct YapRootTabs: View {
         // Photos deleted in the viewer or the grid, over whichever page is there after it.
         // Clear of the keys on Ambient, which are over the tab bar.
         .overlay(alignment: .bottom) { YapUndoDeletionPill().padding(.bottom, model.selectedTab == .ambient ? 176 : 64) }
+        .overlay(alignment: .top) {
+            if isShowingRenameNotice {
+                YapRenameNoticeView { isShowingRenameNotice = false }
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy(duration: 0.3), value: isShowingRenameNotice)
+        .onChange(of: model.settings.privacyLockEnabled) { _, isOn in
+            // It waits for the lock, and goes when the lock comes on.
+            if isOn { isShowingRenameNotice = false } else { showRenameNoticeIfDue() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { showRenameNoticeIfDue() }
+        }
         // What the Meetings and Ambient tabs list, built once for both.
         .environmentObject(model.library)
         // iOS 18 translates only for a view that is on screen.
@@ -96,6 +115,7 @@ private struct YapRootTabs: View {
         // repeat: it starts nothing that is already on, and only once per launch.
         .fullScreenCover(isPresented: $isShowingOnboarding, onDismiss: {
             model.startAmbientAtLaunchIfAsked()
+            showRenameNoticeIfDue()
         }) {
             OnboardingFlowView()
                 .environmentObject(model)
@@ -104,10 +124,13 @@ private struct YapRootTabs: View {
         .task {
             // Who the user is, for the face at the top of Meetings and Chats: read once, and never under the lock.
             model.loadYapperOnce()
+            // Before the guide, which leaves something behind on a new iPhone as well.
+            model.store.settleRenameNotice()
             if model.store.shouldPresentOnboardingAtLaunch() {
                 isShowingOnboarding = true
             } else {
                 model.startAmbientAtLaunchIfAsked()
+                showRenameNoticeIfDue()
             }
         }
         // The setup of a Yapper ID, from whichever page asked for it.
@@ -137,6 +160,56 @@ private struct YapRootTabs: View {
         .modifier(YapMeetingInvitationHost(session: model.spaces.table.session, chats: chats, spaces: model.spaces))
         // The search of everything, from the top of a tab or Command-K.
         .modifier(YapGlobalSearchHost())
+    }
+
+    private func showRenameNoticeIfDue() {
+        guard !isShowingOnboarding, scenePhase == .active, !isShowingRenameNotice, model.store.takeRenameNotice() else { return }
+        isShowingRenameNotice = true
+    }
+}
+
+/// "Yap is now alo", across the top, until it is closed. It names nothing of the user's.
+private struct YapRenameNoticeView: View {
+    let onDismiss: () -> Void
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        HStack(alignment: .center, spacing: 12) {
+            YapAppIconView()
+                .frame(width: 44, height: 44)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(YapRenameNotice.title)
+                    .font(.headline)
+                Text(YapRenameNotice.detail)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.footnote.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 30, height: 30)
+                    .background(Color(uiColor: .tertiarySystemFill), in: Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss")
+            .accessibilityIdentifier("rename_notice_dismiss")
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 6)
+        .padding(.vertical, 12)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: shape)
+        .overlay(shape.strokeBorder(YapTheme.border.opacity(0.6), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.16), radius: 18, y: 8)
+        .padding(.horizontal, 10)
+        .padding(.top, 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("rename_notice")
     }
 }
 

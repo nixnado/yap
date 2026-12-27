@@ -66,7 +66,7 @@ struct MeetingQuery: EntityStringQuery {
 
 struct StartMeetingIntent: AppIntent {
     static let title: LocalizedStringResource = "Start Meeting"
-    static let description = IntentDescription("Starts recording a meeting in Yap. Everything stays on this Mac.")
+    static let description = IntentDescription("Starts recording a meeting in alo. Everything stays on this Mac.")
     static let openAppWhenRun = false
 
     @MainActor
@@ -78,7 +78,7 @@ struct StartMeetingIntent: AppIntent {
 
 struct StopMeetingIntent: AppIntent {
     static let title: LocalizedStringResource = "Stop Meeting"
-    static let description = IntentDescription("Ends the meeting being recorded. Yap then writes its transcript.")
+    static let description = IntentDescription("Ends the meeting being recorded. alo then writes its transcript.")
     static let openAppWhenRun = false
 
     @MainActor
@@ -196,7 +196,7 @@ struct SearchMeetingsIntent: AppIntent {
 
 struct OpenMeetingIntent: OpenIntent {
     static let title: LocalizedStringResource = "Open Meeting"
-    static let description = IntentDescription("Opens a meeting in Yap.")
+    static let description = IntentDescription("Opens a meeting in alo.")
     static let openAppWhenRun = false
 
     @Parameter(title: "Meeting")

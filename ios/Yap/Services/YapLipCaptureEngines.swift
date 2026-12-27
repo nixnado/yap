@@ -299,7 +299,7 @@ final class YapLipCameraSource: NSObject, YapLipSource, AVCaptureVideoDataOutput
     func start() {
         capture.start { [self] in
             guard isSetUp || setUp() else {
-                events.failed("Yap couldn’t open the front camera.")
+                events.failed("alo couldn’t open the front camera.")
                 return false
             }
             return true

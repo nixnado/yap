@@ -95,7 +95,7 @@ final class YapIslandDictationTests: XCTestCase {
             let completion = YapDictationCompletion(outcome: outcome, text: text)
             XCTAssertEqual(completion.kind, .copied)
             XCTAssertEqual(completion.title, "Copied to Clipboard · 4 words")
-            XCTAssertEqual(completion.detail, "Saved to Yap history")
+            XCTAssertEqual(completion.detail, "Saved to alo history")
             XCTAssertEqual(completion.symbolName, "checkmark.circle.fill")
             XCTAssertTrue(completion.isSuccess)
         }
@@ -108,12 +108,12 @@ final class YapIslandDictationTests: XCTestCase {
         XCTAssertFalse(YapDictationCompletion.nothingHeard.isSuccess)
         XCTAssertEqual(YapDictationCompletion.nothingHeard.symbolName, "mic.slash")
 
-        let failed = YapDictationCompletion.failed("Microphone access is off. Turn it on in Settings → Yap.")
+        let failed = YapDictationCompletion.failed("Microphone access is off. Turn it on in Settings → alo.")
         XCTAssertEqual(failed.kind, .failed)
         XCTAssertEqual(failed.title, "Couldn't Dictate")
-        XCTAssertEqual(failed.detail, "Microphone access is off. Turn it on in Settings → Yap.")
+        XCTAssertEqual(failed.detail, "Microphone access is off. Turn it on in Settings → alo.")
         XCTAssertFalse(failed.isSuccess)
-        XCTAssertEqual(YapDictationCompletion.failed("  ").detail, "Open Yap to try again")
+        XCTAssertEqual(YapDictationCompletion.failed("  ").detail, "Open alo to try again")
     }
 
     func testCompletedSnapshotShowsTheTextUnlessPrivacyLockIsOn() {

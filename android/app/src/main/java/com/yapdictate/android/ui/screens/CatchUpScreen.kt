@@ -201,7 +201,7 @@ fun CatchUpScreen(activity: MainActivity) {
                 if (key != null) YapSpeakers.rename(key, name)
                 repo.renameSpeaker(key, oldLabel, name)
                 app.haptics.play(YapHaptic.LANDED)
-                app.emit(if (key != null) "Got it — Yap will recognise $name's voice" else "Renamed to $name")
+                app.emit(if (key != null) "Got it — alo will recognise $name's voice" else "Renamed to $name")
                 renaming = null
             }
         )
@@ -222,7 +222,7 @@ fun CatchUpScreen(activity: MainActivity) {
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)
                 )
                 Text(
-                    "Tap any voice to name it — Yap remembers named voices locally.",
+                    "Tap any voice to name it — alo remembers named voices locally.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp)
@@ -810,7 +810,7 @@ private fun RenameSpeakerDialog(current: String, onDismiss: () -> Unit, onSave: 
         text = {
             Column {
                 Text(
-                    "Yap learns this voice and labels it automatically from now on.",
+                    "alo learns this voice and labels it automatically from now on.",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Spacer(Modifier.height(12.dp))

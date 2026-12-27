@@ -1,4 +1,4 @@
-// Renders the Retina (@2x) background artwork for the Yap macOS installer DMG Finder window.
+// Renders the Retina (@2x) background artwork for the alo macOS installer DMG Finder window.
 // Matches the clean warm-paper, subtle acoustic rings, dotted arrow & "Drag to Applications" hero DMG.
 // Usage: swift scripts/make-dmg-bg.swift <output-png-path>
 import AppKit
@@ -68,7 +68,7 @@ if let radial = NSGradient(
     radial.draw(in: bounds, relativeCenterPosition: NSPoint(x: 0, y: 0.12))
 }
 
-// 2. Subtle concentric acoustic rings centered between Yap.app (x=175) and Applications (x=485)
+// 2. Subtle concentric acoustic rings centered between alo.app (x=175) and Applications (x=485)
 // Note: AppKit coordinates are bottom-up; icon center at Finder y=172 -> AppKit y = 380 - 172 = 208
 let center = CGPoint(x: ptW / 2, y: ptH - 172)
 let radii: [(CGFloat, CGFloat)] = [
@@ -84,7 +84,7 @@ for (r, alpha) in radii {
     circle.stroke()
 }
 
-// 3. Crisp dotted arrow spanning between Yap.app and Applications
+// 3. Crisp dotted arrow spanning between alo.app and Applications
 let arrowY = center.y
 let startX: CGFloat = 256
 let endX: CGFloat = 394
@@ -129,7 +129,7 @@ footRule.lineWidth = 0.5
 rgb(0x1A1A1A, 0.08).setStroke()
 footRule.stroke()
 
-let footLeft = "Yap · Offline dictation & bot-free meeting notes" as NSString
+let footLeft = "alo · Offline dictation & bot-free meeting notes" as NSString
 let footAttrs: [NSAttributedString.Key: Any] = [
     .font: NSFont.systemFont(ofSize: 10.5, weight: .regular),
     .foregroundColor: rgb(0x6E6D65, 0.85),

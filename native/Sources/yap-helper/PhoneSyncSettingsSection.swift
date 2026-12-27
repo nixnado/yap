@@ -27,7 +27,7 @@ struct PhoneSyncSettingsSection: View {
                 get: { enabled },
                 set: { on in store.updateConfig { $0.phoneSyncEnabled = on } }
             )) {
-                Text("Sync with Yap on iPhone")
+                Text("Sync with alo on iPhone")
                 Text("Keeps dictations, vocabulary and snippets in step, and sends your iPhone the last 30 minutes of Ambient and meeting turns. Directly over Wi-Fi or Tailscale, never through a server.")
             }
 
@@ -70,7 +70,7 @@ struct PhoneSyncSettingsSection: View {
                     .buttonStyle(MatteButtonStyle(prominent: snapshot.devices.isEmpty))
                 } label: {
                     Text("Pair an iPhone")
-                    Text("Shows a 6-digit code to type into Yap on your iPhone.")
+                    Text("Shows a 6-digit code to type into alo on your iPhone.")
                 }
             }
 
@@ -146,7 +146,7 @@ struct PhoneSyncSettingsSection: View {
             parts.append("Local Network access is off, so your iPhone needs this Mac’s address to connect.")
         }
         if store.config.phoneSyncAutoPasteEnabled && !store.state.accessibility {
-            parts.append("Auto-paste needs Accessibility access for Yap.")
+            parts.append("Auto-paste needs Accessibility access for alo.")
         }
         if store.config.ambientEncryptWithSecureEnclave {
             parts.append("Recent conversation turns stay on this Mac while the Ambient Vault is on.")
@@ -198,15 +198,15 @@ struct PhoneSyncVersionNotice: Equatable, Identifiable {
         for device in snapshot.devices {
             switch snapshot.versionProblems[device.deviceId] {
             case .selfTooOld(_, let running, let required):
-                let needs = required.map { " It needs Yap \($0) or later here." } ?? ""
-                let has = running.map { " This Mac has Yap \($0)." } ?? ""
+                let needs = required.map { " It needs alo \($0) or later here." } ?? ""
+                let has = running.map { " This Mac has alo \($0)." } ?? ""
                 mac = mac ?? PhoneSyncVersionNotice(
-                    id: "update-mac", detail: "Yap on \(device.deviceName) is newer, so nothing syncs with it.\(needs)\(has)",
+                    id: "update-mac", detail: "alo on \(device.deviceName) is newer, so nothing syncs with it.\(needs)\(has)",
                     updatesMac: true)
             case .peerTooOld(let role, let running, let required, _):
-                let has = running.map { "has Yap \($0)" } ?? "has an older Yap"
+                let has = running.map { "has alo \($0)" } ?? "has an older alo"
                 let isAndroid = role == .android
-                let needs = isAndroid ? "Update Yap on it to sync again." : "Update Yap on iPhone to \(required) or later in TestFlight."
+                let needs = isAndroid ? "Update alo on it to sync again." : "Update alo on iPhone to \(required) or later in TestFlight."
                 phones.append(PhoneSyncVersionNotice(
                     id: "update-\(device.deviceId)", detail: "\(device.deviceName) \(has), so nothing syncs with it. \(needs)",
                     updatesMac: false, offersTestFlight: !isAndroid))
@@ -240,7 +240,7 @@ private struct PhoneSyncVersionBanners: View {
     @ViewBuilder
     private func action(_ notice: PhoneSyncVersionNotice) -> some View {
         if notice.updatesMac {
-            Button("Update Yap on Mac", action: onUpdate)
+            Button("Update alo on Mac", action: onUpdate)
                 .buttonStyle(MatteButtonStyle(prominent: true))
                 .disabled(!canUpdate)
         } else if notice.offersTestFlight {
@@ -304,7 +304,7 @@ private struct PhoneSyncPairingCard: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Enter this code in Yap on your iPhone")
+                    Text("Enter this code in alo on your iPhone")
                         .font(.system(size: 12.5, weight: .semibold))
                     Text(snapshot.macName.isEmpty ? "This Mac" : snapshot.macName)
                         .font(.system(size: 11))

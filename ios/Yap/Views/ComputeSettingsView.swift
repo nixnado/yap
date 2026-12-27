@@ -146,7 +146,7 @@ struct ComputeSettingsView: View {
             }
             .accessibilityIdentifier("compute_mode_device")
         } header: {
-            Text("Where Yap Processes Voice")
+            Text("Where alo Processes Voice")
         } footer: {
             Text(modeFooter)
         }
@@ -209,7 +209,7 @@ struct ComputeSettingsView: View {
         guard !macs.isEmpty else {
             return "With a paired Mac, Ambient Listening and meetings can be streamed to it instead of loading speech models on this iPhone, saving memory and battery."
         }
-        return "Streams Ambient Listening and meetings to your reachable paired Mac instead of loading speech models on this iPhone, saving memory and battery. If your Mac goes out of reach, Yap loads its own models and carries on."
+        return "Streams Ambient Listening and meetings to your reachable paired Mac instead of loading speech models on this iPhone, saving memory and battery. If your Mac goes out of reach, alo loads its own models and carries on."
     }
 
     // MARK: - Makima
@@ -318,9 +318,9 @@ struct ComputeSettingsView: View {
             Text(macs.count > 1 ? "Paired Macs (Compute Priority)" : "Paired Macs")
         } footer: {
             if macs.count > 1 {
-                Text("Yap asks these Macs in order, top first, and moves on when one is off, busy or out of reach. Tap Reorder to change the order.")
+                Text("alo asks these Macs in order, top first, and moves on when one is off, busy or out of reach. Tap Reorder to change the order.")
             } else if macs.count == 1 {
-                Text("Pair a second Mac, such as a Mac Studio at your desk and a MacBook on the go, and Yap uses whichever answers.")
+                Text("Pair a second Mac, such as a Mac Studio at your desk and a MacBook on the go, and alo uses whichever answers.")
             }
         }
     }

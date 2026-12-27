@@ -273,10 +273,10 @@ struct YapYapperSetupView: View {
     @ViewBuilder private var reach: some View {
         heading(
             "Who Can Find You",
-            "Yap has no server. Messages go straight between your devices and nearby Yaps. Everyone is on by default so people nearby can find you right away, with no extra battery use.",
+            "alo has no server. Messages go straight between your devices and nearby alo devices. Everyone is on by default so people nearby can find you right away, with no extra battery use.",
             symbol: "antenna.radiowaves.left.and.right")
         VStack(spacing: 10) {
-            choice("Everyone", "Anyone nearby with Yap can see your name and connect.", "antenna.radiowaves.left.and.right", isOn: chosenReach == .everyone) { chosenReach = .everyone }
+            choice("Everyone", "Anyone nearby with alo can see your name and connect.", "antenna.radiowaves.left.and.right", isOn: chosenReach == .everyone) { chosenReach = .everyone }
                 .accessibilityIdentifier("yapper_setup_everyone")
             choice("Contacts Only", "Only people whose card you have can tell when you’re near.", "person.2", isOn: chosenReach == .contactsOnly) { chosenReach = .contactsOnly }
                 .accessibilityIdentifier("yapper_setup_contacts")
@@ -284,7 +284,7 @@ struct YapYapperSetupView: View {
                 .accessibilityIdentifier("yapper_setup_nobody")
         }
         if chosenReach.givesConsent {
-            Text("iOS will ask to find devices on your network. Yap uses it only for this.")
+            Text("iOS will ask to find devices on your network. alo uses it only for this.")
                 .font(.yap(13, relativeTo: .footnote, limit: 2)).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity)
         }

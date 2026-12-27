@@ -133,7 +133,7 @@ actor MeetingReminderSync {
     }
 
     private static var accessError: MeetingReminderExporter.ExportError {
-        .init(errorDescription: "Allow Yap in System Settings → Privacy & Security → Reminders.")
+        .init(errorDescription: "Allow alo in System Settings → Privacy & Security → Reminders.")
     }
 
     private func actions(in dir: URL) throws -> [ChecklistItem] {

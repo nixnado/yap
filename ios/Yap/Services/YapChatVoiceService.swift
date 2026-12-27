@@ -26,7 +26,7 @@ final class YapChatVoiceService: @preconcurrency YapMeshMicrophone {
     /// Why there can be none now, or nil.
     var obstacle: String? {
         if app.activeMeeting != nil { return "A meeting is being recorded. Voice notes are back when it ends." }
-        if app.speechService.isDictating || app.isDictating || app.islandDictation != nil { return "Yap is taking dictation. Try again in a moment." }
+        if app.speechService.isDictating || app.isDictating || app.islandDictation != nil { return "alo is taking dictation. Try again in a moment." }
         return nil
     }
 

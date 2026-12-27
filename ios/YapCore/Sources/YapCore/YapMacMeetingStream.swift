@@ -40,8 +40,8 @@ public final class YapMacMeetingStream: ObservableObject {
             case .offline where isPlaying && isWaiting: return "\(mac) is offline. Waiting for this part."
             case .offline: return hasRecording ? "\(mac) is offline. Saved parts still play." : "\(mac) is offline"
             case .macLocked: return "Locked on \(mac)"
-            case .updateRequired(.mac): return "Update Yap on \(mac) to listen here"
-            case .updateRequired(.iPhone): return "Update Yap on this iPhone to listen here"
+            case .updateRequired(.mac): return "Update alo on \(mac) to listen here"
+            case .updateRequired(.iPhone): return "Update alo on this iPhone to listen here"
             case .gone: return "No longer on \(mac)"
             case .unreadable: return "\(mac) couldn't read this recording"
             }

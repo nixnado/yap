@@ -801,7 +801,7 @@ final class YapBuild5Tests: XCTestCase {
             }
         }
         XCTAssertEqual(alerts[0].body, "Keyword heard in Ambient")
-        XCTAssertEqual(alerts[0].title, "Yap Ambient")
+        XCTAssertEqual(alerts[0].title, "alo Ambient")
         XCTAssertEqual(alerts[2].body, "Sound detected: Doorbell")
 
         // A long turn is cut on a word, with an ellipsis.

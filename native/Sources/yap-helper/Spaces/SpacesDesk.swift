@@ -210,7 +210,7 @@ final class SpacesDesk: YapSpaceDesk, @unchecked Sendable {
             }.value
             // The lock may have come on meanwhile. Then there is nothing to keep, and nothing to say either.
             guard let self, !self.isLocked, !self.gate.isLocked else { return }
-            guard let (splat, walk, sources) = read else { return self.problem = "That scan can’t be read. Yap takes the binary .ply that splat trainers write." }
+            guard let (splat, walk, sources) = read else { return self.problem = "That scan can’t be read. alo takes the binary .ply that splat trainers write." }
             self.attempt { engine in
                 let kept = try engine.keep(splat, .splat), steps = try walk.prefix(24).map { try engine.keep($0, .jpeg) }
                 try engine.changeDimension(dimension, look: YapSpaceLook(splat: kept, photos: steps))

@@ -17,11 +17,11 @@ public enum YapShortcutsRefusal: String, Error, Codable, CaseIterable, Sendable 
 
     public var message: String {
         switch self {
-        case .privacyLocked: return "Privacy Lock is on. Turn it off in Yap to use this action."
+        case .privacyLocked: return "Privacy Lock is on. Turn it off in alo to use this action."
         case .emptyInput: return "There’s no text to work with."
-        case .nothingFound: return "Yap didn’t find anything."
-        case .meetingInProgress: return "Your Mac is recording a meeting. Stop it there or in Yap."
-        case .failed: return "Yap couldn’t finish this. Try again."
+        case .nothingFound: return "alo didn’t find anything."
+        case .meetingInProgress: return "Your Mac is recording a meeting. Stop it there or in alo."
+        case .failed: return "alo couldn’t finish this. Try again."
         }
     }
 }

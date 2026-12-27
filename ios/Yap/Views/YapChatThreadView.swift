@@ -319,7 +319,7 @@ struct YapChatThreadView: View {
                     thread.keepDraftNow()
                     makima.ask("\(userNote) (from photo: \(summary))")
                 } else {
-                    makima.ask("Search my Yap for anything matching this photo (\(summary))")
+                    makima.ask("Search my journal for anything matching this photo (\(summary))")
                 }
             }
         }
@@ -421,7 +421,7 @@ struct YapChatThreadView: View {
         if thread.makima != nil { EmptyView() } else if let group { YapChatJoinBar(group: group, chats: chats) } else if chats.status.wrongIdentity.contains(id) {
             line("This isn’t the \(name) you added. Nothing was sent. Ask them in person.") { EmptyView() }
         } else if chats.status.needsUpdate.contains(id) {
-            line("\(name)’s Yap is another version. Update Yap to keep chatting.") { EmptyView() }
+            line("\(name)’s alo is another version. Update alo to keep chatting.") { EmptyView() }
         } else if contact?.trust == .addedViaLink, !isNoteSmall {
             line("Added from a link. Compare codes when you’re together.") {
                 HStack(spacing: 16) {
@@ -821,7 +821,7 @@ private struct YapChatMessageList: View, Equatable {
                     .equatable()
             }
             if message.id == thread.messages.last?.id, seen.showsWaitingNote {
-                Text("Yap has no server. Messages travel when your devices are near each other, or by way of your Mac.")
+                Text("alo has no server. Messages travel when your devices are near each other, or by way of your Mac.")
                     .font(.yap(13, relativeTo: .footnote, limit: 2.6)).foregroundStyle(.secondary)
                     .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .trailing)
@@ -1178,7 +1178,7 @@ private struct YapInlineMakimaCard: View {
             } else {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text(makima.stage?.words ?? "Looking through your Yap…")
+                    Text(makima.stage?.words ?? "Looking through your journal…")
                         .font(.yap(13, relativeTo: .footnote))
                         .foregroundStyle(.secondary)
                 }

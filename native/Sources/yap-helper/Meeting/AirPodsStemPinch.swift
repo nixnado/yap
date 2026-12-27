@@ -39,7 +39,7 @@ enum AirPodsStemPinchMode: String, Codable, CaseIterable, Identifiable, Sendable
 
     static let settingTitle = "AirPods Stem Pinch"
     static let settingExplanation =
-        "Off by default. When on, squeezing your AirPods stem controls Yap privacy-mute or marks a moment while a meeting is recorded."
+        "Off by default. When on, squeezing your AirPods stem controls alo privacy-mute or marks a moment while a meeting is recorded."
 }
 
 extension Config {

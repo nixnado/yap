@@ -478,7 +478,7 @@ final class YapSyncManagerPairingTests: XCTestCase {
         let ahead = YapSyncPeerInfo(
             role: .mac, appVersion: "0.3", syncCompatibilityVersion: 3, minPeerSyncVersion: 3, minPeerAppVersion: "Build 31")
         mac.mood = .sealed(426)
-        mac.refusal = try JSONEncoder().encode(YapSyncUpdateRequired(error: "Update Yap on this phone", peer: ahead))
+        mac.refusal = try JSONEncoder().encode(YapSyncUpdateRequired(error: "Update alo on this phone", peer: ahead))
         let manager = launch().manager
         await manager.syncNow(full: true)
         XCTAssertEqual(manager.peerUpdateRequirement?.side, .iPhone)

@@ -455,8 +455,8 @@ public struct YapPhotosLeftover: Codable, Equatable, Identifiable, Sendable {
         leftovers.allSatisfy { $0.isUnsure == true } ? unsureMessage : message
     }
 
-    static let unsureMessage = "Yap was closed while Photos was saving this photo, so a copy may be in your library. If you don't want it there, delete it in the Photos app."
-    static let message = "Photos had already started saving this photo when it was covered, locked or deleted, or when Yap stopped copying. Yap can't delete from your library, so delete the copy in the Photos app."
+    static let unsureMessage = "alo was closed while Photos was saving this photo, so a copy may be in your library. If you don't want it there, delete it in the Photos app."
+    static let message = "Photos had already started saving this photo when it was covered, locked or deleted, or when alo stopped copying. alo can't delete from your library, so delete the copy in the Photos app."
 }
 
 /// What is to be on disk of one copy to Photos: `leftover`, or nothing any more.
@@ -734,7 +734,7 @@ public struct YapClipSound: Equatable, Sendable {
             label = Self.meetingLabel
         } else if isMicrophoneInUse {
             track = .pictureOnly(.recorderHasMicrophone)
-            label = "Silent · Yap is listening"
+            label = "Silent · alo is listening"
         } else if wantsSound, isMicrophoneDenied {
             track = .pictureOnly(.microphoneDenied)
             label = "Silent · microphone access is off"

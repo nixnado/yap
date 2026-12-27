@@ -161,7 +161,7 @@ public struct YapAmbientAlertEngine: Equatable, Sendable {
     /// What a locked notification says about a mention. It names neither the word nor the
     /// sentence it was in.
     public static let lockedMentionBody = "Keyword heard in Ambient"
-    public static let alertTitle = "Yap Ambient"
+    public static let alertTitle = "alo Ambient"
 
     private var lastFired: [String: Date] = [:]
 

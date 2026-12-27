@@ -101,12 +101,12 @@ extension PhoneSyncEngine {
     private static let refusedCode = PhoneSyncHTTPResponse.error(403, "Invalid or expired pairing code")
     /// The iPhone shows this itself, in every build of it.
     static let needsPairingV2 = PhoneSyncHTTPResponse.error(
-        426, "Update Yap on your iPhone to pair with a Mac nearby, or pair with this Mac’s address.")
+        426, "Update alo on your iPhone to pair with a Mac nearby, or pair with this Mac’s address.")
     /// The code on show has been tried over v2, where whoever tried it may have worked it out.
     static let codeSpentOnV2 = PhoneSyncHTTPResponse.error(
         426, "Choose Pair iPhone on your Mac for a new code, then try again.")
     static let needsEncryption = PhoneSyncHTTPResponse.error(
-        426, "Update Yap on your iPhone to sync with a Mac nearby.")
+        426, "Update alo on your iPhone to sync with a Mac nearby.")
 
     /// Step 1. Sends nothing back that depends on what the caller is allowed to do, since nobody
     /// has shown anything yet: only that this Mac knows the PIN.

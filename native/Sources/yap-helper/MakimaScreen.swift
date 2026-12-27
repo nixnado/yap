@@ -248,7 +248,7 @@ struct MakimaFocus: Equatable, @unchecked Sendable {
             guard let window = NSApp.keyWindow, !window.isMiniaturized,
                   !(window.firstResponder is NSTextView) else { return nil }
             return Self(pid: getpid(), window: root, field: root,
-                        title: String(window.windowNumber), role: "Yap")
+                        title: String(window.windowNumber), role: "alo")
         }
         AXUIElementSetMessagingTimeout(root, 0.04)
         guard let window = ScreenContext.element(root, kAXFocusedWindowAttribute),

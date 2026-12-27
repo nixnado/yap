@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Fast parallel release runner for Yap (macOS signed/notarized DMG + GitHub Release,
+// Fast parallel release runner for alo (macOS signed/notarized DMG + GitHub Release,
 // and iOS App Store Connect / TestFlight archive & upload).
 //
 // Keeps persistent incremental caches in ~/Library/Caches/yap/ (macOS SwiftPM, MLX helper,
@@ -50,7 +50,7 @@ const teamId = process.env.YAP_TEAM_ID || 'R9QFK9NM3Y'
 const cacheRoot = path.join(homedir(), 'Library', 'Caches', 'yap')
 const iosDerivedData = path.join(cacheRoot, 'ios-release-dd')
 const distDir = process.env.YAP_APP_DIR ?? path.join(root, 'dist')
-const dmgName = `Yap-${version}-arm64.dmg`
+const dmgName = `alo-${version}-arm64.dmg`
 const dmgPath = path.join(distDir, dmgName)
 const sumsPath = path.join(distDir, 'SHA256SUMS.txt')
 
@@ -168,7 +168,7 @@ async function runMacOS() {
           dmgPath,
           sumsPath,
           '--title',
-          `Yap ${tag}`,
+          `alo ${tag}`,
           '--notes-file',
           notesPath,
         ])

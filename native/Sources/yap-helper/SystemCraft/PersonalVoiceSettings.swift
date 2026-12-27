@@ -35,8 +35,8 @@ struct PersonalVoiceSettings: View {
 
     private static func note(_ authorization: PersonalVoiceAuthorization) -> String {
         switch authorization {
-        case .notDetermined: return "macOS asks once whether Yap may use your voice."
-        case .denied: return "Not allowed. Turn on “Allow apps to request to use” in System Settings → Accessibility → Personal Voice, and allow Yap."
+        case .notDetermined: return "macOS asks once whether alo may use your voice."
+        case .denied: return "Not allowed. Turn on “Allow apps to request to use” in System Settings → Accessibility → Personal Voice, and allow alo."
         case .unsupported: return "This Mac does not support Personal Voice."
         case .authorized: return ""
         }

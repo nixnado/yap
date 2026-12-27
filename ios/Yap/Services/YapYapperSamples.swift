@@ -62,7 +62,7 @@ extension YapYapperSamples {
     private static func addPhotos(to app: YapAppModel) async {
         guard let card = app.yapper.snapshot.card, app.yapper.snapshot.avatar?.hash == nil else { return }
         await app.yapper.draft(photo: picture(UIColor(red: 1, green: 0.47, blue: 0.2, alpha: 1), UIColor(red: 0.72, green: 0.2, blue: 0.36, alpha: 1)))
-        _ = await app.yapper.edit(name: card.name, tagline: "Building Yap", color: card.color, monogram: card.monogram)
+        _ = await app.yapper.edit(name: card.name, tagline: "Building alo", color: card.color, monogram: card.monogram)
         if let maya = app.yapper.snapshot.book.contacts.first(where: { $0.name == "Maya Rao" }) {
             await app.yapper.setPhoto(picture(UIColor(red: 0.2, green: 0.55, blue: 0.9, alpha: 1), UIColor(red: 0.16, green: 0.3, blue: 0.62, alpha: 1)), ofContact: maya.id)
         }

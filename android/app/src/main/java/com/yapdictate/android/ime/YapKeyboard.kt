@@ -585,7 +585,7 @@ private fun LocalOnlyPanel(ime: YapInputMethodService, message: String) {
             TextButton(onClick = {
                 ime.cancelVoice()
                 ime.openApp()
-            }) { Text("Open Yap") }
+            }) { Text("Open alo") }
         }
     }
 }
@@ -1577,7 +1577,7 @@ private fun RowScope.SpaceKey(registry: KeyRegistry) {
             }
         } else {
             Text(
-                "Yap",
+                "alo",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Medium,
                 color = (if (pressed) colors.onPrimaryContainer else colors.onSurfaceVariant).copy(alpha = 0.55f)

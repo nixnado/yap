@@ -179,7 +179,7 @@ struct YapYapperKitPage: Transferable {
             draw("Yapper ID Recovery Kit", .systemFont(ofSize: 24, weight: .bold), y: 56, height: 34)
             draw("\(name) · \(Date().formatted(date: .long, time: .omitted))", .systemFont(ofSize: 13), y: 92, height: 20)
             draw(
-                "Lost your devices? Open Yap on a new one, choose Restore from a Recovery Kit, and scan this code. "
+                "Lost your devices? Open alo on a new one, choose Restore from a Recovery Kit, and scan this code. "
                     + "It opens only with your passphrase. Write the passphrase down somewhere else.",
                 .systemFont(ofSize: 12), y: 124, height: 50)
             if let code = YapQRCodeImage.make(text) {

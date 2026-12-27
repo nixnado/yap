@@ -541,7 +541,7 @@ private struct ChatInlineMakimaCard: View {
             } else {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
-                    Text(makima.stage?.words ?? "Looking through your Yap…").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    Text(makima.stage?.words ?? "Looking through your journal…").font(.system(size: 11.5)).foregroundStyle(.secondary)
                 }
             }
             if !state.isStreaming, !answerText.isEmpty {
