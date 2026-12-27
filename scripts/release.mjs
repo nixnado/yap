@@ -53,6 +53,7 @@ const distDir = process.env.YAP_APP_DIR ?? path.join(root, 'dist')
 const dmgName = `Yap-${version}-arm64.dmg`
 const dmgPath = path.join(distDir, dmgName)
 const sumsPath = path.join(distDir, 'SHA256SUMS.txt')
+const pebbleApps = ['alo-pebble.pbw', 'alo-ink-watchface.pbw'].map((name) => path.join(root, 'native', 'Resources', name))
 
 function formatDuration(ms) {
   const s = Math.round(ms / 1000)
@@ -159,7 +160,7 @@ async function runMacOS() {
         p.on('close', (code) => resolve(code === 0))
       })
       if (exists) {
-        await runAsync('macOS:gh-upload', 'gh', ['release', 'upload', tag, dmgPath, sumsPath, '--clobber'])
+        await runAsync('macOS:gh-upload', 'gh', ['release', 'upload', tag, dmgPath, sumsPath, ...pebbleApps, '--clobber'])
       } else {
         await runAsync('macOS:gh-release', 'gh', [
           'release',
@@ -167,6 +168,7 @@ async function runMacOS() {
           tag,
           dmgPath,
           sumsPath,
+          ...pebbleApps,
           '--title',
           `Yap ${tag}`,
           '--notes-file',

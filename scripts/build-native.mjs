@@ -187,6 +187,10 @@ mkdirSync(path.join(contents, 'Resources'), { recursive: true })
 
 // Regenerate with `swift scripts/make-icon.swift`.
 cpSync(path.join(root, 'CHANGELOG.md'), path.join(contents, 'Resources', 'CHANGELOG.md'))
+// alo and alo Ink for Pebble, to be shared from Settings (scripts/build-pebble.mjs).
+for (const name of ['alo-pebble.pbw', 'alo-ink-watchface.pbw']) {
+  cpSync(path.join(native, 'Resources', name), path.join(contents, 'Resources', name))
+}
 cpSync(path.join(native, 'Resources', 'AppIcon.icns'), path.join(contents, 'Resources', 'AppIcon.icns'))
 for (const name of ['caramel-voice.py', 'install-caramel.sh']) {
   cpSync(path.join(root, 'scripts', name), path.join(contents, 'Resources', name))
