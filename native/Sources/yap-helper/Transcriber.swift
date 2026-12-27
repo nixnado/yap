@@ -466,7 +466,7 @@ actor Transcriber {
             let models = try await AsrModels.downloadAndLoad(
                 version: version, encoderComputeUnits: compute.coreML, progressHandler: handler)
             let manager = AsrManager(config: .default)
-            try await manager.loadModels(models)
+            try await manager.loadModels(models.withoutSlowWindows())
             tdt = manager
         } else {
             let manager = UnifiedAsrManager()

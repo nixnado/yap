@@ -135,10 +135,22 @@ actor ParakeetLocalEngine {
                 encoderComputeUnits: .cpuOnly
             )
         }
+        let usable = withoutSlowWindows(models)
         return Loaded(
-            models: models,
-            final: try await makeManager(models),
-            partial: try await makeManager(models)
+            models: usable,
+            final: try await makeManager(usable),
+            partial: try await makeManager(usable)
+        )
+    }
+
+    /// The models without the encoder windows that Core ML would run on the CPU.
+    private static func withoutSlowWindows(_ models: AsrModels) -> AsrModels {
+        let usable = models.encoderLadder.filter { YapTranscriptionPlan.isFastEncoderWindow(melFrames: $0.melFrames) }
+        guard usable.count < models.encoderLadder.count else { return models }
+        return AsrModels(
+            encoder: models.encoder, preprocessor: models.preprocessor, decoder: models.decoder, joint: models.joint,
+            ctcHead: models.ctcHead, encoderLadder: usable, configuration: models.configuration,
+            vocabulary: models.vocabulary, version: models.version
         )
     }
 
@@ -311,8 +323,14 @@ private final class YapCaptureBox: @unchecked Sendable {
     private var onTailOver: (@Sendable () -> Void)?
     /// The last word is in. Nothing more is recorded, though `end` has not been called yet.
     private var isShut = false
+    /// Hears everything that is recorded for Parakeet, in the step that records it.
+    private let pauseRead: YapSpeculativePauseRead
+    /// The speaker has paused: the recording so far, and its generation. Called under the lock.
+    private let onPause: @Sendable ([Float], Int) -> Void
 
-    init() {
+    init(pauseRead: YapSpeculativePauseRead, onPause: @escaping @Sendable ([Float], Int) -> Void) {
+        self.pauseRead = pauseRead
+        self.onPause = onPause
         feed.start { [weak self] in
             guard let self else { return }
             self.lock.lock()
@@ -373,6 +391,10 @@ private final class YapCaptureBox: @unchecked Sendable {
         tracker = YapSpeechActivityTracker(recovered: Double(recovered.count) / Self.sampleRate)
         silenceMeter = YapReleaseSilenceMeter()
         silenceMeter.ingest(recovered)
+        if mode == .parakeet {
+            pauseRead.begin(captureGenerationID: generation)
+            listenForPause(recovered)
+        }
         // Ahead of anything that arrives from here on.
         if mode == .apple, let buffer = Self.makeBuffer(recovered) {
             request?.append(buffer)
@@ -409,6 +431,15 @@ private final class YapCaptureBox: @unchecked Sendable {
         } else {
             feed.closeAndDiscard()
         }
+    }
+
+    /// `samples` were just added to the recording. Under the lock.
+    private func listenForPause(_ samples: [Float]) {
+        guard mode == .parakeet,
+              pauseRead.ingest(samples, captureGenerationID: capture.generation) != nil,
+              // Ended already: the reading of all of it is about to begin.
+              cutoff.tail == nil else { return }
+        onPause(capture.samples, capture.generation)
     }
 
     private static func makeBuffer(_ samples: [Float]) -> AVAudioPCMBuffer? {
@@ -606,6 +637,9 @@ private final class YapCaptureBox: @unchecked Sendable {
         lock.lock()
         if capture.generation == generation {
             tracker.ingest(vadProbability: vadProbability, frameEnd: Double(endSample) / Self.sampleRate)
+            if vadProbability >= YapSpeechActivityTracker.speechProbability {
+                pauseRead.noteVoice(startSample: endSample - VadManager.chunkSize, captureGenerationID: generation)
+            }
         }
         lock.unlock()
     }
@@ -673,6 +707,7 @@ private final class YapCaptureBox: @unchecked Sendable {
         }
         capture.append(samples, generation: capture.generation)
         silenceMeter.ingest(samples)
+        listenForPause(samples)
         level = min(1.0, max(0.05, audio.rms * 6.0))
         if !usesModel {
             tracker.ingest(
@@ -1147,6 +1182,8 @@ final class YapSpeechService: NSObject, ObservableObject {
         /// Live words while the user talks. Off for a dictation nobody is watching: it
         /// only records, and is transcribed once, when it is stopped.
         var livePartials = true
+        /// The number of its recording (`YapCaptureBox.begin`); `nil` until that has begun.
+        var captureGeneration: Int?
         /// Whether a paired Mac may be offered the audio. Off for a recording that is said
         /// to stay on this iPhone, whatever Settings → Compute says.
         var usesPairedMac = true
@@ -1199,7 +1236,15 @@ final class YapSpeechService: NSObject, ObservableObject {
     private var engineStarts = YapEngineStartLedger()
     /// The latest start whose answer has been taken (`YapAudioEngineHost.StartResult`).
     private var lastEngineStart: UInt64 = 0
-    private let box = YapCaptureBox()
+    /// Reads a dictation in its pauses, so that its words are there when it is stopped.
+    private let pauseRead = YapSpeculativePauseRead(isPrivacyLocked: {
+        YapSharedStore.shared.loadPrivacyLockEnabled() || YapSharedStore.shared.isPrivacyLockOnOrUnknown
+    })
+    private lazy var box = YapCaptureBox(pauseRead: pauseRead) { [weak self] samples, generation in
+        Task { @MainActor [weak self] in
+            self?.readPause(samples, captureGeneration: generation)
+        }
+    }
     private let ambientBox = YapAmbientCaptureBox()
     private var ambientTask: Task<Void, Never>?
     /// Shut while it is being found out whether somebody in Ghost Mode is near.
@@ -1707,6 +1752,7 @@ final class YapSpeechService: NSObject, ObservableObject {
     func setPrivacyLocked(_ locked: Bool) {
         isPrivacyLocked = locked
         if locked { recentlyRead.lock() }
+        if locked { pauseRead.purge() }
         updatePreRoll()
     }
 
@@ -1733,6 +1779,8 @@ final class YapSpeechService: NSObject, ObservableObject {
         MainActor.assumeIsolated {
             isInForeground = false
             updatePreRoll()
+            // iOS may suspend a read that is under way. The next pause is read again where it can be.
+            pauseRead.purge()
         }
     }
 
@@ -1788,6 +1836,8 @@ final class YapSpeechService: NSObject, ObservableObject {
             case .began:
                 yapLog(.audio, "interruption.began", ["engine_hot": self.isEngineHot])
                 self.ambientCaptureWasInterrupted()
+                // The dictation ends here, and all of it is read.
+                self.pauseRead.purge()
                 self.engineWasLost()
             case .ended:
                 let options = AVAudioSession.InterruptionOptions(rawValue: rawOptions)
@@ -2703,6 +2753,7 @@ final class YapSpeechService: NSObject, ObservableObject {
                 ) else { return }
                 generation = begun
             }
+            self.active?.captureGeneration = generation
             if let stream {
                 self.beginDictationStream(stream, id: id, captureMode: captureMode)
                 // It was made a draft while the microphone was coming up.
@@ -2836,12 +2887,55 @@ final class YapSpeechService: NSObject, ObservableObject {
             return OnDeviceReading(text: text, engine: .appleOnDevice, path: .system)
         case .parakeet:
             guard samples.count >= 1_600 else { return OnDeviceReading(text: "", engine: .parakeetLocal) }
-            let result = await transcribeWithParakeet(
-                samples, liveTranscript: dictation.latestText, allowsSystem: true)
-            return OnDeviceReading(text: result.text, engine: result.engine, path: result.path)
+            let startedAt = CFAbsoluteTimeGetCurrent()
+            let early = await pauseRead.stop(
+                sampleCount: samples.count,
+                captureGenerationID: dictation.captureGeneration ?? 0,
+                joinDeadline: YapTranscriptionPlan.neuralEngineDeadline(
+                    audioSeconds: Double(samples.count) / YapCaptureBox.sampleRate, inBackground: isInBackground))
+            let reading: OnDeviceReading
+            if let text = early.text {
+                reading = OnDeviceReading(text: text, engine: .parakeetLocal, path: .neuralEngine)
+            } else {
+                let result = await transcribeWithParakeet(
+                    samples, liveTranscript: dictation.latestText, allowsSystem: true)
+                reading = OnDeviceReading(text: result.text, engine: result.engine, path: result.path)
+            }
+            // How the words were come by, and the wait for them. Never the words.
+            yapLog(.audio, "transcribe.path", [
+                "path": early.logValue,
+                "why": early.missReason?.rawValue,
+                "ms": Int((CFAbsoluteTimeGetCurrent() - startedAt) * 1000),
+                "audio_ms": Int(Double(samples.count) / YapCaptureBox.sampleRate * 1000)
+            ])
+            return reading
         case .idle:
             // Stopped before capture began (still waiting on a permission prompt).
             return OnDeviceReading(text: "", engine: dictation.engine)
+        }
+    }
+
+    /// The speaker has paused. What was said so far is read now, on the recognizer that reads the
+    /// whole recording at the end: stopped in this pause, the dictation has its words already
+    /// (`YapSpeculativePauseRead`). Once for each pause.
+    ///
+    /// Not for a dictation that only records, which is read once and no sooner, and not where a
+    /// paired Mac is to read it.
+    private func readPause(_ samples: [Float], captureGeneration: Int) {
+        guard let dictation = active, !dictation.isStopping, dictation.captureGeneration == captureGeneration,
+              dictation.livePartials, !isPrivacyLocked, dictationStream == nil,
+              !(dictation.usesPairedMac && pairedMacCompute?.isWanted() == true) else { return }
+        let inBackground = isInBackground
+        // Out of sight, only where the Neural Engine is known to answer.
+        guard !inBackground || (Self.neuralEngineAnswersInBackground && !Self.neuralEngineStallsInBackground) else { return }
+        pauseRead.start(sampleCount: samples.count, captureGenerationID: captureGeneration) { [weak self] in
+            await self?.attemptTranscription(
+                .neuralEngine,
+                samples: samples,
+                audioSeconds: Double(samples.count) / YapCaptureBox.sampleRate,
+                inBackground: inBackground,
+                allowsSystem: false
+            ).answer
         }
     }
 
@@ -2952,6 +3046,7 @@ final class YapSpeechService: NSObject, ObservableObject {
         vadTask = nil
         demoTask?.cancel()
         demoTask = nil
+        pauseRead.end()
         box.end()
         recognitionTask?.cancel()
         recognitionTask = nil
@@ -3553,6 +3648,10 @@ final class YapSpeechService: NSObject, ObservableObject {
             try? await engine.transcribe(samples: samples, units: .neuralEngine, purpose: .partial)
         }
         if let result {
+            // What a dictation that only records goes by, and reading in a pause.
+            if result != nil, isInBackground, !Self.neuralEngineAnswersInBackground {
+                Self.neuralEngineAnswersInBackground = true
+            }
             return result
         }
         // It only counts as a stall if Yap was in the background the whole time, and the
@@ -3628,6 +3727,8 @@ final class YapSpeechService: NSObject, ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(900))
                 guard !Task.isCancelled, let self, self.active?.id == id, self.active?.isStopping == false else { return }
+                // One at a time on the Neural Engine, and nothing new is being said.
+                guard !self.pauseRead.isReading else { continue }
                 let count = self.box.sampleCount
                 guard count >= 12_800, count != lastCount else { continue }
                 lastCount = count

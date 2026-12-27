@@ -382,6 +382,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             postDefaultUpgradeNotification(polishUpgradeNotice)
         }
         SpeechRewriter.setPreferredModel(config.localLLMModel)
+        VoiceLearningPolicy.shared.whenLocked(self) { [weak self] in self?.purgePauseRead() }
 
         // A key set as the main one can still be listed in extraHotkeys; show it once.
         config.hotkeys = config.hotkeys
@@ -3353,7 +3354,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     /// The last words heard, for the pill at the caret. Nothing here is ever pasted. The recognizer
     /// is asked only while the user is speaking: in a pause it belongs to the pass that is.
     private func capsuleWords() -> (@Sendable () async -> String?)? {
-        guard let transcriber, state.modelReady, let takeID = activeStreamingTakeID else { return nil }
+        guard let transcriber, state.modelReady, let takeID = activeStreamingTakeID,
+              // Read once in a pause, not all the time.
+              transcriber.model.pauseReading != .oncePerPause
+        else { return nil }
         // Words typed as they are spoken are already in the field.
         let liveTyper = liveTyper
         let typesLive: @Sendable () async -> Bool = { await MainActor.run { liveTyper.isSessionActive } }
@@ -3502,10 +3506,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
 
         let isStreamingModel = transcriber.model.isStreaming
-        let supportsOfflineSpeculation = transcriber.model == .fluidPro || transcriber.model == .fluidMini
-        // For evaluated fast offline models (`fluid-speech-pro` / `fluid-speech-mini`), attach a chunk tap when
-        // speculative pre-transcription is enabled so short/medium takes (<=15s) finish during held silence.
-        guard isStreamingModel || (Transcriber.labSpeculate && supportsOfflineSpeculation) else {
+        // For offline models that read in pauses, attach a chunk tap when speculative
+        // pre-transcription is enabled so short/medium takes (<=15s) finish during held silence.
+        guard isStreamingModel || (Transcriber.labSpeculate && transcriber.model.pauseReading != nil) else {
             if let previousTranscriber, let previousTakeID {
                 streamingFeedTask = Task.detached(priority: .userInitiated) {
                     await previousTask?.value
@@ -3543,6 +3546,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let polisher = self.polisher
         let screenBox = self.screenVocabBox
         let speculation = self.speculation
+        let readsOncePerPause = transcriber.model.pauseReading == .oncePerPause
+        speculation.begin(take: takeID, readsOncePerPause: readsOncePerPause)
+        let isLocked = isPauseReadLocked
         let names = dictationNames
         let cadence = pauseCadence
 
@@ -3559,6 +3565,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             }
             var fedEndSeconds: Double = 0
             var lastSpecLoudEnd: Double = -1
+            var spokenSeconds = 0.0
+            var spokenUntil = 0.0
             var preRoll = StreamingPreRoll()
             var pauses = MidThoughtPauseTracker()
             for await (mono, rate) in stream {
@@ -3574,11 +3582,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 }
                 guard Transcriber.labSpeculate else { continue }
                 let timeline = self.recorder.captureTimeline
+                if timeline.loudEndSeconds > spokenUntil {
+                    spokenUntil = timeline.loudEndSeconds
+                    spokenSeconds += seconds
+                }
                 guard timeline.heard, timeline.noiseFloorReady else { continue }
+                if readsOncePerPause, spokenSeconds <= PauseRead.minimumSpeech { continue }
                 let covered = isStreamingModel ? fedEndSeconds : timeline.totalSeconds
                 let captureLatency = self.recorder.isLowLatencyActive ? 0 : self.recorder.captureLatencySeconds
-                let triggerSilence = Self.speculateTriggerSilence + captureLatency
                 let stopSilence = Self.speculateAfterSilence + captureLatency
+                // The one read of a pause has to cover all the quiet that key-up asks for.
+                let triggerSilence = readsOncePerPause ? stopSilence : Self.speculateTriggerSilence + captureLatency
 
                 // Speech resumed: the take as it stood is stale, but clauses already finished in it
                 // go on being polished, so key-up has only the last one left to do.
@@ -3605,13 +3619,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 guard covered - timeline.loudEndSeconds >= triggerSilence else { continue }
                 let isLongOfflineTake = !isStreamingModel && covered > Self.offlineSpeculateMaxSeconds
                 if isLongOfflineTake {
-                    guard takeContext.localPolish, covered <= Self.offlineClauseMaxSeconds,
+                    guard !readsOncePerPause, takeContext.localPolish, covered <= Self.offlineClauseMaxSeconds,
                           covered - timeline.loudEndSeconds >= Self.offlineClauseSilence else { continue }
                 }
                 guard speculation.shouldAttempt(
                     take: takeID, loudEnd: timeline.loudEndSeconds, coveredEnd: covered,
-                    refreshInterval: isLongOfflineTake ? .infinity : Self.speculateRefreshInterval)
+                    refreshInterval: isLongOfflineTake || readsOncePerPause ? .infinity : Self.speculateRefreshInterval)
                 else { continue }
+                if readsOncePerPause, isLocked() {
+                    speculation.purge(take: takeID)
+                    continue
+                }
                 lastSpecLoudEnd = timeline.loudEndSeconds
 
                 let t0 = Date()
@@ -3633,10 +3651,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                         continue
                     }
                     let samples16k = SpeechOnset.trimmingLead(Recorder.resample(snap.segments))
-                    guard !samples16k.isEmpty,
-                        let transcript = try? await transcriber.transcribe(samples16k, plan: screenSnap.vocab?.plan, names: names)
-                    else {
+                    let read: @Sendable () async throws -> Transcriber.Transcript = {
+                        try await transcriber.transcribe(samples16k, plan: screenSnap.vocab?.plan, names: names)
+                    }
+                    let transcript: Transcriber.Transcript?
+                    if samples16k.isEmpty {
+                        transcript = nil
+                    } else if readsOncePerPause {
+                        let recorder = self.recorder, loudEnd = timeline.loudEndSeconds
+                        transcript = await PauseRead.whileQuiet(
+                            {
+                                recorder.captureTimeline.loudEndSeconds <= loudEnd + 1e-6
+                                    && !speculation.isPurged(take: takeID)
+                            }, read: read)
+                    } else {
+                        transcript = try? await read()
+                    }
+                    // Nothing heard where there was speech: all of the take is read again at key-up.
+                    guard let transcript, !(readsOncePerPause && transcript.text.isEmpty) else {
                         speculation.fail(take: takeID)
+                        continue
+                    }
+                    if readsOncePerPause, isLocked() {
+                        speculation.purge(take: takeID)
                         continue
                     }
                     raw = transcript.text
@@ -3714,6 +3751,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             // What is ready before key-up is what was said, not yet its translation.
             guard !self.liveTyper.isSessionActive, self.dictationTranslationPlan() == nil else { return }
             guard case .recording(_, handsFree: false) = self.phase,
+                // Its words stay where Privacy Lock can take them back.
+                !self.speculation.readsOncePerPause(take: takeID),
                 self.activeStreamingTakeID == takeID, let prepared = self.preparedDelivery
             else { return }
             let resolved = self.resolveDeliveryPayload(
@@ -3728,8 +3767,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
     }
 
+    /// Whether what a pause was read as may be kept or given out. The Mac has no switch called Privacy
+    /// Lock: Ambient's vault and Privacy Mute are what it has. The settings are read again from disk,
+    /// and count as locked when they cannot be.
+    private var isPauseReadLocked: @Sendable () -> Bool {
+        { [ambientVaultSwitch, ambientController] in
+            ambientVaultSwitch.isOn || ambientController.isPrivacyMutedOrAboutToBe || JournalCLI.isPrivacyLocked()
+        }
+    }
+
+    /// A lock came on. What a pause of this take was read as is gone before this returns.
+    private func purgePauseRead() {
+        guard let take = speculation.purgeForLock() else { return }
+        Task { [polisher] in await polisher.beginTake(take) }
+    }
+
+    /// Asked last, right before a pause's words are delivered.
+    private func mayDeliverPauseRead(take: UInt64) -> Bool {
+        guard speculation.readsOncePerPause(take: take), isPauseReadLocked() else { return true }
+        purgePauseRead()
+        return false
+    }
+
+    /// How much audio may have come in after `covered` for a read up to there to still be all of the
+    /// take. More than usual for a pause that is read once, if there is nothing but silence in it.
+    private func unreadAllowance(take: UInt64, covered: Double, timeline: Recorder.CaptureTimeline) -> TimeInterval {
+        let unread = timeline.totalSeconds - covered
+        guard unread > Self.maxSpeculationUncoveredSeconds, speculation.readsOncePerPause(take: take) else {
+            return Self.maxSpeculationUncoveredSeconds
+        }
+        let snap = recorder.snapshotRaw()
+        return PauseRead.isSilent(
+            snap.segments, endSeconds: snap.endSeconds, quietFrom: timeline.loudEndSeconds, readThrough: covered)
+            ? unread : Self.maxSpeculationUncoveredSeconds
+    }
+
     private func stopLiveStreaming(cancel: Bool) {
-        if let id = activeStreamingTakeID { speculation.seal(take: id) }
+        // The take is delivered, being read as a whole, or thrown away.
+        speculation.purge(take: streamingTakeID)
         recorder.setChunkHandler(nil)
         streamingContinuation?.finish()
         streamingContinuation = nil
@@ -3886,8 +3961,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 SpeculationBox.canDeliver(
                     spec: spec, take: takeID, timeline: timeline,
                     stopSilenceSeconds: requiredStopSilence,
-                    maxUncoveredSeconds: Self.maxSpeculationUncoveredSeconds,
-                    now: ProcessInfo.processInfo.systemUptime, maxCaptureAge: maxCaptureAge)
+                    maxUncoveredSeconds: unreadAllowance(take: takeID, covered: spec.coveredEndSeconds, timeline: timeline),
+                    now: ProcessInfo.processInfo.systemUptime, maxCaptureAge: maxCaptureAge),
+                mayDeliverPauseRead(take: takeID)
             {
                 speculation.seal(take: takeID)
                 deliverSpeculation(
@@ -3924,12 +4000,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             // computes the same focus-safe live suffix patch as a full decode.
             let liveTranscript = { [self] () -> Transcriber.Transcript? in
                 let timeline = recorder.captureTimeline
-                guard liveSessionActive, contextMatchesKeyDown, let id = capturedStreamTakeID,
+                guard contextMatchesKeyDown, let id = capturedStreamTakeID,
+                      liveSessionActive || (translationPlan == nil && speculation.readsOncePerPause(take: id)),
                       timeline.isCurrent(at: ProcessInfo.processInfo.systemUptime, maxAge: maxCaptureAge),
                       let transcript = speculation.coveredTranscript(
                         take: id, timeline: timeline, screenVersion: screenVocabBox.snapshot().version,
-                        stopSilenceSeconds: requiredStopSilence, maxUncoveredSeconds: Self.maxSpeculationUncoveredSeconds),
-                      currentFrontBundleID == NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+                        stopSilenceSeconds: requiredStopSilence,
+                        maxUncoveredSeconds: unreadAllowance(
+                            take: id, covered: speculation.recognizedThrough(take: id) ?? 0, timeline: timeline)),
+                      currentFrontBundleID == NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+                      mayDeliverPauseRead(take: id)
                 else { return nil }
                 return transcript
             }
@@ -4108,7 +4188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                         }
                         var telemetry = HistoryTelemetry(
                             model: activeModelID,
-                            path: reusable != nil ? "live_speculative" :
+                            path: reusable != nil ? (liveSessionActive ? "live_speculative" : "speculative_join") :
                                 (liveSessionActive ? "live_typing" : (usedStreaming ? "streaming" : "offline")),
                             tailMs: tailMs,
                             asrMs: asrMs,
@@ -4229,9 +4309,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 usedStreaming || timeline.totalSeconds <= Self.offlineSpeculateMaxSeconds,
                 let anchorLoudEnd = speculation.joinableLoudEnd(take: takeID, timeline: timeline)
             {
+                let readsOncePerPause = speculation.readsOncePerPause(take: takeID)
                 let joinTimeout: TimeInterval = config.localPolish ? 0.22 : 0.12
                 Task { @MainActor [self] in
-                    let deadline = ProcessInfo.processInfo.systemUptime + joinTimeout
+                    let joinedAt = ProcessInfo.processInfo.systemUptime
+                    let deadline = joinedAt + (readsOncePerPause ? PauseRead.joinTimeout : joinTimeout)
                     while ProcessInfo.processInfo.systemUptime < deadline {
                         guard !self.config.paused, self.take == thisTake else {
                             self.speculation.seal(take: takeID)
@@ -4245,13 +4327,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                             return
                         }
                         let screenVer = self.screenVocabBox.snapshot().version
-                        if let spec = self.speculation.result(take: takeID),
+                        let result = self.speculation.result(take: takeID)
+                        let allowance = result.map {
+                            self.unreadAllowance(take: takeID, covered: $0.coveredEndSeconds, timeline: curTimeline)
+                        } ?? Self.maxSpeculationUncoveredSeconds
+                        if let spec = result,
                             spec.screenVersion == screenVer,
                             SpeculationBox.canDeliver(
                                 spec: spec, take: takeID, timeline: curTimeline,
                                 stopSilenceSeconds: requiredStopSilence,
-                                maxUncoveredSeconds: Self.maxSpeculationUncoveredSeconds,
-                                now: ProcessInfo.processInfo.systemUptime, maxCaptureAge: self.maxCaptureAge)
+                                maxUncoveredSeconds: allowance,
+                                now: ProcessInfo.processInfo.systemUptime, maxCaptureAge: self.maxCaptureAge),
+                            self.mayDeliverPauseRead(take: takeID)
                         {
                             self.speculation.seal(take: takeID)
                             self.deliverSpeculation(
@@ -4261,6 +4348,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                                 captureLagMs: captureLagMs, timeline: curTimeline,
                                 handsFree: wasHandsFree, lowLatencyAudio: lowLatencyAudio)
                             return
+                        }
+                        // A pause is not read a second time: when that read failed, was taken back, was
+                        // for another screen or has sound after it, there is nothing to wait for.
+                        if readsOncePerPause,
+                            self.speculation.joinableLoudEnd(take: takeID, timeline: curTimeline) == nil
+                                || result.map({
+                                    $0.screenVersion != screenVer
+                                        || curTimeline.totalSeconds - $0.coveredEndSeconds > allowance + 1e-6
+                                }) == true
+                                // Read, and still being polished: `normalPath` takes both from here.
+                                || (ProcessInfo.processInfo.systemUptime >= joinedAt + joinTimeout
+                                    && self.speculation.recognizedThrough(take: takeID) != nil)
+                        {
+                            break
                         }
                         try? await Task.sleep(nanoseconds: 2_000_000)
                     }
@@ -8405,6 +8506,10 @@ final class SpeculationBox: @unchecked Sendable {
     /// Sealed takes (after key-up or cancel) refuse any new speculative passes so the feed loop
     /// never launches wasted post-key-up work or contends with the normal path.
     private var sealedTake: UInt64 = 0
+    /// Nothing is kept of this take or any before it, however late it comes in.
+    private var purgedTake: UInt64 = 0
+    /// The take whose pauses are read once, if the latest is one.
+    private var onceTake: UInt64?
 
     /// Pure sample-clock acceptance invariant:
     /// 1) `spec.take == take`, speech was heard, and the ambient noise floor was established.
@@ -8469,6 +8574,49 @@ final class SpeculationBox: @unchecked Sendable {
             timeline.totalSeconds - end <= maxUncoveredSeconds + 1e-6
     }
 
+    func begin(take: UInt64, readsOncePerPause: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        onceTake = readsOncePerPause ? take : nil
+    }
+
+    func readsOncePerPause(take: UInt64) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return onceTake == take
+    }
+
+    func isPurged(take: UInt64) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return take <= purgedTake
+    }
+
+    /// How much of `take` the recognizer has read. `nil` before it has, polished or not.
+    func recognizedThrough(take: UInt64) -> Double? {
+        lock.lock(); defer { lock.unlock() }
+        return latestASR?.take == take ? latestASR?.coveredEnd : nil
+    }
+
+    /// What was read of `take` is gone before this returns, and nothing more is read or kept of it.
+    func purge(take: UInt64) {
+        lock.lock(); defer { lock.unlock() }
+        purgeLocked(take)
+    }
+
+    /// The same for the take in progress, when a lock comes on. Returns which one that was.
+    func purgeForLock() -> UInt64? {
+        lock.lock(); defer { lock.unlock() }
+        guard let onceTake, onceTake > purgedTake else { return nil }
+        purgeLocked(onceTake)
+        return onceTake
+    }
+
+    private func purgeLocked(_ take: UInt64) {
+        sealedTake = max(sealedTake, take)
+        purgedTake = max(purgedTake, take)
+        if let held = latest, held.take <= take { latest = nil }
+        if let held = latestASR, held.take <= take { latestASR = nil }
+        if let held = pending, held.take <= take { pending = nil }
+    }
+
     /// Prevents any further speculative passes from starting for `take` once key-up has occurred.
     func seal(take: UInt64) {
         lock.lock(); defer { lock.unlock() }
@@ -8529,6 +8677,7 @@ final class SpeculationBox: @unchecked Sendable {
         acoustic: [String: Float] = [:]
     ) {
         lock.lock(); defer { lock.unlock() }
+        guard take > purgedTake else { return }
         let evidenceChanged = latestASR?.acoustic != acoustic
         latestASR = PendingASR(
             take: take, loudEnd: loudEnd, coveredEnd: coveredEnd, raw: raw, screenVersion: screenVersion,
@@ -8548,6 +8697,7 @@ final class SpeculationBox: @unchecked Sendable {
         asrMs: Int = 0, trace: DictationTrace = .none, screenVersion: Int = 0, acoustic: [String: Float] = [:]
     ) {
         lock.lock(); defer { lock.unlock() }
+        guard take > purgedTake else { return }
         if let cur = latestASR, cur.take == take {
             guard cur.raw == raw, cur.acoustic == acoustic, cur.screenVersion == screenVersion, abs(cur.loudEnd - loudEnd) < 1e-6 else {
                 return
@@ -8571,6 +8721,7 @@ final class SpeculationBox: @unchecked Sendable {
         trace: DictationTrace = .none, screenVersion: Int = 0
     ) {
         lock.lock(); defer { lock.unlock() }
+        guard take > purgedTake else { return }
         latestASR = PendingASR(
             take: take, loudEnd: loudEnd, coveredEnd: coveredEnd, raw: raw, screenVersion: screenVersion)
         latest = Result(

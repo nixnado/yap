@@ -349,6 +349,17 @@ public enum YapTranscriptionPlan {
         min(20.0, max(4.0, 3.0 + max(0, audioSeconds) * 0.4))
     }
 
+    /// Whether an encoder window of this many mel frames runs on the Neural Engine.
+    ///
+    /// FluidAudio finds the windows of an encoder by itself (its functions named
+    /// `enc_<milliseconds>ms`) and runs each recording on the shortest that holds it, 15 s being
+    /// the longest. Core ML runs one of 64 encoder frames, which is 5.04 s, on the CPU: 264 ms on
+    /// an M1 Max instead of 31.
+    public static func isFastEncoderWindow(melFrames: Int) -> Bool {
+        // Three convolutions, each of which halves the length.
+        (0..<3).reduce(melFrames) { frames, _ in (frames - 1) / 2 + 1 } != 64
+    }
+
     /// A live Neural Engine transcript that takes longer than this, in the background,
     /// means the Neural Engine is suspended there.
     public static let backgroundCanaryDeadline: TimeInterval = 2.5
