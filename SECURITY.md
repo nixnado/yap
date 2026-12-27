@@ -28,9 +28,10 @@ For Electron apps (Slack, VS Code, Discord…), Yap asks the app to build its ac
 
 ## Network
 
-Yap makes two optional, transparent network requests:
+Yap makes three optional, transparent network requests:
 - **Model downloads** from Hugging Face on first use or after switching models.
 - **Release update checks** against GitHub Releases (`checkForUpdates`, enabled by default; turn off in Settings or with `yap config set checkForUpdates false`). Updates are verified by SHA-256 and pinned Apple-notarized Developer ID code signature before installation.
+- **`alo os` for a paired Pebble**, from the GitHub Releases of `alo os`, only after you press Install or Update on the page of the watch. See [Watch](#watch).
 
 There is no telemetry, analytics, or cloud transcription. Your audio and transcripts never leave your own devices.
 
@@ -52,6 +53,17 @@ Between a Mac and an iPhone that both support it, everything a paired iPhone sen
 - It cannot vouch for the model servers behind it. Those in `docker/yap-server` have no log, no port and no way to the internet. One you bring yourself may log what it is sent.
 - While Privacy Lock is on, neither the iPhone nor the Mac sends it anything unless that was allowed in settings, and settings that cannot be read allow nothing.
 - What the limits of iPhone Sync say about visible endpoints and sizes, and about forward secrecy, holds here too.
+
+## Watch
+
+A Pebble with `alo os` pairs with one user: a number is compared on both screens, and the key that comes of it stays in the Keychain of the iPhone and goes to paired Macs over iPhone Sync, sealed once more from device to device. Everything said to and by the watch after that is encrypted and authenticated (AES-GCM). With `alo os` 0.2 or later each session has forward secrecy (X25519), and Yap never goes back to the older version with a watch that had it.
+
+- Yap keeps what the watch says about the day on the iPhone only, and takes nothing in while Privacy Lock or Ghost Mode is on, or Ambient is off or paused. Nothing of it is logged or made up for later.
+- On a Mac, `~/Library/Application Support/yap/watch/` has which watch it is and its state, and never the key.
+- Firmware is written only to a board that Yap knows and that both the watch and the file name themselves. It is checked against the SHA-256 list of its release. That list comes from the same place as the file, over HTTPS, and is **not a signature**: whoever controls the releases of `alo os` controls what is installed.
+- Watchfaces (`.pbw`) are programs. Install those you trust.
+- The watch's clock and its watchfaces use the Pebble Protocol, whose only protection is the encryption of the Bluetooth link.
+- A stolen watch key opens new sessions. Forget the watch and pair it again to replace it.
 
 ## Reporting a vulnerability
 

@@ -96,6 +96,8 @@ enum YapSettingsRoute: String, Hashable, CaseIterable {
     case camera
     /// My Yapper ID, contacts and teams.
     case yapperID = "yapper-id"
+    /// The user's Pebble with `alo os`.
+    case watch
 
     /// The pages on the way to this one, ending with it.
     var path: [YapSettingsRoute] {
@@ -316,10 +318,15 @@ final class YapAppModel: ObservableObject {
     })
     private var flipObservation: AnyCancellable?
     /// Ambient Listening is on and nothing is being heard: iOS took the microphone, the iPhone
-    /// lies face down, or somebody nearby is in Ghost Mode. A meeting is never paused by the second.
+    /// lies face down, the user's watch says that they are not here, or somebody nearby is in Ghost
+    /// Mode. A meeting is never paused by the second and the third.
     var isAmbientPaused: Bool {
-        speechService.isAmbientCapturePaused || isGhostPaused || (isAmbientFlipPaused && activeMeeting == nil)
+        speechService.isAmbientCapturePaused || isGhostPaused || ((isAmbientFlipPaused || watchHold != nil) && activeMeeting == nil)
     }
+    /// Why the user's watch has Ambient Listening paused, if it does (`YapWatchService`).
+    @Published private(set) var watchHold: YapRecordingPauseReason?
+    /// The user's Pebble. Bluetooth is not touched before one was paired.
+    private(set) lazy var watch = YapWatchService(app: self)
     /// Somebody nearby is in Ghost Mode, and neither Ambient Listening nor a meeting records.
     /// Only for the screen: what is saved and sent says "paused", as for the Pause button.
     @Published private(set) var isGhostPaused = false
@@ -792,6 +799,8 @@ final class YapAppModel: ObservableObject {
         setupLiveActivity()
         setupFlipToPause()
         setupGhostMode()
+        // The user's watch, if there is one.
+        _ = watch
         setupRemoteMacSessions()
         refreshKeyboardSetup()
         refreshSpeechVocabulary()
@@ -911,6 +920,7 @@ final class YapAppModel: ObservableObject {
         notes.refresh()
         reviveMicrophoneIfLost()
         ghost.refresh()
+        watch.appCameForward()
         sync.requestAutoSync(after: 0.4)
         // What the paired Macs are doing right now: their card, and their Live Activity.
         followRemoteMacSessions()
@@ -3819,6 +3829,7 @@ final class YapAppModel: ObservableObject {
         if speechService.isAmbientCapturePaused { reasons.insert(.interruption) }
         // "Paused", like the Pause button's: a paired Mac knows no other word for it.
         if isAmbientFlipPaused, activeMeeting == nil { reasons.insert(.user) }
+        if let watchHold, activeMeeting == nil { reasons.insert(watchHold) }
         if isGhostPaused { reasons.insert(.user) }
         let ended = gapRecorder.update(
             isCapturing: activeMeeting != nil || isAmbientListening,
@@ -3836,6 +3847,7 @@ final class YapAppModel: ObservableObject {
     /// Every gap goes, and so does what has gone by of one that still holds: it would
     /// otherwise be written down whole once it is over.
     private func forgetTimelineGaps() {
+        watch.forgetDays()
         store.clearTimelineGaps()
         timelineGaps = []
         gapRecorder.restart(at: Date())
@@ -5723,6 +5735,8 @@ final class YapAppModel: ObservableObject {
         }
         // My Yapper ID, my contacts and whatever is being handed over.
         setYapperLocked(settings.privacyLockEnabled)
+        // The watch locks and opens with this iPhone.
+        watch.lockChanged()
         // Nor does a transcript stay on its way to a Mac: this iPhone names the meeting.
         if settings.privacyLockEnabled {
             macTitleRequests.values.forEach { $0.cancel() }
@@ -6160,6 +6174,7 @@ extension YapAppModel: YapGhostCapture {
         for turn in gone {
             if let meeting = turn.sessionId { speakerSessions[meeting]?.remove(turnID: turn.id) }
         }
+        watch.takeBack(since: cutoff)
         // And what is being made of it right now.
         privacyShutter.reset()
         summaryTickets.invalidate()
@@ -6177,6 +6192,61 @@ extension YapAppModel: YapGhostCapture {
         isGhostPaused = false
         holdMeetingClockForGhost(false, at: now)
         noteTimelineGap(at: now)
+        refreshLiveActivity()
+        YapWidgetReloader.shared.note(.sessionChanged)
+    }
+}
+
+// MARK: - The User's Watch
+
+extension YapAppModel {
+    /// The watch has Ambient Listening pause here, or no longer. A meeting goes on either way.
+    func setWatchHold(_ hold: YapRecordingPauseReason?) {
+        guard hold != watchHold else { return }
+        speechService.setAmbientWatchPaused(hold != nil)
+        watchHold = hold
+        noteTimelineGap()
+        refreshLiveActivity()
+        YapWidgetReloader.shared.note(.sessionChanged)
+    }
+
+    /// Keeps a moment that was marked on the watch, now or while it was out of reach. Returns whether it is kept.
+    func markFromWatch(at date: Date, isLate: Bool) -> Bool {
+        guard !isPrivacyLockOnOrUnknown else { return false }
+        if isAtTable { spaces.table.session.mark(at: date) }
+        if !isLate, abs(date.timeIntervalSinceNow) < 5, canMarkMoment { return markMoment() != nil }
+        // By its own time. There may be nothing said around it: then it stands on its own.
+        store.appendBookmark(YapMomentBookmark(timestamp: date, source: .ambient))
+        bookmarks = store.loadBookmarks()
+        YapWidgetReloader.shared.note(.bookmarksChanged)
+        return true
+    }
+
+    /// Forgets what this iPhone heard from `start` to `end`: struck by the wearer, or heard after they had left. What
+    /// began before it and went on into it goes as a whole. Also under Privacy Lock: it only takes away.
+    func strike(from start: Date, to end: Date) {
+        let now = Date()
+        // Still being said, or on its way to be read.
+        if end > now.addingTimeInterval(-YapGhostQuarantine.settleTime) {
+            _ = speechService.dropAmbientWindow(from: start)
+            if !isGhostPaused { speechService.endAmbientWindow() }
+        }
+        YapMeetingAudioRecorder.shared.strike(
+            from: start, to: end, in: meetings.filter { $0.startedAt < end && ($0.endedAt ?? now) > start }.map(\.id))
+        let gone = store.loadTurns().filter { turn in
+            guard turn.origin == nil, turn.timestamp <= end else { return false }
+            let words = Double(turn.text.split(whereSeparator: \.isWhitespace).count)
+            return turn.timestamp.addingTimeInterval(max(1, words / 2)) > start
+        }
+        for turn in gone {
+            if let meeting = turn.sessionId { speakerSessions[meeting]?.remove(turnID: turn.id) }
+        }
+        privacyShutter.reset()
+        summaryTickets.invalidate()
+        liveActivityCatchUp = nil
+        notifier.withdraw(since: start)
+        for bookmark in bookmarks where bookmark.timestamp >= start && bookmark.timestamp <= end { deleteBookmark(bookmark) }
+        if !gone.isEmpty { deleteTurns(gone) }
         refreshLiveActivity()
         YapWidgetReloader.shared.note(.sessionChanged)
     }

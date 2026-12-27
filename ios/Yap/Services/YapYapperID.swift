@@ -59,6 +59,7 @@ extension YapAppModel {
             // Shut because the saved lock could not be read for a moment, which no switch will undo: asked again.
             if self.yapper.isLocked, !self.settings.privacyLockEnabled { self.setYapperLocked(false) }
             self.yapperSync.request(always: true)
+            self.watch.syncKey()
         }
         sync.onYapperMacsUnpaired = { [weak self] in self?.yapperSync.forget($0) }
         remoteMac.onYapperStamps = { [weak self] in self?.yapperSync.note(stamps: $0) }

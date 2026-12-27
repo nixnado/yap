@@ -488,6 +488,16 @@ final class YapAmbientCaptureBox: @unchecked Sendable {
         lock.unlock()
     }
 
+    /// The wearer of the user's watch walked away from this iPhone, fell asleep or asked for a pause, or no longer.
+    /// What is being said when that begins is not handed over. A meeting goes on.
+    func setWatchPaused(_ paused: Bool) {
+        lock.lock()
+        drain()
+        _ = core.setPaused(holds.setWatch(paused), reason: .user, discarding: paused)
+        updateFeed()
+        lock.unlock()
+    }
+
     /// Whether what began being said at `date` is not to be kept.
     func isQuarantined(_ date: Date) -> Bool {
         lock.lock()

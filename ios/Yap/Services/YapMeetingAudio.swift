@@ -55,6 +55,8 @@ final class YapMeetingAudioRecorder: @unchecked Sendable {
     private var unsavedSeconds: Double = 0
     private var delay: YapMeetingAudioDelay
     private var isWriteScheduled = false
+    /// What is to be silent in the file that is being written.
+    private var strikes: [DateInterval] = []
     /// The meeting whose file was closed last, and when: Ghost Mode may reach back into it.
     private var closed: (meeting: UUID, at: Date)?
     private let format = AVAudioFormat(
@@ -180,6 +182,19 @@ final class YapMeetingAudioRecorder: @unchecked Sendable {
         }
     }
 
+    /// The wearer of the user's watch struck what was said from `start` to `end`. It is silence from then on, and as long
+    /// as it was, so that every turn, mark and photo stays in its place. In the meeting that is being recorded that is
+    /// done when its file is closed, before anybody can listen to it.
+    ///
+    /// - Parameter meetings: those that were going on then.
+    func strike(from start: Date, to end: Date, in meetings: [UUID]) {
+        guard start < end else { return }
+        queue.async { [self] in
+            if fileMeeting != nil { strikes.append(DateInterval(start: start, end: end)) }
+            for meeting in meetings where meeting != fileMeeting { silence([DateInterval(start: start, end: end)], in: meeting) }
+        }
+    }
+
     /// Deletes the audio of one meeting.
     func remove(meeting: UUID) {
         giveUp(meeting)
@@ -264,6 +279,7 @@ final class YapMeetingAudioRecorder: @unchecked Sendable {
             fileMeeting = meeting
             timeline = YapMeetingAudioTimeline()
             unsavedSeconds = 0
+            strikes = []
             delay.removeAll()
         } catch {
             store.remove(meeting: meeting)
@@ -277,16 +293,29 @@ final class YapMeetingAudioRecorder: @unchecked Sendable {
     /// Writes a closed file again without what was recorded from `cutoff` on. When that cannot be
     /// done the meeting is left without audio, and not with audio that was not to be kept.
     private func shorten(_ meeting: UUID, to cutoff: Date) {
-        guard let store = store(), let format, let stored = store.stored(for: meeting) else { return }
+        guard let store = store(), let stored = store.stored(for: meeting) else { return }
         var timeline = stored.timeline
         let kept = timeline.cut(from: cutoff)
         guard kept < stored.timeline.duration else { return }
         guard kept > 0 else { return store.remove(meeting: meeting) }
+        rewrite(meeting, seconds: kept, silent: [], timeline)
+    }
+
+    private func silence(_ stretches: [DateInterval], in meeting: UUID) {
+        guard let timeline = store()?.stored(for: meeting)?.timeline else { return }
+        let silent = stretches.map { timeline.audioTime(for: $0.start)..<timeline.audioTime(for: $0.end) }.filter { !$0.isEmpty }
+        if !silent.isEmpty { rewrite(meeting, seconds: timeline.duration, silent: silent, timeline) }
+    }
+
+    private func rewrite(_ meeting: UUID, seconds: Double, silent: [Range<Double>], _ timeline: YapMeetingAudioTimeline) {
+        guard let store = store(), let format, let stored = store.stored(for: meeting) else { return }
         let copy = store.directory.appendingPathComponent("shortened-\(UUID().uuidString).tmp.m4a")
         defer { try? FileManager.default.removeItem(at: copy) }
         do {
             let source = try AVAudioFile(forReading: stored.url, commonFormat: format.commonFormat, interleaved: false)
-            var left = AVAudioFramePosition(kept * source.processingFormat.sampleRate)
+            let rate = source.processingFormat.sampleRate, all = AVAudioFramePosition(seconds * rate)
+            let gone = silent.map { AVAudioFramePosition($0.lowerBound * rate)..<AVAudioFramePosition(($0.upperBound * rate).rounded(.up)) }
+            var left = all
             guard let buffer = AVAudioPCMBuffer(pcmFormat: source.processingFormat, frameCapacity: 16_384) else {
                 return store.remove(meeting: meeting)
             }
@@ -296,6 +325,11 @@ final class YapMeetingAudioRecorder: @unchecked Sendable {
                 while left > 0 {
                     try source.read(into: buffer, frameCount: AVAudioFrameCount(min(left, 16_384)))
                     guard buffer.frameLength > 0 else { break }
+                    let from = all - left, here = from..<(from + AVAudioFramePosition(buffer.frameLength))
+                    for stretch in gone where stretch.overlaps(here) {
+                        let part = stretch.clamped(to: here)
+                        buffer.floatChannelData?[0].advanced(by: Int(part.lowerBound - from)).update(repeating: 0, count: part.count)
+                    }
                     try target.write(from: buffer)
                     left -= AVAudioFramePosition(buffer.frameLength)
                 }
@@ -355,6 +389,9 @@ final class YapMeetingAudioRecorder: @unchecked Sendable {
             // Nothing was recorded: a meeting stopped at once, or one that was all pause.
             store()?.remove(meeting: meeting)
         }
+        let struck = strikes
+        strikes = []
+        if seconds > 0, !struck.isEmpty { silence(struck, in: meeting) }
         yapLog(.app, "meeting.audio_kept", ["seconds": Int(seconds)])
         return true
     }

@@ -63,6 +63,13 @@ let package = Package(
             name: "YapSpaces",
             targets: ["YapSpaces"]
         ),
+        // The user's Pebble with `alo os` on it: pairing, updates and watchfaces. Linked by the Yap app only: it
+        // holds the key of the watch, and no extension has any business with either. It imports no CoreBluetooth:
+        // the app has the one file that does.
+        .library(
+            name: "YapWatch",
+            targets: ["YapWatch"]
+        ),
         // What's New release history: linked by the Yap app only so release changelog bumps
         // never recompile YapCore or any extension target.
         .library(
@@ -116,12 +123,17 @@ let package = Package(
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .target(
+            name: "YapWatch",
+            dependencies: ["YapCore"],
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
+        .target(
             name: "YapChangelog",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .testTarget(
             name: "YapCoreTests",
-            dependencies: ["YapCore", "YapVision", "YapTelemetry", "YapSemantics", "YapTrace", "YapSearch", "YapMesh", "YapCards", "YapSpaces", "YapChangelog"],
+            dependencies: ["YapCore", "YapVision", "YapTelemetry", "YapSemantics", "YapTrace", "YapSearch", "YapMesh", "YapCards", "YapSpaces", "YapWatch", "YapChangelog"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         )
     ]

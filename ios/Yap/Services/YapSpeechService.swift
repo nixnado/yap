@@ -1915,6 +1915,9 @@ final class YapSpeechService: NSObject, ObservableObject {
         yapLog(.audio, paused ? "ambient.flip_paused" : "ambient.flip_resumed")
     }
 
+    /// The user's watch has Ambient Listening stop here, or go on. Apart from the two above, as a flip is.
+    func setAmbientWatchPaused(_ paused: Bool) { ambientBox.setWatchPaused(paused) }
+
     /// Somebody nearby is in Ghost Mode, or no longer. Only what Ambient Listening and a meeting
     /// take in: a dictation is what the user says to their own iPhone. Not in the log, which a
     /// paired Mac gets.

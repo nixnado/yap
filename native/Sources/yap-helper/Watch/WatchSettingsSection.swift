@@ -1,0 +1,212 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// The watch in Settings ▸ iPhone & Nearby. Nothing to set, and nothing about the wearer.
+struct WatchSettingsSection: View {
+    let desk: WatchDesk?
+
+    var body: some View {
+        Section {
+            if let desk { WatchRows(watch: desk.manager) } else {
+                LabeledContent("Pebble") { Text("Open this app from the Applications folder to use it").foregroundStyle(.secondary) }
+            }
+        } header: { Text("Watch") }
+    }
+}
+
+private struct WatchRows: View {
+    @ObservedObject var watch: AloWatchManager
+    @State private var isAddingApp = false
+    @State private var isForgetting = false
+
+    var body: some View {
+        if watch.isLocked {
+            LabeledContent("Pebble") { Text("Hidden while Privacy Mute is on").foregroundStyle(.secondary) }
+        } else if let pairing = watch.pairing { pair(pairing) } else if watch.hasWatch { known } else {
+            LabeledContent {
+                Button("Pair Here…") { watch.beginPairing() }.buttonStyle(MatteButtonStyle())
+            } label: {
+                Text("Pebble")
+                Text("Pair it on your iPhone, and it shows up here by itself. Pair it here only if you use it without a phone.")
+            }
+        }
+    }
+
+    // MARK: Pairing
+
+    @ViewBuilder private func pair(_ pairing: AloWatchManager.Pairing) -> some View {
+        switch pairing {
+        case .looking(let found):
+            ForEach(found) { sighting in
+                LabeledContent(sighting.name) { Button("Pair") { watch.pair(with: sighting) }.buttonStyle(MatteButtonStyle(prominent: true)) }
+            }
+            waiting(obstacle ?? "Looking for watches nearby…")
+        case .connecting: waiting("Connecting…")
+        case .code(let code):
+            LabeledContent {
+                HStack(spacing: 12) {
+                    Text("\(code.prefix(3)) \(code.suffix(3))").font(.system(size: 22, weight: .semibold)).monospacedDigit()
+                    cancel
+                }
+            } label: {
+                Text("Same number on your watch?")
+                Text("Tap the watch.")
+            }
+        case .failed(let problem):
+            LabeledContent {
+                HStack {
+                    Button("Try Again") { watch.beginPairing() }.buttonStyle(MatteButtonStyle())
+                    cancel
+                }
+            } label: {
+                Text("Not paired")
+                Text(WatchCopy.pairing(problem))
+            }
+        }
+    }
+
+    private var cancel: some View { Button("Cancel") { watch.cancelPairing() }.buttonStyle(MatteButtonStyle()) }
+
+    private func waiting(_ text: String) -> some View {
+        LabeledContent {
+            HStack(spacing: 10) {
+                if obstacle == nil { ProgressView().controlSize(.small) }
+                cancel
+            }
+        } label: { Text(text) }
+    }
+
+    private var obstacle: String? {
+        switch watch.link {
+        case .bluetoothOff: return "Turn on Bluetooth to find your watch."
+        case .bluetoothDenied: return "Allow Bluetooth in System Settings to find your watch."
+        default: return nil
+        }
+    }
+
+    // MARK: The watch
+
+    @ViewBuilder private var known: some View {
+        LabeledContent {
+            Text(WatchCopy.link(watch.link, battery: watch.battery)).foregroundStyle(.secondary)
+        } label: {
+            Text(watch.board?.kind.name ?? "Pebble")
+            if let board = watch.board { Text(board.name) }
+        }
+        LabeledContent {
+            HStack(spacing: 10) {
+                system
+                if watch.canInstall { installing }
+            }
+        } label: {
+            Text("alo os")
+            if case .failed(let problem) = watch.update { Text(WatchCopy.update(problem)) } else if !watch.canInstall { Text("Your iPhone updates it and adds watchfaces.") }
+        }
+        if watch.canInstall { faces }
+        LabeledContent {
+            Button("Forget…") { isForgetting = true }.buttonStyle(MatteButtonStyle()).disabled(watch.update.isRunning)
+        } label: { Text("Forget this watch") }
+            .confirmationDialog("Forget this watch?", isPresented: $isForgetting) {
+                Button("Forget", role: .destructive) { watch.forget() }
+            } message: { Text("Your iPhone forgets it too. What’s on the watch stays there.") }
+    }
+
+    @ViewBuilder private var system: some View {
+        switch watch.update {
+        case .sending(_, let part): ProgressView(value: part).frame(width: 120)
+        case .checking, .downloading, .restarting: ProgressView().controlSize(.small)
+        default: Text(watch.version?.description ?? "Not installed").foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var installing: some View {
+        switch watch.update {
+        case .sending: Button("Stop") { watch.cancelUpdate() }.buttonStyle(MatteButtonStyle())
+        case .checking, .downloading, .restarting: EmptyView()
+        case .upToDate, .done: Image(systemName: "checkmark").foregroundStyle(.secondary).accessibilityLabel("Up to date")
+        case .idle, .failed: Button(watch.version == nil ? "Install" : "Update") { watch.installOS() }.buttonStyle(MatteButtonStyle())
+        }
+    }
+
+    @ViewBuilder private var faces: some View {
+        ForEach(watch.apps) { app in
+            LabeledContent(app.name) {
+                Button("Remove") { watch.remove(app: app.id) }.buttonStyle(MatteButtonStyle()).disabled(watch.appWork != nil)
+            }
+        }
+        LabeledContent {
+            if case .adding(let part) = watch.appWork { ProgressView(value: part).frame(width: 120) } else {
+                Button("Add…") { isAddingApp = true }.buttonStyle(MatteButtonStyle()).disabled(watch.appWork != nil || watch.update.isRunning)
+            }
+        } label: {
+            Text("Watchfaces")
+            if case .failed(let failure) = watch.appWork { Text(WatchCopy.install(failure)) } else { Text("A .pbw file, from any Pebble store or your own.") }
+        }
+        .fileImporter(isPresented: $isAddingApp, allowedContentTypes: [UTType(filenameExtension: "pbw") ?? .data]) { result in
+            guard case .success(let url) = result, let file = try? FileHandle(forReadingFrom: url) else { return }
+            defer { try? file.close() }
+            if let data = try? file.read(upToCount: PebbleAppBundle.maxBytes + 1) { watch.add(app: data) }
+        }
+    }
+}
+
+/// The words of the section, short and plain.
+enum WatchCopy {
+    static func link(_ link: AloWatchManager.Link, battery: Int?) -> String {
+        switch link {
+        case .none, .away: return "With your iPhone, or away"
+        case .bluetoothOff: return "Bluetooth is off"
+        case .bluetoothDenied: return "Bluetooth not allowed"
+        case .connecting: return "Connecting…"
+        case .connected: return battery.map { "Connected · \($0)%" } ?? "Connected"
+        case .notRecognized: return "Not paired"
+        case .needsAppUpdate: return "Update this app"
+        case .noAloOS: return "Connected · PebbleOS"
+        }
+    }
+
+    static func pairing(_ problem: AloWatchManager.Pairing.Problem) -> String {
+        switch problem {
+        case .declined: return "It was declined on the watch."
+        case .timeout: return "Nobody tapped the watch in time."
+        case .locked: return "It’s locked, here or on the watch."
+        case .alreadyPaired: return "The watch is paired with somebody. On it, choose Settings → alo → Forget alo."
+        case .mismatch: return "The numbers didn’t match. Nothing was paired."
+        case .ownedElsewhere: return "The watch has a phone. Pair it there, and it shows up here by itself."
+        case .failed: return "The connection was lost. Keep the watch close and try again."
+        }
+    }
+
+    static func update(_ problem: AloWatchManager.UpdateProblem) -> String {
+        switch problem {
+        case .install(let failure): return install(failure)
+        case .ownedElsewhere: return "Your iPhone updates it and adds watchfaces."
+        case .notStarted: return "The watch came back as it was. Try again."
+        case .download(let failure):
+            switch failure {
+            case .locked: return install(.locked)
+            case .nothingThere: return "There’s no alo os for this watch yet."
+            case .offline: return "Couldn’t download it. Check your connection and try again."
+            case .wrongFile: return "The download was damaged, so nothing was sent to the watch."
+            }
+        }
+    }
+
+    static func install(_ failure: AloInstallFailure) -> String {
+        switch failure {
+        case .locked: return "Privacy Mute is on, so it stopped. The watch hasn’t changed."
+        case .unknownWatch: return "The exact model can’t be confirmed, so nothing is installed on it."
+        case .notYet(let board): return "alo os isn’t ready for this model yet (\(board.name))."
+        case .wrongBoard: return "That file is for another watch. Nothing was sent."
+        case .inRecovery: return "The watch is in recovery. Install PebbleOS from the Pebble app first."
+        case .oneSlot: return "This watch has no room for a second system."
+        case .refused: return "The watch said no. Charge it and try again."
+        case .lowBattery: return "Charge the watch to 50% first."
+        case .crowded: return "Another app is using the watch. Close it and try again."
+        case .lost: return "The watch went out of reach. Try again."
+        case .badFile: return "That file can’t be read."
+        case .notForThisWatch: return "That watchface isn’t made for this watch."
+        case .cancelled: return "Stopped."
+        }
+    }
+}

@@ -658,7 +658,8 @@ final class YapGhostTests: XCTestCase {
         XCTAssertTrue(holds.set(false, byFlip: false), "Resume does not lift it")
         // Saved and sent as "paused", like the Pause button.
         XCTAssertEqual(holds.begin(pausedFor: []), [.user])
-        XCTAssertEqual(YapRecordingPauseReason.allCases.map(\.rawValue), ["user", "dictation", "interruption", "lidClosed"])
+        XCTAssertEqual(
+            YapRecordingPauseReason.allCases.filter { !$0.isFromWatch }.map(\.rawValue), ["user", "dictation", "interruption", "lidClosed"])
     }
 
     func testWhatIsBeingSaidIsThrownAwayAndNotHandedOver() {

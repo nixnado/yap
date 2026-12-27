@@ -147,6 +147,12 @@ final class YapEditorialLibraryModel: ObservableObject {
             .sink { [weak self] next in self?.updateAmbient { $0.update(gaps: next) } }
             .store(in: &subscriptions)
 
+        app.watch.$days.combineLatest(privacyLock)
+            .map { YapAmbientTimeline.watchByDay($0, isPrivacyLocked: $1) }
+            .removeDuplicates()
+            .sink { [weak self] next in self?.updateAmbient { $0.update(watch: next) } }
+            .store(in: &subscriptions)
+
         // A moment is found by what it is tagged with too.
         YapShelfTaggerService.shared.$shelf.map { shelf in shelf.records.mapValues(\.tags.words) }
             .combineLatest(privacyLock)

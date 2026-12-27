@@ -180,6 +180,72 @@ final class YapTableSessionTests: XCTestCase {
         }
     }
 
+    // MARK: Marks from a watch
+
+    func testAMarkIsPrivateUntilItsOwnerSaysOtherwise() throws {
+        let table = try YapTableBench("Ada", "Ben", "Cat")
+        try table.sit()
+        XCTAssertFalse(table[0].sharesMarks)
+        let before = table.log.count
+        XCTAssertFalse(table[0].mark(at: table.clock.now))
+        XCTAssertEqual(table.log.count, before, "nothing left this device")
+        table[0].setSharesMarks(true)
+        table[0].leave()
+        XCTAssertFalse(table[0].sharesMarks, "and again at the next table")
+    }
+
+    func testTheRoomSeesHowManyMarkedAMomentAndNeverWho() throws {
+        let table = try YapTableBench("Ada", "Ben", "Cat")
+        try table.sit()
+        for index in 0..<3 { table[index].setSharesMarks(true) }
+        let at = table.clock.now
+        XCTAssertTrue(table[0].mark(at: at))
+        XCTAssertTrue(table[0].mark(at: at), "twice is still one person")
+        XCTAssertEqual((0..<3).flatMap { table[$0].marks }, [], "one alone would say who it was")
+        table.pass(5)
+        XCTAssertTrue(table[2].mark(at: table.clock.now))
+        for index in 0..<3 {
+            XCTAssertEqual(table[index].marks.map(\.label), ["2 of 3 marked this"])
+            XCTAssertEqual(try XCTUnwrap(table[index].marks.first).at.timeIntervalSince(at), 0, accuracy: 1)
+        }
+        XCTAssertEqual(Mirror(reflecting: try XCTUnwrap(table[1].marks.first)).children.compactMap(\.label), ["id", "at", "count", "of"])
+        // Another moment, which only one of them marks.
+        table.pass(60)
+        XCTAssertTrue(table[1].mark(at: table.clock.now))
+        XCTAssertEqual(table[0].marks.count, 1)
+    }
+
+    func testAMarkCarriesNoWordAndNoSound() throws {
+        let table = try YapTableBench("Ada", "Ben")
+        try table.sit()
+        table.say("The surprise is on Friday.", by: 0)
+        table[0].setSharesMarks(true)
+        let before = table.log.count
+        XCTAssertTrue(table[0].mark(at: table.clock.now))
+        let sent = table.log.dropFirst(before)
+        XCTAssertFalse(sent.isEmpty)
+        for data in sent {
+            XCTAssertLessThan(data.count, 1_200)
+            XCTAssertNil(data.range(of: Data("surprise".utf8)))
+            XCTAssertNil(data.range(of: Data("Ada".utf8)))
+        }
+    }
+
+    func testNobodyWhoIsOutOrLockedMarks() throws {
+        let table = try YapTableBench("Ada", "Ben", "Cat")
+        try table.sit()
+        for index in 0..<3 { table[index].setSharesMarks(true) }
+        table[1].setOut(true)
+        XCTAssertFalse(table[1].mark(at: table.clock.now))
+        XCTAssertTrue(table[0].mark(at: table.clock.now))
+        XCTAssertFalse(table[2].mark(at: table.clock.now - 600), "that is long past")
+        // The lock that was saved counts, also when nobody has said so yet.
+        table.seats[2].isSavedLocked.isOn = true
+        XCTAssertFalse(table[2].mark(at: table.clock.now))
+        XCTAssertEqual(table[2].marks, [])
+        XCTAssertEqual(table[0].marks, [])
+    }
+
     // MARK: What goes round
 
     func testEverybodyWritesTheirOwnWordsAndAllHaveTheSame() throws {

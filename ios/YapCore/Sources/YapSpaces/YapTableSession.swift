@@ -64,6 +64,7 @@ public final class YapTableSession: ObservableObject, @unchecked Sendable {
     static let invitationLifetime: TimeInterval = 15 * 60
     private static let maxTurns = 5_000
     private static let maxPhotos = 60
+    private static let maxMarks = 500
 
     @Published public private(set) var phase = Phase.idle
     @Published public private(set) var invitations: [YapTableInvitation] = []
@@ -77,6 +78,10 @@ public final class YapTableSession: ObservableObject, @unchecked Sendable {
     /// Those that may be shown, in order.
     @Published public private(set) var turns: [YapTableTurn] = []
     @Published public private(set) var photos: [YapTablePhoto] = []
+    /// Moments that several people marked on their watches. How many, and not who.
+    @Published public private(set) var marks: [YapTableMark] = []
+    /// This person's own marks count among them. Off until they say so, and again at the next table: a mark is private.
+    @Published public private(set) var sharesMarks = false
     /// How loud it is at each seat now.
     @Published public private(set) var levels: [String: Double] = [:]
     @Published public private(set) var audio = YapTableAudio.off
@@ -118,6 +123,8 @@ public final class YapTableSession: ObservableObject, @unchecked Sendable {
     private var seen: [UUID: Date] = [:]
     private var all: [UUID: YapTableTurn] = [:]
     private var allPhotos: [UUID: YapTablePhoto] = [:]
+    /// Who marked what is only known here, to count each of them once.
+    private var allMarks: [UUID: (author: String, at: Date, of: Int)] = [:]
     private var sounds: [UUID: Data] = [:]
     /// Of the whole table, from while everybody wanted that. All of it is gone with the first who no longer does.
     private var tableSounds: [(start: Date, data: Data)] = []
@@ -309,6 +316,7 @@ public final class YapTableSession: ObservableObject, @unchecked Sendable {
         guests = []
         turns = []
         photos = []
+        (marks, allMarks, sharesMarks) = ([], [:], false)
         levels = [:]
         (audio, reader, offersMac, isOut, isSomebodyNearbyOut, wasEnded, hasGaps) = (.off, nil, false, false, false, false, false)
         (seen, all, allPhotos, sounds, ownLevels, tableSounds) = ([:], [:], [:], [:], [], [])
@@ -417,7 +425,31 @@ public final class YapTableSession: ObservableObject, @unchecked Sendable {
     }
 
     private func drop(author: String) {
+        allMarks = allMarks.filter { $0.value.author != author }
         forget(all.values.filter { $0.author == author }.map(\.id) + allPhotos.values.filter { $0.author == author }.map(\.id))
+    }
+
+    // MARK: - Marks
+
+    public func setSharesMarks(_ shares: Bool) {
+        guard isSeated, !gate.isLocked, sharesMarks != shares else { return }
+        sharesMarks = shares
+    }
+
+    /// This person marked a moment on their watch. The others get that somebody did, if this person wants that: no word
+    /// of what was said, no sound, and on no page a name. Returns whether it was told.
+    @discardableResult
+    public func mark(at date: Date) -> Bool {
+        guard !gate.isLocked else {
+            lock()
+            return false
+        }
+        guard isSeated, !isOut, sharesMarks, let me, allMarks.count < Self.maxMarks, abs(now().timeIntervalSince(date)) < 120 else { return false }
+        let id = UUID(), at = YapSpaces.whole(date)
+        allMarks[id] = (me.card.yapperID, at, present.count)
+        post(.mark(id, at: at))
+        show()
+        return true
     }
 
     // MARK: - What is said here
@@ -679,6 +711,11 @@ public final class YapTableSession: ObservableObject, @unchecked Sendable {
             // Of one's own words and of nobody else's.
             guard !wasOut, all[id]?.author == author, seats[place].audio != .off, data.count <= YapTablePhoto.maxBytes else { return }
             sounds[id] = data
+        case .mark(let id, let at):
+            let date = at.addingTimeInterval(clock.offset(letter.device))
+            guard !wasOut, allMarks[id] == nil, allMarks.count < Self.maxMarks, abs(now().timeIntervalSince(date)) < 600 else { return }
+            allMarks[id] = (author, YapSpaces.whole(date), present.count)
+            show()
         case .takeBack(let ids):
             forget(ids.filter { all[$0]?.author == author || allPhotos[$0]?.author == author })
         case .leave:
@@ -738,6 +775,8 @@ public final class YapTableSession: ObservableObject, @unchecked Sendable {
         if self.turns != turns { self.turns = turns }
         let photos = allPhotos.values.filter { shown.contains($0.author) }.sorted { ($0.takenAt, $0.id.uuidString) < ($1.takenAt, $1.id.uuidString) }
         if self.photos != photos { self.photos = photos }
+        let marks = YapTableMark.gather(allMarks.filter { shown.contains($0.value.author) }.map { ($0.key, $0.value.author, $0.value.at, $0.value.of) })
+        if self.marks != marks { self.marks = marks }
     }
 
     private func post(_ message: YapTableMessage, to devices: Set<Data>? = nil) {

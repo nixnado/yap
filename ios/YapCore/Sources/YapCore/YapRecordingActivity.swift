@@ -197,7 +197,8 @@ public struct YapRecordingClock: Codable, Equatable, Sendable {
     /// reason, does nothing.
     @discardableResult
     public mutating func pause(at now: Date, reason: YapRecordingPauseReason = .user) -> Bool {
-        guard pauseReasons.insert(reason).inserted else { return false }
+        // A clock is saved, and a watch never stops a recording that has one.
+        guard !reason.isFromWatch, pauseReasons.insert(reason).inserted else { return false }
         if pausedAt == nil {
             pausedAt = max(now, startedAt)
         }

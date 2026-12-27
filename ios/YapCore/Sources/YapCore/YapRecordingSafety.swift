@@ -18,6 +18,26 @@ public enum YapRecordingPauseReason: String, Codable, CaseIterable, Hashable, Se
     case interruption
     /// The Mac's lid was closed. Never an iPhone's own reason: only a Mac's timeline has it.
     case lidClosed
+
+    // The four below come from a paired watch, and are only ever in the gaps of this iPhone's own
+    // timeline. A capture is held by the watch as it is by a flip (`YapAmbientHolds`), and a meeting
+    // never is, so that no recording's clock has one of them: that goes to a paired Mac, and one from
+    // before them could not read it.
+
+    /// The wearer walked away from this iPhone, and left it lying there.
+    case awayFromPhone
+    /// The wearer is asleep. That, and nothing about the sleep.
+    case asleep
+    case watchOffWrist
+    case watchOnCharger
+
+    /// What the watch says, and no reason for a recording's clock to stand still.
+    public var isFromWatch: Bool {
+        switch self {
+        case .user, .dictation, .interruption, .lidClosed: return false
+        case .awayFromPhone, .asleep, .watchOffWrist, .watchOnCharger: return true
+        }
+    }
 }
 
 // MARK: - The Gate

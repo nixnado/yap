@@ -408,6 +408,13 @@ private struct YapTableSessionView: View {
             + session.photos.map { Line(id: $0.id, at: $0.takenAt, author: $0.author, kind: .photo($0)) }).sorted { $0.at < $1.at }
     }
 
+    /// How many marked what was being said, by the turn it was.
+    private var marks: [UUID: YapTableMark] {
+        session.marks.reduce(into: [:]) { all, mark in
+            if let turn = session.turns.last(where: { $0.start <= mark.at }) ?? session.turns.first { all[turn.id] = mark }
+        }
+    }
+
     private var passages: [Passage] {
         lines.reduce(into: []) { all, line in
             if all.last?.author == line.author { all[all.count - 1].lines.append(line) } else { all.append(Passage(author: line.author, lines: [line])) }
@@ -418,7 +425,8 @@ private struct YapTableSessionView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 22) {
-                    ForEach(passages) { passage($0) }
+                    let marks = marks
+                    ForEach(passages) { passage($0, marks) }
                     Color.clear.frame(height: 1).id("end")
                 }
                 .padding(.horizontal, YapEditorialPalette.margin).padding(.top, 26).padding(.bottom, 16)
@@ -432,7 +440,7 @@ private struct YapTableSessionView: View {
         .accessibilityIdentifier("table_transcript")
     }
 
-    private func passage(_ passage: Passage) -> some View {
+    private func passage(_ passage: Passage, _ marks: [UUID: YapTableMark]) -> some View {
         let seat = session.seats.first { $0.id == passage.author }
         return HStack(alignment: .top, spacing: 12) {
             if let seat { YapChatAvatar(card: seat.card, size: 34).accessibilityHidden(true) }
@@ -448,6 +456,10 @@ private struct YapTableSessionView: View {
                         HStack(alignment: .firstTextBaseline, spacing: 2) {
                             Text(turn.text).font(.yap(18, relativeTo: .body, limit: 3)).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                             if session.sound(of: turn.id) != nil { YapTablePlayButton(turn: turn.id, player: model.chats.player) { session.sound(of: turn.id) } }
+                        }
+                        if let mark = marks[turn.id] {
+                            Label(mark.label, systemImage: "bookmark.fill").font(.yap(12, .medium, relativeTo: .caption1, limit: 2))
+                                .foregroundStyle(YapEditorialPalette.ochre).accessibilityIdentifier("table_mark")
                         }
                     case .photo(let photo):
                         if let image = YapSpacePicture.decode(photo.jpeg, side: 900) {
@@ -533,6 +545,7 @@ struct YapTablePlayButton: View {
 private struct YapTableChoicesView: View {
     @ObservedObject var table: YapTableDesk
     @ObservedObject var session: YapTableSession
+    @EnvironmentObject private var model: YapAppModel
     @Environment(\.dismiss) private var dismiss
 
     private var macs: [YapTableSeat] { session.seats.dropFirst().filter { $0.offersMac && $0.state == .here } }
@@ -558,6 +571,14 @@ private struct YapTableChoicesView: View {
                     Text(macs.isEmpty
                         ? "Your own Mac when it’s nearby, and this iPhone otherwise. If somebody here offers theirs, you can choose it for this meeting."
                         : "Somebody else’s Mac hears what you say, and keeps none of it. Only for this meeting.")
+                }
+                if model.watch.manager.hasWatch {
+                    Section {
+                        Toggle("Count My Marks", isOn: Binding(get: { session.sharesMarks }, set: { session.setSharesMarks($0) }))
+                            .accessibilityIdentifier("table_share_marks")
+                    } footer: {
+                        Text("Double-tap your watch to mark a moment. The others see how many did, not who. Only for this meeting.")
+                    }
                 }
             }
             .navigationTitle("My Voice")

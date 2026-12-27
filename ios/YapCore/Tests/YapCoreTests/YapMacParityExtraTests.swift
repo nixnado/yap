@@ -146,6 +146,11 @@ final class YapMacParityExtraTests: XCTestCase {
                 let _: YapperHandoff.Answer = try await client.post(
                     .yapperID, YapperHandoff.Request(operation: .status, nonce: Data(count: 16)), to: mac)
             }),
+            // And here `YapSealedParcelClient`.
+            (.watchKey, {
+                let _: YapSealedParcel.Answer = try await client.post(
+                    .watchKey, YapSealedParcel.Request(nonce: Data(count: 16), envelope: .init(encapsulatedKey: Data(), ciphertext: Data())), to: mac)
+            }),
         ]
     }
 

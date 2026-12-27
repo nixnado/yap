@@ -669,6 +669,8 @@ final class AppStore: ObservableObject {
     }
     /// Ghost Mode, from this Mac and nearby. Nil in a store no app stands behind.
     var ghost: GhostService?
+    /// The user's Pebble. Nil where Bluetooth is not to be used.
+    var watch: WatchDesk?
     @Published var ambientSnapshot = AmbientRecordingController.Snapshot() {
         didSet { ambientDeckSession.update(ambientSnapshot) }
     }
@@ -6432,6 +6434,7 @@ private struct SettingsView: View {
         case .tts: readAloudVoiceSection
         case .makima: MakimaSettingsSection(store: store)
         case .iphone: PhoneSyncSettingsSection(store: store)
+        case .watch: WatchSettingsSection(desk: store.watch)
         case .computeServers: ComputeServersSettingsSection()
         case .nearby: NearbySettingsSection(store: store)
         case .spaces: SpacesSettingsSection(store: store)

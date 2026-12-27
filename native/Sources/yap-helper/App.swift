@@ -2619,6 +2619,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             selectionEnvironment: .live(),
             trace: phoneSyncTraceHost(),
             yapperID: store.yapper.host,
+            watchKey: WatchKeyHost(
+                desk: { [weak store] in store?.watch }, isLocked: { [ambientController] in ambientController.isPrivacyMutedOrAboutToBe }),
             // Settings → Models shows an iPhone's samples as they come in.
             phoneTelemetryReceived: { _ in PhoneResourceTelemetryMonitor.shared.telemetryArrived() },
             versionGate: .strict,
@@ -5909,6 +5911,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             tokenHashes: { [pairedPhones] in pairedPhones.devices.map(\.tokenHash) })
         self.ghost = ghost
         store?.ghost = ghost
+        if let store, let radio = WatchDesk.makeRadio() {
+            store.watch = WatchDesk(
+                radio: radio, ambient: ambientController, meeting: meetingController, ghost: ghost, gate: store.peopleVoices.gate)
+        }
         store?.mesh.follow(ghost)
         ghost.onTable = { [weak self] cutoff in self?.store?.spaces.somebodyNearbyIsOut(cutoff != nil, since: cutoff ?? Date()) }
         store?.spaces.table.onListening = { [weak self] isListening in
@@ -5986,6 +5992,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                         self.store?.yapper.model.photoPrivacyChanged()
                         if !snapshot.isPrivacyMuted { self.store?.yapper.ask() }
                         self.store?.mesh.privacyChanged()
+                        MainActor.assumeIsolated { self.store?.watch?.manager.refreshLock() }
                     }
                 }
                 if self.store?.activeAmbientMutedPeers != snapshot.activeMutedPeerNames {

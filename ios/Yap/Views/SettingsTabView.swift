@@ -143,6 +143,8 @@ struct SettingsTabView: View {
             YapCameraThemeSettingsView()
         case .yapperID:
             YapYapperIDView(yapper: model.yapper, autoSync: model.yapperSync)
+        case .watch:
+            YapWatchView(watch: model.watch.manager)
         }
     }
 
@@ -376,6 +378,14 @@ struct SettingsTabView: View {
                     Text(syncSummary(now: context.date))
                 }
             }
+
+            // Says nothing about the watch: this row is there with Privacy Lock on too.
+            YapSettingsLink(
+                .watch, "Watch",
+                systemImage: "watch.analog",
+                value: model.settings.privacyLockEnabled ? "Locked" : "",
+                identifier: "settings_watch"
+            )
 
             // Where a dictation is turned into text: a paired Mac, or this iPhone.
             YapSettingsLink(

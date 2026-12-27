@@ -792,7 +792,7 @@ struct AmbientTabView: View {
                 // One view a block whichever kind it is, so the lazy stack can count them without
                 // building them.
                 VStack(alignment: .leading, spacing: 0) {
-                    row(block, context: block.item.flatMap { library.ambient.context(of: $0.id, on: day) }, palette: palette)
+                    row(block, context: block.item.flatMap { library.ambient.context(of: $0.id, on: day) }, song: block.item.flatMap { library.ambient.songs(during: $0.id, on: day).last?.title }, palette: palette)
                 }
                 .id(block.id)
             }
@@ -802,13 +802,14 @@ struct AmbientTabView: View {
         .accessibilityIdentifier("ambient_rail")
     }
 
-    private func row(_ block: YapAmbientJournalBlock, context: String?, palette: YapVibesPalette?) -> some View {
+    private func row(_ block: YapAmbientJournalBlock, context: String?, song: String? = nil, palette: YapVibesPalette?) -> some View {
         AmbientRailRow(
             block: block,
             isExpanded: expanded.contains(block.id),
             isPrivacyLocked: isPrivacyLocked,
             wash: palette?.dominant.color,
             context: context,
+            song: song,
             onToggle: {
                 withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .snappy(duration: 0.28)) {
                     if expanded.contains(block.id) {

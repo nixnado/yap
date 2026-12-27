@@ -55,6 +55,42 @@ public struct YapTablePhoto: Codable, Equatable, Identifiable, Sendable, YapperS
     public let jpeg: Data
 }
 
+/// A moment that several people at the table marked, each on their own watch and without a word. How many, and not who:
+/// no page is given that. The devices at the table do know whose letter it came in, as they do of everything that is
+/// sent there, which is why nothing is sent before its owner says so. It goes with the table.
+public struct YapTableMark: Equatable, Identifiable, Sendable {
+    /// Marks no further apart than this are of one moment: some are quicker than others.
+    static let together: TimeInterval = 20
+    /// One alone would say who it was to anybody who can count.
+    static let least = 2
+
+    public let id: UUID
+    public let at: Date
+    public let count: Int
+    /// How many sat there then.
+    public let of: Int
+
+    public var label: String { "\(count) of \(of) marked this" }
+
+    /// - Parameter all: who marked when. Somebody who marks one moment twice is one.
+    static func gather(_ all: [(id: UUID, author: String, at: Date, of: Int)]) -> [YapTableMark] {
+        var found: [YapTableMark] = [], group: [(id: UUID, author: String, at: Date, of: Int)] = []
+        func close() {
+            let count = Set(group.map(\.author)).count
+            if let first = group.first, count >= least {
+                found.append(YapTableMark(id: first.id, at: first.at, count: count, of: max(count, group.map(\.of).max() ?? 0)))
+            }
+            group = []
+        }
+        for mark in all.sorted(by: { ($0.at, $0.id.uuidString) < ($1.at, $1.id.uuidString) }) {
+            if let first = group.first, mark.at.timeIntervalSince(first.at) > together { close() }
+            group.append(mark)
+        }
+        close()
+        return found
+    }
+}
+
 public struct YapTableSeat: Equatable, Identifiable, Sendable, YapperSecret {
     public enum State: String, Codable, Sendable {
         case here
@@ -219,6 +255,8 @@ enum YapTableMessage: Codable, Equatable, Sendable {
     /// The sound of a turn, of whoever said it.
     case sound(UUID, Data)
     case takeBack([UUID])
+    /// This moment. A Yap from before there were marks does not read it, and goes on.
+    case mark(UUID, at: Date)
     /// Read this for me: the sound of what I said.
     case read(UUID, Data, by: String)
     case wasRead(UUID, String, to: String)

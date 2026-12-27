@@ -622,10 +622,10 @@ final class YapRaisePoseTests: XCTestCase {
         XCTAssertEqual(pause.update(event: nil, isFaceDown: false, in: ambient), false)
     }
 
-    /// A paired Mac reads these, and knows no others.
+    /// A paired Mac reads these, and knows no others. What a watch says stays in the gaps of this iPhone.
     func testNoReasonToPauseWasAdded() {
         XCTAssertEqual(
-            Set(YapRecordingPauseReason.allCases.map(\.rawValue)), ["user", "dictation", "interruption", "lidClosed"])
+            Set(YapRecordingPauseReason.allCases.filter { !$0.isFromWatch }.map(\.rawValue)), ["user", "dictation", "interruption", "lidClosed"])
     }
 
     // MARK: - The Sensors
