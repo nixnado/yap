@@ -117,7 +117,6 @@ public extension YapSettingsCatalog {
 
             "look.deck": .init(.hub, "settings_deck_style_picker", section: appearance),
             "look.set": .init(.hub, "settings_hardware_set", section: appearance),
-            "camera.theme": .init(.camera),
             "sound.effects": .init(.hub, "settings_sound_effects", section: "Sound Effects"),
             "sound.pack": .init(.sounds),
 
@@ -304,6 +303,7 @@ public extension YapSettingsCatalog {
             "vibes.lookOffDocuments": .init(.vibes, "vibes_settings_look_off_documents", section: snaps),
             "vibes.dayChord": .init(.vibes, "vibes_settings_day_chord", section: snaps),
             "vibes.liveQR": .init(.vibes, "vibes_settings_live_qr", section: codes),
+            "vibes.sessionReel": .init(.vibes, "vibes_settings_session_reel", section: "Camera"),
             "vibes.defaultUPIApp": .init(.vibes, "vibes_settings_default_upi_app", section: codes),
             "vibes.sounds": .init(.vibes, "vibes_settings_sound_tagging", section: audio),
             "vibes.moods": .init(.vibes, "vibes_settings_mood_analysis", section: audio),

@@ -4,6 +4,7 @@ import UIKit
 import UIKit.UIGestureRecognizerSubclass
 import Vision
 import YapCore
+import YapVision
 import YapMesh
 
 /// One chat: days, what was said, the "New" line, and the composer under it.
@@ -292,6 +293,7 @@ struct YapChatThreadView: View {
                 textReq.recognitionLevel = .accurate
                 textReq.usesLanguageCorrection = true
                 let classReq = VNClassifyImageRequest()
+                for request in [textReq, classReq] as [VNRequest] { YapVisionCompute.keepOffNeuralEngine(request) }
                 let handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up, options: [:])
                 try? handler.perform([textReq])
                 try? handler.perform([classReq])

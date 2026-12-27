@@ -15,6 +15,8 @@ struct YapMomentInspector: View {
     @ObservedObject private var looks = YapLookSwitches.shared
     @State private var copied = false
     @State private var isSplittingReceipt = false
+    @State private var isDeveloping = false
+    @State private var isShowingReel = false
 
     private static let said = "said"
 
@@ -61,6 +63,16 @@ struct YapMomentInspector: View {
         .onChange(of: model.currentID) { _, _ in
             copied = false
             isSplittingReceipt = false
+            isDeveloping = false
+            isShowingReel = false
+        }
+        .sheet(isPresented: $isDeveloping) {
+            if let moment = model.moment, YapDevelopView.isOffered(for: moment) {
+                YapDevelopView(moment: moment) { model.say($0 ? "Developed" : "Couldn’t develop it") }
+            }
+        }
+        .sheet(isPresented: $isShowingReel) {
+            if let id = model.moment?.cameraSessionID { YapBehindTheShotView(sessionID: id).environmentObject(model.app) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("visual_detail_drawer")
@@ -85,6 +97,11 @@ struct YapMomentInspector: View {
                     model.jump(toMeeting: transcript.meetingId)
                 }
                 .id(Self.said)
+            }
+            if let session = moment.cameraSessionID.flatMap({ model.visual.cameraSessions[$0] }), session.hasReel {
+                YapDrawerCard {
+                    YapBehindTheShotRow(session: session, photoCount: model.visual.moments.filter { $0.cameraSessionID == session.id }.count) { isShowingReel = true }
+                }
             }
             YapCaptionCard(model: model, momentID: moment.id)
             if moment.kind.readsText { textCard(moment) }
@@ -199,6 +216,11 @@ struct YapMomentInspector: View {
 
     private func actions(_ moment: YapVisualMoment) -> some View {
         VStack(spacing: 0) {
+            if YapDevelopView.isOffered(for: moment) {
+                row("Film, Shape & Border…", "camera.filters") { if !model.visual.isLockedNow() { isDeveloping = true } }
+                    .accessibilityIdentifier("visual_detail_develop")
+                Divider().padding(.leading, 46)
+            }
             row("Save to Photos", "square.and.arrow.down", action: model.saveToPhotos)
             Divider().padding(.leading, 46)
             row("Lock with \(YapMomentAuthenticator.name)", "lock", action: model.toggleLock)

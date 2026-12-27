@@ -782,11 +782,13 @@ final class YapMomentSharer {
         guard sheet == nil, !visual.isLockedNow() else { return }
         dropCopies()
         staging?.cancel()
-        let store = visual.store, access = visual.access
-        let items = moments.map { moment in
-            (moment, original ? nil : moment.drawnLook(YapLookSwitches.shared.rules, words: visual.words(of: moment)))
-        }
+        let store = visual.store, access = visual.access, visual = visual
         staging = Task { [weak self] in
+            // Whose faces are in it is asked here, on its way out, and nowhere before.
+            guard let moments = await YapPhotoDoor.shared.ask(moments, from: presenter), !Task.isCancelled else { return }
+            let items = moments.map { moment in
+                (moment, original ? nil : moment.drawnLook(YapLookSwitches.shared.rules, words: visual.words(of: moment)))
+            }
             let copies = await Task.detached(priority: .userInitiated) {
                 items.compactMap { YapMomentExport.staged($0.0, in: $0.1, access: access, store: store) }
             }.value

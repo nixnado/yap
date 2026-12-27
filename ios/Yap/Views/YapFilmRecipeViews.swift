@@ -428,185 +428,63 @@ struct YapCameraEVOverlay: View {
     }
 }
 
-// MARK: - Live Film Stock, Rebate & Camera Kits Strip (Expandable Camera Studio)
+// MARK: - Film Stocks
 
-/// Horizontal visual carousel of Personal Camera Kits, Built-In Film Stocks, Imported `.cube` LUTs,
-/// and archival rebates — tactile 1-tap switching directly over the live viewfinder.
+/// The films there are, over the live picture: none, the nine that come with Yap, and the tables the user brought in.
+/// Kits, shapes and borders have keys of their own (`YapCameraControlRail`).
 struct YapCameraFilmStrip: View {
     @ObservedObject var craft: YapCameraCraft
     @ObservedObject var store: YapFilmRecipeStore
-    let activeTheme: YapCameraThemeID
-    let exposureBias: Double
-    let onApplyKit: (YapCameraKit) -> Void
-    let onSetRebate: (YapFilmRebateStyle) -> Void
-    let onResetEV: () -> Void
-    let onOpenRecipes: () -> Void
     let isLockedNow: () -> Bool
+    let onOpenRecipes: () -> Void
+    /// What was chosen: the name of one of Yap's own, and never what the user calls theirs.
+    let onChoose: (String) -> Void
 
     var body: some View {
-        VStack(spacing: 8) {
-            // 1. Personal Camera Kits ("My Camera")
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(YapCameraKit.all) { kit in
-                        let isSelected = isKitActive(kit)
-                        Button {
-                            guard !isLockedNow() else { return }
-                            YapHaptics.light()
-                            onApplyKit(kit)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(kit.name)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(isSelected ? .black : .white)
-                                Text(kit.subtitle)
-                                    .font(.system(size: 9.5, weight: .medium))
-                                    .foregroundStyle(isSelected ? .black.opacity(0.72) : .white.opacity(0.6))
-                            }
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 6)
-                            .background(
-                                isSelected ? Color.white : Color.white.opacity(0.11),
-                                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(isSelected ? 0 : 0.14), lineWidth: 0.75)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("camera_kit_\(kit.id)")
-                    }
-                }
-                .padding(.horizontal, 10)
-            }
-
-            // 2. Live Film Stocks + Imported .cube LUTs
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                filmChip(
+                    code: "STD", name: "Clean", low: YapBuiltInFilmStock.Swatch(0.24, 0.24, 0.26), high: YapBuiltInFilmStock.Swatch(0.55, 0.55, 0.58),
+                    isSelected: craft.recipeID.isEmpty
+                ) { choose(nil, "Clean") }
+                ForEach(store.builtInShown) { recipe in
+                    let stock = YapBuiltInFilmStock.stock(id: recipe.id)
                     filmChip(
-                        code: "STD",
-                        name: "Clean",
-                        low: YapBuiltInFilmStock.Swatch(0.24, 0.24, 0.26),
-                        high: YapBuiltInFilmStock.Swatch(0.55, 0.55, 0.58),
-                        isSelected: craft.recipeID.isEmpty
-                    ) {
-                        guard !isLockedNow() else { return }
-                        YapHaptics.light()
-                        craft.choose(nil)
-                    }
-
-                    ForEach(store.builtInShown) { recipe in
-                        let stock = YapBuiltInFilmStock.stock(id: recipe.id)
-                        filmChip(
-                            code: stock?.code ?? "FILM",
-                            name: recipe.name,
-                            low: stock?.swatchLow ?? YapBuiltInFilmStock.Swatch(0.2, 0.2, 0.25),
-                            high: stock?.swatchHigh ?? YapBuiltInFilmStock.Swatch(0.8, 0.7, 0.55),
-                            isSelected: craft.recipeID == recipe.id.uuidString
-                        ) {
-                            guard !isLockedNow() else { return }
-                            YapHaptics.light()
-                            craft.choose(recipe.id)
-                        }
-                    }
-
-                    ForEach(store.shown) { recipe in
-                        filmChip(
-                            code: "LUT",
-                            name: recipe.name,
-                            low: YapBuiltInFilmStock.Swatch(0.18, 0.22, 0.36),
-                            high: YapBuiltInFilmStock.Swatch(0.92, 0.52, 0.24),
-                            isSelected: craft.recipeID == recipe.id.uuidString
-                        ) {
-                            guard !isLockedNow() else { return }
-                            YapHaptics.light()
-                            craft.choose(recipe.id)
-                        }
-                    }
-
-                    Button {
-                        guard !isLockedNow() else { return }
-                        onOpenRecipes()
-                    } label: {
-                        VStack(spacing: 3) {
-                            Image(systemName: "slider.horizontal.3")
-                                .font(.system(size: 13, weight: .semibold))
-                            Text("LUTs")
-                                .font(.system(size: 10, weight: .semibold))
-                        }
-                        .foregroundStyle(.white.opacity(0.88))
-                        .frame(width: 52, height: 48)
-                        .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.75)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Tune Film and Import LUTs")
-                    .accessibilityIdentifier("camera_studio_luts_button")
+                        code: stock?.code ?? "FILM", name: recipe.name, low: stock?.swatchLow ?? YapBuiltInFilmStock.Swatch(0.2, 0.2, 0.25),
+                        high: stock?.swatchHigh ?? YapBuiltInFilmStock.Swatch(0.8, 0.7, 0.55), isSelected: craft.recipeID == recipe.id.uuidString
+                    ) { choose(recipe.id, recipe.name) }
                 }
-                .padding(.horizontal, 10)
-            }
-
-            // 3. Archival Rebate / Date Stamp + EV Reset
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(YapFilmRebateStyle.allCases) { style in
-                        let selected = craft.rebate == style
-                        Button {
-                            guard !isLockedNow() else { return }
-                            YapHaptics.light()
-                            onSetRebate(style)
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: style.symbol).imageScale(.small)
-                                Text(style.label)
-                            }
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(selected ? .black : .white.opacity(0.8))
-                            .padding(.horizontal, 10)
-                            .frame(height: 30)
-                            .background(selected ? Color.white : Color.white.opacity(0.11), in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("camera_rebate_\(style.id)")
-                    }
-                    if exposureBias != 0 {
-                        Button {
-                            guard !isLockedNow() else { return }
-                            YapHaptics.light()
-                            onResetEV()
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "plusminus.circle.fill").imageScale(.small)
-                                Text(YapExposureCompensationPolicy.label(for: exposureBias))
-                                    .monospacedDigit()
-                            }
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color(hex: 0xFF5A1F))
-                            .padding(.horizontal, 10)
-                            .frame(height: 30)
-                            .background(Color(hex: 0xFF5A1F).opacity(0.16), in: Capsule())
-                            .overlay(Capsule().strokeBorder(Color(hex: 0xFF5A1F).opacity(0.45), lineWidth: 0.75))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Reset Exposure Compensation")
-                        .accessibilityIdentifier("camera_ev_reset_button")
-                    }
+                ForEach(store.shown) { recipe in
+                    filmChip(
+                        code: "LUT", name: recipe.name, low: YapBuiltInFilmStock.Swatch(0.18, 0.22, 0.36), high: YapBuiltInFilmStock.Swatch(0.92, 0.52, 0.24),
+                        isSelected: craft.recipeID == recipe.id.uuidString
+                    ) { choose(recipe.id, "Imported film") }
                 }
-                .padding(.horizontal, 10)
+                Button {
+                    guard !isLockedNow() else { return }
+                    onOpenRecipes()
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: "slider.horizontal.3").font(.system(size: 13, weight: .semibold))
+                        Text("Tune").font(.system(size: 10, weight: .semibold))
+                    }
+                    .foregroundStyle(.white.opacity(0.88))
+                    .frame(width: 52, height: 48)
+                    .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Tune Film and Import LUTs")
+                .accessibilityIdentifier("camera_studio_luts_button")
             }
+            .padding(.horizontal, 10)
         }
     }
 
-    private func isKitActive(_ kit: YapCameraKit) -> Bool {
-        activeTheme == kit.theme
-            && craft.ratio == kit.ratio
-            && craft.rebate == kit.rebate
-            && craft.isNatural == kit.isNatural
-            && craft.recipeID == (kit.stockID?.uuidString ?? "")
+    private func choose(_ id: UUID?, _ name: String) {
+        guard !isLockedNow() else { return }
+        YapHaptics.light()
+        craft.choose(id)
+        onChoose(name)
     }
 
     private func filmChip(

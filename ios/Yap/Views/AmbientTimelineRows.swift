@@ -373,9 +373,18 @@ private struct AmbientPhotosCard: View {
     @EnvironmentObject private var model: YapAppModel
     @ObservedObject private var visual = YapVisualCaptureService.shared
     @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var openedReel: OpenedReel?
+
+    private struct OpenedReel: Identifiable { let id: UUID }
+
+    /// How they came to be: each opening of the camera that one of them is from and that has a reel.
+    private var sessions: [YapSharedStore.ShownCameraSession] {
+        YapCameraSessionGrouping.order(of: moments).compactMap { visual.cameraSessions[$0] }.filter(\.hasReel)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let sessions = sessions
+        return VStack(alignment: .leading, spacing: 0) {
             AmbientMediaFrame(aspect: YapPhotoCollage.aspect(count: moments.count)) {
                 GeometryReader { proxy in
                     let tiles = YapPhotoCollage.tiles(count: moments.count, in: proxy.size)
@@ -396,9 +405,18 @@ private struct AmbientPhotosCard: View {
             words
                 .padding(.horizontal, 12)
                 .padding(.top, 8)
-                .padding(.bottom, 12)
+                .padding(.bottom, sessions.isEmpty ? 12 : 4)
+            ForEach(sessions) { session in
+                YapBehindTheShotRow(
+                    session: session, photoCount: moments.filter { $0.cameraSessionID == session.id }.count, showsTime: sessions.count > 1
+                ) { openedReel = OpenedReel(id: session.id) }
+                    .foregroundStyle(YapEditorialPalette.ink)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 4)
+            }
         }
         .ambientJournalCard()
+        .sheet(item: $openedReel) { YapBehindTheShotView(sessionID: $0.id).environmentObject(model) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ambient_photos")
     }

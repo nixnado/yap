@@ -555,7 +555,7 @@ final class YapMediaViewerTests: XCTestCase {
         for (opening, guarded) in [
             ("func delete(_ moment: YapVisualMoment) -> Bool {", "guard !isLockedNow() else { return false }"),
             ("func deleteSoon(_ moments: [YapVisualMoment]) -> Bool {", "guard !isLockedNow() else { return false }"),
-            ("func setCaption(_ id: UUID, _ caption: String?) {", "guard !isLockedNow() else { return }"),
+            ("func setCaption(_ id: UUID, _ caption: String?, madeOf turn: UUID? = nil) {", "guard !isLockedNow() else { return }"),
             ("func setDayCover(_ moment: YapVisualMoment, _ isCover: Bool) {", "guard !isLockedNow() else { return }"),
             ("func saveToPhotos(_ moment: YapVisualMoment) async -> YapPhotosSaveOutcome {", "guard !isLockedNow() else { return .refusedByPrivacyLock }")
         ] {

@@ -282,8 +282,16 @@ public enum YapAmbientJournal {
     public static let runTurns = 10
 
     /// `rows` of one day as blocks, newest first as they are.
+    ///
+    /// Several photos from one opening of the camera are a block of their own, however far they are apart and
+    /// whatever was said between them. It stands where the newest of them is.
     public static func blocks(_ rows: [YapAmbientTimelineRow]) -> [YapAmbientJournalBlock] {
         var blocks: [YapAmbientJournalBlock] = []
+        let sessions = YapCameraSessionGrouping.groups(rows.compactMap { row in
+            if case .item(.visual(let moment)) = row { return moment }
+            return nil
+        }).filter { $0.value.count > 1 }
+        var shown = Set<UUID>()
         blocks.reserveCapacity(rows.count)
         var photos: [YapVisualMoment] = []
         var asides: [YapAmbientTimelineRow] = []
@@ -304,6 +312,13 @@ public enum YapAmbientJournal {
             case .gap, .item(.quiet), .trace:
                 asides.append(row)
             case .item(.visual(let moment)):
+                if let id = moment.cameraSessionID, let session = sessions[id] {
+                    if shown.insert(id).inserted {
+                        endStretch()
+                        blocks.append(.photos(session))
+                    }
+                    continue
+                }
                 let goesOn = photos.last.map { abs($0.capturedAt.timeIntervalSince(moment.capturedAt)) <= photoGap } ?? false
                 if !goesOn { endStretch() }
                 photos.append(moment)

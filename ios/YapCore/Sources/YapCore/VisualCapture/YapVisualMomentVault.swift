@@ -64,6 +64,9 @@ public struct YapVisualProtection: Codable, Equatable, Sendable {
     public var originalClip: String?
     /// How long and how large that clip is, and whether it has sound.
     public var originalVideo: YapVisualVideo?
+    /// The negative of a locked moment (`YapPhotoNegative`), and of one that has blocks: it has none in it.
+    public var negative: String?
+    public var originalNegative: String?
     /// What is still to be done about how it was before. `nil` once it is.
     public var unfinished: YapVisualUnfinished?
 
@@ -73,7 +76,7 @@ public struct YapVisualProtection: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case isLocked, lockedAt, photo, other, clip, words, original, originalOther, originalClip, originalVideo, unfinished
+        case isLocked, lockedAt, photo, other, clip, words, original, originalOther, originalClip, originalVideo, negative, originalNegative, unfinished
     }
 
     /// Without a word on whether it is locked, it is.
@@ -92,11 +95,13 @@ public struct YapVisualProtection: Codable, Equatable, Sendable {
         originalOther = name(.originalOther)
         originalClip = name(.originalClip)
         originalVideo = try? c.decodeIfPresent(YapVisualVideo.self, forKey: .originalVideo)
+        negative = name(.negative)
+        originalNegative = name(.originalNegative)
         unfinished = try? c.decodeIfPresent(YapVisualUnfinished.self, forKey: .unfinished)
     }
 
     public var filenames: [String] {
-        [photo, other, clip, words, original, originalOther, originalClip].compactMap { $0 }
+        [photo, other, clip, words, original, originalOther, originalClip, negative, originalNegative].compactMap { $0 }
     }
 
     public static func newFilename() -> String {
@@ -116,14 +121,17 @@ public struct YapSealedWords: Codable, Equatable, Sendable {
     public var ocrText: String?
     public var subject: YapVisualSubject?
     public var context: YapSnapContext?
+    public var place: YapPhotoPlace?
 
     public init(
-        caption: String? = nil, ocrText: String? = nil, subject: YapVisualSubject? = nil, context: YapSnapContext? = nil
+        caption: String? = nil, ocrText: String? = nil, subject: YapVisualSubject? = nil, context: YapSnapContext? = nil,
+        place: YapPhotoPlace? = nil
     ) {
         self.caption = caption
         self.ocrText = ocrText
         self.subject = subject
         self.context = context
+        self.place = place
     }
 
     /// One that cannot be read does not cost the others.
@@ -133,6 +141,7 @@ public struct YapSealedWords: Codable, Equatable, Sendable {
         ocrText = try c.decodeIfPresent(String.self, forKey: .ocrText)
         subject = try? c.decodeIfPresent(YapVisualSubject.self, forKey: .subject)
         context = try? c.decodeIfPresent(YapSnapContext.self, forKey: .context)
+        place = try? c.decodeIfPresent(YapPhotoPlace.self, forKey: .place)
     }
 }
 
@@ -231,7 +240,7 @@ public struct YapKeychainMomentKey: YapMomentKeyStoring {
 
 // MARK: - Store
 
-private extension YapDrawerProtector {
+extension YapDrawerProtector {
     /// `FileProtectionType.complete`, as the system calls it on an open file.
     static let completeClass: Int32 = 1
 
@@ -244,7 +253,7 @@ private extension YapDrawerProtector {
     }
 }
 
-private extension YapDrawerDirectory {
+extension YapDrawerDirectory {
     /// A copy of `name` under a new name in the vault, protected before anything counts on it.
     /// `nil` when there is no such file.
     func sealCopy(of name: String) throws -> String? {
@@ -282,7 +291,10 @@ public extension YapSharedStore {
     func lockVisualMoment(
         id: UUID, keys: YapMomentKeyStoring, macs: Set<UUID> = [], now: Date = Date()
     ) -> YapVisualMoment? {
-        commitLock(of: id, keys: keys, macs: macs, now: now).map { finishProtecting($0) }
+        guard let locked = commitLock(of: id, keys: keys, macs: macs, now: now) else { return nil }
+        // The reel shows the photo as it was taken. From the record on it is not shown, and this seals it.
+        settleCameraSessions(keys: keys)
+        return finishProtecting(locked)
     }
 
     /// The lock up to its record, and nothing after it.
@@ -308,13 +320,14 @@ public extension YapSharedStore {
                 protection.photo = try seal(before.imageFilename)
                 protection.other = try seal(before.page?.otherFilename)
                 protection.clip = try seal(before.video?.filename)
+                protection.negative = try seal(before.negative?.filename)
                 // Without its picture there is nothing to lock, and nothing to open later.
                 guard protection.photo != nil, before.video == nil || protection.clip != nil else {
                     throw YapDrawerStorageError.unreadable
                 }
                 let words = YapSealedWords(
                     caption: before.trimmedCaption, ocrText: before.trimmedOCRText, subject: before.subject,
-                    context: before.context
+                    context: before.context, place: before.place
                 )
                 protection.words = try Self.writeWords(words, key: key, in: folder)
                 made.append(protection.words ?? "")
@@ -332,7 +345,9 @@ public extension YapSharedStore {
         moment.ocrText = nil
         moment.subject = nil
         moment.context = nil
+        moment.place = nil
         moment.glimpse = nil
+        moment.negative?.filename = YapPhotoNegative.filename(for: UUID())
         moment.useAsDayCover = false
         moment.settleCoverKind()
         moment.needsUploadAgain()
@@ -353,6 +368,7 @@ public extension YapSharedStore {
         var moment = before
         moment.imageFilename = YapVisualMoment.imageFilename(for: UUID())
         moment.page?.otherFilename = YapVisualMoment.imageFilename(for: UUID())
+        moment.negative?.filename = YapPhotoNegative.filename(for: UUID())
         do {
             let isOut: Bool? = try withSubfolder(Self.visualMomentsDirectoryName) { folder in
                 func open(_ sealed: String?, as name: String?) throws -> Bool {
@@ -362,6 +378,8 @@ public extension YapSharedStore {
                 }
                 guard try open(photo, as: moment.imageFilename) else { return false }
                 if try !open(protection.other, as: moment.page?.otherFilename) { moment.page = nil }
+                // Under blocks it stays in the vault, and its recipe stays with the photo.
+                if try !open(protection.negative, as: moment.negative?.filename), protection.originalNegative == nil { moment.negative = nil }
                 return try moment.video == nil || open(protection.clip, as: moment.video?.filename)
             }
             guard isOut == true else { throw YapDrawerStorageError.unreadable }
@@ -373,11 +391,13 @@ public extension YapSharedStore {
         moment.ocrText = words?.ocrText
         moment.subject = words?.subject
         moment.context = words?.context
+        moment.place = words?.place
         var left = YapVisualProtection()
         left.original = protection.original
         left.originalOther = protection.originalOther
         left.originalClip = protection.originalClip
         left.originalVideo = protection.originalVideo
+        left.originalNegative = protection.originalNegative
         moment.protection = left.filenames.isEmpty ? nil : left
         moment.needsUploadAgain()
         return replace(before, with: moment, made: made)
@@ -395,7 +415,7 @@ public extension YapSharedStore {
         guard moment.isLocked else {
             return YapSealedWords(
                 caption: moment.trimmedCaption, ocrText: moment.trimmedOCRText, subject: moment.subject,
-                context: moment.context
+                context: moment.context, place: moment.place
             )
         }
         return sealedWords(of: moment, access: access, keys: keys) ?? YapSealedWords()
@@ -427,7 +447,7 @@ public extension YapSharedStore {
         _ moment: YapVisualMoment, access: YapMomentAccess,
         inTemporary temporary: URL = FileManager.default.temporaryDirectory
     ) -> YapStagedMoment? {
-        guard access.allows(moment) else { return nil }
+        guard access.allows(moment), moment.video?.awaitsSilence != true else { return nil }
         guard moment.isLocked else { return stageVisualMoment(moment, inTemporary: temporary) }
         guard let sealed = moment.isVideo ? moment.protection?.clip : moment.protection?.photo else { return nil }
         return (try? withSubfolder(Self.visualMomentsDirectoryName) {
@@ -467,6 +487,7 @@ public extension YapSharedStore {
     func redactVisualMoment(
         id: UUID, recipe: YapRedactionRecipe, flattened: Data, visibleText: String?, macs: Set<UUID> = []
     ) -> YapVisualMoment? {
+        // Its reel shows what is under the blocks, and is not shown from the record on (`cameraSessions`).
         commitRedaction(of: id, recipe: recipe, flattened: flattened, visibleText: visibleText, macs: macs)
             .map { finishProtecting($0) }
     }
@@ -497,6 +518,10 @@ public extension YapSharedStore {
                         made.append(sealed)
                         protection.originalOther = sealed
                     }
+                    if let negative = before.negative?.filename, let sealed = try folder.sealCopy(of: negative) {
+                        made.append(sealed)
+                        protection.originalNegative = sealed
+                    }
                 }
                 made.append(moment.imageFilename)
                 try folder.save(flattened, as: moment.imageFilename, replacingLinks: true)
@@ -509,8 +534,10 @@ public extension YapSharedStore {
         moment.page?.otherFilename = YapVisualMoment.imageFilename(for: UUID())
         moment.protection = protection
         moment.redaction = recipe
-        // It shows what the blocks cover.
+        // They show what the blocks cover.
         moment.glimpse = nil
+        moment.place = nil
+        moment.negative?.filename = YapPhotoNegative.filename(for: UUID())
         moment.ocrText = visibleText
         moment.needsUploadAgain()
         let unfinished = unfinished(from: before, to: moment, macs: macs)
@@ -622,6 +649,13 @@ public extension YapSharedStore {
                     made.append(video.filename)
                     guard try folder.openCopy(of: clip, as: video.filename) else { return false }
                     moment.video = video
+                } else if let sealed = before.protection?.originalNegative, moment.negative != nil {
+                    let name = YapPhotoNegative.filename(for: UUID())
+                    made.append(name)
+                    moment.negative?.filename = name
+                    if try !folder.openCopy(of: sealed, as: name) { moment.negative = nil }
+                } else {
+                    moment.negative = nil
                 }
                 guard let other = before.protection?.originalOther, let name = moment.page?.otherFilename else {
                     moment.page = nil
@@ -693,7 +727,7 @@ public extension YapSharedStore {
         let named = Set(loadVisualMomentRecords().flatMap(\.filenames))
         let files = unfinished.files.filter {
             !named.contains($0) && (YapVisualMoment.isValidImageFilename($0) || YapVisualVideo.isValidFilename($0)
-                || YapVisualProtection.isValidFilename($0))
+                || YapVisualProtection.isValidFilename($0) || YapPhotoNegative.isValidFilename($0))
         }
         removeVisualMomentFiles(files)
         let queued = queueMediaRemovals(
@@ -747,7 +781,7 @@ public extension YapSharedStore {
     }
 
     /// Writes the record, and deletes the files `before` named and `after` does not.
-    private func replace(_ before: YapVisualMoment, with after: YapVisualMoment, made: [String]) -> YapVisualMoment? {
+    internal func replace(_ before: YapVisualMoment, with after: YapVisualMoment, made: [String]) -> YapVisualMoment? {
         guard write(after, made: made) else { return nil }
         let kept = Set(after.filenames)
         removeVisualMomentFiles(before.filenames.filter { !kept.contains($0) })

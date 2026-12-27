@@ -39,6 +39,10 @@ public enum YapCameraThemeID: String, Codable, CaseIterable, Identifiable, Senda
     /// What a new install has, and one from before there were themes: nothing changes for it.
     public static let `default`: YapCameraThemeID = .classic
 
+    /// What both cameras are drawn as, whatever is saved: glass on the picture, and nothing in its way. What was
+    /// chosen before is left in the settings as it is.
+    public static let standard: YapCameraThemeID = .glass
+
     public var id: String { rawValue }
 
     public var displayName: String {

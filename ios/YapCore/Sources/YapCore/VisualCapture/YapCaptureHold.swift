@@ -727,9 +727,12 @@ public struct YapClipSound: Equatable, Sendable {
     /// What is said when there is no choice.
     public var label: String?
 
-    public init(wantsSound: Bool, isMeetingActive: Bool, isMicrophoneInUse: Bool, isMicrophoneDenied: Bool) {
+    public init(wantsSound: Bool, isMeetingActive: Bool, isMicrophoneInUse: Bool, isMicrophoneDenied: Bool, isGhostNearby: Bool = false) {
         canToggle = false
-        if isMeetingActive {
+        if isGhostNearby {
+            track = .pictureOnly(.ghostMode)
+            label = YapCameraUnderstandingPolicy.ghostNearby
+        } else if isMeetingActive {
             track = .pictureOnly(.recorderHasMicrophone)
             label = Self.meetingLabel
         } else if isMicrophoneInUse {

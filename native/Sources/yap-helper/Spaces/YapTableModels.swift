@@ -224,11 +224,17 @@ enum YapTableMessage: Codable, Equatable, Sendable {
     case wasRead(UUID, String, to: String)
     case leave
     case end
+    /// A photo was just taken. That one was, and when: nothing of what is in it.
+    case snapped(UUID, at: Date)
+    /// You may have mine for yours. Said by whoever took `mine`, for that one photo.
+    case offersSwap(mine: UUID, theirs: UUID)
+    /// The photo itself, once both have said so. Only to whoever took the other.
+    case swapped(YapTablePhoto, theirs: UUID)
 
     /// Only between two devices, and never passed on.
     var isDirect: Bool {
         switch self {
-        case .invite, .knock, .heard, .unheard, .ping, .pong, .read, .wasRead: return true
+        case .invite, .knock, .heard, .unheard, .ping, .pong, .read, .wasRead, .offersSwap, .swapped: return true
         default: return false
         }
     }

@@ -2,85 +2,8 @@ import SwiftUI
 import UIKit
 import YapCore
 
-// Focusing by hand, peaking, zebras and the long exposure, as they are on the screen: a second row under
-// the button at the top, the wheel over the deck, the loupe, and how much of an exposure is left.
-
-// MARK: - The Row
-
-/// Under the row with Natural, the shapes and the recipes (`YapCameraCraftStrip`). Every key is 44 points
-/// to the touch.
-struct YapCameraAssistStrip: View {
-    @ObservedObject var assist: YapCameraAssist
-    /// This camera can be told where to put its lens.
-    let canFocus: Bool
-    /// The saved Privacy Lock, read again for every key.
-    let isLockedNow: () -> Bool
-    let toggleFocus: () -> Void
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 2) {
-                if canFocus {
-                    key(YapFocusMode.manual.rawValue, isOn: assist.focus.isManual, action: toggleFocus)
-                        .accessibilityLabel("Manual Focus")
-                        .accessibilityIdentifier("camera_manual_focus")
-                    mark
-                }
-                key("Peaking", isOn: assist.showsPeaks) { assist.showsPeaks.toggle() }
-                    .accessibilityHint("Marks what is in focus")
-                    .accessibilityIdentifier("camera_peaking")
-                key("Zebras", isOn: assist.showsZebras) { assist.showsZebras.toggle() }
-                    .accessibilityHint("Marks what is too bright")
-                    .accessibilityIdentifier("camera_zebras")
-                mark
-                Image(systemName: "timer")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.white.opacity(assist.exposure == .off ? 0.72 : 1))
-                    .padding(.leading, 9)
-                    .accessibilityHidden(true)
-                ForEach(YapLongExposureLength.choices, id: \.self) { length in
-                    // The one that is on is switched off by its own key.
-                    key(length.label, isOn: assist.exposure == length) { assist.exposure = assist.exposure == length ? .off : length }
-                        .accessibilityLabel("Long Exposure, \(length.spoken)")
-                        .accessibilityIdentifier("camera_exposure_\(length.label)")
-                }
-            }
-            .padding(.horizontal, 6)
-        }
-        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-        .frame(height: 44)
-        .clipShape(Capsule())
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Focus and Exposure")
-        .accessibilityIdentifier("camera_assist_strip")
-    }
-
-    private var mark: some View {
-        Rectangle().fill(Color.white.opacity(0.2)).frame(width: 1, height: 18).accessibilityHidden(true)
-    }
-
-    private func key(_ title: String, isOn: Bool, action: @escaping () -> Void) -> some View {
-        Button {
-            guard !isLockedNow() else { return }
-            YapHaptics.light()
-            action()
-        } label: {
-            Text(title)
-                .lineLimit(1)
-                .fixedSize()
-                .font(.footnote.weight(.semibold))
-                .monospacedDigit()
-                .foregroundStyle(.white.opacity(isOn ? 1 : 0.72))
-                .padding(.horizontal, 9)
-                .frame(height: 34)
-                .background(Color.white.opacity(isOn ? 0.24 : 0), in: Capsule())
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isOn ? .isSelected : [])
-    }
-}
+// Focusing by hand and the long exposure, as they are on the screen: the wheel over the deck, the loupe, and how
+// much of an exposure is left. The keys that begin them are on the rail (`YapCameraControlRail`).
 
 // MARK: - The Wheel
 

@@ -22,6 +22,8 @@ public enum YapVisualTextRecognizer {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
+        // A dictation has the Neural Engine, and this can wait.
+        YapVisionCompute.keepOffNeuralEngine(request)
         let handler = VNImageRequestHandler(cgImage: image, orientation: orientation, options: [:])
         try handler.perform([request])
         return (request.results ?? []).compactMap { observation in

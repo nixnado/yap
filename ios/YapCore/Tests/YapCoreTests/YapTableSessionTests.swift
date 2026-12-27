@@ -235,6 +235,83 @@ final class YapTableSessionTests: XCTestCase {
         XCTAssertSpaceFailure(.tooLarge, try table[0].add(photo: Data(count: YapTablePhoto.maxBytes + 1), takenAt: table.clock.now))
     }
 
+    // MARK: A photo for a photo
+
+    /// What each of them was told, and what came.
+    private final class Swaps {
+        var snapped: [(photo: UUID, author: String, takenAt: Date)] = [], offered: [(mine: UUID, theirs: UUID)] = [], came: [YapTablePhoto] = []
+    }
+
+    private func watchSwaps(_ table: YapTableBench) -> [Swaps] {
+        table.seats.map { seat in
+            let swaps = Swaps()
+            seat.session.onSnapped = { swaps.snapped.append(($0, $1, $2)) }
+            seat.session.onSwapOffered = { swaps.offered.append(($0, $1)) }
+            seat.session.onSwapped = { photo, _ in swaps.came.append(photo) }
+            return swaps
+        }
+    }
+
+    func testAPhotoIsGivenForAPhotoOnlyWhenBothSaySo() throws {
+        let table = try YapTableBench("Ada", "Ben", "Cat"), swaps = watchSwaps(table)
+        table.seats[1].skew = 40
+        try table.sit()
+        table.pass(10)
+        let adas = UUID(), bens = UUID(), copy = try XCTUnwrap(YapSpacePicture.displayCopy(YapSpaceBench.picture(900, exif: true)))
+        table[0].snapped(adas, at: table.clock.now)
+        table[1].snapped(bens, at: table.clock.now + 40)
+        // That one was taken, by whom and when by one's own clock. Nothing of the picture.
+        XCTAssertEqual(swaps[0].snapped.map(\.photo), [bens])
+        XCTAssertEqual(swaps[0].snapped.first?.author, table.seats[1].id)
+        XCTAssertEqual(try XCTUnwrap(swaps[0].snapped.first?.takenAt).timeIntervalSince(table.clock.now), 0, accuracy: 1.5)
+        XCTAssertFalse(table.log.contains { $0.range(of: copy) != nil })
+        // Nobody gives what they have not said they would, and nobody is given what they did not ask for.
+        XCTAssertThrowsError(try table[0].swap(mine: adas, theirs: bens, jpeg: copy, takenAt: table.clock.now))
+        table[0].offerSwap(mine: adas, theirs: bens)
+        XCTAssertEqual(swaps[1].offered.map(\.mine), [bens])
+        XCTAssertEqual(swaps[1].offered.map(\.theirs), [adas])
+        XCTAssertTrue(swaps[2].offered.isEmpty, "only whoever took the other hears of it")
+        try table[0].swap(mine: adas, theirs: bens, jpeg: copy, takenAt: table.clock.now)
+        XCTAssertTrue(swaps[1].came.isEmpty, "Ben gave nothing for it")
+        XCTAssertThrowsError(try table[0].swap(mine: adas, theirs: bens, jpeg: copy, takenAt: table.clock.now), "once")
+
+        // And now both.
+        table[0].offerSwap(mine: adas, theirs: bens)
+        table[1].offerSwap(mine: bens, theirs: adas)
+        try table[0].swap(mine: adas, theirs: bens, jpeg: copy, takenAt: table.clock.now)
+        try table[1].swap(mine: bens, theirs: adas, jpeg: copy, takenAt: table.clock.now + 40)
+        XCTAssertEqual(swaps[1].came.map(\.id), [adas])
+        XCTAssertEqual(swaps[0].came.map(\.id), [bens])
+        XCTAssertEqual(swaps[0].came.first?.jpeg, copy)
+        XCTAssertTrue(swaps[2].came.isEmpty)
+        XCTAssertTrue(table[0].photos.isEmpty && table[2].photos.isEmpty, "it is not one of the table's")
+        XCTAssertSpaceFailure(.tooLarge, try {
+            table[0].offerSwap(mine: adas, theirs: UUID())
+            table[1].snapped(bens, at: table.clock.now + 40)
+            table[0].offerSwap(mine: adas, theirs: bens)
+            try table[0].swap(mine: adas, theirs: bens, jpeg: Data(count: YapTablePhoto.maxBytes + 1), takenAt: table.clock.now)
+        }())
+    }
+
+    func testNobodyIsToldOfAPhotoUnderTheLockOrInGhostMode() throws {
+        let table = try YapTableBench("Ada", "Ben"), swaps = watchSwaps(table)
+        try table.sit()
+        table[1].setOut(true)
+        let count = table.log.count
+        table[1].snapped(UUID(), at: table.clock.now)
+        XCTAssertEqual(table.log.count, count)
+        table[1].setOut(false)
+        let bens = UUID(), adas = UUID()
+        table[1].snapped(bens, at: table.clock.now)
+        XCTAssertEqual(swaps[0].snapped.map(\.photo), [bens])
+        table.seats[0].gate.say(true)
+        let before = table.log.count
+        table[0].snapped(adas, at: table.clock.now)
+        table[0].offerSwap(mine: adas, theirs: bens)
+        XCTAssertEqual(table.log.count, before)
+        XCTAssertThrowsError(try table[0].swap(mine: adas, theirs: bens, jpeg: YapSpaceBench.picture(), takenAt: table.clock.now))
+    }
+
     // MARK: Ghost Mode
 
     /// Raj's rule: one person in Ghost Mode never pauses or disrupts the table for the others.

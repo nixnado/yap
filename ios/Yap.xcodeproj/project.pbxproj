@@ -204,8 +204,16 @@
 		CA7E3A200000000000000006 /* YapCameraDataBackDeck.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA7E3A100000000000000006 /* YapCameraDataBackDeck.swift */; };
 		CA7E3A200000000000000008 /* YapCameraHeritageDeck.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA7E3A100000000000000008 /* YapCameraHeritageDeck.swift */; };
 		CA7E3A200000000000000009 /* YapCameraReelDeck.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA7E3A100000000000000009 /* YapCameraReelDeck.swift */; };
-		CA7E3A200000000000000007 /* YapCameraThemePicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA7E3A100000000000000007 /* YapCameraThemePicker.swift */; };
 		0F71CA200000000000000001 /* YapCameraCraft.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F71CA100000000000000001 /* YapCameraCraft.swift */; };
+		A10CA2000000000000000001 /* YapCameraSessionReelRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10CA1000000000000000001 /* YapCameraSessionReelRecorder.swift */; };
+		A10CA2000000000000000002 /* YapVisualCaptureService+Camera.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10CA1000000000000000002 /* YapVisualCaptureService+Camera.swift */; };
+		A10CA2000000000000000003 /* YapCameraSense.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10CA1000000000000000003 /* YapCameraSense.swift */; };
+		A10CA2000000000000000004 /* YapPhotoDoor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10CA1000000000000000004 /* YapPhotoDoor.swift */; };
+		A10CA2000000000000000005 /* YapCameraOffers.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10CA1000000000000000005 /* YapCameraOffers.swift */; };
+		A10CA2000000000000000006 /* YapCameraControlRail.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10CA1000000000000000006 /* YapCameraControlRail.swift */; };
+		A10CA2000000000000000007 /* YapCameraTouchLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10CA1000000000000000007 /* YapCameraTouchLayer.swift */; };
+		A10CA2000000000000000008 /* YapBehindTheShotView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10CA1000000000000000008 /* YapBehindTheShotView.swift */; };
+		A10CA2000000000000000009 /* YapDevelopView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10CA1000000000000000009 /* YapDevelopView.swift */; };
 		0F71CA200000000000000002 /* YapViewfinderRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F71CA100000000000000002 /* YapViewfinderRenderer.swift */; };
 		0F71CA200000000000000003 /* YapFilmDeveloper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F71CA100000000000000003 /* YapFilmDeveloper.swift */; };
 		0F71CA200000000000000004 /* YapFilmRecipeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F71CA100000000000000004 /* YapFilmRecipeStore.swift */; };
@@ -825,8 +833,16 @@
 		CA7E3A100000000000000006 /* YapCameraDataBackDeck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapCameraDataBackDeck.swift"; path = "Yap/Views/YapCameraDataBackDeck.swift"; sourceTree = "<group>"; };
 		CA7E3A100000000000000008 /* YapCameraHeritageDeck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapCameraHeritageDeck.swift"; path = "Yap/Views/YapCameraHeritageDeck.swift"; sourceTree = "<group>"; };
 		CA7E3A100000000000000009 /* YapCameraReelDeck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapCameraReelDeck.swift"; path = "Yap/Views/YapCameraReelDeck.swift"; sourceTree = "<group>"; };
-		CA7E3A100000000000000007 /* YapCameraThemePicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapCameraThemePicker.swift"; path = "Yap/Views/YapCameraThemePicker.swift"; sourceTree = "<group>"; };
 		0F71CA100000000000000001 /* YapCameraCraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapCameraCraft.swift"; path = "Yap/Services/YapCameraCraft.swift"; sourceTree = "<group>"; };
+		A10CA1000000000000000001 /* YapCameraSessionReelRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapCameraSessionReelRecorder.swift"; path = "Yap/Services/YapCameraSessionReelRecorder.swift"; sourceTree = "<group>"; };
+		A10CA1000000000000000002 /* YapVisualCaptureService+Camera.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapVisualCaptureService+Camera.swift"; path = "Yap/Services/YapVisualCaptureService+Camera.swift"; sourceTree = "<group>"; };
+		A10CA1000000000000000003 /* YapCameraSense.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapCameraSense.swift"; path = "Yap/Services/YapCameraSense.swift"; sourceTree = "<group>"; };
+		A10CA1000000000000000004 /* YapPhotoDoor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapPhotoDoor.swift"; path = "Yap/Services/YapPhotoDoor.swift"; sourceTree = "<group>"; };
+		A10CA1000000000000000005 /* YapCameraOffers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapCameraOffers.swift"; path = "Yap/Services/YapCameraOffers.swift"; sourceTree = "<group>"; };
+		A10CA1000000000000000006 /* YapCameraControlRail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapCameraControlRail.swift"; path = "Yap/Views/YapCameraControlRail.swift"; sourceTree = "<group>"; };
+		A10CA1000000000000000007 /* YapCameraTouchLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapCameraTouchLayer.swift"; path = "Yap/Views/YapCameraTouchLayer.swift"; sourceTree = "<group>"; };
+		A10CA1000000000000000008 /* YapBehindTheShotView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapBehindTheShotView.swift"; path = "Yap/Views/YapBehindTheShotView.swift"; sourceTree = "<group>"; };
+		A10CA1000000000000000009 /* YapDevelopView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapDevelopView.swift"; path = "Yap/Views/YapDevelopView.swift"; sourceTree = "<group>"; };
 		0F71CA100000000000000002 /* YapViewfinderRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapViewfinderRenderer.swift"; path = "Yap/Services/YapViewfinderRenderer.swift"; sourceTree = "<group>"; };
 		0F71CA100000000000000003 /* YapFilmDeveloper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapFilmDeveloper.swift"; path = "Yap/Services/YapFilmDeveloper.swift"; sourceTree = "<group>"; };
 		0F71CA100000000000000004 /* YapFilmRecipeStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapFilmRecipeStore.swift"; path = "Yap/Services/YapFilmRecipeStore.swift"; sourceTree = "<group>"; };
@@ -1297,8 +1313,16 @@
 				CA7E3A100000000000000006 /* YapCameraDataBackDeck.swift */,
 				CA7E3A100000000000000008 /* YapCameraHeritageDeck.swift */,
 				CA7E3A100000000000000009 /* YapCameraReelDeck.swift */,
-				CA7E3A100000000000000007 /* YapCameraThemePicker.swift */,
 				0F71CA100000000000000001 /* YapCameraCraft.swift */,
+				A10CA1000000000000000001 /* YapCameraSessionReelRecorder.swift */,
+				A10CA1000000000000000002 /* YapVisualCaptureService+Camera.swift */,
+				A10CA1000000000000000003 /* YapCameraSense.swift */,
+				A10CA1000000000000000004 /* YapPhotoDoor.swift */,
+				A10CA1000000000000000005 /* YapCameraOffers.swift */,
+				A10CA1000000000000000006 /* YapCameraControlRail.swift */,
+				A10CA1000000000000000007 /* YapCameraTouchLayer.swift */,
+				A10CA1000000000000000008 /* YapBehindTheShotView.swift */,
+				A10CA1000000000000000009 /* YapDevelopView.swift */,
 				0F71CA100000000000000002 /* YapViewfinderRenderer.swift */,
 				0F71CA100000000000000003 /* YapFilmDeveloper.swift */,
 				0F71CA100000000000000004 /* YapFilmRecipeStore.swift */,
@@ -2099,8 +2123,16 @@
 				CA7E3A200000000000000006 /* YapCameraDataBackDeck.swift in Sources */,
 				CA7E3A200000000000000008 /* YapCameraHeritageDeck.swift in Sources */,
 				CA7E3A200000000000000009 /* YapCameraReelDeck.swift in Sources */,
-				CA7E3A200000000000000007 /* YapCameraThemePicker.swift in Sources */,
 				0F71CA200000000000000001 /* YapCameraCraft.swift in Sources */,
+				A10CA2000000000000000001 /* YapCameraSessionReelRecorder.swift in Sources */,
+				A10CA2000000000000000002 /* YapVisualCaptureService+Camera.swift in Sources */,
+				A10CA2000000000000000003 /* YapCameraSense.swift in Sources */,
+				A10CA2000000000000000004 /* YapPhotoDoor.swift in Sources */,
+				A10CA2000000000000000005 /* YapCameraOffers.swift in Sources */,
+				A10CA2000000000000000006 /* YapCameraControlRail.swift in Sources */,
+				A10CA2000000000000000007 /* YapCameraTouchLayer.swift in Sources */,
+				A10CA2000000000000000008 /* YapBehindTheShotView.swift in Sources */,
+				A10CA2000000000000000009 /* YapDevelopView.swift in Sources */,
 				0F71CA200000000000000002 /* YapViewfinderRenderer.swift in Sources */,
 				0F71CA200000000000000003 /* YapFilmDeveloper.swift in Sources */,
 				0F71CA200000000000000004 /* YapFilmRecipeStore.swift in Sources */,

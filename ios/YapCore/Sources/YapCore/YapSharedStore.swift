@@ -269,6 +269,8 @@ public final class YapSharedStore: @unchecked Sendable {
         let removed = loadTurns().map(\.id)
         saveTurns([])
         rememberDeletedTurns(removed)
+        // And from under the reels of the camera, but for the locked ones, which take a key.
+        forgetCameraSessionCaptions(ofTurns: nil, keys: nil)
     }
 
     /// Returns what `deleteTurns(ids:)` does.
@@ -302,6 +304,7 @@ public final class YapSharedStore: @unchecked Sendable {
             return kept
         })
         rememberDeletedTurns(ids + copies)
+        forgetCameraSessionCaptions(ofTurns: removing, keys: nil)
         return ids + copies
     }
 

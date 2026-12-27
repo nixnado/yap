@@ -148,7 +148,13 @@ final class YapEditorialLibraryModel: ObservableObject {
             .store(in: &subscriptions)
 
         // A moment is found by what it is tagged with too.
+        // A photo is found by what was said while the camera was open.
+        let visual = YapVisualCaptureService.shared
+        let said = visual.$moments.combineLatest(visual.$cameraSessions).map { moments, sessions in
+            YapCameraSessionGrouping.tags(moments, words: sessions.compactMapValues { $0.isLocked ? nil : $0.group.captions.map(\.text) })
+        }.removeDuplicates()
         YapShelfTaggerService.shared.$shelf.map { shelf in shelf.records.mapValues(\.tags.words) }
+            .combineLatest(said) { $0.merging($1) { $0 + $1 } }
             .combineLatest(privacyLock)
             .map { $1 ? [:] : $0 }
             .removeDuplicates()

@@ -6,6 +6,7 @@ import os
 import UIKit
 import Vision
 import YapCore
+import YapVision
 
 // The two ways Yap reads a mouth, and the made-up one for where there is no camera.
 //
@@ -188,6 +189,7 @@ final class YapLipVisionReader: @unchecked Sendable {
 
     private func lips(in buffer: CVPixelBuffer, size: CGSize, orientation: YapLipPictureOrientation) -> YapLipContours? {
         let request = VNDetectFaceLandmarksRequest()
+        YapVisionCompute.keepOffNeuralEngine(request)
         request.revision = VNDetectFaceLandmarksRequestRevision3
         request.constellation = .constellation76Points
         try? sequence.perform([request], on: buffer, orientation: orientation.image)

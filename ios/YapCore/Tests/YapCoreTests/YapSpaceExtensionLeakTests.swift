@@ -223,7 +223,9 @@ final class YapSpaceExtensionLeakTests: XCTestCase {
     /// One row at the top of each camera, and the Spaces of Yap's own are behind a button that is not there under the lock.
     func testTheSpacesAreBehindOneButtonInTheCamera() throws {
         let camera = try text("ios/Yap/Views/YapCameraCaptureView.swift")
-        XCTAssertTrue(camera.contains("if surface == .capture, !isPrivacyLocked, !camera.isRecording {\n                    YapCameraSpacesMenu("))
+        XCTAssertTrue(camera.contains("{ YapCameraSpacesMenu(spaces: model.spaces, onOpen: openSpace) }"))
+        XCTAssertTrue(camera.contains("if surface == .capture, !camera.isRecording, camera.exposure == nil, reader.page == nil { controlRail"))
+        XCTAssertTrue(try text("ios/Yap/Views/YapCameraControlRail.swift").contains("if let open, !isPrivacyLocked {"))
         XCTAssertTrue(camera.contains("guard !spaces.isLocked else { return [] }"))
         let start = try XCTUnwrap(camera.range(of: "private func openSpace(_ spaceID: String, _ dimensionID: UUID) {"))
         let body = camera[start.upperBound...].components(separatedBy: "\n    }\n")[0]

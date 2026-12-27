@@ -1298,7 +1298,7 @@ struct YapLockedCameraScreen: View {
 
     // MARK: Deck
 
-    private var theme: YapCameraThemeID { context?.selectedThemeID ?? .default }
+    private var theme: YapCameraThemeID { .standard }
     private var hardware: YapHardwareDeckStyle { context?.deckStyle ?? .default }
     private var themeSpec: YapCameraThemeSpec { .spec(for: theme, deck: hardware) }
     private var themeFeel: YapCameraThemeFeel { .feel(for: theme) }
