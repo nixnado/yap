@@ -21,7 +21,7 @@ struct YapPebbleView: View {
     var body: some View {
         Form {
             Section {
-                install("alo", "Record, mark, and see what Yap is doing", resource: "alo-pebble")
+                install("alo", "Record, mark, and see what alo is doing", resource: "alo-pebble")
                 install("alo Ink", "A watchface that paints your day", resource: "alo-ink-watchface")
             } header: {
                 Text("Install on Pebble")
@@ -46,7 +46,7 @@ struct YapPebbleView: View {
                     .accessibilityIdentifier("pebble_connect")
                 }
             } header: {
-                Text("Connect to Yap")
+                Text("Connect to alo")
             } footer: {
                 Text(problem ?? (isLocked ? "Off while Privacy Lock is on." : "Open alo or alo Ink on your watch, then tap Connect."))
                     .foregroundStyle(problem == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(YapTheme.warning))
@@ -81,7 +81,7 @@ struct YapPebbleView: View {
             Task { await refresh() }
         }
         .sheet(item: $sharing) { YapActivitySheet(items: [$0.id]) }
-        .alert("Connect Pebble to Yap?", isPresented: Binding(
+        .alert("Connect Pebble to alo?", isPresented: Binding(
             get: { model.asksToPairPebble && sync.isPaired && !isLocked },
             set: { if !$0 { model.asksToPairPebble = false } }
         )) {
@@ -136,10 +136,10 @@ struct YapPebbleView: View {
 
     private static func words(for error: Error) -> String {
         switch error as? YapComputeFailure {
-        case .privacyLocked: return "Yap is locked. Unlock it on your Mac and here."
-        case .unsupported: return "Update Yap on your Mac first."
+        case .privacyLocked: return "alo is locked. Unlock it on your Mac and here."
+        case .unsupported: return "Update alo on your Mac first."
         case .unauthorized: return "Pair your Mac with this iPhone again."
-        default: return "Your Mac can’t be reached. Is Yap open there?"
+        default: return "Your Mac can’t be reached. Is alo open there?"
         }
     }
 }

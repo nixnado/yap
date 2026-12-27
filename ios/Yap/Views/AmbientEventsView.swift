@@ -61,7 +61,7 @@ struct AmbientEventsView: View {
             if let rule = editor.rule {
                 Text(rule.summary())
                     .font(.subheadline.weight(.medium))
-                    .accessibilityLabel("Yap understood: \(rule.summary())")
+                    .accessibilityLabel("alo understood: \(rule.summary())")
                     .accessibilityIdentifier("ambient_events_summary")
             } else if let problem = editor.problem, !editor.line.isEmpty {
                 Text(problem.localizedDescription).font(.footnote).foregroundStyle(.secondary)
@@ -104,9 +104,9 @@ struct AmbientEventsView: View {
             Text(editor.original == nil ? "Tell Me When" : "Edit")
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
-                if editor.needsRecording { Text("Yap doesn’t know that sound yet. Play it three times.") }
+                if editor.needsRecording { Text("alo doesn’t know that sound yet. Play it three times.") }
                 Text("It’s worked out on this iPhone while Ambient Listening or a meeting is on. Who is speaking is told by voice, for people you’ve named.")
-                if notifier.permission == .denied { Text("Notifications are turned off for Yap.").foregroundStyle(YapTheme.danger) }
+                if notifier.permission == .denied { Text("Notifications are turned off for alo.").foregroundStyle(YapTheme.danger) }
             }
         }
     }
@@ -245,7 +245,7 @@ struct AmbientSoundRecorderView: View {
                     if case .done(let enrollment) = phase {
                         VStack(alignment: .leading, spacing: 6) {
                             AmbientSoundBadge(reliability: enrollment.reliability)
-                            Text(enrollment.reliability.reason ?? "Yap can tell it from hiss, a fan and mains hum.")
+                            Text(enrollment.reliability.reason ?? "alo can tell it from hiss, a fan and mains hum.")
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                         Button("Start Over", action: startOver)

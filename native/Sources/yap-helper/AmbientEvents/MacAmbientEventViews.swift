@@ -106,9 +106,9 @@ struct MacAmbientEventSheet: View {
                 Text(rule.summary())
                     .font(.system(size: 12.5, weight: .medium))
                     .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityLabel("Yap understood: \(rule.summary())")
+                    .accessibilityLabel("alo understood: \(rule.summary())")
             } else if editor.needsRecording {
-                Text("Yap doesn’t know that sound yet. Record it three times.").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                Text("alo doesn’t know that sound yet. Record it three times.").font(.system(size: 11.5)).foregroundStyle(.secondary)
             } else if let problem = editor.problem, !editor.line.isEmpty {
                 Text(problem.localizedDescription).font(.system(size: 11.5)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -376,11 +376,11 @@ struct MacAmbientSoundSheet: View {
 
     @ViewBuilder private var result: some View {
         if phase == .checking {
-            Text("Checking how well Yap can tell it apart…").font(.system(size: 11.5)).foregroundStyle(.secondary)
+            Text("Checking how well alo can tell it apart…").font(.system(size: 11.5)).foregroundStyle(.secondary)
         } else if case .done(let enrollment) = phase {
             VStack(alignment: .leading, spacing: 5) {
                 MacAmbientSoundBadge(reliability: enrollment.reliability)
-                Text(enrollment.reliability.reason ?? "Yap can tell it from hiss, a fan and mains hum.")
+                Text(enrollment.reliability.reason ?? "alo can tell it from hiss, a fan and mains hum.")
                     .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         } else if let problem {
