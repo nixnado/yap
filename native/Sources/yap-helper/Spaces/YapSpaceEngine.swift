@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import simd
 #if canImport(YapCore)
 import YapCore
 #endif
@@ -129,6 +130,8 @@ public final class YapSpaceEngine: @unchecked Sendable {
         var scanBundles: [String: YapSpaceAsset]?
         /// Device-local encrypted visual + HMAC place signatures for instant Space recognition. Never synced.
         var signatures: [String: YapSpaceSignature]?
+        /// The things pins stick to, by pin. Here and nowhere else: a pin is signed without.
+        var objectAnchors: [UUID: YapSpaceObjectAnchor]?
         var tables: [YapTableRecord] = []
         /// Dimensions that were deleted here, so that a host does not bring them back.
         var removed: Set<UUID> = []
@@ -289,6 +292,11 @@ public final class YapSpaceEngine: @unchecked Sendable {
             session.dimensions[one.parcel.id] == nil && !removed.contains(one.parcel.id)
         }
         session.index.dimensions = open + shut
+        // Of a pin that is gone nothing is kept. One in a Dimension that cannot be opened now is not gone.
+        session.index.objectAnchors = session.index.objectAnchors?.filter { id, _ in
+            let pin = session.dimensions.values.lazy.compactMap { $0.pins[id] }.first
+            return pin.map { !$0.isRemoved } ?? !shut.isEmpty
+        }
         if session.index.owner == nil { session.index.owner = me }
         let data = try YapSpaces.seal(YapSpaces.encode(session.index), session.key, YapSpaces.label("index"))
         guard !gate.isLocked else { throw YapSpaces.Failure.locked }
@@ -343,7 +351,11 @@ public final class YapSpaceEngine: @unchecked Sendable {
             let now = now
             return state.pins.values.filter {
                 YapSpacePinRules.isShown($0, access: state.dimension.access, me: session.people?.me, present: presence, now: now)
-            }.sorted { ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString) }
+            }.sorted { ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString) }.map { pin in
+                var pin = pin
+                pin.objectAnchor = session.index.objectAnchors?[pin.id]
+                return pin
+            }
         }
     }
 
@@ -407,6 +419,8 @@ public final class YapSpaceEngine: @unchecked Sendable {
                     pin.changedAt = now
                     pin.revision += 1
                     try? state.put(pin, people: people)
+                    // Until `follow` has found it in this scan.
+                    session.index.objectAnchors?[pin.id]?.lastMatchConfidence = 0
                 }
                 session.dimensions[dimension] = state
             }
@@ -461,7 +475,7 @@ public final class YapSpaceEngine: @unchecked Sendable {
     }
 
     public func changeDimension(_ id: UUID, name: String? = nil, members: [YapperCard]? = nil, look: YapSpaceLook?? = nil) throws {
-        try change(id) { try $0.change(name: name, members: members, look: look, people: $1, now: $2) }
+        try change(id) { state, _, people, now in try state.change(name: name, members: members, look: look, people: people, now: now) }
     }
 
     public func removeDimension(_ id: UUID) throws {
@@ -473,11 +487,15 @@ public final class YapSpaceEngine: @unchecked Sendable {
         try? tidyAssets()
     }
 
-    private func change(_ id: UUID, _ body: (inout YapDimensionState, YapSpacePeople, Date) throws -> Void) throws {
+    private typealias Anchors = [UUID: YapSpaceObjectAnchor]
+
+    private func change(_ id: UUID, _ body: (inout YapDimensionState, inout Anchors, YapSpacePeople, Date) throws -> Void) throws {
         try perform(saves: true) { session in
             guard var state = session.dimensions[id] else { throw YapSpaces.Failure.notHere }
-            try body(&state, Self.people(session), now)
+            var anchors = session.index.objectAnchors ?? [:]
+            try body(&state, &anchors, Self.people(session), now)
             session.dimensions[id] = state
+            session.index.objectAnchors = anchors
         }
     }
 
@@ -489,11 +507,13 @@ public final class YapSpaceEngine: @unchecked Sendable {
         _ choose: (inout YapSpacePin) -> Void = { _ in }
     ) throws -> YapSpacePin {
         var made: YapSpacePin?
-        try change(dimension) { state, people, now in
+        try change(dimension) { state, anchors, people, now in
             var pin = YapSpacePin(
                 author: people.me, title: YapperName.name(title), content: content, surface: surface, place: place, now: now)
             choose(&pin)
+            guard pin.objectAnchor?.isValid != false else { throw YapSpaces.Failure.malformed }
             try state.put(pin, people: people)
+            anchors[pin.id] = pin.objectAnchor
             made = pin
         }
         return made!
@@ -501,18 +521,78 @@ public final class YapSpaceEngine: @unchecked Sendable {
 
     /// Only one's own.
     public func changePin(_ id: UUID, in dimension: UUID, _ body: (inout YapSpacePin) -> Void) throws {
-        try change(dimension) { state, people, now in
+        try change(dimension) { state, anchors, people, now in
             guard var pin = state.pins[id], !pin.isRemoved else { throw YapSpaces.Failure.notHere }
+            pin.objectAnchor = anchors[id]
+            let was = pin
             body(&pin)
+            // Taken off that thing by hand.
+            if pin.objectAnchor == was.objectAnchor, simd_distance(pin.place.position, was.place.position) > 0.01 { pin.objectAnchor = nil }
+            guard pin.objectAnchor?.isValid != false else { throw YapSpaces.Failure.malformed }
             pin.title = YapperName.name(pin.title)
             pin.changedAt = now
             pin.revision += 1
             try state.put(pin, people: people)
+            anchors[id] = pin.objectAnchor
         }
     }
 
+    // MARK: - Things that pins stick to
+
+    /// Says what one's own pin sticks to. It is the same pin for everybody else: nothing is signed or passed on for it.
+    ///
+    /// - Parameter position: where the pin was when somebody looked at what is under it. It may have been moved since.
+    /// - Returns: whether it sticks now.
+    @discardableResult
+    public func stick(_ id: UUID, to anchor: YapSpaceObjectAnchor, at position: SIMD3<Float>, in dimension: UUID) throws -> Bool {
+        guard anchor.isValid else { throw YapSpaces.Failure.malformed }
+        return try perform(saves: true) { session in
+            guard let pin = session.dimensions[dimension]?.pins[id], !pin.isRemoved, pin.author == session.people?.me,
+                  pin.place.position == position else { return false }
+            session.index.objectAnchors = (session.index.objectAnchors ?? [:]).merging([id: anchor]) { $1 }
+            return true
+        }
+    }
+
+    /// This person's pins in a Space that stick to something, in the order they were put up.
+    public func stickingPins(in space: String) throws -> [YapSpacePin] { try perform { Self.sticking(in: space, $0).map(\.pin) } }
+
+    /// After a scan: puts this person's pins where the things are now that they stick to. Any other stays where it is.
+    ///
+    /// - Returns: the pins that went along.
+    @discardableResult
+    public func follow(_ candidates: [YapSpaceObjectCandidate], in space: String, by rules: YapSpaceObjectRelocator = .init()) throws -> [UUID] {
+        guard !candidates.isEmpty else { return [] }
+        return try perform(saves: true) { session in
+            let people = try Self.people(session), now = now
+            let sticking = Self.sticking(in: space, session)
+            let outcome = rules.relocate(sticking.map(\.pin), among: candidates, now: now)
+            var followed: [UUID] = []
+            for (dimension, var pin) in zip(sticking.map(\.dimension), outcome.pins) where outcome.followed.contains(pin.id) {
+                pin.changedAt = now
+                pin.revision += 1
+                try session.dimensions[dimension]?.put(pin, people: people)
+                session.index.objectAnchors?[pin.id] = pin.objectAnchor
+                followed.append(pin.id)
+            }
+            return followed
+        }
+    }
+
+    private static func sticking(in space: String, _ session: Session) -> [(dimension: UUID, pin: YapSpacePin)] {
+        guard let me = session.people?.me, let anchors = session.index.objectAnchors else { return [] }
+        return session.dimensions.values.filter { $0.dimension.space == space }.flatMap { state in
+            state.pins.values.compactMap { pin -> (dimension: UUID, pin: YapSpacePin)? in
+                guard pin.author == me, !pin.isRemoved, let anchor = anchors[pin.id] else { return nil }
+                var pin = pin
+                pin.objectAnchor = anchor
+                return (state.dimension.id, pin)
+            }
+        }.sorted { ($0.pin.createdAt, $0.pin.id.uuidString) < ($1.pin.createdAt, $1.pin.id.uuidString) }
+    }
+
     public func removePin(_ id: UUID, in dimension: UUID) throws {
-        try change(dimension) { state, people, now in
+        try change(dimension) { state, _, people, now in
             guard let pin = state.pins[id] else { throw YapSpaces.Failure.notHere }
             try state.put(pin.removed(now: now), people: people)
         }

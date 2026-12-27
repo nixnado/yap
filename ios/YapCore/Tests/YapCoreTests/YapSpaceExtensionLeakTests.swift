@@ -41,7 +41,7 @@ final class YapSpaceExtensionLeakTests: XCTestCase {
         XCTAssertEqual(project.components(separatedBy: "/* YapSpaces in Frameworks */,").count - 1, 2)
         // Its files are in the app and nowhere else.
         let files = try appFiles()
-        XCTAssertEqual(files.count, 8)
+        XCTAssertEqual(files.count, 9)
         for file in files.map({ $0.components(separatedBy: "/").last! }) {
             XCTAssertEqual(project.components(separatedBy: "/* \(file) in Sources */,").count - 1, 1, file)
         }
@@ -71,6 +71,8 @@ final class YapSpaceExtensionLeakTests: XCTestCase {
         // Nor does what decides about Spaces need to know how they are drawn.
         for file in try swiftFiles(in: "ios/YapCore/Sources/YapSpaces") {
             for line in try text(file).components(separatedBy: "\n") where line.hasPrefix("import ") {
+                // What a pin sticks to is looked for in one file, which the Mac has no copy of.
+                if line == "import Vision", file.hasSuffix("/YapSpaceObjectSight.swift") { continue }
                 XCTAssertTrue([
                     "import Accelerate", "import Combine", "import CoreGraphics", "import CryptoKit", "import Foundation", "import ImageIO",
                     "import Network", "import YapCore", "import YapMesh", "import simd"

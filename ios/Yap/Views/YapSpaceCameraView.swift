@@ -1426,7 +1426,7 @@ final class YapSpaceCamera: YapSpaceEye, @preconcurrency ARSessionDelegate {
             ).scaled(to: draft.scale)
         }
         cancelPlacing()
-        spaces.attempt {
+        let made = spaces.attempt {
             try $0.addPin(draft.content, title: draft.title, surface: surface, place: place, in: dimension) { pin in
                 pin.style = draft.style.isDefault ? nil : draft.style
                 pin.keepsInGroup = draft.keepsInGroup
@@ -1434,13 +1434,14 @@ final class YapSpaceCamera: YapSpaceEye, @preconcurrency ARSessionDelegate {
                 pin.hidesFromSnapshots = draft.hidesFromSnapshots
             }
         }
+        if let made { stick(made.id) }
     }
 
     func placeAtSpot(_ spot: YapSpaceSpot, draft: YapSpacePinDraft) {
         guard let dimension, let spaces else { return }
         let place = spot.place(for: draft.content).scaled(to: draft.scale)
         cancelPlacing()
-        spaces.attempt {
+        let made = spaces.attempt {
             try $0.addPin(draft.content, title: draft.title, surface: spot.surface, place: place, in: dimension) { pin in
                 pin.style = draft.style.isDefault ? nil : draft.style
                 pin.keepsInGroup = draft.keepsInGroup
@@ -1448,6 +1449,7 @@ final class YapSpaceCamera: YapSpaceEye, @preconcurrency ARSessionDelegate {
                 pin.hidesFromSnapshots = draft.hidesFromSnapshots
             }
         }
+        if let made { stick(made.id) }
     }
 
     func beginMoving(_ id: UUID) {
@@ -1485,6 +1487,7 @@ final class YapSpaceCamera: YapSpaceEye, @preconcurrency ARSessionDelegate {
                 $0.surface = surface
             }
         }
+        stick(movingPinID)
     }
 
     func movePin(_ id: UUID, toSpot spot: YapSpaceSpot) {
@@ -1498,6 +1501,16 @@ final class YapSpaceCamera: YapSpaceEye, @preconcurrency ARSessionDelegate {
                 $0.surface = spot.surface
             }
         }
+        stick(id)
+    }
+
+    /// To what is under it in the picture right now. One that was put up from the plan may be out of the picture: that is
+    /// looked for in the scan, if this is the room as it was scanned.
+    private func stick(_ id: UUID) {
+        guard phase == .live, mayGoOn(), let spaces else { return }
+        // Zoomed in, nobody can say what is under a point.
+        let keyframe = isZoomed ? nil : view?.session.currentFrame.flatMap(YapSpaceObjectAnchorService.keyframe)
+        spaces.stick(id, in: keyframe, orInScan: relocalizationState == .found)
     }
 
     private func clearGhost() {
@@ -2765,6 +2778,7 @@ struct YapSpaceRoomScannerView: View {
         if let room {
             guard spaces.replace(room.id, with: found.scan, map: found.map, splat: found.splat, scanBundle: found.scanBundle, signature: found.signature) else { return }
             id = room.id
+            if let bundle = found.scanBundle { spaces.follow(bundle, of: found.scan.planes, in: id) }
         } else {
             guard let made = spaces.add(found.scan, name: name, map: found.map, splat: found.splat, scanBundle: found.scanBundle, signature: found.signature) else { return }
             id = made.id

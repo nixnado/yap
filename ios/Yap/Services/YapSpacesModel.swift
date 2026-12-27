@@ -20,6 +20,9 @@ final class YapSpacesModel: YapSpaceDesk, @unchecked Sendable {
     var isCardOnScreen = true
     /// The card has something to say to somebody who may have scrolled away from it.
     let cardIsWanted = PassthroughSubject<Void, Never>()
+    /// Pins that went along with the thing they stick to, in the last scan of a Space. Said once, and gone again.
+    @Published var followed: (space: String, count: Int)?
+    let objectAnchors = YapSpaceObjectAnchorService()
 
     /// Spaces currently undergoing automatic local Metal 3DGS refinement on a paired Compute Mac.
     @Published private(set) var refiningSpaces: Set<String> = []
@@ -136,6 +139,8 @@ final class YapSpacesModel: YapSpaceDesk, @unchecked Sendable {
 
     override func letGo() {
         MainActor.assumeIsolated {
+            objectAnchors.stop()
+            followed = nil
             players.stop()
             cancelAllRefinements()
             // The pages with somebody's name on them.
