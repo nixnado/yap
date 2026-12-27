@@ -175,7 +175,7 @@ object YapQuickRecapEngine {
         return title to lines.take(MAX_LINES)
     }
 
-    private val source = Regex("""\s*(?:\[\s*(?:lines?\s*)?|\(\s*lines?\s*)(\d+)[^\])]*[\])]""", RegexOption.IGNORE_CASE)
+    internal val source = Regex("""\s*(?:\[\s*(?:(?:lines?|messages?)\s*)?|\(\s*(?:lines?|messages?)\s*)(\d+)[^\])]*[\])]""", RegexOption.IGNORE_CASE)
     private val small = setOf(
         "the", "and", "that", "this", "with", "for", "was", "were", "are", "will", "would", "have", "has", "had", "they", "them", "their", "there",
         "about", "what", "who", "when", "how", "not", "but", "you", "your", "from", "into", "speaker", "should", "could", "can", "does", "did", "its"
@@ -184,7 +184,7 @@ object YapQuickRecapEngine {
     private const val MAX_LINES = 5
 
     /** The words that say something. */
-    private fun words(text: String): List<String> =
+    internal fun words(text: String): List<String> =
         text.lowercase(Locale.ROOT).split(Regex("[^\\p{L}\\p{N}]+")).filter { (it.length > 2 || it.any(Char::isDigit)) && it !in small }
 
     fun filterAndDeduplicate(

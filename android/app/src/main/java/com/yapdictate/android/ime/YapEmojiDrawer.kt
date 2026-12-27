@@ -1,5 +1,7 @@
 package com.yapdictate.android.ime
 
+import com.yapdictate.android.ui.theme.springy
+import com.yapdictate.android.ui.theme.carved
 import android.graphics.Paint
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -31,7 +33,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.rounded.ChevronLeft
@@ -133,8 +134,11 @@ private class Line(val group: EmojiGroup, val emoji: List<Emoji>?)
 @Composable
 internal fun EmojiDrawer(ime: YapInputMethodService, onTones: (TonePopupState?) -> Unit) {
     val catalog = EmojiCatalog.shared.collectAsState().value ?: return
+    var signs by remember { mutableStateOf(false) }
+    if (signs) return SignsDrawer(ime, onEmoji = { signs = false })
     var tone by remember { mutableIntStateOf(EmojiHistory.tone) }
     var pinned by remember { mutableStateOf(EmojiHistory.pinned) }
+    val stickers by ime.yap.stickers.all.collectAsState()
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
@@ -156,7 +160,8 @@ internal fun EmojiDrawer(ime: YapInputMethodService, onTones: (TonePopupState?) 
             val starts = remember(lines) {
                 lines.withIndex().filter { it.value.emoji == null }.associate { it.value.group to it.index }
             }
-            val current by remember(lines) { derivedStateOf { lines[list.firstVisibleItemIndex.coerceIn(lines.indices)].group } }
+            val shelves = if (stickers.isEmpty()) 0 else 1
+            val current by remember(lines, shelves) { derivedStateOf { lines[(list.firstVisibleItemIndex - shelves).coerceIn(lines.indices)].group } }
 
             LaunchedEffect(lines) {
                 snapshotFlow { current }.drop(1).collect { ime.yap.haptics.play(YapHaptic.DETENT) }
@@ -168,6 +173,7 @@ internal fun EmojiDrawer(ime: YapInputMethodService, onTones: (TonePopupState?) 
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 4.dp),
                 ) {
+                    if (stickers.isNotEmpty()) item(key = "stickers") { StickerShelf(ime, stickers) }
                     items(lines.size, contentType = { lines[it].emoji == null }) { i ->
                         val line = lines[i]
                         if (line.emoji == null) GroupTitle(line.group, pinned.isNotEmpty())
@@ -185,8 +191,8 @@ internal fun EmojiDrawer(ime: YapInputMethodService, onTones: (TonePopupState?) 
                         )
                     }
                 }
-                EmojiBar(ime, starts.keys.toList(), current) { group ->
-                    scope.launch { list.scrollToItem(starts.getValue(group)) }
+                EmojiBar(ime, starts.keys.toList(), current, onSigns = { ime.yap.haptics.play(YapHaptic.THOCK); signs = true }) { group ->
+                    scope.launch { list.scrollToItem(if (group == EmojiGroup.Recent) 0 else starts.getValue(group) + shelves) }
                 }
             }
         }
@@ -236,7 +242,7 @@ private fun EmojiRow(
     /** Squash, then spring back past full size. */
     fun bounce() = scope.launch {
         pop.snapTo(0.72f)
-        pop.animateTo(1f, spring(dampingRatio = 0.38f, stiffness = 900f))
+        pop.animateTo(1f, springy(dampingRatio = 0.38f, stiffness = 900f))
     }
 
     Row(
@@ -336,7 +342,7 @@ private suspend fun androidx.compose.ui.input.pointer.AwaitPointerEventScope.hol
 
 /** Back to the letters, the groups, and delete, where the thumb already is. */
 @Composable
-private fun EmojiBar(ime: YapInputMethodService, groups: List<EmojiGroup>, current: EmojiGroup, onGroup: (EmojiGroup) -> Unit) {
+private fun EmojiBar(ime: YapInputMethodService, groups: List<EmojiGroup>, current: EmojiGroup, onSigns: () -> Unit, onGroup: (EmojiGroup) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().height(BarHeight).padding(horizontal = 4.dp, vertical = 4.dp),
@@ -347,7 +353,7 @@ private fun EmojiBar(ime: YapInputMethodService, groups: List<EmojiGroup>, curre
             Modifier
                 .width(52.dp)
                 .fillMaxHeight()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(carved(12.dp))
                 .background(colors.secondaryContainer)
                 .clickable(onClickLabel = "Back to letters") {
                     ime.haptic()
@@ -358,8 +364,13 @@ private fun EmojiBar(ime: YapInputMethodService, groups: List<EmojiGroup>, curre
             Text("ABC", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = colors.onSecondaryContainer)
         }
 
+        Box(
+            Modifier.width(48.dp).fillMaxHeight().clip(carved(12.dp)).background(colors.tertiaryContainer).clickable(onClickLabel = "Faces and signs", onClick = onSigns),
+            contentAlignment = Alignment.Center
+        ) { Text("(•‿•)", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = colors.onTertiaryContainer, maxLines = 1) }
+
         val at = groups.indexOf(current).coerceAtLeast(0)
-        val slide by animateFloatAsState(at.toFloat(), spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium), label = "group")
+        val slide by animateFloatAsState(at.toFloat(), springy(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium), label = "group")
         val pick by rememberUpdatedState(onGroup)
         val shown by rememberUpdatedState(at)
         Row(
@@ -411,47 +422,54 @@ private fun EmojiBar(ime: YapInputMethodService, groups: List<EmojiGroup>, curre
             }
         }
 
-        val scope = rememberCoroutineScope()
-        var deleting by remember { mutableStateOf(false) }
-        Box(
-            Modifier
-                .width(52.dp)
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(12.dp))
-                .background(if (deleting) colors.errorContainer else colors.secondaryContainer)
-                .pointerInput(ime) {
-                    awaitEachGesture {
-                        awaitFirstDown().consume()
-                        deleting = true
-                        ime.haptic()
-                        ime.backspace()
-                        val repeating = scope.launch {
-                            delay(380)
-                            while (true) {
-                                ime.backspace()
-                                ime.tick()
-                                delay(70)
-                            }
-                        }
-                        try {
-                            holdUntilLifted { }
-                        } finally {
-                            repeating.cancel()
-                            deleting = false
+        EmojiDelete(ime)
+    }
+}
+
+/** Delete, and more of it while it's held. */
+@Composable
+internal fun EmojiDelete(ime: YapInputMethodService) {
+    val colors = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    var deleting by remember { mutableStateOf(false) }
+    Box(
+        Modifier
+            .width(52.dp)
+            .fillMaxHeight()
+            .clip(carved(12.dp))
+            .background(if (deleting) colors.errorContainer else colors.secondaryContainer)
+            .pointerInput(ime) {
+                awaitEachGesture {
+                    awaitFirstDown().consume()
+                    deleting = true
+                    ime.haptic()
+                    ime.backspace()
+                    val repeating = scope.launch {
+                        delay(380)
+                        while (true) {
+                            ime.backspace()
+                            ime.tick()
+                            delay(70)
                         }
                     }
+                    try {
+                        holdUntilLifted { }
+                    } finally {
+                        repeating.cancel()
+                        deleting = false
+                    }
                 }
-                .clearAndSetSemantics {
-                    contentDescription = "Delete"
-                    onClick { ime.backspace(); true }
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                Icons.AutoMirrored.Outlined.Backspace, null, Modifier.size(19.dp),
-                tint = if (deleting) colors.onErrorContainer else colors.onSecondaryContainer
-            )
-        }
+            }
+            .clearAndSetSemantics {
+                contentDescription = "Delete"
+                onClick { ime.backspace(); true }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            Icons.AutoMirrored.Outlined.Backspace, null, Modifier.size(19.dp),
+            tint = if (deleting) colors.onErrorContainer else colors.onSecondaryContainer
+        )
     }
 }
 
@@ -474,21 +492,21 @@ internal fun ToneTray(tray: TonePopupState, origin: Offset, widthPx: Int) {
             .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
             .height(height)
             .zIndex(12f)
-            .shadow(10.dp, RoundedCornerShape(20.dp))
-            .clip(RoundedCornerShape(20.dp))
+            .shadow(10.dp, carved(20.dp))
+            .clip(carved(20.dp))
             .background(colors.surfaceContainerHighest),
         verticalAlignment = Alignment.CenterVertically
     ) {
         tray.options.forEachIndexed { i, option ->
             val selected = i == tray.selected
-            val scale by animateFloatAsState(if (selected) 1.18f else 0.94f, spring(dampingRatio = 0.5f, stiffness = 1_400f), label = "tone")
+            val scale by animateFloatAsState(if (selected) 1.18f else 0.94f, springy(dampingRatio = 0.5f, stiffness = 1_400f), label = "tone")
             // Three at once have to share the space of one.
             val paint = emojiPaint(if (i == 1 && tray.options.size == 2) 13f else 28f)
             Box(
                 Modifier
                     .size(ToneItem)
                     .padding(2.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(carved(14.dp))
                     .background(if (selected) colors.primaryContainer else Color.Transparent)
                     .drawBehind {
                         scale(scale) {
@@ -500,9 +518,9 @@ internal fun ToneTray(tray: TonePopupState, origin: Offset, widthPx: Int) {
             )
         }
         val onPin = tray.selected == tray.options.size
-        val grow by animateFloatAsState(if (onPin) 1.18f else 1f, spring(dampingRatio = 0.5f, stiffness = 1_400f), label = "pin")
+        val grow by animateFloatAsState(if (onPin) 1.18f else 1f, springy(dampingRatio = 0.5f, stiffness = 1_400f), label = "pin")
         Box(
-            Modifier.size(ToneItem).padding(2.dp).clip(RoundedCornerShape(14.dp)).background(if (onPin) colors.primaryContainer else Color.Transparent),
+            Modifier.size(ToneItem).padding(2.dp).clip(carved(14.dp)).background(if (onPin) colors.primaryContainer else Color.Transparent),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -550,7 +568,7 @@ internal fun EmojiSearchRow(ime: YapInputMethodService, query: String) {
     }
     Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
         Box(
-            Modifier.fillMaxHeight().width(32.dp).clip(RoundedCornerShape(14.dp)).clickable {
+            Modifier.fillMaxHeight().width(32.dp).clip(carved(14.dp)).clickable {
                 ime.haptic()
                 ime.closeEmojiSearch()
             },
@@ -595,7 +613,7 @@ internal fun EmojiSearchRow(ime: YapInputMethodService, query: String) {
                     Modifier
                         .animateItem()
                         .size(42.dp, 44.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(carved(14.dp))
                         .clickable(onClickLabel = emoji.name) { ime.insertEmoji(text) }
                         .drawBehind {
                             drawIntoCanvas {

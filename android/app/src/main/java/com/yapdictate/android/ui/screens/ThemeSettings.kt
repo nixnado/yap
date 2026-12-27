@@ -1,5 +1,16 @@
 package com.yapdictate.android.ui.screens
 
+import com.yapdictate.android.ui.theme.carvedAt
+import com.yapdictate.android.core.YapLook
+import com.yapdictate.android.core.YapStyle
+import com.yapdictate.android.service.YapHaptic
+import com.yapdictate.android.ui.components.AloLettering
+import com.yapdictate.android.ui.theme.LocalFinish
+import com.yapdictate.android.ui.theme.YapTheme
+import com.yapdictate.android.ui.theme.paper
+import com.yapdictate.android.ui.theme.ribbon
+import androidx.compose.foundation.border
+import com.yapdictate.android.ui.theme.carved
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -11,7 +22,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -19,7 +29,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.ColorScheme
@@ -62,7 +71,7 @@ import com.yapdictate.android.ui.theme.isDark
 import com.yapdictate.android.ui.theme.yapColorScheme
 import com.yapdictate.android.yap
 
-/** Settings → Themes. Each card is drawn in the theme it stands for, inside an M3 Expressive carousel. */
+/** Settings → Themes. First which of the two alo is cut from, and then its colours. Each card is drawn in what it stands for. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun ThemeSettings(activity: MainActivity) {
@@ -72,6 +81,14 @@ fun ThemeSettings(activity: MainActivity) {
     val look = settings.look
     val dark = look.isDark()
     val context = LocalContext.current
+
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        for (style in YapStyle.entries) StyleCard(style, look.copy(mode = if (style == YapStyle.ORIGINALS) settings.ribbon else settings.themeMode, style = style), look.style == style) {
+            if (look.style == style) return@StyleCard
+            app.haptics.play(YapHaptic.SPARKLE)
+            repo.updateSettings { it.copy(style = style) }
+        }
+    }
 
     YapSegmentedSection("Appearance") {
         SegmentedListItem(
@@ -106,7 +123,12 @@ fun ThemeSettings(activity: MainActivity) {
         )
     }
 
-    for (group in YapThemeGroup.entries) {
+    if (look.style == YapStyle.ORIGINALS) return RibbonPicker(look, dark) { mode ->
+        app.haptics.play(YapHaptic.CLUNK)
+        repo.updateSettings { it.copy(ribbon = mode) }
+    }
+
+    for (group in YapThemeGroup.entries.filter { it != YapThemeGroup.RIBBON }) {
         val modes = remember(group) { YapThemeMode.entries.filter { it.group == group } }
         val initial = remember(group) { modes.indexOf(look.mode).coerceAtLeast(0) }
         val carouselState = rememberCarouselState(initialItem = initial) { modes.size }
@@ -149,7 +171,7 @@ fun ThemeSettings(activity: MainActivity) {
                     MaterialTheme.motionScheme.fastEffectsSpec(),
                     label = "themeRingColor",
                 )
-                val cardShape = RoundedCornerShape(28.dp)
+                val cardShape = carved(28.dp)
                 ThemeCarouselCard(
                     mode = mode,
                     c = scheme,
@@ -167,7 +189,7 @@ fun ThemeSettings(activity: MainActivity) {
     }
 
     Text(
-        "Changes Yap, Yap Keyboard and your widgets together.",
+        "Changes alo, alo Keyboard and your widgets together.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 8.dp),
@@ -248,10 +270,96 @@ private fun ThemeCarouselCard(
         ) {
             @Composable
             fun RowScope.Cap(colour: Color, weight: Float = 1f) =
-                Box(Modifier.weight(weight).height(22.dp).clip(RoundedCornerShape(8.dp)).background(colour))
+                Box(Modifier.weight(weight).height(22.dp).clip(carved(8.dp)).background(colour))
             Cap(c.secondaryContainer)
             repeat(3) { Cap(c.surfaceContainerHighest) }
             Cap(c.primary, 1.6f)
         }
+    }
+}
+
+/** alo Originals or Yap Tribute, as itself: its name as it's written there, and a few of its keys. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun StyleCard(style: YapStyle, look: YapLook, chosen: Boolean, onClick: () -> Unit) {
+    val ring = MaterialTheme.colorScheme.primary
+    val wide by animateDpAsState(if (chosen) 3.dp else 0.dp, MaterialTheme.motionScheme.fastSpatialSpec(), label = "ring")
+    YapTheme(look) {
+        val colors = MaterialTheme.colorScheme
+        val finish = LocalFinish.current
+        val shape = carved(32.dp)
+        Column(
+            Modifier.fillMaxWidth().clip(shape).background(colors.surface).paper()
+                .then(if (wide > 0.dp) Modifier.border(wide, ring, shape) else Modifier.border(1.dp, colors.outlineVariant.copy(alpha = 0.6f), shape))
+                .selectable(chosen, role = Role.RadioButton, onClick = onClick)
+        ) {
+            Row(Modifier.padding(start = 22.dp, end = 18.dp, top = 20.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(style.label, style = MaterialTheme.typography.titleLargeEmphasized, color = colors.onSurface)
+                    Text(style.about, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                }
+                if (finish.isFlowing) AloLettering(52.dp)
+                else Text("yap", style = MaterialTheme.typography.displayMediumEmphasized, color = colors.primary)
+            }
+            YapTheme(look, keyboard = true) { FewKeys() }
+        }
+    }
+}
+
+/** The bottom of a keyboard. */
+@Composable
+private fun FewKeys() {
+    val c = MaterialTheme.colorScheme
+    val finish = LocalFinish.current
+    val shape = carvedAt(if (finish.isFlowing) 10.dp else 8.dp)
+    Column(Modifier.fillMaxWidth().background(c.surfaceContainer).padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        @Composable
+        fun RowScope.Cap(text: String, back: Color, ink: Color, weight: Float = 1f, lit: Boolean = false) =
+            Box(Modifier.weight(weight).height(38.dp).then(if (lit) Modifier.ribbon(shape, back) else Modifier.background(back, shape)), contentAlignment = Alignment.Center) { Text(text, style = MaterialTheme.typography.titleMedium, color = ink, maxLines = 1) }
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Cap("⇧", c.secondaryContainer, c.onSecondaryContainer, 1.4f)
+            "zxcvbn".forEach { Cap("$it", c.surfaceContainerHighest, c.onSurface) }
+            Cap("⌫", c.secondaryContainer, c.onSecondaryContainer, 1.4f)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Cap("?123", c.secondaryContainer, c.onSecondaryContainer, 1.5f)
+            Cap("", c.surfaceContainerHighest, c.onSurface, 4.6f)
+            Cap("➔", c.primary, if (finish.isFlowing) finish.onRibbon else c.onPrimary, 1.5f, lit = true)
+        }
+    }
+}
+
+/** alo written in each of its ribbons, on the paper that goes with it. */
+@Composable
+private fun RibbonPicker(look: YapLook, dark: Boolean, onPick: (YapThemeMode) -> Unit) {
+    val ring = MaterialTheme.colorScheme.primary
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Ribbon", Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.titleLargeEmphasized, color = MaterialTheme.colorScheme.onSurface)
+        YapThemeMode.of(YapStyle.ORIGINALS).chunked(3).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEach { mode ->
+                    val chosen = mode == look.mode
+                    val wide by animateDpAsState(if (chosen) 3.dp else 1.dp, MaterialTheme.motionScheme.fastSpatialSpec(), label = "ring")
+                    Box(Modifier.weight(1f)) {
+                        YapTheme(look.copy(mode = mode)) {
+                            val c = MaterialTheme.colorScheme
+                            val shape = carved(24.dp)
+                            Column(
+                                Modifier.fillMaxWidth().clip(shape).background(c.surface).paper().border(wide, if (chosen) ring else c.outlineVariant, shape)
+                                    .selectable(chosen, role = Role.RadioButton) { onPick(mode) }.padding(top = 18.dp, bottom = 12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                AloLettering(38.dp)
+                                Text(mode.label, Modifier.padding(top = 10.dp), style = MaterialTheme.typography.labelLarge, color = c.onSurface, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Text(
+            "Changes alo, alo Keyboard and your widgets together. People you've given a colour keep it, in a softer cut.", Modifier.padding(horizontal = 8.dp),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }

@@ -359,10 +359,17 @@ object YapWords {
             }
         }
 
+        // Shift let go a letter too late: "THe".
+        if (auto == null && fixesCapitals && valid && !hasDigits) auto = TypingFixes.capitals(typed) { isYours(it) || entry?.word == it }
+
         val comps = completions(lower, 6)
         var corr: List<Scored> = emptyList()
         if (!valid && !hasDigits && lower.length >= 2) {
             corr = corrections(lower, 5)
+            // Right as far as it goes, and all but finished: "tomorr" isn't a slip for something rarer.
+            val begun = comps.firstOrNull()?.takeIf { it.length - lower.length <= NEARLY && lower.length >= 5 }
+            fun common(word: String) = d.byLower[word.lowercase()]?.freq ?: 0
+            if (auto == null && !mixedCase && begun != null && corr.firstOrNull()?.let { common(it.word) <= common(begun) } != false) auto = begun
             if (auto == null && !mixedCase) {
                 val best = corr.firstOrNull()
                 val second = corr.getOrNull(1)
@@ -407,8 +414,70 @@ object YapWords {
 
     /** About where the commonest words are, so your own terms are offered early. */
     private const val VOCABULARY_SCORE = 7f
+    /** This many letters short of a word, it's as good as written. */
+    private const val NEARLY = 2
     private const val COMMON_WEIGHT = 6f
     private const val ONCE_DISCOUNT = 0.95f
+
+    // ---------- what a touch probably meant ----------
+
+    private val nextLetters = ConcurrentHashMap<String, NextLetters>()
+    /** What being one step commoner is worth, in the dictionary's own scale. */
+    private val commonness = FloatArray(256) { Math.pow(1.15, it - 220.0).toFloat() }
+
+    /** How likely each letter is after [prefix], the word so far; null at the start of one, or for none we know. */
+    internal fun nextLetters(prefix: String): NextLetters? {
+        val d = data ?: return null
+        val p = prefix.lowercase()
+        if (p.isEmpty() || p.length > 20) return null
+        nextLetters[p]?.let { return it }
+        var lo = 0
+        var hi = d.sorted.size
+        while (lo < hi) { val mid = (lo + hi) ushr 1; if (d.sorted[mid].lower < p) lo = mid + 1 else hi = mid }
+        val weights = FloatArray(26)
+        while (lo < d.sorted.size && d.sorted[lo].lower.startsWith(p)) {
+            val e = d.sorted[lo++]
+            val next = e.lower.getOrNull(p.length) ?: continue
+            if (next in 'a'..'z') weights[next - 'a'] += commonness[e.freq.coerceIn(0, 255)] * (1f + (userFreq[e.lower] ?: 0).coerceAtMost(20))
+        }
+        val found = NextLetters.from(weights) ?: return null
+        if (nextLetters.size > 200) nextLetters.clear()
+        nextLetters[p] = found
+        return found
+    }
+
+    /** The same, if it's been worked out: a finger that's already down can't wait. */
+    internal fun nextLettersNow(prefix: String): NextLetters? = nextLetters[prefix.lowercase()]
+
+    @Volatile var fixesCapitals = true
+
+    /** Whether [word] is one of your terms, written exactly so. */
+    fun isYours(word: String): Boolean = vocabulary[word.lowercase()] == word
+
+    /** Whether [word] is an everyday word written small, not a name. */
+    fun isCommon(word: String): Boolean = data?.byLower?.get(word.lowercase())?.let { it.word == it.lower } == true
+
+    /** What else [word] could have been: words that look like it, then those it begins. */
+    fun instead(word: String, limit: Int = 4): List<String> {
+        val lower = word.lowercase()
+        val near = corrections(lower, 8).map { it.word }
+        return (near + completions(lower, 4)).map { matchCase(word, it) }.filter { !it.equals(word, ignoreCase = true) }.distinctBy { it.lowercase() }.take(limit)
+    }
+
+    // ---------- shorthand and typing blind ----------
+
+    @Volatile private var shortReader: Shorthand? = null
+    @Volatile private var blindReader: BlindTyping? = null
+    private fun howOften(word: String): Int = userFreq[word] ?: 0
+
+    /** Made the first time it's needed. Not on the main thread. */
+    internal fun shorthand(): Shorthand? = shortReader ?: synchronized(this) {
+        shortReader ?: glideWords?.let { w -> glidePairs?.let { p -> Shorthand(w, p, ::howOften).also { shortReader = it } } }
+    }
+
+    internal fun blind(): BlindTyping? = blindReader ?: synchronized(this) {
+        blindReader ?: glideWords?.let { w -> glidePairs?.let { p -> BlindTyping(w, p, ::howOften).also { blindReader = it } } }
+    }
 
     // ---------- swipes ----------
 
@@ -420,7 +489,7 @@ object YapWords {
      */
     fun glide(trail: List<Offset>, centers: Map<Char, Offset>, prev: String?, limit: Int = 3, personal: Boolean = true): List<String> {
         val common = glideWords ?: return emptyList()
-        val keys = GlideKeys.from(centers) ?: return emptyList()
+        val keys = GlideKeys.from(centers, Keys.layout) ?: return emptyList()
         if (!personal) {
             return GlideDecoder(listOfNotNull(common, rareGlideWords)).decode(trail, keys, followers(prev), limit = limit).map { it.word }
         }
@@ -432,11 +501,7 @@ object YapWords {
 
     /** Read a made-up swipe a few times, so your first real one doesn't wait for code to load. */
     private fun warmUpGlide() {
-        val centers = buildMap {
-            listOf("qwertyuiop", "asdfghjkl", "zxcvbnm").forEachIndexed { r, row ->
-                row.forEachIndexed { i, c -> put(c, Offset(i + r * 0.6f, r * 1.4f)) }
-            }
-        }
+        val centers = Keys.layout.centers(1.4f)
         val swipe = "keyboard".map(centers::getValue)
         repeat(4) { glide(swipe, centers, prev = "the") }
     }
@@ -495,19 +560,11 @@ object YapWords {
     }
 }
 
-/** QWERTY geometry used for typo costs. */
+/** How far apart two words are for a finger, by where the letters are. */
 object Keys {
-    private val rows = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
-    private val offsets = floatArrayOf(0f, 0.5f, 1.5f)
-    private val pos: Map<Char, Pair<Float, Float>> = buildMap {
-        rows.forEachIndexed { r, row -> row.forEachIndexed { i, c -> put(c, (i + offsets[r]) to r.toFloat()) } }
-    }
-    private val neighborMap: Map<Char, Set<Char>> = pos.keys.associateWith { c ->
-        val (x, y) = pos.getValue(c)
-        pos.filter { (o, p) -> o != c && abs(p.second - y) <= 1f && abs(p.first - x) <= 1.1f }.keys
-    }
+    @Volatile var layout = LetterLayout.QWERTY
 
-    fun neighbors(c: Char): Set<Char> = neighborMap[c] ?: emptySet()
+    fun neighbors(c: Char): Set<Char> = layout.neighbors(c)
 
     private fun subCost(a: Char, b: Char): Float = if (b in neighbors(a)) 0.5f else 1f
 

@@ -1,5 +1,10 @@
 package com.yapdictate.android.ui.screens
 
+import com.yapdictate.android.ui.components.belowBar
+import com.yapdictate.android.ui.theme.LocalFinish
+import com.yapdictate.android.ui.components.PageBar
+import com.yapdictate.android.ui.components.folds
+import com.yapdictate.android.ui.components.underBar
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -14,7 +19,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -44,7 +49,6 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
@@ -63,6 +67,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,7 +78,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -101,7 +105,7 @@ import java.util.Date
 private enum class HistoryFilter(val label: String) {
     ALL("All"),
     KEYBOARD("Keys"),
-    APP("Yap"),
+    APP("alo"),
     MAC("Mac"),
     POLISHED("AI"),
 }
@@ -110,6 +114,7 @@ private enum class HistoryFilter(val label: String) {
 @Composable
 fun HistoryScreen(activity: MainActivity, snackbar: SnackbarHostState? = null) {
     val app = activity.yap
+    if (app.repository.settings.collectAsState().value.privacyLockEnabled) return Quiet("Privacy Lock is on", "You can still dictate. What you've said is hidden until you turn it off in Settings.", lock = true)
     val colors = MaterialTheme.colorScheme
     val history by app.repository.history.collectAsState()
     val sync by app.repository.syncState.collectAsState()
@@ -142,27 +147,33 @@ fun HistoryScreen(activity: MainActivity, snackbar: SnackbarHostState? = null) {
         }
     }
     val grouped = remember(filtered) { filtered.groupBy { dayLabel(it.createdAtMillis) } }
+    val list = rememberLazyListState()
+    // Led here by a search: that one, open, wherever it is.
+    LaunchedEffect(activity.openDictation) {
+        val id = activity.openDictation ?: return@LaunchedEffect
+        activity.openDictation = null
+        query = ""
+        filter = HistoryFilter.ALL
+        expandedId = id
+        var at = 1
+        for (items in history.groupBy { dayLabel(it.createdAtMillis) }.values) {
+            val i = items.indexOfFirst { it.id == id }
+            if (i >= 0) { list.scrollToItem(at + i); break }
+            at += items.size + 1
+        }
+    }
     val wordsToday = remember(history) { YapWidgets.wordsToday(history) }
+    val flows = LocalFinish.current.isFlowing
 
     Column(
         Modifier
             .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection)
+            .folds(scrollBehavior)
     ) {
-        LargeFlexibleTopAppBar(
-            title = { Text("History") },
-            subtitle = {
-                Text(
-                    if (query.isBlank() && filter == HistoryFilter.ALL) "${history.size} saved · $wordsToday words today"
-                    else "${filtered.size} match${if (filtered.size == 1) "" else "es"}"
-                )
-            },
-            windowInsets = WindowInsets(top = room.calculateTopPadding()),
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = colors.surface,
-                scrolledContainerColor = colors.surfaceContainer,
-            ),
-            scrollBehavior = scrollBehavior,
+        PageBar(
+            "History", scrollBehavior,
+            count = if (query.isBlank() && filter == HistoryFilter.ALL) "${history.size} saved · $wordsToday words today".takeIf { !flows || history.isNotEmpty() }
+            else "${filtered.size} match${if (filtered.size == 1) "" else "es"}"
         )
 
         PullToRefreshBox(
@@ -193,16 +204,21 @@ fun HistoryScreen(activity: MainActivity, snackbar: SnackbarHostState? = null) {
             modifier = Modifier.fillMaxSize(),
         ) {
             LazyColumn(
-                Modifier.fillMaxSize().imePadding(),
+                Modifier.fillMaxSize().underBar().imePadding(), list,
                 contentPadding = PaddingValues(
                     start = room.calculateStartPadding(dir) + 16.dp,
                     end = room.calculateEndPadding(dir) + 16.dp,
-                    top = 6.dp,
+                    top = belowBar(6.dp),
                     bottom = room.calculateBottomPadding() + 18.dp,
                 ),
                 verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
             ) {
-                item(key = "controls") {
+                if (flows && history.isEmpty()) item(key = "first") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        FirstWords()
+                        Offer(Icons.Rounded.Mic, "Say something", "Everything you say is kept here, from the app, the keyboard and your widgets.") { app.haptics.lightClick(); activity.showTalk() }
+                    }
+                } else item(key = "controls") {
                     Column(Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Surface(
                             shape = CircleShape,
@@ -242,10 +258,10 @@ fun HistoryScreen(activity: MainActivity, snackbar: SnackbarHostState? = null) {
                     }
                 }
 
-                if (filtered.isEmpty()) {
+                if (filtered.isEmpty() && !(flows && history.isEmpty())) {
                     item(key = "empty") {
                         Column(
-                            Modifier.fillMaxWidth().padding(top = 56.dp, start = 24.dp, end = 24.dp),
+                            Modifier.fillMaxWidth().padding(top = if (flows) 20.dp else 56.dp, start = 24.dp, end = 24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             YapMorphBadge(

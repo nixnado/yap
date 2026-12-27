@@ -159,11 +159,27 @@ class CapturePassTest {
         val lockDown = service.substringAfter("fun lockDown()").substringBefore("\n    }\n")
         for (step in listOf("pass?.end()", "engine?.destroy()", "stopSelf()")) assertTrue(step, step in lockDown)
         for (saving in Regex("""repo\.(addTurn|mergeSpeakers)\(|meetingLink\.localTurn\(""").findAll(service)) {
-            assertTrue(service.substring(saving.range.first, saving.range.first + 60), "pass.keep {" in service.substring(maxOf(0, saving.range.first - 900), saving.range.first))
+            val around = service.substring(saving.range.first, saving.range.first + 60)
+            assertTrue(around, blocksAround(service, saving.range.first).any { it.endsWith("pass.keep {") })
+            // And somebody in Ghost Mode has been asked after, just before.
+            assertTrue(around, "ghost.mayKeep(" in service.substring(service.lastIndexOf("scope.launch", saving.range.first), saving.range.first))
         }
+        // The recording is only thrown away while there still is one.
+        assertTrue(service.indexOf("ghost.stopCapture()", service.indexOf("fun lockDown()")) < service.indexOf("pass?.end()", service.indexOf("fun lockDown()")))
 
         val link = File("src/main/java/com/yapdictate/android/meeting/YapMeetingLink.kt").readText()
         assertEquals("one way out", 1, Regex("""sendPayload\(""").findAll(link).count())
         assertTrue(Regex("""if \(!maySend\(m, repository\.isMeetingOpen, isLocked\)\) return\s+peerId\?\.let \{ client\.sendPayload""").containsMatchIn(link))
+    }
+
+    /** What opens each block that [at] is inside of, the innermost first. */
+    private fun blocksAround(source: String, at: Int): List<String> {
+        val open = ArrayList<String>()
+        var depth = 0
+        for (i in at - 1 downTo 0) when (source[i]) {
+            '}' -> depth++
+            '{' -> if (depth > 0) depth-- else open += source.substring(maxOf(0, i - 60), i + 1)
+        }
+        return open
     }
 }

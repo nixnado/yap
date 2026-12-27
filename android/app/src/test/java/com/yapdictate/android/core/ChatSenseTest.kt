@@ -135,4 +135,16 @@ class ChatSenseTest {
         assertEquals(green, answerThrough(listOf(green, blue), said, green) { it == blue })
         assertEquals(blue, answerThrough(listOf(blue), said, green) { true })
     }
+
+    /** "Select all" and "Cut", in the app's own menu: Yap only sees that the field is empty. */
+    @Test fun cuttingIsntSending() {
+        val watch = SentWatch()
+        watch.saw("See you at 7"); watch.selected(true); watch.saw("See you at 7"); watch.selected(false)
+        assertNull(watch.saw(""))
+        // Another word typed after that, and it's a message like any other.
+        watch.saw("See you at 8"); watch.selected(true); watch.selected(false); watch.saw("See you at 8")
+        assertEquals("See you at 8", watch.saw(""))
+        watch.saw("Bye"); watch.selected(true); watch.restarted()
+        assertNull(watch.saw(""))
+    }
 }

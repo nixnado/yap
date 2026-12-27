@@ -43,7 +43,10 @@ private data class ReachProfileFile(
  */
 object YapKeyReachability {
 
-    val rows = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
+    /** The letters as you have them. What was learned belongs to a place on the screen, so each layout has its own. */
+    @Volatile var layout = LetterLayout.QWERTY
+        private set
+    val rows: List<String> get() = layout.rows
 
     private const val MIN_KEY_WEIGHT = 0.84f
     private const val MAX_KEY_WEIGHT = 1.26f
@@ -59,7 +62,8 @@ object YapKeyReachability {
     private val currentWeights = HashMap<Char, Float>()
 
     @Volatile private var dirty = false
-    @Volatile private var storeFile: File? = null
+    @Volatile private var folder: File? = null
+    private val storeFile: File? get() = folder?.let { File(it, if (layout == LetterLayout.QWERTY) "key_reachability.json" else "key_reachability-${layout.name.lowercase()}.json") }
 
     private val _displayWeights = MutableStateFlow(uniformWeights())
     val displayWeights: StateFlow<Map<Char, Float>> = _displayWeights.asStateFlow()
@@ -73,23 +77,24 @@ object YapKeyReachability {
     private var deletedNeighborChar: Char? = null
     private var deletedAtMs: Long = 0L
 
-    private val keyCoords: Map<Char, Pair<Float, Float>> = buildMap {
-        rows.forEachIndexed { rowIdx, row ->
-            val indent = when (rowIdx) {
-                1 -> 0.5f
-                2 -> 1.5f
-                else -> 0f
-            }
-            row.forEachIndexed { colIdx, c ->
-                put(c, (colIdx + indent) to rowIdx.toFloat())
-            }
-        }
+    fun init(context: Context, layout: LetterLayout) {
+        folder = File(context.applicationContext.filesDir, "yap_store")
+        this.layout = layout
+        load()
     }
 
-    fun init(context: Context) {
-        val file = File(context.applicationContext.filesDir, "yap_store/key_reachability.json")
-        storeFile = file
+    /** The letters have moved. */
+    fun use(layout: LetterLayout) {
+        if (layout == this.layout) return
+        saveIfDirty()
+        synchronized(lock) { this.layout = layout }
+        load()
+    }
+
+    private fun load() {
+        val file = storeFile ?: return
         synchronized(lock) {
+            dirty = false
             if (file.exists()) {
                 runCatching {
                     val loaded = json.decodeFromString<ReachProfileFile>(file.readText())
@@ -109,14 +114,7 @@ object YapKeyReachability {
         }
     }
 
-    fun isNeighbor(a: Char, b: Char): Boolean {
-        val ca = keyCoords[a.lowercaseChar()] ?: return false
-        val cb = keyCoords[b.lowercaseChar()] ?: return false
-        val dx = ca.first - cb.first
-        val dy = ca.second - cb.second
-        val d2 = dx * dx + dy * dy
-        return d2 > 0.01f && d2 <= 2.35f
-    }
+    fun isNeighbor(a: Char, b: Char): Boolean = b.lowercaseChar() in layout.neighbors(a.lowercaseChar())
 
     /** Record a clean letter tap and update its EWMA touch offset from key center. */
     fun recordTap(ch: Char, touchRoot: Offset, keyBounds: Rect, nowMs: Long = System.currentTimeMillis()) {

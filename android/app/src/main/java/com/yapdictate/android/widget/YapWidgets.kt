@@ -1,5 +1,6 @@
 package com.yapdictate.android.widget
 
+import com.yapdictate.android.core.YapStyle
 import android.content.Context
 import android.os.Build
 import androidx.compose.runtime.Composable
@@ -26,6 +27,7 @@ import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
+import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.updateAll
@@ -35,7 +37,6 @@ import androidx.glance.layout.Box
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
-import androidx.glance.layout.fillMaxHeight
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
@@ -55,6 +56,7 @@ import com.yapdictate.android.core.YapLook
 import com.yapdictate.android.core.YapQuickRecapEngine
 import com.yapdictate.android.core.YapThemeMode
 import com.yapdictate.android.ui.theme.yapColorScheme
+import com.yapdictate.android.service.ListenActivity
 import com.yapdictate.android.service.YapAmbientService
 import com.yapdictate.android.yap
 import java.util.Calendar
@@ -63,6 +65,9 @@ object YapWidgets {
     suspend fun refresh(context: Context) {
         runCatching { YapPillWidget().updateAll(context) }
         runCatching { YapDashboardWidget().updateAll(context) }
+        runCatching { YapLaunchpadWidget().updateAll(context) }
+        runCatching { YapCatchUpWidget().updateAll(context) }
+        runCatching { YapRhythmWidget().updateAll(context) }
     }
 
     fun wordsToday(items: List<YapDictationItem>): Int {
@@ -76,7 +81,7 @@ object YapWidgets {
 
 /** The same colours as the app and keyboard. Wallpaper mode keeps following the system by itself. */
 @Composable
-private fun YapWidgetTheme(look: YapLook, content: @Composable () -> Unit) {
+internal fun YapWidgetTheme(look: YapLook, content: @Composable () -> Unit) {
     val context = LocalContext.current
     if (look == YapLook(YapThemeMode.DYNAMIC) && Build.VERSION.SDK_INT >= 31) {
         GlanceTheme(content = content)
@@ -98,6 +103,9 @@ private val quickDictate get() = actionStartActivity<QuickDictateActivity>()
 
 @Composable
 private fun CookieMic(size: Int, burst: Boolean = false) {
+    val context = LocalContext.current
+    val look = context.yap.repository.settings.collectAsState().value.look
+    if (look.style == YapStyle.ORIGINALS) return AloMic(size)
     Box(
         modifier = GlanceModifier.size(size.dp).clickable(quickDictate),
         contentAlignment = Alignment.Center
@@ -117,6 +125,14 @@ private fun CookieMic(size: Int, burst: Boolean = false) {
     }
 }
 
+/** The disc you press to talk in alo Originals. */
+@Composable
+private fun AloMic(size: Int) = Box(GlanceModifier.size(size.dp).clickable(quickDictate), contentAlignment = Alignment.Center) {
+    val c = GlanceTheme.colors
+    Image(ImageProvider(R.drawable.widget_disc), null, GlanceModifier.size((size * 0.86f).dp), colorFilter = ColorFilter.tint(c.primary))
+    Image(ImageProvider(R.drawable.ic_yap_mic), "Dictate", GlanceModifier.size((size * 0.38f).dp), colorFilter = ColorFilter.tint(c.onPrimary))
+}
+
 /** 4×1 pill: one tap to talk, shows what you said last. */
 class YapPillWidget : GlanceAppWidget() {
     override val sizeMode = SizeMode.Responsive(
@@ -130,7 +146,7 @@ class YapPillWidget : GlanceAppWidget() {
             val history by repo.history.collectAsState()
             val settings by repo.settings.collectAsState()
             YapWidgetTheme(settings.look) {
-                PillContent(history.firstOrNull(), YapWidgets.wordsToday(history), settings.trueBlack)
+                PillContent(history.firstOrNull().takeUnless { settings.privacyLockEnabled }, YapWidgets.wordsToday(history), settings.trueBlack)
             }
         }
     }
@@ -156,7 +172,7 @@ class YapPillWidget : GlanceAppWidget() {
                 Spacer(GlanceModifier.width(10.dp))
                 Column(GlanceModifier.defaultWeight()) {
                     Text(
-                        text = "Tap to Yap",
+                        text = "Tap to talk",
                         maxLines = 1,
                         style = TextStyle(
                             color = text,
@@ -197,7 +213,7 @@ class YapDashboardWidget : GlanceAppWidget() {
             val settings by repo.settings.collectAsState()
             val listening by repo.isAmbientListening.collectAsState()
             val sync by repo.syncState.collectAsState()
-            val turns by repo.turns.collectAsState()
+            val turns = repo.heard.collectAsState().value.shown
             val recap = YapQuickRecapEngine.summarize(
                 turns = turns,
                 window = settings.defaultCatchUpWindow,
@@ -205,7 +221,7 @@ class YapDashboardWidget : GlanceAppWidget() {
             )
             YapWidgetTheme(settings.look) {
                 DashboardContent(
-                    last = history.firstOrNull(),
+                    last = history.firstOrNull().takeUnless { settings.privacyLockEnabled },
                     wordsToday = YapWidgets.wordsToday(history),
                     dictations = history.size,
                     ambientListening = listening,
@@ -260,7 +276,8 @@ class YapDashboardWidget : GlanceAppWidget() {
                         .size(42.dp)
                         .background(if (ambientListening) c.primary else c.secondaryContainer)
                         .cornerRadius(15.dp)
-                        .clickable(actionRunCallback<ToggleAmbientAction>()),
+                        // Android only gives the microphone to an app in front of you, so starting takes a screen for a moment.
+                        .clickable(if (ambientListening) actionRunCallback<ToggleAmbientAction>() else actionStartActivity(ListenActivity.intent(LocalContext.current, meeting = false))),
                     contentAlignment = Alignment.Center
                 ) {
                     Image(
@@ -298,7 +315,7 @@ class YapDashboardWidget : GlanceAppWidget() {
                     .clickable(quickDictate)
             ) {
                 Text(
-                    text = last?.formattedText ?: "Tap the mic and start talking. Yap cleans it up and copies it for you.",
+                    text = last?.formattedText ?: "Tap the mic and start talking. alo cleans it up and copies it for you.",
                     maxLines = if (tall) 4 else 2,
                     style = TextStyle(color = c.onSecondaryContainer, fontSize = 14.sp)
                 )
@@ -342,6 +359,7 @@ class YapDashboardWidget : GlanceAppWidget() {
 class CopyLastDictationAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val app = context.yap
+        if (app.repository.settings.value.privacyLockEnabled) return
         val last = app.repository.history.value.firstOrNull() ?: return
         app.copyToClipboard(last.formattedText)
         app.haptics.lightClick()

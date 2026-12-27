@@ -1,0 +1,10 @@
+# Compiled as alo is installed, instead of after a week of use: everything that draws or takes a touch.
+# Compose brings a list of its own.
+HSPLcom/yapdictate/android/ime/**->**(**)**
+HSPLcom/yapdictate/android/ui/**->**(**)**
+HSPLcom/yapdictate/android/people/**->**(**)**
+HSPLcom/yapdictate/android/notes/**->**(**)**
+HSPLcom/yapdictate/android/core/**->**(**)**
+HSPLcom/yapdictate/android/service/YapHaptics**->**(**)**
+HSPLcom/yapdictate/android/*;->**(**)**
+Lcom/yapdictate/android/**;

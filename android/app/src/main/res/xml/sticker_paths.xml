@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only stickers, and only the one that's put in a chat. -->
+<paths>
+    <files-path name="stickers" path="yap_store/stickers/" />
+</paths>

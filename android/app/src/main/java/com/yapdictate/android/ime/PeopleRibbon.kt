@@ -1,10 +1,10 @@
 package com.yapdictate.android.ime
 
+import com.yapdictate.android.ui.theme.springy
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
@@ -122,7 +122,7 @@ class PeopleRibbon internal constructor(private val ime: YapInputMethodService, 
             leave.snapTo(0f)
             unroll.snapTo(0f)
             land.snapTo(0f)
-            launch { unroll.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 520f)) }
+            launch { unroll.animateTo(1f, springy(dampingRatio = 0.72f, stiffness = 520f)) }
             launch { land.animateTo(1f, tween(360, easing = LinearEasing)) }
         }
         ime.yap.haptics.play(YapHaptic.SPARKLE)
@@ -176,7 +176,7 @@ internal fun PeopleRibbonRow(ribbon: PeopleRibbon, ime: YapInputMethodService, o
     val settings by ime.yap.repository.settings.collectAsState()
     val dark = settings.look.isDark()
     val theirs: List<ColorScheme> = remember(ribbon.people, settings.look, dark) {
-        ribbon.people.map { yapColorScheme(context, settings.look.copy(mode = it.theme ?: settings.themeMode), dark) }
+        ribbon.people.map { yapColorScheme(context, settings.look.copy(mode = it.theme ?: settings.look.mode), dark) }
     }
     val cross = rememberVectorPainter(Icons.Rounded.Close)
     val density = LocalDensity.current
@@ -234,6 +234,11 @@ internal fun PeopleRibbonRow(ribbon: PeopleRibbon, ime: YapInputMethodService, o
                 scale(size / badge, centre) {
                     drawIntoCanvas { it.nativeCanvas.drawText(person.initial, centre.x, centre.y - (paint.descent() + paint.ascent()) / 2, paint) }
                 }
+            }
+            if (person.waiting > 0) {
+                val dot = Offset(centre.x + size * 0.38f, centre.y - size * 0.38f)
+                drawCircle(colors.surfaceContainerHighest, 6.5.dp.toPx() * grown, dot, alpha)
+                drawCircle(colors.error, 4.5.dp.toPx() * grown, dot, alpha)
             }
         }
         for (i in 0 until spots.count) if (i != ribbon.slot) one(i)

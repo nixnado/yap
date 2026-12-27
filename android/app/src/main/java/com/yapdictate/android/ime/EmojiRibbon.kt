@@ -1,8 +1,8 @@
 package com.yapdictate.android.ime
 
+import com.yapdictate.android.ui.theme.springy
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
@@ -127,9 +127,9 @@ class EmojiRibbon internal constructor(private val ime: YapInputMethodService, p
             unroll.snapTo(0f)
             land.snapTo(0f)
             wave.snapTo(0f)
-            launch { unroll.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 520f)) }
+            launch { unroll.animateTo(1f, springy(dampingRatio = 0.72f, stiffness = 520f)) }
             launch { land.animateTo(1f, tween(360, easing = LinearEasing)) }
-            launch { wave.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 700f)) }
+            launch { wave.animateTo(1f, springy(dampingRatio = 0.6f, stiffness = 700f)) }
         }
         // A tick for each as they land.
         ime.yap.haptics.play(YapHaptic.SPARKLE)

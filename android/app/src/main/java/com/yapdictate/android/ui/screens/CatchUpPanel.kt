@@ -1,9 +1,11 @@
 package com.yapdictate.android.ui.screens
 
+import com.yapdictate.android.ui.theme.LocalFinish
+import com.yapdictate.android.ui.theme.springy
+import com.yapdictate.android.ui.theme.carved
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -23,7 +25,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
@@ -66,6 +67,7 @@ import com.yapdictate.android.core.Reach
 import com.yapdictate.android.core.Talk
 import com.yapdictate.android.core.YapNote
 import com.yapdictate.android.core.YapQuickRecapEngine
+import com.yapdictate.android.core.voice
 import com.yapdictate.android.people.ShapeBadge
 import com.yapdictate.android.service.YapHaptic
 import com.yapdictate.android.ui.components.YapConnectedButtonGroup
@@ -98,6 +100,8 @@ internal fun CatchUpPanel(
 ) {
     val app = activity.yap
     val colors = MaterialTheme.colorScheme
+    val flows = LocalFinish.current.isFlowing
+    val ink = if (flows) colors.onSurface else colors.onPrimaryContainer
     val scope = rememberCoroutineScope()
     val settings by app.repository.settings.collectAsState()
     val nano by YapNano.status.collectAsState()
@@ -121,7 +125,7 @@ internal fun CatchUpPanel(
     }
 
     val open = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { open.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = 420f)) }
+    LaunchedEffect(Unit) { open.animateTo(1f, springy(dampingRatio = 0.78f, stiffness = 420f)) }
     fun close(then: () -> Unit = {}) {
         if (speaking) app.tts.stop()
         scope.launch {
@@ -149,7 +153,7 @@ internal fun CatchUpPanel(
                 .clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Close Catch-Up") { close() }
         )
         Surface(
-            shape = RoundedCornerShape(36.dp), color = colors.primaryContainer, contentColor = colors.onPrimaryContainer, shadowElevation = 16.dp,
+            shape = carved(36.dp), color = if (flows) colors.surfaceContainerLow else colors.primaryContainer, contentColor = ink, shadowElevation = 16.dp,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(start = 10.dp, end = 10.dp, top = top, bottom = bottom)
@@ -165,7 +169,7 @@ internal fun CatchUpPanel(
         ) {
             Column(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 12.dp)) {
                 Row(Modifier.padding(start = 24.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(span, Modifier.weight(1f), style = MaterialTheme.typography.labelLargeEmphasized, color = colors.onPrimaryContainer.copy(alpha = 0.75f))
+                    Text(span, Modifier.weight(1f), style = MaterialTheme.typography.labelLargeEmphasized, color = ink.copy(alpha = 0.75f))
                     IconButton(onClick = { close() }) { Icon(Icons.Rounded.Close, "Close") }
                 }
                 AnimatedContent(told, Modifier.weight(1f, fill = false), transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(140)) }, label = "told") { now ->
@@ -176,7 +180,7 @@ internal fun CatchUpPanel(
                         if (now.byNano && now.fromMillis > (read.firstOrNull()?.timestampMillis ?: 0)) {
                             Text(
                                 "This was a long one. It covers everything from ${clock(now.fromMillis)} on.", Modifier.padding(top = 4.dp, bottom = 6.dp),
-                                style = MaterialTheme.typography.bodySmall, color = colors.onPrimaryContainer.copy(alpha = 0.75f)
+                                style = MaterialTheme.typography.bodySmall, color = ink.copy(alpha = 0.75f)
                             )
                         }
                     }
@@ -185,10 +189,10 @@ internal fun CatchUpPanel(
                     if (writing) LoadingIndicator(Modifier.padding(end = 6.dp).size(28.dp), color = colors.primary)
                     Text(
                         if (writing) "Gemini Nano is writing it up" else if (told.byNano) "By Gemini Nano, on this phone" else "In their own words",
-                        Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = colors.onPrimaryContainer.copy(alpha = 0.75f)
+                        Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = ink.copy(alpha = 0.75f)
                     )
                     YapReadAloudIconButton(speaking, onClick = { app.tts.toggleSpeak(asText()) }, enabled = told.lines.isNotEmpty())
-                    val quiet = IconButtonDefaults.iconButtonColors(contentColor = colors.onPrimaryContainer)
+                    val quiet = IconButtonDefaults.iconButtonColors(contentColor = ink)
                     IconButton(onClick = {
                         val text = told.lines.joinToString("\n") { "• ${it.text}" }
                         app.notes.put(YapNote(text = "$title\n$text", titled = true, paper = app.notes.nextPaper()))
@@ -212,6 +216,8 @@ internal fun CatchUpPanel(
 @Composable
 private fun Point(line: CatchUpLine, voices: Map<String, VoiceLook>, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
+    val flows = LocalFinish.current.isFlowing
+    val ink = if (flows) colors.onSurface else colors.onPrimaryContainer
     val (shape, icon) = when (line.kind) {
         CatchUpKind.DECISION -> 0 to Icons.Rounded.Check
         CatchUpKind.ACTION -> 5 to Icons.AutoMirrored.Rounded.ArrowForward
@@ -222,14 +228,14 @@ private fun Point(line: CatchUpLine, voices: Map<String, VoiceLook>, onClick: ()
         Modifier.fillMaxWidth().clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Show where it was said", onClick = onClick).padding(bottom = 18.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        ShapeBadge(shape, colors.onPrimaryContainer, 38.dp) { Icon(icon, null, Modifier.size(19.dp), tint = colors.primaryContainer) }
+        ShapeBadge(shape, if (flows) colors.primaryContainer else colors.onPrimaryContainer, 38.dp) { Icon(icon, null, Modifier.size(19.dp), tint = if (flows) colors.primary else colors.primaryContainer) }
         Column(Modifier.weight(1f)) {
             Text(line.text, style = MaterialTheme.typography.titleMedium)
             Row(Modifier.padding(top = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                voices[line.from.speaker]?.let { VoiceBadge(it, 18.dp) }
+                voices[line.from.voice]?.let { VoiceBadge(it, 18.dp) }
                 Text(
                     listOfNotNull(line.kind.label.takeIf { line.kind != CatchUpKind.POINT }, line.from.speaker, clock(line.from.timestampMillis)).joinToString(" · "),
-                    style = MaterialTheme.typography.labelMedium, color = colors.onPrimaryContainer.copy(alpha = 0.75f)
+                    style = MaterialTheme.typography.labelMedium, color = ink.copy(alpha = 0.75f)
                 )
             }
         }

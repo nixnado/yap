@@ -1,5 +1,12 @@
 package com.yapdictate.android.ui.screens
 
+import com.yapdictate.android.core.YapStyle
+import com.yapdictate.android.ui.theme.paper
+import com.yapdictate.android.ui.theme.carved
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import com.yapdictate.android.people.litUp
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -30,7 +37,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -82,16 +88,23 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yapdictate.android.MainActivity
+import com.yapdictate.android.core.Aloud
+import com.yapdictate.android.people.rememberSaidBetween
 import com.yapdictate.android.core.ChatLink
+import com.yapdictate.android.core.ChatMatch
+import com.yapdictate.android.core.Likeness
+import com.yapdictate.android.core.Match
 import com.yapdictate.android.core.NoteText
 import com.yapdictate.android.core.YapLook
 import com.yapdictate.android.core.YapMessage
 import com.yapdictate.android.core.YapPerson
 import com.yapdictate.android.core.YapThemeMode
+import com.yapdictate.android.core.answerThrough
 import com.yapdictate.android.ime.PERSON_OPTION
 import com.yapdictate.android.notes.notePaper
 import com.yapdictate.android.people.AppIcon
 import com.yapdictate.android.people.PersonBadge
+import com.yapdictate.android.people.PersonFace
 import com.yapdictate.android.people.appName
 import com.yapdictate.android.service.YapHaptic
 import com.yapdictate.android.ui.components.YapConnectedButtonGroup
@@ -104,7 +117,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class PersonTab(val label: String) { Chat("Chat"), Notes("Notes"), Keyboard("Keyboard") }
+private enum class PersonTab(val label: String) { Chat("Chat"), Aloud("Out loud"), Notes("Notes"), Keyboard("Keyboard") }
 
 /** Everything about one person, in their own colours. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -119,11 +132,14 @@ internal fun PersonPage(activity: MainActivity, id: String, resumeTick: Int, onB
     val person = shown ?: return
     var tab by rememberSaveable { mutableStateOf(PersonTab.Chat) }
     var renaming by remember { mutableStateOf(false) }
+    val voices by app.voicesHeard.collectAsState()
+    // Where nobody's voice is known there's nothing to say about it.
+    val tabs = if (voices.isEmpty() && person.voices.isEmpty()) PersonTab.entries - PersonTab.Aloud else PersonTab.entries
 
     YapTheme(person.theme?.let { settings.look.copy(mode = it) } ?: settings.look) {
         val colors = MaterialTheme.colorScheme
         if (renaming) RenameDialog(person.name, onDismiss = { renaming = false }) { name -> renaming = false; app.people.update(id) { it.copy(name = name) } }
-        Column(Modifier.fillMaxSize().background(colors.surface).windowInsetsPadding(WindowInsets.safeDrawing)) {
+        Column(Modifier.fillMaxSize().background(colors.surface).paper().windowInsetsPadding(WindowInsets.safeDrawing)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 FilledTonalIconButton(onClick = onBack, shapes = IconButtonDefaults.shapes()) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
                 Spacer(Modifier.width(12.dp))
@@ -131,12 +147,13 @@ internal fun PersonPage(activity: MainActivity, id: String, resumeTick: Int, onB
                 Text(person.name, Modifier.weight(1f).padding(horizontal = 12.dp), style = MaterialTheme.typography.headlineSmallEmphasized, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 IconButton(onClick = { renaming = true }) { Icon(Icons.Rounded.Edit, "Change name", tint = colors.onSurfaceVariant) }
             }
-            YapConnectedButtonGroup(PersonTab.entries, tab, { app.haptics.lightClick(); tab = it }, Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                Text(it.label, style = MaterialTheme.typography.labelLargeEmphasized)
+            YapConnectedButtonGroup(tabs, tab, { app.haptics.lightClick(); tab = it }, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
+                Text(it.label, style = MaterialTheme.typography.labelLargeEmphasized, maxLines = 1, softWrap = false)
             }
             AnimatedContent(tab, Modifier.weight(1f), transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "part") { part ->
                 when (part) {
                     PersonTab.Chat -> Conversation(activity, person, resumeTick)
+                    PersonTab.Aloud -> PersonAloud(activity, person, voices)
                     PersonTab.Notes -> PersonNotes(activity, person)
                     PersonTab.Keyboard -> PersonKeyboard(activity, person, settings.look, onRemove)
                 }
@@ -158,60 +175,72 @@ private fun Conversation(activity: MainActivity, person: YapPerson, resumeTick: 
     if (asking) ChatsDialog(activity) { asking = false }
     if (!settings.peopleChats) return Quiet("Your chats with ${person.name}, in one place", "Everything they write to you, whichever app it's in, and your answers.", action = "Bring chats together") { asking = true }
     val allowed = remember(resumeTick, settings.peopleChats) { app.chats.isAllowed }
-    if (!allowed && messages.isEmpty()) return Quiet("Android has to allow it too", "Turn on Yap People on the next page.", action = "Open Android's settings") { askAndroid(activity) }
+    if (!allowed && messages.isEmpty()) return Quiet("Android has to allow it too", "Turn on alo People on the next page.", action = "Open Android's settings") { askAndroid(activity) }
     val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val apps = remember(messages) { messages.distinctBy { it.app }.size > 1 }
+    var lit by remember(person.id) { mutableStateOf<YapMessage?>(null) }
+    LaunchedEffect(lit) { if (lit != null) { delay(1_600); lit = null } }
+    LaunchedEffect(messages, resumeTick) { app.people.seen(person.id) }
     LaunchedEffect(messages.size) { if (messages.isNotEmpty() && list.firstVisibleItemIndex < 3) list.animateScrollToItem(0) }
 
     Column(Modifier.fillMaxSize()) {
+        val said by rememberSaidBetween(app, person.id)
         if (person.chats.isEmpty()) return@Column LinkChats(activity, person, Modifier.weight(1f))
+        PersonAsks(activity, person, messages, said) { m -> if (m.app == Aloud.SAID) activity.showSaid(m.atMillis, person.id) else scope.launch { list.animateScrollToItem((messages.size - 1 - messages.indexOf(m)).coerceAtLeast(0)); lit = m } }
         if (messages.isEmpty()) Box(Modifier.weight(1f)) { Quiet("Nothing yet", "What ${person.name} writes from now on shows up here. Older messages stay in their apps.") }
         else LazyColumn(Modifier.weight(1f).fillMaxWidth(), list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
             itemsIndexed(messages.asReversed(), key = { i, m -> "${m.atMillis}-${m.app}-${m.mine}-${messages.size - i}" }) { i, m ->
                 val before = messages.getOrNull(messages.size - 2 - i)
+                val next = messages.getOrNull(messages.size - i)
                 Column {
-                    if (before == null || day(before.atMillis) != day(m.atMillis)) {
-                        Text(day(m.atMillis), Modifier.fillMaxWidth().padding(vertical = 10.dp), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
+                    val another = before == null || day(before.atMillis) != day(m.atMillis)
+                    // Where you went on in another app, it says which.
+                    val moved = apps && before?.app != m.app
+                    if (another || moved) {
+                        Text(listOfNotNull(day(m.atMillis).takeIf { another }, appName(activity, m.app).takeIf { moved }).joinToString(" · "), Modifier.fillMaxWidth().padding(vertical = 10.dp), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
                     }
-                    Bubble(m, first = before == null || before.app != m.app || before.mine != m.mine)
+                    Box(Modifier.litUp(lit === m)) { Bubble(m, first = another || moved || before!!.mine != m.mine, last = next == null || next.mine != m.mine || next.app != m.app || day(next.atMillis) != day(m.atMillis), person, settings.look) }
                 }
             }
         }
-        Composer(activity, person, messages.lastOrNull { m -> person.chats.any { it.app == m.app } }?.app)
+        Composer(activity, person, messages)
     }
 }
 
 private fun day(at: Long): String = SimpleDateFormat("EEEE d MMMM", Locale.getDefault()).format(Date(at))
 
 @Composable
-private fun Bubble(m: YapMessage, first: Boolean) {
+private fun Bubble(m: YapMessage, first: Boolean, last: Boolean, person: YapPerson, look: YapLook) {
     val colors = MaterialTheme.colorScheme
     val time = remember(m.atMillis) { java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(Date(m.atMillis)) }
     val corner = 22.dp
-    val shape = if (m.mine) RoundedCornerShape(corner, if (first) corner else 6.dp, 6.dp, corner) else RoundedCornerShape(if (first) corner else 6.dp, corner, corner, 6.dp)
+    val shape = if (m.mine) carved(corner, if (first) corner else 6.dp, 6.dp, corner) else carved(if (first) corner else 6.dp, corner, corner, 6.dp)
     Row(
         Modifier.fillMaxWidth().padding(top = if (first) 8.dp else 2.dp),
         horizontalArrangement = if (m.mine) Arrangement.End else Arrangement.Start, verticalAlignment = Alignment.Bottom
     ) {
-        if (!m.mine) Box(Modifier.width(30.dp)) { if (first) AppIcon(m.app, 22.dp) }
+        if (!m.mine) Box(Modifier.width(40.dp)) { if (last) PersonFace(person, look, m.app, 32.dp) }
         Surface(shape = shape, color = if (m.mine) colors.primaryContainer else colors.surfaceContainerHigh, contentColor = if (m.mine) colors.onPrimaryContainer else colors.onSurface, modifier = Modifier.widthIn(max = 290.dp)) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
                 Text(m.text, style = MaterialTheme.typography.bodyLarge)
                 Text(time, Modifier.align(Alignment.End), style = MaterialTheme.typography.labelSmall, color = (if (m.mine) colors.onPrimaryContainer else colors.onSurface).copy(alpha = 0.6f))
             }
         }
-        if (m.mine) Box(Modifier.width(30.dp), contentAlignment = Alignment.BottomEnd) { if (first) AppIcon(m.app, 22.dp) }
     }
 }
 
-/** Writes to them through whichever app you pick, starting with the one they last wrote in. */
+/** Writes to them through whichever app you pick, starting with the one they last wrote in, or one that can be answered from here. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun Composer(activity: MainActivity, person: YapPerson, lastApp: String?) {
+private fun Composer(activity: MainActivity, person: YapPerson, messages: List<YapMessage>) {
     val app = activity.yap
     val colors = MaterialTheme.colorScheme
     val news by app.chats.news.collectAsState()
     var picked by rememberSaveable(person.id) { mutableStateOf<String?>(null) }
-    val chat = person.chats.firstOrNull { it.app + it.key == picked } ?: person.chats.firstOrNull { it.app == lastApp } ?: person.chats.first()
+    val chat = remember(news, messages.lastOrNull()?.app, picked, person.chats) {
+        answerThrough(person.chats, messages, person.chats.firstOrNull { it.app + it.key == picked }, app.chats::canReply)
+    } ?: return
     val direct = remember(news, chat) { app.chats.canReply(chat) }
     var text by rememberSaveable(person.id) { mutableStateOf("") }
     var choosing by remember { mutableStateOf(false) }
@@ -246,7 +275,7 @@ private fun Composer(activity: MainActivity, person: YapPerson, lastApp: String?
             }
         }
         TextField(
-            text, { text = it }, Modifier.weight(1f), shape = RoundedCornerShape(26.dp), maxLines = 5,
+            text, { text = it }, Modifier.weight(1f), shape = carved(26.dp), maxLines = 5,
             placeholder = { Text("Reply in ${appName(activity, chat.app)}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             // Tells Yap Keyboard whose colours to come up in.
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, platformImeOptions = PlatformImeOptions(PERSON_OPTION + person.id)),
@@ -262,19 +291,25 @@ private fun Composer(activity: MainActivity, person: YapPerson, lastApp: String?
     }
 }
 
-/** Saying which chats are theirs. Yap never decides that by itself: two people can have one name. */
+/**
+ * Saying which chats are theirs. Yap never decides that by itself: two people can have one name.
+ * [scrolls] on a page of its own; inside one that scrolls already it must not.
+ */
 @Composable
-private fun LinkChats(activity: MainActivity, person: YapPerson, modifier: Modifier = Modifier) {
+private fun LinkChats(activity: MainActivity, person: YapPerson, modifier: Modifier = Modifier, scrolls: Boolean = true) {
     val app = activity.yap
     val seen by app.chats.seen.collectAsState()
     val people by app.people.people.collectAsState()
     val free = remember(seen, people) {
-        seen.filter { app.people.whose(it.link.app, it.link.key) == null }.sortedByDescending { it.link.title.contains(person.name.substringBefore(' '), ignoreCase = true) }
+        seen.filter { app.people.whose(it.link.app, it.link.key) == null }.sortedBy { ChatMatch.likeName(it.link.title, person.name)?.ordinal ?: Int.MAX_VALUE }
     }
-    Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(
+        modifier.fillMaxWidth().then(if (scrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier).padding(horizontal = if (scrolls) 16.dp else 0.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
         Text("Which chats are with ${person.name}?", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
         Text(
-            if (free.isEmpty()) "Chats show up here when they have a notification. The next time ${person.name} writes to you, come back and tap it." else "These have a notification right now. Others show up as messages come in.",
+            if (free.isEmpty()) "Chats show up here once they've written to you. The next time ${person.name} does, come back and tap it." else "These have written to you. Others show up as messages come in.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         free.forEach { chat ->
@@ -308,7 +343,7 @@ private fun PersonNotes(activity: MainActivity, person: YapPerson) {
     val notes = all.filter { it.person == person.id }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item(key = "new") {
-            Surface(onClick = { app.haptics.lightClick(); activity.showNote(freshNote(app.notes, person = person.id)) }, shape = RoundedCornerShape(24.dp), color = colors.primaryContainer, contentColor = colors.onPrimaryContainer, modifier = Modifier.fillMaxWidth()) {
+            Surface(onClick = { app.haptics.lightClick(); activity.showNote(freshNote(app.notes, person = person.id)) }, shape = carved(24.dp), color = colors.primaryContainer, contentColor = colors.onPrimaryContainer, modifier = Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Add, null)
                     Text("Note about ${person.name}", Modifier.padding(start = 10.dp), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -318,7 +353,7 @@ private fun PersonNotes(activity: MainActivity, person: YapPerson) {
         items(notes, key = { it.id }) { note ->
             val paper = notePaper(note.paper)
             val title = NoteText.title(note.text).ifEmpty { "Empty note" }
-            Surface(onClick = { app.haptics.keyTick(); activity.showNote(note.id) }, shape = RoundedCornerShape(24.dp), color = paper.sheet, modifier = Modifier.fillMaxWidth().animateItem()) {
+            Surface(onClick = { app.haptics.keyTick(); activity.showNote(note.id) }, shape = carved(24.dp), color = paper.sheet, modifier = Modifier.fillMaxWidth().animateItem()) {
                 Column(Modifier.padding(18.dp)) {
                     Text(title, style = MaterialTheme.typography.titleMedium, color = paper.ink.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val rest = note.text.substringAfter(title, "").trim()
@@ -341,6 +376,15 @@ private fun PersonKeyboard(activity: MainActivity, person: YapPerson, mine: YapL
     var removing by remember { mutableStateOf(false) }
     var forgetting by remember { mutableStateOf(false) }
     var linking by remember { mutableStateOf(false) }
+    var joining by remember { mutableStateOf(false) }
+    val everyone by app.people.people.collectAsState()
+    val others = everyone.filter { it.id != person.id }
+    if (joining) SameAsDialog(activity, person, others, onDismiss = { joining = false }) { other ->
+        joining = false
+        app.haptics.play(YapHaptic.SPARKLE)
+        app.samePerson(Match(person, person.name, other.chats, Likeness.NAME, other))
+        app.emit("${other.name} is part of ${person.name} now")
+    }
     fun addReply() {
         val text = reply.trim()
         if (text.isEmpty()) return
@@ -348,13 +392,13 @@ private fun PersonKeyboard(activity: MainActivity, person: YapPerson, mine: YapL
         app.haptics.lightClick()
         reply = ""
     }
-    if (removing) Sure("Remove ${person.name}?", "Their theme, quick replies and messages are deleted from Yap. Your notes about them stay. Nothing changes in your chat apps.", "Remove", { removing = false }) { removing = false; onRemove() }
-    if (forgetting) Sure("Delete these messages?", "Every message with ${person.name} is deleted from Yap. They stay in your chat apps.", "Delete", { forgetting = false }) { forgetting = false; app.people.forgetMessages(person.id) }
+    if (removing) Sure("Remove ${person.name}?", "Their theme, quick replies and messages are deleted from alo. Your notes about them stay, and so does what Ambient heard them say. Nothing changes in your chat apps.", "Remove", { removing = false }) { removing = false; onRemove() }
+    if (forgetting) Sure("Delete these messages?", "Every message with ${person.name} is deleted from alo. They stay in your chat apps.", "Delete", { forgetting = false }) { forgetting = false; app.people.forgetMessages(person.id) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Theme", Modifier.padding(horizontal = 30.dp), style = MaterialTheme.typography.titleSmallEmphasized, color = colors.primary)
-            val modes = remember { listOf<YapThemeMode?>(null) + YapThemeMode.entries }
+            val modes = remember(mine.style) { listOf<YapThemeMode?>(null) + (if (mine.style == YapStyle.ORIGINALS) YapThemeMode.of(mine.style) + YapThemeMode.of(YapStyle.TRIBUTE) else YapThemeMode.of(mine.style) + listOfNotNull(person.theme)).distinct() }
             val at = rememberLazyListState(modes.indexOf(person.theme).coerceAtLeast(0))
             LazyRow(state = at, contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(modes, key = { it?.name ?: "mine" }) { mode ->
@@ -370,11 +414,22 @@ private fun PersonKeyboard(activity: MainActivity, person: YapPerson, mine: YapL
                 Line(r) { IconButton(onClick = { app.haptics.keyTick(); app.people.update(person.id) { it.copy(replies = it.replies - r) } }) { Icon(Icons.Rounded.Close, "Remove") } }
             }
             OutlinedTextField(
-                reply, { reply = it }, Modifier.fillMaxWidth().padding(top = 6.dp), shape = RoundedCornerShape(22.dp), maxLines = 3,
+                reply, { reply = it }, Modifier.fillMaxWidth().padding(top = 6.dp), shape = carved(22.dp), maxLines = 3,
                 label = { Text("Something you often tell ${person.name}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 trailingIcon = { IconButton(onClick = ::addReply, enabled = reply.isNotBlank()) { Icon(Icons.Rounded.Add, "Add") } },
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done), keyboardActions = KeyboardActions { addReply() }
             )
+        }
+        val known by app.voicesHeard.collectAsState()
+        if (person.voices.isNotEmpty() || known.isNotEmpty()) YapSegmentedSection("Voice", Modifier.padding(horizontal = 16.dp)) {
+            person.voices.forEach { v ->
+                Line("${v.title} on ${appName(activity, v.app)}", { AppIcon(v.app, 26.dp) }) {
+                    IconButton(onClick = { app.haptics.keyTick(); app.people.unlink(person.id, v) }) { Icon(Icons.Rounded.Close, "Not theirs") }
+                }
+            }
+            var hearing by remember { mutableStateOf(false) }
+            if (hearing) LinkVoices(activity, person, known, Modifier.padding(top = 6.dp)) { hearing = false }
+            else TextButton(onClick = { hearing = true }) { Text(if (person.voices.isEmpty()) "Which voice is theirs?" else "Link another voice") }
         }
         if (settings.peopleChats) YapSegmentedSection("Chats", Modifier.padding(horizontal = 16.dp)) {
             person.chats.forEach { c: ChatLink ->
@@ -382,8 +437,11 @@ private fun PersonKeyboard(activity: MainActivity, person: YapPerson, mine: YapL
                     IconButton(onClick = { app.haptics.keyTick(); app.people.unlink(person.id, c) }) { Icon(Icons.Rounded.Close, "Not theirs") }
                 }
             }
-            if (linking) LinkChats(activity, person)
-            else TextButton(onClick = { linking = true }) { Text("Link another chat") }
+            if (linking) LinkChats(activity, person, scrolls = false)
+            else Row {
+                TextButton(onClick = { linking = true }) { Text("Link another chat") }
+                if (others.isNotEmpty()) TextButton(onClick = { joining = true }) { Text("I've added them twice") }
+            }
         }
         Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (settings.peopleChats) OutlinedButton(onClick = { forgetting = true }, shapes = ButtonDefaults.shapes()) { Text("Delete messages") }
@@ -394,7 +452,7 @@ private fun PersonKeyboard(activity: MainActivity, person: YapPerson, mine: YapL
 
 @Composable
 private fun Line(text: String, leading: (@Composable () -> Unit)? = null, trailing: @Composable () -> Unit) {
-    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
+    Surface(shape = carved(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             leading?.let { it(); Spacer(Modifier.width(12.dp)) }
             Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -411,14 +469,14 @@ private fun ThemeChip(mode: YapThemeMode?, mine: YapLook, chosen: Boolean, onCli
     val look = if (mode == null) mine else mine.copy(mode = mode)
     val c = remember(look, dark) { yapColorScheme(context, look, dark) }
     Surface(
-        onClick = onClick, shape = RoundedCornerShape(22.dp), color = c.surfaceContainer,
+        onClick = onClick, shape = carved(22.dp), color = c.surfaceContainer,
         border = BorderStroke(if (chosen) 3.dp else 1.dp, if (chosen) c.primary else c.outlineVariant), modifier = Modifier.width(112.dp)
     ) {
         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) { repeat(4) { Box(Modifier.weight(1f).height(18.dp).clip(RoundedCornerShape(6.dp)).background(c.surfaceContainerHighest)) } }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) { repeat(4) { Box(Modifier.weight(1f).height(18.dp).clip(carved(6.dp)).background(c.surfaceContainerHighest)) } }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Box(Modifier.weight(1f).height(18.dp).clip(RoundedCornerShape(6.dp)).background(c.secondaryContainer))
-                Box(Modifier.weight(2f).height(18.dp).clip(RoundedCornerShape(6.dp)).background(c.surfaceContainerHighest))
+                Box(Modifier.weight(1f).height(18.dp).clip(carved(6.dp)).background(c.secondaryContainer))
+                Box(Modifier.weight(2f).height(18.dp).clip(carved(6.dp)).background(c.surfaceContainerHighest))
                 Box(Modifier.weight(1f).height(18.dp).clip(CircleShape).background(c.primary))
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -434,7 +492,7 @@ private fun RenameDialog(name: String, onDismiss: () -> Unit, onDone: (String) -
     var text by rememberSaveable { mutableStateOf(name) }
     AlertDialog(
         onDismissRequest = onDismiss, title = { Text("Name") },
-        text = { OutlinedTextField(text, { text = it.take(40) }, singleLine = true, shape = RoundedCornerShape(20.dp), keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words)) },
+        text = { OutlinedTextField(text, { text = it.take(40) }, singleLine = true, shape = carved(20.dp), keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words)) },
         confirmButton = { Button(onClick = { onDone(text.trim()) }, enabled = text.isNotBlank()) { Text("Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )

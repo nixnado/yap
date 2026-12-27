@@ -28,9 +28,20 @@ data class YapPerson(
     val shape: Int = 0,
     val replies: List<String> = emptyList(),
     val chats: List<ChatLink> = emptyList(),
+    /** Their voice, as your Mac and this phone know it. */
+    val voices: List<ChatLink> = emptyList(),
     val createdAtMillis: Long = System.currentTimeMillis(),
     val usedAtMillis: Long = createdAtMillis,
+    /** How much they've written, in each app, that you haven't seen or answered. */
+    val unseen: Map<String, Int> = emptyMap(),
+    /** When they last wrote. */
+    val wroteAtMillis: Long = 0,
+    /** Messages you've dealt with, by their [key]: they're no longer waiting for anything. */
+    val settled: Set<String> = emptySet(),
 ) {
+    val waiting: Int get() = unseen.values.sum()
+    /** Everything that's been said to be theirs. */
+    internal val links: List<ChatLink> get() = chats + voices
     val initial: String get() = name.trim().let { if (it.isEmpty()) "?" else it.substring(0, it.offsetByCodePoints(0, 1)).uppercase() }
 }
 
@@ -76,7 +87,7 @@ class YapPeople internal constructor(
     fun find(id: String?): YapPerson? = id?.let { _people.value.firstOrNull { p -> p.id == it } }
 
     /** Whose chat it is, if you've said so. */
-    fun whose(app: String, key: String): YapPerson? = _people.value.firstOrNull { p -> p.chats.any { it.app == app && it.key == key } }
+    fun whose(app: String, key: String): YapPerson? = _people.value.firstOrNull { p -> p.links.any { it.app == app && it.key == key } }
 
     fun add(name: String, theme: YapThemeMode? = null, chat: ChatLink? = null): YapPerson = synchronized(lock) {
         val person = YapPerson(name = name.trim(), theme = theme, shape = _people.value.size, createdAtMillis = now())
@@ -97,15 +108,57 @@ class YapPeople internal constructor(
         scope.launch(disk) { synchronized(lock) { if (find(id) == null) threadFile(id).delete() } }
     }
 
-    /** [chat] is with them, and with nobody else. */
+    /** You had added one person twice: [other] becomes part of [id], with all that was said and all their chats. */
+    fun merge(id: String, other: String): Unit = synchronized(lock) {
+        val gone = find(other) ?: return
+        if (id == other || find(id) == null) return
+        val thread = thread(id)
+        val said = (thread.value + thread(other).value).distinct().sortedBy { it.atMillis }.takeLast(MOST)
+        threads.remove(other)
+        set(_people.value.filterNot { it.id == other }.map { p ->
+            if (p.id != id) p else p.copy(
+                chats = (p.chats + gone.chats).distinctBy { it.id }, voices = (p.voices + gone.voices).distinctBy { it.id }, replies = (p.replies + gone.replies).distinct(), usedAtMillis = maxOf(p.usedAtMillis, gone.usedAtMillis),
+                settled = p.settled + gone.settled, unseen = (p.unseen.keys + gone.unseen.keys).associateWith { (p.unseen[it] ?: 0) + (gone.unseen[it] ?: 0) }, wroteAtMillis = maxOf(p.wroteAtMillis, gone.wroteAtMillis)
+            )
+        })
+        thread.value = said
+        // Theirs are only deleted once they're safe in the other's.
+        scope.launch(disk) {
+            synchronized(lock) {
+                if (thread.value.isNotEmpty()) vault.write(threadFile(id), json.encodeToString(ListSerializer(YapMessage.serializer()), thread.value).toByteArray())
+                threadFile(other).delete()
+            }
+        }
+    }
+
+    /** [chat], or a voice, is theirs and nobody else's. */
     fun link(id: String, chat: ChatLink): Unit = synchronized(lock) {
         set(_people.value.map { p ->
-            val others = p.chats.filterNot { it.app == chat.app && it.key == chat.key }
-            p.copy(chats = if (p.id == id) others + chat else others)
+            if (p.id != id) p.without(chat) else if (chat.isVoice) p.copy(voices = p.without(chat).voices + chat) else p.copy(chats = p.without(chat).chats + chat)
         })
     }
 
-    fun unlink(id: String, chat: ChatLink) = update(id) { p -> p.copy(chats = p.chats.filterNot { it.app == chat.app && it.key == chat.key }) }
+    fun unlink(id: String, chat: ChatLink) = update(id) { it.without(chat) }
+
+    /** It wasn't theirs after all: what came in with [chat] goes, and what there was [before] stays. */
+    fun takeBack(id: String, chat: ChatLink, before: List<YapMessage>): Unit = synchronized(lock) {
+        unlink(id, chat)
+        if (find(id) != null) keep(id, thread(id), before + thread(id).value.filter { it.app != chat.app && it !in before })
+    }
+
+    /** A chat that was only known by its name turns out to be [to]. It stays with whoever it was with. */
+    fun rename(from: ChatLink, to: ChatLink): Unit = synchronized(lock) {
+        if (from.id == to.id || whose(to.app, to.key) != null) return
+        val person = whose(from.app, from.key) ?: return
+        update(person.id) { p -> p.copy(chats = p.chats.map { if (it.id == from.id) to else it }) }
+    }
+
+    private fun YapPerson.without(chat: ChatLink): YapPerson {
+        if (chat.isVoice) return if (voices.none { it.id == chat.id }) this else copy(voices = voices.filterNot { it.id == chat.id })
+        val left = chats.filterNot { it.app == chat.app && it.key == chat.key }
+        // Nothing waits in an app you've no chat with them in.
+        return if (left.size == chats.size) this else copy(chats = left, unseen = unseen.filterKeys { app -> left.any { it.app == app } })
+    }
 
     /** You're writing to them now. */
     fun used(id: String) = update(id) { it.copy(usedAtMillis = maxOf(now(), it.usedAtMillis + 1)) }
@@ -123,7 +176,9 @@ class YapPeople internal constructor(
      * What a notification says was said in one of their chats. It repeats the last few messages every
      * time, and yours come back in it after you've answered, so only what's new is added.
      */
-    fun heard(id: String, said: List<YapMessage>, keep: MessageKeep): Unit = synchronized(lock) {
+    fun heard(id: String, said: List<YapMessage>, keep: MessageKeep) = take(id, said, keep, repeats = true)
+
+    private fun take(id: String, said: List<YapMessage>, keep: MessageKeep, repeats: Boolean): Unit = synchronized(lock) {
         if (find(id) == null) return
         val thread = thread(id)
         val had = thread.value
@@ -131,17 +186,50 @@ class YapPeople internal constructor(
         for (m in said) {
             if (m.text.isBlank() || isOver(m, keep)) continue
             val known = had + new
-            if (known.any { it.app == m.app && it.text == m.text && it.mine == m.mine && (it.atMillis == m.atMillis || m.mine && kotlin.math.abs(it.atMillis - m.atMillis) < ECHO_MS) }) continue
+            if (repeats && known.any { it.app == m.app && it.text == m.text && it.mine == m.mine && (it.atMillis == m.atMillis || m.mine && kotlin.math.abs(it.atMillis - m.atMillis) < ECHO_MS) }) continue
             new += m
         }
-        if (new.isNotEmpty()) keep(id, thread, (had + new).filterNot { isOver(it, keep) })
+        if (new.isEmpty()) return
+        keep(id, thread, (had + new).filterNot { isOver(it, keep) })
+        val theirs = new.filterNot { it.mine }
+        val unseen = unseenAfter(find(id)!!.unseen, new)
+        if (theirs.isNotEmpty() || unseen != find(id)!!.unseen) update(id) { p -> p.copy(unseen = unseen, wroteAtMillis = maxOf(p.wroteAtMillis, theirs.maxOfOrNull { it.atMillis } ?: 0)) }
     }
 
-    /** You wrote [text] to them in [app]. */
-    fun said(id: String, app: String, text: String, keep: MessageKeep) = heard(id, listOf(YapMessage(app, text.trim(), now(), mine = true)), keep)
+    /** What you've written yourself in an app says you've seen all that came before it there. */
+    private fun unseenAfter(before: Map<String, Int>, new: List<YapMessage>): Map<String, Int> {
+        val now = HashMap(before)
+        for ((app, said) in new.sortedBy { it.atMillis }.groupBy { it.app }) {
+            val last = said.takeLastWhile { !it.mine }.size
+            now[app] = last + if (last == said.size) now[app] ?: 0 else 0
+        }
+        return now.filterValues { it > 0 }
+    }
+
+    /** You've looked at what they wrote: all of it, or what was in [app]. */
+    fun seen(id: String, app: String? = null): Unit = synchronized(lock) {
+        val left = if (app == null) emptyMap() else (find(id) ?: return).unseen - app
+        if (find(id)?.unseen.orEmpty() != left) update(id) { it.copy(unseen = left) }
+    }
+
+    /** You wrote [text] to them in [app], even if it's what you wrote a moment ago. */
+    fun said(id: String, app: String, text: String, keep: MessageKeep) = take(id, listOf(YapMessage(app, text.trim(), now(), mine = true)), keep, repeats = false)
+
+    /** You've dealt with what [message] wanted, or haven't after all. */
+    fun settle(id: String, message: YapMessage, done: Boolean = true): Unit = synchronized(lock) {
+        // Only for messages that are still here.
+        val here = thread(id).value.map { it.key }.toSet()
+        update(id) { p -> p.copy(settled = (if (done) p.settled + message.key else p.settled - message.key).filterTo(HashSet()) { it in here || isSaidLately(it) }) }
+    }
+
+    /** What was said out loud isn't in the thread, so it's kept for as long as it could still be asked about. */
+    private fun isSaidLately(key: String) = key.startsWith("${Aloud.SAID}|") && now() - (key.split('|')[1].toLongOrNull() ?: 0) < Asks.WEEK_MS
 
     fun forgetMessages(id: String): Unit = synchronized(lock) {
-        if (find(id) != null) keep(id, thread(id), emptyList())
+        if (find(id) == null) return
+        keep(id, thread(id), emptyList())
+        if (find(id)?.settled.orEmpty().isNotEmpty()) update(id) { it.copy(settled = emptySet()) }
+        seen(id)
     }
 
     /** Drops what has been kept for long enough. */
@@ -150,6 +238,7 @@ class YapPeople internal constructor(
             val thread = thread(p.id)
             val left = thread.value.filterNot { isOver(it, keep) }
             if (left.size != thread.value.size) keep(p.id, thread, left)
+            if (left.none { !it.mine }) seen(p.id)
         }
     }
 

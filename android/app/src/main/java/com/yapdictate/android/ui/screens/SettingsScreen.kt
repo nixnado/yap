@@ -1,5 +1,10 @@
 package com.yapdictate.android.ui.screens
 
+import com.yapdictate.android.ui.components.belowBar
+import com.yapdictate.android.ui.components.PageBar
+import com.yapdictate.android.ui.components.folds
+import com.yapdictate.android.ui.components.underBar
+import com.yapdictate.android.ui.theme.carved
 import android.app.StatusBarManager
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
@@ -19,7 +24,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,18 +33,21 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Laptop
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Spellcheck
 import androidx.compose.material.icons.rounded.Sync
@@ -53,15 +60,11 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedListItem
@@ -81,7 +84,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -95,9 +97,15 @@ import com.yapdictate.android.ai.YapNano
 import com.yapdictate.android.core.DiscoveryStatus
 import com.yapdictate.android.core.PairingCantBeSealed
 import com.yapdictate.android.core.SyncActivity
+import com.yapdictate.android.core.WatchWords
+import com.yapdictate.android.core.WhatsNew
 import com.yapdictate.android.core.YapBrightness
 import com.yapdictate.android.core.YapSnippet
 import com.yapdictate.android.core.YapVocabularyEntry
+import com.yapdictate.android.service.SoundPack
+import com.yapdictate.android.service.YapAmbientTile
+import com.yapdictate.android.service.YapGhostTile
+import com.yapdictate.android.service.YapMeetingTile
 import com.yapdictate.android.service.YapQuickTileService
 import com.yapdictate.android.speech.OfflineSpeech
 import com.yapdictate.android.speech.YapSpeakers
@@ -109,23 +117,31 @@ import com.yapdictate.android.ui.components.YapSegmentedNavRow
 import com.yapdictate.android.ui.components.YapSegmentedSection
 import com.yapdictate.android.ui.components.YapSegmentedSwitchRow
 import com.yapdictate.android.ui.components.yapSegmentedItemColors
+import com.yapdictate.android.widget.YapCatchUpWidgetReceiver
 import com.yapdictate.android.widget.YapDashboardWidgetReceiver
+import com.yapdictate.android.widget.YapLaunchpadWidgetReceiver
+import com.yapdictate.android.widget.YapRhythmWidgetReceiver
 import com.yapdictate.android.widget.YapQuickDictateWidgetReceiver
+import com.yapdictate.android.ui.screens.playground.PlaygroundDoor
 import com.yapdictate.android.yap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-private enum class SettingsPage(val title: String, val subtitle: String = "") {
-    Hub("Settings", "Tune Yap on this Pixel"),
-    Keyboard("Yap Keyboard", "Adaptive keys, glide & clipboard"),
+internal enum class SettingsPage(val title: String, val subtitle: String = "") {
+    Hub("Settings", "Tune alo on this Pixel"),
+    Keyboard("alo Keyboard", "Adaptive keys, glide & clipboard"),
     Haptics("Haptics Lab", "Pixel motor textures"),
     AiAndVoices("On-device AI & Voices", "Gemini Nano & voiceprints"),
     MacSync("Your Mac", "Encrypted LAN & Tailscale sync"),
-    Dictation("Dictation & Formatting", "Cleanup, gestures & privacy"),
+    Dictation("Dictation & Formatting", "Cleanup & gestures"),
+    Ambient("Ambient", "Listening around you"),
+    Sounds("Sounds", "What alo sounds like"),
+    Privacy("Privacy", "Lock, Ghost Mode & your data"),
     VocabAndSnippets("Vocabulary & Snippets", "Custom names & triggers"),
     Widgets("Widgets & Shortcuts", "Home screen & shade"),
-    Themes("Themes", "Palettes, brightness & AMOLED black"),
+    Themes("Themes", "alo Originals, Yap Tribute & brightness"),
+    New("What's new", "Tap one to try it"),
     About("About & Licenses", "Open source attributions"),
 }
 
@@ -134,6 +150,10 @@ private enum class SettingsPage(val title: String, val subtitle: String = "") {
 fun SettingsScreen(activity: MainActivity, setup: SetupStatus, resumeTick: Int) {
     val app = activity.yap
     var page by rememberSaveable { mutableStateOf(SettingsPage.Hub) }
+    LaunchedEffect(activity.openSettings) {
+        activity.openSettings?.let { name -> page = SettingsPage.entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: page }
+        activity.openSettings = null
+    }
 
     BackHandler(enabled = page != SettingsPage.Hub) {
         app.haptics.keyTick()
@@ -187,6 +207,10 @@ fun SettingsScreen(activity: MainActivity, setup: SetupStatus, resumeTick: Int) 
                     SettingsPage.VocabAndSnippets -> VocabAndSnippetsSection(activity)
                     SettingsPage.Widgets -> WidgetsSection(activity)
                     SettingsPage.Themes -> ThemeSettings(activity)
+                    SettingsPage.Ambient -> AmbientSection(activity)
+                    SettingsPage.Sounds -> SoundsSection(activity)
+                    SettingsPage.Privacy -> PrivacySection(activity)
+                    SettingsPage.New -> WhatsNewSection(activity) { name -> page = SettingsPage.valueOf(name) }
                     SettingsPage.About -> AboutAndLicenses()
                     SettingsPage.Hub -> Unit
                 }
@@ -219,40 +243,41 @@ private fun SettingsHub(
     Column(
         Modifier
             .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection)
+            .folds(scrollBehavior)
     ) {
-        LargeFlexibleTopAppBar(
-            title = { Text("Settings") },
-            subtitle = { Text("On-device dictation, keyboard & Mac sync") },
-            windowInsets = WindowInsets(top = room.calculateTopPadding()),
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = colors.surface,
-                scrolledContainerColor = colors.surfaceContainer,
-            ),
-            scrollBehavior = scrollBehavior,
-        )
+        PageBar("Settings", scrollBehavior, about = "On-device dictation, keyboard & Mac sync")
 
         Column(
             Modifier
                 .fillMaxSize()
+                .underBar()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(
                     start = room.calculateStartPadding(dir) + 16.dp,
                     end = room.calculateEndPadding(dir) + 16.dp,
-                    top = 8.dp,
+                    top = belowBar(8.dp),
                     bottom = room.calculateBottomPadding() + 16.dp,
                 ),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
+            var query by rememberSaveable { mutableStateOf("") }
+            SettingsSearch(query, { query = it }) { entry ->
+                app.haptics.lightClick()
+                query = ""
+                if (entry.trick != null) { activity.playFirst = entry.trick; activity.playing = true } else onOpen(entry.page)
+            }
+            if (query.isNotBlank()) return@Column
+            PlaygroundDoor(settings.tricks.done.size, { app.haptics.lightClick(); activity.playing = true })
+
             // Group 1: Core Experience
             YapSegmentedSection("Typing & dictation") {
                 YapSegmentedNavRow(
-                    index = 0, count = 3,
+                    index = 0, count = 4,
                     icon = Icons.Rounded.Keyboard,
                     iconBg = colors.primaryContainer,
                     iconFg = colors.onPrimaryContainer,
-                    title = "Yap Keyboard",
+                    title = "alo Keyboard",
                     subtitle = buildString {
                         append(
                             when {
@@ -266,7 +291,7 @@ private fun SettingsHub(
                     onClick = { onOpen(SettingsPage.Keyboard) },
                 )
                 YapSegmentedNavRow(
-                    index = 1, count = 3,
+                    index = 1, count = 4,
                     icon = Icons.Rounded.Mic,
                     iconBg = colors.secondaryContainer,
                     iconFg = colors.onSecondaryContainer,
@@ -279,13 +304,26 @@ private fun SettingsHub(
                     onClick = { onOpen(SettingsPage.Dictation) },
                 )
                 YapSegmentedNavRow(
-                    index = 2, count = 3,
+                    index = 2, count = 4,
                     icon = Icons.Rounded.Spellcheck,
                     iconBg = colors.tertiaryContainer,
                     iconFg = colors.onTertiaryContainer,
                     title = "Vocabulary & Snippets",
                     subtitle = "${settings.activeVocabulary.count()} terms · ${settings.activeSnippets.count()} snippets",
                     onClick = { onOpen(SettingsPage.VocabAndSnippets) },
+                )
+                YapSegmentedNavRow(
+                    index = 3, count = 4,
+                    icon = Icons.Rounded.Hearing,
+                    iconBg = colors.primaryContainer,
+                    iconFg = colors.onPrimaryContainer,
+                    title = "Ambient",
+                    subtitle = listOfNotNull(
+                        "Listens when alo opens".takeIf { settings.ambientOnOpen },
+                        "Waits for ${WatchWords.parse(settings.watchWords).size} word${if (WatchWords.parse(settings.watchWords).size == 1) "" else "s"}".takeIf { settings.mentionAlerts && settings.watchWords.isNotBlank() },
+                        "Knock to mark".takeIf { settings.knockToMark }
+                    ).joinToString(" · ").ifEmpty { "Word alerts, knocks & starting by itself" },
+                    onClick = { onOpen(SettingsPage.Ambient) },
                 )
             }
 
@@ -339,7 +377,7 @@ private fun SettingsHub(
                     iconBg = colors.surfaceContainerHighest,
                     iconFg = colors.onSurface,
                     title = "Widgets & Shortcuts",
-                    subtitle = "Home screen pill, dashboard & Quick Settings tile",
+                    subtitle = "Five widgets, four Quick Settings tiles",
                     onClick = { onOpen(SettingsPage.Widgets) },
                 )
             }
@@ -347,32 +385,52 @@ private fun SettingsHub(
             // Group 3: Look & privacy
             YapSegmentedSection("Look & privacy") {
                 YapSegmentedNavRow(
-                    index = 0, count = 2,
+                    index = 0, count = 3,
                     icon = Icons.Rounded.Palette,
                     iconBg = colors.primary,
                     iconFg = colors.onPrimary,
                     title = "Themes",
-                    subtitle = settings.themeMode.label + if (settings.trueBlack && settings.brightness != YapBrightness.LIGHT) " · True black" else "",
+                    subtitle = settings.look.label + if (settings.trueBlack && settings.brightness != YapBrightness.LIGHT) " · True black" else "",
                     onClick = { onOpen(SettingsPage.Themes) },
                 )
-                YapSegmentedSwitchRow(
-                    index = 1, count = 2,
-                    title = "Privacy Lock",
-                    subtitle = "Hide Ambient, your people and their messages, and stop all listening",
-                    checked = settings.privacyLockEnabled,
-                    onCheckedChange = { v -> repo.updateSettings { it.copy(privacyLockEnabled = v) } },
+                YapSegmentedNavRow(
+                    index = 1, count = 3,
+                    icon = Icons.AutoMirrored.Rounded.VolumeUp,
+                    iconBg = colors.tertiary,
+                    iconFg = colors.onTertiary,
+                    title = "Sounds",
+                    subtitle = if (settings.sounds) SoundPack.of(settings.soundPack).title else "Off",
+                    onClick = { onOpen(SettingsPage.Sounds) },
+                )
+                YapSegmentedNavRow(
+                    index = 2, count = 3,
+                    icon = if (settings.privacyLockEnabled) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                    iconBg = colors.secondary,
+                    iconFg = colors.onSecondary,
+                    title = "Privacy",
+                    subtitle = if (settings.privacyLockEnabled) "Privacy Lock is on" else "Privacy Lock, Ghost Mode & your data",
+                    onClick = { onOpen(SettingsPage.Privacy) },
                 )
             }
 
             // Group 4: About
             YapSegmentedSection {
                 YapSegmentedNavRow(
-                    index = 0, count = 1,
+                    index = 0, count = 2,
+                    icon = Icons.Rounded.NewReleases,
+                    iconBg = colors.tertiaryContainer,
+                    iconFg = colors.onTertiaryContainer,
+                    title = "What's new",
+                    subtitle = WhatsNew.editions.first().news.take(3).joinToString(" · ") { it.title },
+                    onClick = { onOpen(SettingsPage.New) },
+                )
+                YapSegmentedNavRow(
+                    index = 1, count = 2,
                     icon = Icons.Rounded.Info,
                     iconBg = colors.surfaceContainerHighest,
                     iconFg = colors.onSurface,
                     title = "About & Licenses",
-                    subtitle = "Yap for Android · ${BuildConfig.VERSION_NAME}",
+                    subtitle = "alo for Android · ${BuildConfig.VERSION_NAME}",
                     onClick = { onOpen(SettingsPage.About) },
                 )
             }
@@ -396,36 +454,19 @@ private fun SettingsSubPage(
     Column(
         Modifier
             .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection)
+            .folds(scrollBehavior)
     ) {
-        MediumFlexibleTopAppBar(
-            title = { Text(title) },
-            subtitle = if (subtitle.isNotBlank()) ({ Text(subtitle) }) else null,
-            navigationIcon = {
-                FilledTonalIconButton(
-                    onClick = onBack,
-                    shapes = IconButtonDefaults.shapes(),
-                    modifier = Modifier.padding(start = 8.dp),
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back")
-                }
-            },
-            windowInsets = WindowInsets(top = room.calculateTopPadding()),
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = colors.surface,
-                scrolledContainerColor = colors.surfaceContainer,
-            ),
-            scrollBehavior = scrollBehavior,
-        )
+        PageBar(title, scrollBehavior, about = subtitle, onBack = onBack)
         Column(
             Modifier
                 .fillMaxSize()
+                .underBar()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(
                     start = room.calculateStartPadding(dir) + 16.dp,
                     end = room.calculateEndPadding(dir) + 16.dp,
-                    top = 8.dp,
+                    top = belowBar(8.dp),
                     bottom = room.calculateBottomPadding() + 24.dp,
                 ),
             verticalArrangement = Arrangement.spacedBy(20.dp),
@@ -455,18 +496,11 @@ private fun DictationSection(activity: MainActivity) {
     }
     YapSegmentedSection("Gestures") {
         YapSegmentedSwitchRow(
-            0, 2, "Raise to talk",
-            "Lift the phone to your ear to dictate, lower it to finish. Works in Yap and with Yap Keyboard open",
+            0, 1, "Raise to talk",
+            "Lift the phone to your ear to dictate, lower it to finish. Works in alo and with alo Keyboard open",
             settings.raiseToTalk,
         ) { v ->
             repo.updateSettings { it.copy(raiseToTalk = v) }
-        }
-        YapSegmentedSwitchRow(
-            1, 2, "Flip to pause",
-            "Turn the phone face down to pause Ambient, face up to resume",
-            settings.flipToPause,
-        ) { v ->
-            repo.updateSettings { it.copy(flipToPause = v) }
         }
     }
     YapSegmentedSection("Behavior") {
@@ -474,12 +508,11 @@ private fun DictationSection(activity: MainActivity) {
             repo.updateSettings { it.copy(autoCopyDictations = v) }
         }
     }
-    SpeechPrivacySection(activity)
 }
 
 /** Whether speech may ever leave the phone for anywhere but your own Mac. It takes a yes to a plain question. */
 @Composable
-private fun SpeechPrivacySection(activity: MainActivity) {
+internal fun SpeechPrivacySection(activity: MainActivity) {
     val repo = activity.yap.repository
     val settings by repo.settings.collectAsState()
     var asking by remember { mutableStateOf(false) }
@@ -511,7 +544,7 @@ private fun SpeechPrivacySection(activity: MainActivity) {
             title = { Text("Send speech to the cloud?") },
             text = {
                 Text(
-                    "When this phone can't recognize speech itself, Yap would use Android's default recognizer. " +
+                    "When this phone can't recognize speech itself, alo would use Android's default recognizer. " +
                         "It may send the audio of what you say, and of people near you while Ambient listens, to Google.\n\n" +
                         "To stay offline, download your language in On-device AI & Voices, or pair your Mac."
                 )
@@ -534,7 +567,7 @@ private fun VocabAndSnippetsSection(activity: MainActivity) {
 
     WordListSection(
         title = "Personal vocabulary",
-        hint = "Teach Yap names and jargon (syncs with Mac)",
+        hint = "Teach alo names and jargon (syncs with Mac)",
         entries = settings.activeVocabulary.map { Triple(it.id, it.spokenForm, it.replacement) },
         firstLabel = "When I say",
         secondLabel = "Write",
@@ -571,27 +604,40 @@ private fun VocabAndSnippetsSection(activity: MainActivity) {
 
 @Composable
 private fun WidgetsSection(activity: MainActivity) {
-    val count = if (Build.VERSION.SDK_INT >= 33) 3 else 2
-    YapSegmentedSection("Home screen & shade") {
-        YapSegmentedActionRow(0, count, "Quick Dictate pill", "One tap from your home screen", "Add") {
-            pinWidget(activity, YapQuickDictateWidgetReceiver::class.java)
-        }
-        YapSegmentedActionRow(1, count, "Voice & Catch-Up dashboard", "Words today, last dictation, Ambient toggle & Catch-Up", "Add") {
-            pinWidget(activity, YapDashboardWidgetReceiver::class.java)
-        }
-        if (Build.VERSION.SDK_INT >= 33) {
-            YapSegmentedActionRow(2, count, "Quick Settings tile", "Dictate from the notification shade", "Add") {
-                val sbm = activity.getSystemService(StatusBarManager::class.java)
-                sbm.requestAddTileService(
-                    ComponentName(activity, YapQuickTileService::class.java),
-                    activity.getString(R.string.tile_dictate_label),
-                    AndroidIcon.createWithResource(activity, R.drawable.ic_yap_mic),
-                    activity.mainExecutor,
-                ) {}
+    val widgets = listOf(
+        Triple("Dictate", "One tap from your home screen", YapQuickDictateWidgetReceiver::class.java),
+        Triple("Launchpad", "Dictate, listen, start a meeting, write a note, catch up", YapLaunchpadWidgetReceiver::class.java),
+        Triple("Dashboard", "Words today, your last dictation and Catch-Up", YapDashboardWidgetReceiver::class.java),
+        Triple("Catch-Up", "What was said in the last few minutes", YapCatchUpWidgetReceiver::class.java),
+        Triple("Rhythm", "How much you've said, and how many days in a row", YapRhythmWidgetReceiver::class.java),
+    )
+    YapSegmentedSection("Home screen") {
+        widgets.forEachIndexed { i, (title, about, receiver) -> YapSegmentedActionRow(i, widgets.size, title, about, "Add") { pinWidget(activity, receiver) } }
+    }
+    if (Build.VERSION.SDK_INT >= 33) {
+        val tiles = listOf(
+            Tiled("Dictate", "Starts listening right away", YapQuickTileService::class.java, R.string.tile_dictate_label, R.drawable.ic_yap_mic),
+            Tiled("Ambient", "Listen, and stop", YapAmbientTile::class.java, R.string.tile_ambient_label, R.drawable.ic_yap_wave),
+            Tiled("Meeting", "Start and end one", YapMeetingTile::class.java, R.string.tile_meeting_label, R.drawable.ic_yap_people),
+            Tiled("Ghost Mode", "Nobody's alo hears you", YapGhostTile::class.java, R.string.tile_ghost_label, R.drawable.ic_yap_ghost),
+        )
+        YapSegmentedSection("Quick Settings") {
+            tiles.forEachIndexed { i, tile ->
+                YapSegmentedActionRow(i, tiles.size, tile.title, tile.about, "Add") {
+                    activity.getSystemService(StatusBarManager::class.java).requestAddTileService(
+                        ComponentName(activity, tile.service), activity.getString(tile.label), AndroidIcon.createWithResource(activity, tile.icon), activity.mainExecutor
+                    ) {}
+                }
             }
         }
     }
+    Text(
+        "Hold alo's icon for Dictate, Listen, Search and New note. Drag one of them out to keep it on your home screen.",
+        Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
 }
+
+private class Tiled(val title: String, val about: String, val service: Class<*>, val label: Int, val icon: Int)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -671,13 +717,13 @@ private fun AiSection(activity: MainActivity, resumeTick: Int) {
 private fun VoicesSection() {
     val voices by YapSpeakers.profiles.collectAsState()
     val total = 1 + voices.size
-    YapSegmentedSection("Voices Yap knows") {
+    YapSegmentedSection("Voices alo knows") {
         SegmentedListItem(
             shapes = ListItemDefaults.segmentedShapes(0, total),
             colors = yapSegmentedItemColors(),
         ) {
             Text(
-                if (voices.isEmpty()) "Name a voice in Ambient and Yap will recognise it on-device from then on."
+                if (voices.isEmpty()) "Name a voice in Ambient and alo will recognise it on-device from then on."
                 else "Recognised automatically in Ambient. Voice prints never leave your phone.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -701,7 +747,7 @@ private fun pinWidget(activity: MainActivity, receiver: Class<*>) {
     if (mgr.isRequestPinAppWidgetSupported) {
         mgr.requestPinAppWidget(ComponentName(activity, receiver), null, null)
     } else {
-        activity.yap.emit("Long-press your home screen → Widgets → Yap")
+        activity.yap.emit("Long-press your home screen → Widgets → alo")
     }
 }
 
@@ -728,7 +774,7 @@ private fun MacSection(activity: MainActivity) {
     suspend fun allowed(): Boolean {
         val ok = activity.ensureLocalNetwork()
         blocked = !ok
-        if (!ok) error = "Yap can't reach your Mac until you allow access to nearby devices."
+        if (!ok) error = "alo can't reach your Mac until you allow access to nearby devices."
         return ok
     }
 
@@ -774,11 +820,11 @@ private fun MacSection(activity: MainActivity) {
     YapSegmentedSection("Mac connection") {
         if (sync.isPaired) {
             SegmentedListItem(
-                shapes = ListItemDefaults.segmentedShapes(0, 5),
+                shapes = ListItemDefaults.segmentedShapes(0, 6),
                 colors = yapSegmentedItemColors(),
                 leadingContent = {
                     Box(
-                        Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.tertiaryContainer),
+                        Modifier.size(40.dp).clip(carved(14.dp)).background(MaterialTheme.colorScheme.tertiaryContainer),
                         contentAlignment = Alignment.Center,
                     ) { Icon(Icons.Rounded.Laptop, null, tint = MaterialTheme.colorScheme.onTertiaryContainer) }
                 },
@@ -791,7 +837,7 @@ private fun MacSection(activity: MainActivity) {
                                 SyncActivity.Idle -> (sync.lastSyncedAtSeconds?.let {
                                     "Synced ${relativeTime((it * 1000).toLong())} · ${sync.endpointDisplay}"
                                 } ?: sync.endpointDisplay) +
-                                    if (sync.isSealed) "\nEnd-to-end encrypted" else "\nNot encrypted: that needs a newer Yap on your Mac"
+                                    if (sync.isSealed) "\nEnd-to-end encrypted" else "\nNot encrypted: that needs a newer alo on your Mac"
                             }
                         )
                         if (activityState == SyncActivity.Syncing) {
@@ -803,25 +849,31 @@ private fun MacSection(activity: MainActivity) {
             ) { Text(sync.macName ?: "Mac", style = MaterialTheme.typography.titleMediumEmphasized) }
 
             YapSegmentedSwitchRow(
-                1, 5, "Dictate with your Mac",
+                1, 6, "Dictate with your Mac",
                 "When it's in reach, its speech model writes what you say. Otherwise this phone does",
                 settings.macDictation,
             ) { v -> repo.updateSettings { it.copy(macDictation = v) } }
 
             YapSegmentedSwitchRow(
-                2, 5, "Auto-paste on Mac",
+                2, 6, "Auto-paste on Mac",
                 "Dictations appear where your Mac cursor is",
                 settings.autoPasteToMacEnabled,
             ) { v -> repo.updateSettings { it.copy(autoPasteToMacEnabled = v) } }
 
             YapSegmentedSwitchRow(
-                3, 5, "Sync automatically",
+                3, 6, "Sync automatically",
                 "History, vocabulary and snippets",
                 settings.autoSyncEnabled,
             ) { v -> repo.updateSettings { it.copy(autoSyncEnabled = v) } }
 
+            YapSegmentedSwitchRow(
+                4, 6, "Keep up with your Mac",
+                if (sync.isSealed) "Brings over what it hears: when you open alo, and about every 15 minutes in between" else "Needs a newer alo on your Mac, one that encrypts",
+                settings.followMac && settings.autoSyncEnabled && sync.isSealed, enabled = settings.autoSyncEnabled && sync.isSealed,
+            ) { v -> repo.updateSettings { it.copy(followMac = v) } }
+
             SegmentedListItem(
-                shapes = ListItemDefaults.segmentedShapes(4, 5),
+                shapes = ListItemDefaults.segmentedShapes(5, 6),
                 colors = yapSegmentedItemColors(),
             ) {
                 Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -860,7 +912,7 @@ private fun MacSection(activity: MainActivity) {
             ) {
                 Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "On your Mac, open Yap → Settings → iPhone Sync, turn it ON, and click Pair iPhone to show a 6-digit PIN. Pairing is encrypted. If your Mac's Yap is too old for that, you're asked first.",
+                        "On your Mac, open alo → Settings → iPhone Sync, turn it ON, and click Pair iPhone to show a 6-digit PIN. Pairing is encrypted. If your Mac's alo is too old for that, you're asked first.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -881,7 +933,7 @@ private fun MacSection(activity: MainActivity) {
                     }
                     when (val ds = discoveryStatus) {
                         DiscoveryStatus.FinishedEmpty -> Text(
-                            "No Mac found on this Wi-Fi. Make sure iPhone Sync is turned ON in Yap on your Mac, or enter your Mac's IP below.",
+                            "No Mac found on this Wi-Fi. Make sure iPhone Sync is turned ON in alo on your Mac, or enter your Mac's IP below.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -909,7 +961,7 @@ private fun MacSection(activity: MainActivity) {
                     colors = yapSegmentedItemColors(),
                     leadingContent = {
                         Box(
-                            Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primaryContainer),
+                            Modifier.size(36.dp).clip(carved(12.dp)).background(MaterialTheme.colorScheme.primaryContainer),
                             contentAlignment = Alignment.Center,
                         ) { Icon(Icons.Rounded.Laptop, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer) }
                     },
@@ -935,7 +987,7 @@ private fun MacSection(activity: MainActivity) {
                         onValueChange = { host = it },
                         label = { Text("Mac address (LAN or Tailscale)") },
                         singleLine = true,
-                        shape = RoundedCornerShape(20.dp),
+                        shape = carved(20.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
@@ -944,7 +996,7 @@ private fun MacSection(activity: MainActivity) {
                         label = { Text("6-digit PIN") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        shape = RoundedCornerShape(20.dp),
+                        shape = carved(20.dp),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
@@ -980,7 +1032,7 @@ private fun MatchDialog(question: MatchQuestion) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
                     question.code.forEach { digit ->
                         Box(
-                            Modifier.size(width = 52.dp, height = 68.dp).clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.primaryContainer),
+                            Modifier.size(width = 52.dp, height = 68.dp).clip(carved(20.dp)).background(MaterialTheme.colorScheme.primaryContainer),
                             contentAlignment = Alignment.Center,
                         ) { Text("$digit", style = MaterialTheme.typography.displaySmallEmphasized, color = MaterialTheme.colorScheme.onPrimaryContainer) }
                     }
@@ -1006,7 +1058,7 @@ private fun PairInTheClearDialog(why: String, onPair: () -> Unit, onDismiss: () 
         text = {
             Text(
                 "$why The PIN and this phone's new key would cross the network once, and anyone listening could take them.\n\n" +
-                    "If you go on, use your home Wi-Fi, your own hotspot or Tailscale, never public Wi-Fi. An up-to-date Yap on your Mac encrypts everything after that."
+                    "If you go on, use your home Wi-Fi, your own hotspot or Tailscale, never public Wi-Fi. An up-to-date alo on your Mac encrypts everything after that."
             )
         },
         confirmButton = { TextButton(onClick = onPair) { Text("Pair anyway") } },

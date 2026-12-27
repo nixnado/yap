@@ -1,5 +1,6 @@
 package com.yapdictate.android.ime
 
+import com.yapdictate.android.ui.theme.carved
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -49,6 +50,7 @@ internal fun ClipboardDrawer(ime: YapInputMethodService) {
     val colors = MaterialTheme.colorScheme
     val repo = ime.yap.repository
     val clips by repo.clipboardHistory.collectAsState()
+    if (repo.settings.collectAsState().value.privacyLockEnabled) return EmptyDrawerState(Icons.Rounded.Lock, "Privacy Lock is on", "Turn it off in alo's Settings to see what you've copied.")
 
     if (clips.isEmpty()) {
         EmptyDrawerState(
@@ -69,7 +71,7 @@ internal fun ClipboardDrawer(ime: YapInputMethodService) {
         items(clips, key = { it.id }) { clip ->
             Surface(
                 onClick = { ime.pasteClip(clip.text) },
-                shape = RoundedCornerShape(18.dp),
+                shape = carved(18.dp),
                 color = if (clip.pinned) colors.secondaryContainer else colors.surfaceContainerHigh,
             ) {
                 Column(Modifier.padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 6.dp)) {
@@ -127,7 +129,7 @@ internal fun CatchUpDrawer(ime: YapInputMethodService) {
     val colors = MaterialTheme.colorScheme
     val repo = ime.yap.repository
     val settings by repo.settings.collectAsState()
-    val turns by repo.turns.collectAsState()
+    val turns = repo.heard.collectAsState().value.shown
     val summary = remember(turns, settings.defaultCatchUpWindow, settings.privacyLockEnabled) {
         YapQuickRecapEngine.summarize(
             turns = turns,
@@ -191,7 +193,7 @@ internal fun CatchUpDrawer(ime: YapInputMethodService) {
         items(summary.bullets) { bullet ->
             Surface(
                 onClick = { ime.pasteClip(bullet, consumeFresh = false) },
-                shape = RoundedCornerShape(16.dp),
+                shape = carved(16.dp),
                 color = colors.surfaceContainerHigh,
                 modifier = Modifier.fillMaxWidth()
             ) {

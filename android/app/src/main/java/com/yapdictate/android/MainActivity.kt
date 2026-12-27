@@ -1,6 +1,10 @@
 package com.yapdictate.android
 
+import com.yapdictate.android.ui.theme.LocalFinish
+import com.yapdictate.android.ui.theme.thinOut
+import com.yapdictate.android.ui.theme.paper
 import android.Manifest
+import android.bluetooth.BluetoothAdapter
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -12,6 +16,9 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -83,6 +90,9 @@ import com.yapdictate.android.speech.SpeechPolicy
 import com.yapdictate.android.speech.YapSpeechEngine
 import com.yapdictate.android.speech.DictationState
 import com.yapdictate.android.core.LOCAL_NETWORK_PERMISSION
+import com.yapdictate.android.core.Found
+import com.yapdictate.android.core.Searchable
+import com.yapdictate.android.core.Trick
 import com.yapdictate.android.core.YapMacCompute
 import com.yapdictate.android.ui.components.DockRoom
 import com.yapdictate.android.ui.components.LocalPageRoom
@@ -100,12 +110,16 @@ import com.yapdictate.android.ui.screens.DictateScreen
 import com.yapdictate.android.ui.screens.HistoryScreen
 import com.yapdictate.android.ui.screens.NotesScreen
 import com.yapdictate.android.ui.screens.PeopleScreen
+import com.yapdictate.android.ui.screens.SearchScreen
 import com.yapdictate.android.ui.screens.SettingsScreen
+import com.yapdictate.android.ui.screens.freshNote
+import com.yapdictate.android.service.YapAmbientService
+import com.yapdictate.android.ui.screens.playground.Playground
 import com.yapdictate.android.ui.theme.YapTheme
 import com.yapdictate.android.ui.theme.isDark
 
 enum class YapTab(val label: String, val icon: ImageVector, val selectedIcon: ImageVector) {
-    Dictate("Yap", Icons.Outlined.Mic, Icons.Rounded.Mic),
+    Dictate("alo", Icons.Outlined.Mic, Icons.Rounded.Mic),
     People("People", Icons.Outlined.Group, Icons.Rounded.Group),
     Notes("Notes", Icons.AutoMirrored.Outlined.StickyNote2, Icons.AutoMirrored.Rounded.StickyNote2),
     History("History", Icons.Outlined.History, Icons.Rounded.History),
@@ -129,6 +143,12 @@ class MainActivity : ComponentActivity() {
         /** The Ambient page, and the same with Catch-Up open on it. */
         const val TAB_AMBIENT = "ambient"
         const val TAB_CATCH_UP = "catchup"
+        const val PLAYGROUND = "playground"
+        const val SEARCH = "search"
+        const val PEOPLE = "people"
+        /** yap://settings/privacy, say. */
+        const val SETTINGS = "settings"
+        const val NEW_NOTE = "newnote"
         const val EXTRA_REQUEST_MIC = "yap.requestMic"
         const val EXTRA_NOTE = "yap.note"
         /** Someone's id, or empty for everybody. */
@@ -151,7 +171,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        engine = YapSpeechEngine(this, policy = { SpeechPolicy.of(yap.repository.settings.value) }, tag = "app", mac = yap.macCompute)
+        engine = YapSpeechEngine(this, policy = { SpeechPolicy.of(yap.repository.settings.value) }, tag = "app", mac = yap.macCompute, sounds = yap.sounds)
         // Turned round, it's the same intent as before: already dealt with.
         if (savedInstanceState == null) handleIntent(intent)
         lifecycleScope.launch {
@@ -193,6 +213,8 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("tab", tab.name)
+        outState.putBoolean("playing", playing)
+        outState.putBoolean("searching", searching)
         outState.putString("note", openNote)
         outState.putString("person", openPerson)
     }
@@ -200,6 +222,8 @@ class MainActivity : ComponentActivity() {
     override fun onRestoreInstanceState(savedInstanceState: Bundle) {
         super.onRestoreInstanceState(savedInstanceState)
         savedInstanceState.getString("tab")?.let { name -> tab = YapTab.entries.firstOrNull { it.name == name } ?: tab }
+        playing = savedInstanceState.getBoolean("playing")
+        searching = savedInstanceState.getBoolean("searching")
         openNote = savedInstanceState.getString("note")
         openPerson = savedInstanceState.getString("person")
     }
@@ -239,6 +263,19 @@ class MainActivity : ComponentActivity() {
         return answer.await()
     }
 
+    private var pendingBluetooth: CompletableDeferred<Boolean>? = null
+    private val bluetoothRequest = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        pendingBluetooth?.complete(result.resultCode == RESULT_OK)
+    }
+
+    /** Android's own question. True once Bluetooth is on, or on its way. Needs the permission to connect. */
+    suspend fun turnOnBluetooth(): Boolean {
+        val answer = CompletableDeferred<Boolean>()
+        pendingBluetooth = answer
+        val asked = runCatching { bluetoothRequest.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }.isSuccess
+        return asked && answer.await()
+    }
+
     suspend fun ensureLocalNetwork(): Boolean =
         android.os.Build.VERSION.SDK_INT < 37 || ensurePermissions(listOf(LOCAL_NETWORK_PERMISSION))
 
@@ -246,7 +283,14 @@ class MainActivity : ComponentActivity() {
         startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", packageName, null)))
     }
 
+    /** A finger on the screen is no knock on the back. */
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        yap.knocks.ignore(400)
+        return super.dispatchTouchEvent(ev)
+    }
+
     override fun onPause() {
+        yap.inFront.value = false
         yap.gestures.detach(gestures)
         super.onPause()
     }
@@ -256,6 +300,18 @@ class MainActivity : ComponentActivity() {
         yap.gestures.attach(gestures, YapGestures.PRIORITY_APP)
         refreshSetup()
         resumeTick++
+        yap.inFront.value = true
+        // Bluetooth or a permission may have changed while you were away.
+        yap.ghost.refresh()
+        listenOnOpen()
+    }
+
+    /** Ambient comes on when Yap is opened, if you want that. Once: stop it, and it stays off until Yap starts afresh. */
+    private fun listenOnOpen() {
+        val settings = yap.repository.settings.value
+        if (!settings.ambientOnOpen || yap.listenedOnOpen) return
+        yap.listenedOnOpen = true
+        if (setup.micGranted && !settings.privacyLockEnabled && !yap.repository.isAmbientListening.value && !engine.isActive) YapAmbientService.start(this, meeting = false)
     }
 
     override fun onStop() {
@@ -291,6 +347,45 @@ class MainActivity : ComponentActivity() {
     /** Catch-Up was asked for from outside, and opens once the Ambient page is there. */
     var openCatchUp by mutableStateOf(false)
 
+    /** Search is up, over whatever page you were on. */
+    var searching by mutableStateOf(false)
+    /** A line of Ambient's to go to once its page is there, and a dictation of History's. */
+    var openLine by mutableStateOf<String?>(null)
+
+    /** To where [line] was said, in Ambient. */
+    fun showLine(line: String) { openLine = line; tab = YapTab.Ambient }
+    /** What was said at [atMillis], with [person] there. */
+    fun showSaid(atMillis: Long, person: String) {
+        val lines = yap.repository.heard.value.shown.filter { it.timestampMillis == atMillis }
+        (lines.firstOrNull { it.person == person } ?: lines.firstOrNull())?.let { showLine(it.id) }
+    }
+    fun showPerson(id: String) { openPerson = id; tab = YapTab.People }
+    fun showPeople() { openPerson = null; tab = YapTab.People }
+    fun showAmbient() { tab = YapTab.Ambient }
+    fun showTalk() { tab = YapTab.Dictate }
+    fun showSettings(page: String) { openSettings = page; tab = YapTab.Settings }
+    fun catchUp() { openCatchUp = true; tab = YapTab.Ambient }
+    var openDictation by mutableStateOf<String?>(null)
+
+    /** Goes to where something was found. */
+    fun show(found: Searchable) {
+        searching = false
+        when (found.where) {
+            Found.SAID -> { openLine = found.id; tab = YapTab.Ambient }
+            Found.DICTATED -> { openDictation = found.id; tab = YapTab.History }
+            Found.NOTES -> { openNote = found.id; tab = YapTab.Notes }
+            Found.PEOPLE -> { openPerson = found.id; tab = YapTab.People }
+        }
+    }
+
+    /** A page of Settings to open once it's there, by name. */
+    var openSettings by mutableStateOf<String?>(null)
+
+    /** The Playground is up, over whatever page you were on. */
+    var playing by mutableStateOf(false)
+    /** The stage to open on, by link: yap://playground/lens. */
+    var playFirst by mutableStateOf<Trick?>(null)
+
     /** Something to say as soon as there's a screen to say it on. */
     var notice by mutableStateOf<String?>(null)
 
@@ -298,6 +393,21 @@ class MainActivity : ComponentActivity() {
         val page = intent?.getStringExtra(TabKey.name) ?: intent?.data?.host
         if (page == TAB_AMBIENT || page == TAB_CATCH_UP) tab = YapTab.Ambient
         if (page == TAB_CATCH_UP) openCatchUp = true
+        if (page == PEOPLE) tab = YapTab.People
+        // Asked for a permission, say, it stays where you were.
+        if (page != null || intent?.hasExtra(EXTRA_NOTE) == true || intent?.hasExtra(EXTRA_PERSON) == true) {
+            playing = page == PLAYGROUND
+            searching = page == SEARCH
+        }
+        if (page == SETTINGS) {
+            tab = YapTab.Settings
+            openSettings = intent?.data?.lastPathSegment
+        }
+        if (page == NEW_NOTE) {
+            tab = YapTab.Notes
+            if (!yap.repository.settings.value.privacyLockEnabled) openNote = freshNote(yap.notes, titled = true)
+        }
+        if (page == PLAYGROUND) playFirst = intent?.data?.lastPathSegment?.let { name -> Trick.entries.firstOrNull { it.name.equals(name.replace('-', '_'), ignoreCase = true) } }
         intent?.getStringExtra(EXTRA_NOTE)?.let {
             tab = YapTab.Notes
             openNote = it
@@ -308,7 +418,7 @@ class MainActivity : ComponentActivity() {
         }
         if (intent?.getBooleanExtra(EXTRA_REQUEST_MIC, false) == true) requestMic()
         if (intent?.getBooleanExtra(EXTRA_CAPTURE_REFUSED, false) == true) {
-            notice = "Android only allows the microphone while Yap is on screen. Tap the ear to start."
+            notice = "Android only allows the microphone while alo is on screen. Tap the ear to start."
         }
     }
 
@@ -362,11 +472,14 @@ private fun YapRoot(
     }
 
     val colors = MaterialTheme.colorScheme
+    val flowing = LocalFinish.current.isFlowing
     val dock = rememberPageDockState()
     val typing = WindowInsets.isImeVisible
+    val settings by activity.yap.repository.settings.collectAsState()
+    val locked = settings.privacyLockEnabled
     // A note has the whole screen to itself.
-    val inNote = tab == YapTab.Notes && activity.openNote != null
-    val locked = activity.yap.repository.settings.collectAsState().value.privacyLockEnabled
+    val inNote = tab == YapTab.Notes && activity.openNote != null && !locked
+    val people by activity.yap.people.people.collectAsState()
     // Locked, there's no page to be on, and the way to Settings has to stay.
     val inPerson = tab == YapTab.People && activity.openPerson != null && !locked
     val docked = !inNote && !inPerson && !typing
@@ -387,12 +500,17 @@ private fun YapRoot(
     )
 
     Surface(color = colors.surface, contentColor = colors.onSurface) {
-        Box(Modifier.fillMaxSize().nestedScroll(dock.scrolls)) {
+        Box(Modifier.fillMaxSize().paper().nestedScroll(dock.scrolls)) {
             CompositionLocalProvider(LocalPageRoom provides room) {
                 val tabSpatial = MaterialTheme.motionScheme.fastSpatialSpec<androidx.compose.ui.unit.IntOffset>()
                 val tabEffects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+                val flows = LocalFinish.current.isFlowing
+                val top by animateFloatAsState(if (inNote || inPerson) 0f else 1f, label = "thinTop")
+                val end by animateFloatAsState(if (docked && !dock.folded) 1f else 0f, label = "thinEnd")
                 AnimatedContent(
                     targetState = tab,
+                    // Ambient and the first page do this themselves, around buttons of their own.
+                    modifier = Modifier.thinOut(flows && tab != YapTab.Dictate && (tab != YapTab.Ambient || locked), 0.dp, (edges.calculateTopPadding() + 3.dp) * top, (edges.calculateBottomPadding() + DockRoom + 14.dp) * end, 0.dp),
                     transitionSpec = {
                         // The way you went along the dock.
                         val on = if (targetState > initialState) 1 else -1
@@ -417,14 +535,14 @@ private fun YapRoot(
             // What scrolls up behind the clock thins out, so the time stays readable.
             val veil by animateFloatAsState(if (inNote || inPerson) 0f else 1f, shade, label = "veil")
             Box(
-                Modifier.fillMaxWidth().height(edges.calculateTopPadding() + 8.dp).graphicsLayer { alpha = veil }
+                Modifier.fillMaxWidth().height(edges.calculateTopPadding() + 8.dp).graphicsLayer { alpha = if (flowing) 0f else veil }
                     .background(Brush.verticalGradient(0f to ground.copy(alpha = 0.94f), 0.55f to ground.copy(alpha = 0.75f), 1f to ground.copy(alpha = 0f)))
             )
 
             // Ambient has buttons of its own down there, and does this behind them.
             val under by animateFloatAsState(if (docked && !dock.folded && (tab != YapTab.Ambient || locked)) 1f else 0f, shade, label = "under")
             Box(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(edges.calculateBottomPadding() + DockRoom + 12.dp).graphicsLayer { alpha = under }
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(edges.calculateBottomPadding() + DockRoom + 12.dp).graphicsLayer { alpha = if (flowing) 0f else under }
                     .background(Brush.verticalGradient(0f to ground.copy(alpha = 0f), 0.5f to ground.copy(alpha = 0.7f), 1f to ground.copy(alpha = 0.94f)))
             )
 
@@ -435,9 +553,18 @@ private fun YapRoot(
             )
             PageDock(
                 tab, onTab, dock, visible = docked, haptics = activity.yap.haptics,
+                waiting = if (locked || !settings.peopleChats) 0 else people.sumOf { it.waiting },
                 onNewNote = null,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = edges.calculateBottomPadding() + 6.dp)
             )
+            AnimatedVisibility(
+                activity.playing, enter = slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it / 3 } + fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it / 4 } + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
+            ) { Playground(activity, setup, onClose = { activity.yap.haptics.lightClick(); activity.playing = false }) }
+            AnimatedVisibility(
+                activity.searching, enter = slideInVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { -it / 8 } + fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { -it / 8 } + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
+            ) { SearchScreen(activity, onClose = { activity.yap.haptics.lightClick(); activity.searching = false }) }
         }
     }
 }

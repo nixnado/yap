@@ -255,7 +255,8 @@ class YapMacCompute(
 
     /** Before Android 13 the phone couldn't read the recording itself if the Mac let go. */
     private val isWanted: Boolean
-        get() = Build.VERSION.SDK_INT >= 33 && repository.settings.value.macDictation && repository.syncState.value.isPaired
+        get() = Build.VERSION.SDK_INT >= 33 && repository.syncState.value.isPaired &&
+            repository.settings.value.run { macDictation && (!privacyLockEnabled || macWhileLocked) }
 
     val isReady: Boolean get() = isWanted && SystemClock.elapsedRealtime() - readyAt < TRUSTED_MS
 

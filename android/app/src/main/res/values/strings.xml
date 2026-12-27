@@ -1,12 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Yap</string>
-    <string name="ime_name">Yap Keyboard</string>
+    <string name="app_name">alo</string>
+    <string name="ime_name">alo Keyboard</string>
     <string name="ime_subtype_en_us">English (US) · Voice</string>
-    <string name="tile_dictate_label">Yap Dictate</string>
-    <string name="widget_pill_label">Yap Quick Dictate</string>
+    <string name="tile_dictate_label">alo Dictate</string>
+    <string name="widget_pill_label">alo Quick Dictate</string>
     <string name="widget_pill_description">One-tap voice dictation pill with live status and Mac auto-paste.</string>
-    <string name="widget_dashboard_label">Yap Voice &amp; Catch-Up</string>
+    <string name="widget_dashboard_label">alo Voice &amp; Catch-Up</string>
     <string name="widget_dashboard_description">Quick Dictate, recent transcript copy, and live Quick Catch-Up summary.</string>
-    <string name="chats_name">Yap People</string>
+    <string name="widget_launchpad_label">alo Launchpad</string>
+    <string name="widget_launchpad_description">Dictate, listen, start a meeting or write a note, each one tap away.</string>
+    <string name="widget_catchup_label">alo Catch-Up</string>
+    <string name="widget_catchup_description">What was said in the last few minutes.</string>
+    <string name="widget_rhythm_label">alo Rhythm</string>
+    <string name="widget_rhythm_description">How much you’ve said today, this week, and how many days in a row.</string>
+    <string name="tile_ambient_label">alo Ambient</string>
+    <string name="tile_ghost_label">alo Ghost Mode</string>
+    <string name="tile_meeting_label">alo Meeting</string>
+    <string name="share_label">alo</string>
+    <string name="keep_label">Keep in alo</string>
+    <string name="shortcut_dictate">Dictate</string>
+    <string name="shortcut_listen">Listen</string>
+    <string name="shortcut_search">Search</string>
+    <string name="shortcut_note">New note</string>
+    <string name="shortcut_locked">Not available right now</string>
+    <string name="chats_name">alo People</string>
 </resources>

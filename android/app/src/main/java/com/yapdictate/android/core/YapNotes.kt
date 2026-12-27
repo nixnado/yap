@@ -84,6 +84,11 @@ class YapNotes(context: Context, private val scope: CoroutineScope) {
     }
 
     /** They're gone; what you wrote about them is still yours. */
+    /** Notes about [from] are about [to] now. */
+    fun movePerson(from: String, to: String) {
+        if (_notes.value.any { it.person == from }) set(_notes.value.map { if (it.person == from) it.copy(person = to) else it })
+    }
+
     fun withoutPerson(id: String) {
         if (_notes.value.any { it.person == id }) set(_notes.value.map { if (it.person == id) it.copy(person = null) else it })
     }

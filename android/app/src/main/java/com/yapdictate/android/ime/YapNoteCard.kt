@@ -1,9 +1,14 @@
 package com.yapdictate.android.ime
 
+import com.yapdictate.android.ui.theme.LocalFinish
+import androidx.compose.foundation.border
+import com.yapdictate.android.ui.theme.springy
+import com.yapdictate.android.ui.theme.carved
 import android.view.inputmethod.EditorInfo
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -28,13 +33,13 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material3.Icon
@@ -112,19 +117,24 @@ internal fun NoteCard(ime: YapInputMethodService, bottom: Dp) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val desk = ime.desk
+    val locked = ime.yap.repository.settings.collectAsState().value.privacyLockEnabled
+    LaunchedEffect(locked) { if (locked) ime.closeNote() }
     val pager = rememberPagerState(initialPage = ime.firstNote) { desk.pages.size }
     val rise = remember { Animatable(0f) }
     var height by remember { mutableFloatStateOf(ime.noteHeight.value) }
     /** The size it was last left at, to come back at after being thrown down. */
     val kept = remember { floatArrayOf(height) }
 
-    LaunchedEffect(Unit) { rise.animateTo(1f, spring(dampingRatio = 0.68f, stiffness = 420f)) }
     LaunchedEffect(ime.noteLeaving) {
-        if (!ime.noteLeaving) return@LaunchedEffect
-        rise.animateTo(0f, tween(150))
+        if (!ime.noteLeaving) {
+            rise.animateTo(1f, springy(dampingRatio = 0.68f, stiffness = 420f))
+            return@LaunchedEffect
+        }
         ime.noteHeight = kept[0].dp
-        ime.noteGone()
+        rise.animateTo(0f, tween(150))
+        if (!ime.hiding) ime.noteGone()
     }
+    val lean by animateFloatAsState(ime.leaning, spring(stiffness = 900f), label = "lean")
     // A note picked from the grid, or a clean sheet asked for.
     LaunchedEffect(ime.noteAsked) {
         val asked = ime.noteAsked ?: return@LaunchedEffect
@@ -172,7 +182,7 @@ internal fun NoteCard(ime: YapInputMethodService, bottom: Dp) {
                     .graphicsLayer {
                         // Up out of its button.
                         transformOrigin = TransformOrigin(0.36f, 1.1f)
-                        val r = rise.value
+                        val r = rise.value * (1f - 0.22f * lean)
                         scaleX = 0.7f + 0.3f * r
                         scaleY = 0.7f + 0.3f * r
                         translationY = (1f - r) * 60.dp.toPx()
@@ -199,8 +209,10 @@ internal fun NoteCard(ime: YapInputMethodService, bottom: Dp) {
                 Column(
                     Modifier
                         .fillMaxSize()
-                        .shadow(10.dp, RoundedCornerShape(26.dp))
-                        .clip(RoundedCornerShape(26.dp))
+                        .shadow(10.dp, carved(26.dp))
+                        .clip(carved(26.dp))
+                        // White paper over a white app needs an edge.
+                        .then(if (LocalFinish.current.isFlowing) Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), carved(26.dp)) else Modifier)
                         .background(sheet)
                 ) {
                     Header(
@@ -212,7 +224,7 @@ internal fun NoteCard(ime: YapInputMethodService, bottom: Dp) {
                                 val start = height
                                 if (start < least * 0.86f || speed > 2_600f) ime.closeNote()
                                 else scope.launch {
-                                    Animatable(start).animateTo(start.coerceIn(least, most), spring(dampingRatio = 0.6f, stiffness = 500f)) { size(value) }
+                                    Animatable(start).animateTo(start.coerceIn(least, most), springy(dampingRatio = 0.6f, stiffness = 500f)) { size(value) }
                                     kept[0] = height
                                     ime.noteSized()
                                 }
@@ -257,13 +269,13 @@ private fun Header(ime: YapInputMethodService, paper: NotePaper, papers: PaperPi
             val last = pages - 1
             val from = (page - 3).coerceIn(1, maxOf(1, last - 5))
             for (i in from..minOf(last, from + 5)) {
-                val width by animateDpAsState(if (i == page) 16.dp else 6.dp, spring(dampingRatio = 0.55f, stiffness = 700f), label = "dot")
+                val width by animateDpAsState(if (i == page) 16.dp else 6.dp, springy(dampingRatio = 0.55f, stiffness = 700f), label = "dot")
                 val colour by animateColorAsState(if (i == page) ink.accent else ink.text.copy(alpha = 0.28f), label = "dotInk")
                 Box(Modifier.padding(horizontal = 2.5.dp).size(width, 6.dp).clip(CircleShape).background(colour))
             }
         }
 
-        HeaderButton(Icons.Rounded.OpenInFull, "Open in Yap", ink.text) { ime.openNoteInApp() }
+        HeaderButton(Icons.Rounded.OpenInFull, "Open in alo", ink.text) { ime.openNoteInApp() }
         HeaderButton(Icons.Rounded.ArrowUpward, "Put in the app", ink.text) { ime.sendNote() }
     }
     PaperRow(papers, Modifier.matchParentSize().padding(horizontal = 6.dp, vertical = 2.dp))
@@ -279,6 +291,7 @@ private fun HeaderButton(icon: ImageVector, name: String, tint: Color, onClick: 
 /** Every note in place of the keys, to pick from, pin or throw away. */
 @Composable
 internal fun NotesDrawer(ime: YapInputMethodService) {
+    if (ime.yap.repository.settings.collectAsState().value.privacyLockEnabled) return EmptyDrawerState(Icons.Rounded.Lock, "Privacy Lock is on", "Turn it off in alo's Settings to see your notes here.")
     val all by ime.yap.notes.notes.collectAsState()
     // The same ones the card has: everybody's, or one person's.
     val notes = ime.desk.person.let { who -> if (who == null) all else all.filter { it.person == who } }
@@ -293,7 +306,7 @@ internal fun NotesDrawer(ime: YapInputMethodService) {
             val colors = MaterialTheme.colorScheme
             Surface(
                 onClick = { ime.pickNote(ime.desk.pages.firstOrNull()) },
-                shape = RoundedCornerShape(18.dp), color = colors.surfaceContainerHigh,
+                shape = carved(18.dp), color = colors.surfaceContainerHigh,
                 modifier = Modifier.height(74.dp).animateItem()
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
@@ -306,7 +319,7 @@ internal fun NotesDrawer(ime: YapInputMethodService) {
             val paper = notePaper(note.paper)
             Surface(
                 onClick = { ime.pickNote(note.id) },
-                shape = RoundedCornerShape(18.dp), color = paper.sheet,
+                shape = carved(18.dp), color = paper.sheet,
                 modifier = Modifier.height(74.dp).animateItem()
             ) {
                 Row(Modifier.padding(start = 12.dp, top = 9.dp, bottom = 6.dp, end = 4.dp)) {

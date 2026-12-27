@@ -1,5 +1,6 @@
 package com.yapdictate.android
 
+import com.yapdictate.android.ui.theme.carved
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -98,7 +99,7 @@ class QuickDictateActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        engine = YapSpeechEngine(this, policy = { SpeechPolicy.of(yap.repository.settings.value) }, tag = "quick", mac = yap.macCompute)
+        engine = YapSpeechEngine(this, policy = { SpeechPolicy.of(yap.repository.settings.value) }, tag = "quick", mac = yap.macCompute, sounds = yap.sounds)
 
         setContent {
             val settings by yap.repository.settings.collectAsState()
@@ -224,7 +225,7 @@ private fun QuickSheet(
                     .padding(12.dp)
                     .navigationBarsPadding()
                     .clickable(remember { MutableInteractionSource() }, indication = null) { touched = true },
-                shape = RoundedCornerShape(36.dp),
+                shape = carved(36.dp),
                 color = colors.surfaceContainerHigh,
                 tonalElevation = 6.dp,
             ) {
@@ -260,7 +261,7 @@ private fun QuickSheet(
                     )
                     YapWaveform(
                         level = level,
-                        active = state is DictationState.Listening,
+                        active = (state as? DictationState.Listening)?.ready == true,
                         color = colors.primary,
                         modifier = Modifier.fillMaxWidth(0.68f).height(24.dp),
                     )
@@ -305,7 +306,7 @@ private fun QuickSheet(
                             leadingLabel = "Share",
                             leadingIcon = Icons.Rounded.Share,
                             onLeading = { touched = true; onShare(result.formattedText) },
-                            trailingLabel = "Yap again",
+                            trailingLabel = "Talk again",
                             trailingIcon = Icons.Rounded.Mic,
                             onTrailing = { touched = true; onAgain() },
                             trailingPrimary = true,

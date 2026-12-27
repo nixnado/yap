@@ -1,6 +1,6 @@
 emoji.txt is written by android/tools/import_keyboard_data.py. Names, skin tone sequences and
 aliases are from Unicode's emoji-test.txt and the English annotations of CLDR, used under the
-license below. The words people type for each are Yap's own.
+license below. The words people type for each are alo's own.
 
 UNICODE LICENSE V3
 

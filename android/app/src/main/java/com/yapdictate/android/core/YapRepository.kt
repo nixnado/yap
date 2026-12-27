@@ -3,7 +3,14 @@ package com.yapdictate.android.core
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -35,29 +42,76 @@ class YapRepository internal constructor(private val dir: File, private val now:
 
     private val historyFile = File(dir, "history.json")
     private val turnsFile = File(dir, "turns.json")
+    /** What a Mac heard has a file of its own: it only changes with a sync, and gets long. */
+    private val macTurnsFile = File(dir, "turns.mac.json")
     private val bookmarksFile = File(dir, "bookmarks.json")
     private val forgottenFile = File(dir, "forgotten.json")
+    private val daysFile = File(dir, "days.json")
     private val turnsWriter = Executors.newSingleThreadExecutor { Thread(it, "yap-turns").apply { isDaemon = true } }
     private val settingsFile = File(dir, "settings.json")
+    /** The settings as they were last read, for the day the file itself can't be. */
+    private val settingsCopy = File(dir, "settings.last.json")
+    /** There while Privacy Lock is on. It takes no room, so it's made even when the phone is too full to save a setting. */
+    private val lockMark = File(dir, "locked")
     private val syncFile = File(dir, "sync.json")
     private val clipboardFile = File(dir, "clipboard.json")
 
     private val _history = MutableStateFlow(readJson<List<YapDictationItem>>(historyFile) ?: emptyList())
     val history: StateFlow<List<YapDictationItem>> = _history.asStateFlow()
 
+    private val _days = MutableStateFlow(readJson<List<DayCount>>(daysFile) ?: Rhythm.of(_history.value))
+    /** How much you said each day, for longer than what you said is kept. */
+    val days: StateFlow<List<DayCount>> = _days.asStateFlow()
+
     private val _clipboardHistory = MutableStateFlow(readJson<List<YapClipboardItem>>(clipboardFile) ?: emptyList())
     val clipboardHistory: StateFlow<List<YapClipboardItem>> = _clipboardHistory.asStateFlow()
 
-    private val _turns = MutableStateFlow(readJson<List<YapTranscriptTurn>>(turnsFile) ?: emptyList())
+    private val _turns = MutableStateFlow((readJson<List<YapTranscriptTurn>>(turnsFile) ?: emptyList()).map { it.withOrigin() })
+    /** Everything that was heard, by this phone and by a Mac. */
     val turns: StateFlow<List<YapTranscriptTurn>> = _turns.asStateFlow()
+    /** The people you've linked to their voices. */
+    val who = MutableStateFlow(WhoSaid())
+    /** The same, by the names you know people by, and which of it is there twice. Only worked out while somebody looks. Until it is, it's what this phone heard. */
+    val heard: StateFlow<Overheard> = combine(_turns.map { OneRoom.of(it) }, who) { heard, who -> who.named(heard) }
+        .stateIn(CoroutineScope(SupervisorJob() + Dispatchers.Default), SharingStarted.WhileSubscribed(5_000), Overheard(_turns.value.filterNot { it.mac }))
 
     private val _bookmarks = MutableStateFlow(readJson<List<YapMomentBookmark>>(bookmarksFile) ?: emptyList())
     val bookmarks: StateFlow<List<YapMomentBookmark>> = _bookmarks.asStateFlow()
 
     private val _forgotten = MutableStateFlow(readJson<List<ForgottenSpan>>(forgottenFile) ?: emptyList())
 
-    private val _settings = MutableStateFlow(readJson<YapSettings>(settingsFile) ?: YapSettings())
+    // Too long to have the keyboard wait for. Whatever is written comes after it, on the same thread.
+    init {
+        turnsWriter.execute {
+            val mac = readJson<List<YapTranscriptTurn>>(macTurnsFile) ?: return@execute
+            synchronized(lock) {
+                macWritten = mac
+                val here = _turns.value.map { it.id }.toHashSet()
+                _turns.value = kept(_turns.value + mac.filter { it.id !in here })
+            }
+        }
+    }
+
+    private val _lockedItself = MutableStateFlow(false)
+    /** The settings couldn't be read, so there's no telling whether Privacy Lock was on. It is, until you turn it off. */
+    val lockedItself: StateFlow<Boolean> = _lockedItself.asStateFlow()
+
+    private val _settings = MutableStateFlow(openSettings())
     val settings: StateFlow<YapSettings> = _settings.asStateFlow()
+
+    private fun openSettings(): YapSettings {
+        // Never saved is not the same as lost: a new Yap has neither file.
+        val saved = if (settingsFile.exists() || settingsCopy.exists()) readJson<YapSettings>(settingsFile) else YapSettings()
+        if (saved != null) {
+            if (settingsFile.exists()) runCatching { settingsFile.copyTo(settingsCopy, overwrite = true) }
+            _lockedItself.value = lockMark.length() > 0
+            return if (lockMark.exists()) saved.copy(privacyLockEnabled = true) else saved
+        }
+        _lockedItself.value = true
+        // Something in it, so that this is still known once the settings have been saved again.
+        runCatching { lockMark.writeText("unreadable") }
+        return (readJson<YapSettings>(settingsCopy) ?: YapSettings()).copy(privacyLockEnabled = true)
+    }
 
     private val _syncState = MutableStateFlow(readJson<YapSyncState>(syncFile) ?: YapSyncState())
     val syncState: StateFlow<YapSyncState> = _syncState.asStateFlow()
@@ -68,12 +122,12 @@ class YapRepository internal constructor(private val dir: File, private val now:
     private val _isAmbientListening = MutableStateFlow(false)
     val isAmbientListening: StateFlow<Boolean> = _isAmbientListening.asStateFlow()
 
-    private val _isAmbientPaused = MutableStateFlow(false)
-    /** Capture is on but the phone is face down, so the mic is off. */
-    val isAmbientPaused: StateFlow<Boolean> = _isAmbientPaused.asStateFlow()
+    private val _ambientHold = MutableStateFlow<Hold?>(null)
+    /** Why the microphone is off while capture is on, or null while it's hearing things. */
+    val ambientHold: StateFlow<Hold?> = _ambientHold.asStateFlow()
 
-    fun setAmbientPaused(paused: Boolean) {
-        _isAmbientPaused.value = paused
+    fun setAmbientHold(hold: Hold?) {
+        _ambientHold.value = hold
     }
 
     private val _activeMeetingStartedAt = MutableStateFlow<Long?>(null)
@@ -131,6 +185,7 @@ class YapRepository internal constructor(private val dir: File, private val now:
             source = source
         )
         _history.change(historyFile) { (listOf(item) + it).take(200) }
+        _days.change(daysFile) { Rhythm.add(it, Rhythm.dayOf(now()), item.wordCount) }
         return item
     }
 
@@ -146,6 +201,14 @@ class YapRepository internal constructor(private val dir: File, private val now:
         // Noted first: a sync that comes in next must not bring it back.
         updateSyncState { it.copy(deletedDictationIds = (it.deletedDictationIds + id).distinct().takeLast(500)) }
         _history.change(historyFile) { items -> items.filterNot { it.id == id } }
+        Unit
+    }
+
+    /** Every one of them, and none comes back with a sync. How much you said each day goes as well. */
+    fun clearHistory() = synchronized(lock) {
+        updateSyncState { it.copy(deletedDictationIds = (it.deletedDictationIds + _history.value.map { d -> d.id }).distinct().takeLast(500)) }
+        _history.change(historyFile) { emptyList() }
+        _days.change(daysFile) { emptyList() }
         Unit
     }
 
@@ -241,7 +304,7 @@ class YapRepository internal constructor(private val dir: File, private val now:
             timestampMillis = timestampMillis,
             speakerKey = speakerKey,
         )
-        changeTurns { turns -> (turns + turn).sortedBy { it.timestampMillis }.takeLast(TURNS_KEPT) }
+        changeTurns { turns -> kept(turns + turn) }
         return turn
     }
 
@@ -249,9 +312,8 @@ class YapRepository internal constructor(private val dir: File, private val now:
         changeTurns { turns -> turns.map { if (it.id == id) transform(it) else it } }
     }
 
-    fun addBookmark(note: String = ""): YapMomentBookmark {
+    fun addBookmark(note: String = "", now: Long = System.currentTimeMillis()): YapMomentBookmark {
         val meetingStart = _activeMeetingStartedAt.value
-        val now = System.currentTimeMillis()
         val offsetSec = if (meetingStart != null) ((now - meetingStart) / 1000L).toInt().coerceAtLeast(0) else 0
         val source = if (meetingStart != null) YapTurnSource.MEETING else YapTurnSource.AMBIENT
         val bm = YapMomentBookmark(
@@ -271,6 +333,14 @@ class YapRepository internal constructor(private val dir: File, private val now:
         }
     }
 
+    /** These lines are [name]'s, or [person]'s if they're in People, and then keep what they were called. Nothing is learned from it: a Mac's voices are for the Mac to know. */
+    fun renameLines(ids: Set<String>, name: String, person: String? = null) = changeTurns { turns -> turns.map { if (it.id in ids) it.copy(speaker = if (person == null) name else it.speaker, person = person) else it } }
+
+    /** [other] is [person] now, or nobody you know if that's null. */
+    fun movePerson(other: String, person: String?) {
+        if (_turns.value.any { it.person == other }) changeTurns { turns -> turns.map { if (it.person == other) it.copy(person = person) else it } }
+    }
+
     /** Two voice clusters turned out to be one person: relabel the absorbed one's turns. */
     fun mergeSpeakers(fromKeys: List<String>, toKey: String, toName: String) {
         if (fromKeys.isEmpty()) return
@@ -285,6 +355,8 @@ class YapRepository internal constructor(private val dir: File, private val now:
 
     /** Forgets what was said and marked between these two moments. Off the disk too, by the time it returns. */
     fun forgetTalk(fromMillis: Long, toMillis: Long) {
+        // Yap may only just have started, with a Mac's lines still to come from the disk.
+        flushTurns()
         synchronized(lock) {
             _forgotten.change(forgottenFile) { spans ->
                 // One that covers others takes their place.
@@ -293,6 +365,31 @@ class YapRepository internal constructor(private val dir: File, private val now:
             changeTurns { turns -> turns.filterNot { it.timestampMillis in fromMillis..toMillis } }
             _bookmarks.change(bookmarksFile) { marks -> marks.filterNot { it.timestampMillis in fromMillis..toMillis } }
         }
+        flushTurns()
+    }
+
+    /**
+     * Forgets one talk, with every copy of it, and nothing else that was said meanwhile somewhere else.
+     * What a Mac hasn't sent of that time yet won't come any more. Off the disk too, by the time it returns.
+     */
+    fun forgetTalk(talk: Talk) {
+        flushTurns()
+        synchronized(lock) {
+            val ids = (talk.lines + talk.copies).map { it.id }.toHashSet()
+            val from = (talk.lines + talk.copies).minOf { it.timestampMillis }
+            val to = (talk.lines + talk.copies).maxOf { it.timestampMillis }
+            _forgotten.change(forgottenFile) { spans -> (spans.filterNot { it.from >= from && it.to <= to } + ForgottenSpan(from, to)).takeLast(200) }
+            changeTurns { turns -> turns.filterNot { it.id in ids } }
+            // You mark what this phone hears.
+            if (talk.ears != Ears.MAC) _bookmarks.change(bookmarksFile) { marks -> marks.filterNot { it.timestampMillis in from..to } }
+        }
+        flushTurns()
+    }
+
+    /** Somebody near didn't want to be recorded. Off the disk too, by the time it returns, and unlike [forgetTalk] it leaves no word of when that was. */
+    fun dropTurns(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        changeTurns { turns -> turns.filterNot { it.id in ids } }
         flushTurns()
     }
 
@@ -306,8 +403,25 @@ class YapRepository internal constructor(private val dir: File, private val now:
         _turns.value = transform(_turns.value)
         if (!turnsWaiting) {
             turnsWaiting = true
-            turnsWriter.execute { writeJson(turnsFile, synchronized(lock) { turnsWaiting = false; _turns.value }) }
+            turnsWriter.execute {
+                val (mac, own) = synchronized(lock) { turnsWaiting = false; _turns.value }.partition { it.mac }
+                // The Mac's first: they may still be in the other file, from when there was only one.
+                if (mac != macWritten && writeJson(macTurnsFile, mac)) macWritten = mac
+                if (own != ownWritten && writeJson(turnsFile, own)) ownWritten = own
+            }
         }
+    }
+
+    /** Only for [turnsWriter]: what's on the disk, as far as that's known. */
+    private var macWritten: List<YapTranscriptTurn>? = null
+    private var ownWritten: List<YapTranscriptTurn>? = null
+
+    /** In order, without the oldest of what's too much. A Mac that hears a lot doesn't push out what this phone heard. */
+    private fun kept(turns: List<YapTranscriptTurn>): List<YapTranscriptTurn> {
+        val all = turns.sortedBy { it.timestampMillis }
+        var mac = all.count { it.mac } - MAC_TURNS_KEPT
+        var own = all.size - all.count { it.mac } - TURNS_KEPT
+        return if (mac <= 0 && own <= 0) all else all.filter { if (it.mac) mac-- <= 0 else own-- <= 0 }
     }
 
     /** Waits until what was heard is on the disk. Not to be called while holding [lock]. */
@@ -347,19 +461,25 @@ class YapRepository internal constructor(private val dir: File, private val now:
                 soundTags = listOf(YapSoundTag.FOCUS)
             )
         )
-        changeTurns { turns -> (turns + sample).sortedBy { it.timestampMillis }.takeLast(TURNS_KEPT) }
+        changeTurns { turns -> kept(turns + sample) }
     }
 
     fun updateSettings(transform: (YapSettings) -> YapSettings): Unit = synchronized(lock) {
         val kept = _settings.value.run { clipboardKeep to clipboardPinsExpire }
         val wasLocked = _settings.value.privacyLockEnabled
+        val next = transform(_settings.value)
+            // What was said while it was locked is never caught up on.
+            .let { if (wasLocked && !it.privacyLockEnabled) it.copy(peopleSinceMillis = now()) else it }
+        // Marked before it's saved, and unmarked only once it is: whatever goes wrong in between, it's locked.
+        if (next.privacyLockEnabled) runCatching { lockMark.createNewFile() }
         // Counted before anyone watching the settings hears of it.
-        _settings.change(settingsFile) { old ->
-            transform(old).also { if (it.privacyLockEnabled && !wasLocked) timesLocked++ }
-                // What was said while it was locked is never caught up on.
-                .let { if (wasLocked && !it.privacyLockEnabled) it.copy(peopleSinceMillis = now()) else it }
+        if (next.privacyLockEnabled && !wasLocked) timesLocked++
+        val written = _settings.change(settingsFile) { next }
+        if (!next.privacyLockEnabled && written) {
+            lockMark.delete()
+            _lockedItself.value = false
         }
-        if (_settings.value.run { clipboardKeep to clipboardPinsExpire } != kept) purgeClipboard()
+        if (next.run { clipboardKeep to clipboardPinsExpire } != kept) purgeClipboard()
     }
 
     fun updateSyncState(transform: (YapSyncState) -> YapSyncState) {
@@ -407,24 +527,31 @@ class YapRepository internal constructor(private val dir: File, private val now:
         val mergedHistory = dictMap.values.sortedByDescending { it.createdAtMillis }.take(200)
         _history.change(historyFile) { mergedHistory }
 
-        // 2. Union ambient turns by ID
-        val turnMap = _turns.value.associateBy { it.id }.toMutableMap()
+        // 2. What it heard that isn't here yet. Under Privacy Lock nothing of what's said around you is kept, whoever heard it.
+        val here = _turns.value.associateBy { it.id }.toMutableMap()
         val forgotten = _forgotten.value
-        for (remote in response.ambientTurns) {
+        val better = HashMap<String, YapTranscriptTurn>()
+        val new = if (_settings.value.privacyLockEnabled) emptyList() else response.ambientTurns.mapNotNull { remote ->
             val at = (remote.timestamp * 1000.0).toLong()
-            if (!turnMap.containsKey(remote.id) && forgotten.none { at in it.from..it.to }) {
-                turnMap[remote.id] = YapTranscriptTurn(
-                    id = remote.id,
-                    speaker = remote.speaker,
-                    text = remote.text,
-                    timestampMillis = (remote.timestamp * 1000.0).toLong(),
-                    source = YapTurnSource.fromWire(remote.source),
-                    soundTags = inferTags(remote.text)
-                )
+            if (remote.text.isBlank() || forgotten.any { at in it.from..it.to }) return@mapNotNull null
+            val speaker = YapTranscriptTurn.macVoice(remote.speaker)
+            here[remote.id]?.let { had ->
+                // It has listened again since, or knows who it was by now. A name you gave stays.
+                val name = if (had.speaker != speaker && had.speaker.endsWith(YapTranscriptTurn.ON_MAC)) speaker else had.speaker
+                if (had.mac && (had.text != remote.text || had.speaker != name)) better[remote.id] = had.copy(text = remote.text, speaker = name, soundTags = inferTags(remote.text))
+                return@mapNotNull null
             }
+            YapTranscriptTurn(
+                id = remote.id,
+                speaker = speaker,
+                text = remote.text,
+                timestampMillis = at,
+                source = YapTurnSource.fromWire(remote.source),
+                soundTags = inferTags(remote.text),
+                mac = true,
+            ).also { here[it.id] = it }
         }
-        val mergedTurns = turnMap.values.sortedBy { it.timestampMillis }.takeLast(TURNS_KEPT)
-        changeTurns { mergedTurns }
+        if (new.isNotEmpty() || better.isNotEmpty()) changeTurns { turns -> kept(turns.map { better[it.id] ?: it } + new) }
 
         // 3. Last-write-wins vocabulary & snippets
         updateSettings { current ->
@@ -487,32 +614,32 @@ class YapRepository internal constructor(private val dir: File, private val now:
     }
 
     /** The one way anything here changes: from what it is now, under the lock, and onto the disk. */
-    private inline fun <reified T> MutableStateFlow<T>.change(file: File, transform: (T) -> T) {
+    private inline fun <reified T> MutableStateFlow<T>.change(file: File, transform: (T) -> T): Boolean =
         synchronized(lock) {
             val updated = transform(value)
             value = updated
             writeJson(file, updated)
         }
-    }
 
     private inline fun <reified T> readJson(file: File): T? {
         if (!file.exists()) return null
         return runCatching { json.decodeFromString<T>(file.readText()) }.getOrNull()
     }
 
-    private inline fun <reified T> writeJson(file: File, value: T) {
-        runCatching {
-            val tmp = File(file.parentFile, "${file.name}.tmp")
-            tmp.writeText(json.encodeToString(value))
-            tmp.renameTo(file)
-        }
-    }
+    /** False if it couldn't be, and what was there before still is. */
+    private inline fun <reified T> writeJson(file: File, value: T): Boolean = runCatching {
+        val tmp = File(file.parentFile, "${file.name}.tmp")
+        tmp.writeText(json.encodeToString(value))
+        tmp.renameTo(file)
+    }.getOrDefault(false)
 
     companion object {
         /** How often expired clips are looked for while Yap is running. */
         const val CLIPBOARD_SWEEP_MS = 10 * 60_000L
         /** Lines of talk that are kept, about a day's worth. The oldest go first. */
         const val TURNS_KEPT = 4_000
+        /** And of what a Mac heard, which goes on listening when you're out: a few days. */
+        const val MAC_TURNS_KEPT = 12_000
         private const val CLOCK_SLACK_MS = 60_000L
     }
 }

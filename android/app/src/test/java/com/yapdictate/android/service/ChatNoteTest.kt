@@ -15,6 +15,15 @@ class ChatNoteTest {
         assertEquals(listOf("one" to false, "two" to true), note.messages.map { it.text to it.mine })
     }
 
+    /** A first name on the message, and the whole one on the chat, which isn't a group. */
+    @Test fun theChatsOwnNameIsUsedIfItsTheirs() {
+        assertEquals("Ana Banerjee", note("Ana Banerjee", lines = arrayOf(line("Ana")))!!.link.title)
+        assertEquals("Ana", note("Ana Banerjee", lines = arrayOf(line("Ana")))!!.sender)
+        assertEquals("another name isn't theirs", "Ana", note("my.account", lines = arrayOf(line("Ana")))!!.link.title)
+        val nameless = note("Ana Banerjee", id = null, lines = arrayOf(line("Ana")))!!
+        assertEquals("known by the name alone, it has to stay one name", ChatLink("chat", "Ana", "Ana"), nameless.link)
+    }
+
     @Test fun withoutAnIdItGoesByTheName() = assertEquals("Ana", note(id = null, lines = arrayOf(line("Ana")))!!.link.key)
 
     @Test fun aGroupIsWithNobody() {
@@ -27,6 +36,13 @@ class ChatNoteTest {
     @Test fun aGroupOfOneNamedAfterThemIsPrivate() {
         assertEquals("Ana", note("Ana", group = true, lines = arrayOf(line("Ana")))!!.link.title)
         assertEquals("Ana", note(null, group = true, lines = arrayOf(line("Ana")))!!.link.title)
+    }
+
+    @Test fun onlyYoursIsOnlyThatInAPrivateChat() {
+        assertEquals(true, Said(null, false, listOf(line(null))).isOnlyYours)
+        assertEquals(false, Said("Trip", true, listOf(line(null))).isOnlyYours)
+        assertEquals(false, Said(null, false, listOf(line("Ana"), line(null))).isOnlyYours)
+        assertEquals(false, Said(null, false, emptyList()).isOnlyYours)
     }
 
     @Test fun onlyYoursSaysNothingAboutWhoItIs() {

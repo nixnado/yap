@@ -74,7 +74,7 @@ internal class LanHttp(
         return usable.minByOrNull { if (it is Inet4Address) 0 else if (it.isLinkLocalAddress) 2 else 1 }
             ?: error(
                 if (tailnet.isNotEmpty()) "\"$name\" is a Tailscale address. Turn Tailscale on on this phone, then try again."
-                else "\"$name\" isn't on your own network. Yap only connects to your Mac over a private network or Tailscale."
+                else "\"$name\" isn't on your own network. alo only connects to your Mac over a private network or Tailscale."
             )
     }
 
@@ -107,7 +107,7 @@ internal class LanHttp(
             val headers = conn.headerFields.entries.filter { it.key != null }.associate { (name, values) -> name.lowercase() to values.joinToString(",") }
             return MacAnswer(status, headers, body)
         } catch (e: ConnectException) {
-            throw IllegalStateException("Couldn't reach your Mac — make sure iPhone Sync is turned ON in Yap on your Mac.", e)
+            throw IllegalStateException("Couldn't reach your Mac — make sure iPhone Sync is turned ON in alo on your Mac.", e)
         } catch (e: SocketTimeoutException) {
             throw IllegalStateException("Timed out reaching your Mac — check that both devices are on the same Wi-Fi or Tailscale.", e)
         } finally {

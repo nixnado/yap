@@ -51,8 +51,8 @@ internal enum class Credit(val title: String, val about: String, val asset: Stri
     Voices("Telling voices apart", "3D-Speaker and sherpa-onnx (Apache 2.0), ONNX Runtime (MIT)", "models/ATTRIBUTION.txt"),
     Libraries("Libraries", "AndroidX, Kotlin, Google Play services, ML Kit and the MIT License", "licenses/LIBRARIES.txt"),
     // These two are the repository's own, copied in by app/build.gradle.kts.
-    Notice("Notices for all of Yap", "Everything Yap is built on, on every device", "licenses/NOTICE"),
-    License("Apache License 2.0", "Yap's own license, and that of much of the above", "licenses/LICENSE"),
+    Notice("Notices for all of alo", "Everything alo is built on, on every device", "licenses/NOTICE"),
+    License("Apache License 2.0", "alo's own license, and that of much of the above", "licenses/LICENSE"),
 }
 
 /** Settings → About & Licenses. */
@@ -66,10 +66,10 @@ internal fun AboutAndLicenses() {
             colors = yapSegmentedItemColors(),
         ) {
             Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Yap for Android", style = MaterialTheme.typography.titleLargeEmphasized)
+                Text("alo for Android", style = MaterialTheme.typography.titleLargeEmphasized)
                 Text("Version ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                 Text(
-                    "Copyright 2026 Raj Sharma. Open source, under the Apache License 2.0. Yap stands on the work of the people below.",
+                    "Copyright 2026 Raj Sharma. Open source, under the Apache License 2.0. alo stands on the work of the people below.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant,
                 )
@@ -135,7 +135,7 @@ private fun CreditCard(credit: Credit, index: Int, count: Int) {
 
 private fun read(context: Context, credit: Credit): String =
     runCatching { context.assets.open(credit.asset).bufferedReader().use { it.readText() } }
-        .fold(::reflow) { "This text is missing from the app. It's at https://github.com/xrehpicx/yap" }
+        .fold(::reflow) { "This text is missing from the app. It's at https://github.com/xrehpicx/alo" }
 
 /** The files are wrapped for a terminal. Joins lines back into paragraphs, so a phone can wrap them itself. */
 internal fun reflow(text: String): String = buildString {

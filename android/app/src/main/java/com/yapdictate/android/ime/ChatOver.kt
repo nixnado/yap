@@ -1,10 +1,22 @@
 package com.yapdictate.android.ime
 
+import com.yapdictate.android.ui.theme.springy
+import androidx.compose.ui.graphics.luminance
+import com.yapdictate.android.ui.theme.LocalFinish
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.translate
+import com.yapdictate.android.ui.theme.carved
+import kotlinx.coroutines.launch
+import com.yapdictate.android.people.rememberAsks
+import com.yapdictate.android.people.litUp
+import com.yapdictate.android.core.AskKind
+import androidx.compose.runtime.rememberCoroutineScope
 import android.text.format.DateUtils
 import android.view.inputmethod.EditorInfo
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -34,11 +46,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ControlCamera
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -90,7 +103,9 @@ import com.yapdictate.android.core.ChatLink
 import com.yapdictate.android.core.YapMessage
 import com.yapdictate.android.core.YapPerson
 import com.yapdictate.android.core.answerThrough
+import com.yapdictate.android.core.YapLook
 import com.yapdictate.android.people.AppIcon
+import com.yapdictate.android.people.PersonFace
 import com.yapdictate.android.people.appName
 import com.yapdictate.android.service.YapHaptic
 import com.yapdictate.android.ui.components.YapMorphBadge
@@ -104,6 +119,8 @@ import kotlin.math.abs
 internal val ChatSpace = 500.dp
 /** This long without a word, and the next one says when it was. */
 private const val PAUSE_MS = 60 * 60_000L
+/** This many of the last messages are in sight anyway. */
+private const val IN_VIEW = 4
 /** About as much as fits in the bar without scrolling. */
 private const val LONG = 120
 
@@ -122,12 +139,16 @@ internal fun ChatOver(ime: YapInputMethodService, bottom: Dp, curve: Float, side
     if (who == null) return
     val density = LocalDensity.current
     val rise = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { rise.animateTo(1f, spring(dampingRatio = 0.76f, stiffness = 460f)) }
     LaunchedEffect(ime.chatLeaving) {
-        if (!ime.chatLeaving) return@LaunchedEffect
-        rise.animateTo(0f, tween(150))
-        ime.chatGone()
+        if (!ime.chatLeaving) {
+            rise.animateTo(1f, springy(dampingRatio = 0.76f, stiffness = 460f))
+            return@LaunchedEffect
+        }
+        rise.animateTo(0f, tween(if (ime.hiding) 190 else 150))
+        if (!ime.hiding) ime.chatGone()
     }
+    // It gives way as you swipe back, and is there again if you think better of it.
+    val lean by animateFloatAsState(ime.leaning, spring(stiffness = 900f), label = "lean")
     var bar by remember { mutableIntStateOf(0) }
     var bubbles by remember { mutableIntStateOf(0) }
     // Everything over the bubbles is still the app's to be touched.
@@ -140,8 +161,11 @@ internal fun ChatOver(ime: YapInputMethodService, bottom: Dp, curve: Float, side
         // Slide along everybody, and it's each one's conversation in turn.
         val shown = ime.dressedFor?.takeIf(ime::canChat) ?: who
         Bubbles(ime, shown, word, onTall = { bubbles = it }, Modifier.fillMaxSize().padding(sides).padding(bottom = with(density) { bar.toDp() }).graphicsLayer {
-            alpha = (rise.value * 1.4f).coerceIn(0f, 1f)
-            translationY = (1f - rise.value).coerceAtLeast(0f) * 36.dp.toPx()
+            alpha = (rise.value * 1.4f).coerceIn(0f, 1f) * (1f - 0.35f * lean)
+            translationY = (1f - rise.value).coerceAtLeast(0f) * 36.dp.toPx() + lean * 30.dp.toPx()
+            transformOrigin = TransformOrigin(0.5f, 1f)
+            scaleX = 1f - 0.06f * lean
+            scaleY = scaleX
         })
         CompositionLocalProvider(LocalWindowInfo provides Focused) {
             val keys = remember(ime) {
@@ -159,7 +183,7 @@ internal fun ChatOver(ime: YapInputMethodService, bottom: Dp, curve: Float, side
             InterceptPlatformTextInput(keys) {
                 MessageBar(
                     ime, who, curve, sides, onWord = { word = it },
-                    Modifier.align(Alignment.BottomCenter).onSizeChanged { bar = it.height }.graphicsLayer { translationY = (1f - rise.value) * size.height }
+                    Modifier.align(Alignment.BottomCenter).onSizeChanged { bar = it.height }.graphicsLayer { translationY = (1f - rise.value * (1f - 0.3f * lean)) * size.height }
                 )
             }
         }
@@ -175,6 +199,16 @@ private fun Bubbles(ime: YapInputMethodService, who: YapPerson, word: String?, o
     val list = remember(who.id) { LazyListState() }
     val since = remember(who.id) { System.currentTimeMillis() }
     val apps = remember(messages) { messages.distinctBy { it.app }.size > 1 }
+    val look = ime.yap.repository.settings.collectAsState().value.look
+    val asks by rememberAsks(who.id, messages, who.settled)
+    // The last few are in front of you already.
+    val open = remember(asks, messages) { messages.takeLast(IN_VIEW).toHashSet().let { near -> asks.filter { it.kind == AskKind.ASKED && !it.answered && it.from !in near } } }
+    val scope = rememberCoroutineScope()
+    /** The one you've been taken to. */
+    var lit by remember(who.id) { mutableStateOf<YapMessage?>(null) }
+    LaunchedEffect(lit) { if (lit != null) { delay(1_600); lit = null } }
+    // Only slid over isn't read.
+    LaunchedEffect(messages, who.id == ime.person?.id) { if (who.id == ime.person?.id && !ime.chatLeaving) ime.yap.people.seen(who.id) }
     LaunchedEffect(messages.size) { if (messages.isNotEmpty() && list.firstVisibleItemIndex < 3) list.animateScrollToItem(0) }
     LaunchedEffect(list) {
         snapshotFlow {
@@ -196,22 +230,35 @@ private fun Bubbles(ime: YapInputMethodService, who: YapPerson, word: String?, o
         item(key = "word") {
             val say = word ?: if (messages.isEmpty()) "What ${who.name} writes from now on shows up here" else null
             if (say != null) Pill(say, Modifier.fillMaxWidth().padding(top = 8.dp))
+            else open.firstOrNull()?.let { ask ->
+                Pill(if (open.size > 1) "${open.size} to answer: ${ask.text}" else "To answer: ${ask.text}", Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    ime.yap.haptics.lightClick()
+                    // The pill itself is the first.
+                    scope.launch { list.animateScrollToItem((messages.size - messages.indexOf(ask.from)).coerceAtLeast(0)); lit = ask.from }
+                }
+            }
         }
         itemsIndexed(messages.asReversed(), key = { i, m -> "${m.atMillis}-${m.app}-${m.mine}-${messages.size - i}" }) { i, m ->
             val before = messages.getOrNull(messages.size - 2 - i)
+            val next = messages.getOrNull(messages.size - i)
+            val moved = apps && before?.app != m.app
             val paused = before == null || m.atMillis - before.atMillis > PAUSE_MS
             // One after another as it opens, and each new one as it comes. Not the old ones you scroll up to.
             val pop = remember { Animatable(if (System.currentTimeMillis() - since < 500 || m.atMillis >= since) 0f else 1f) }
             LaunchedEffect(Unit) {
                 if (pop.value == 1f) return@LaunchedEffect
                 if (m.atMillis < since) delay(minOf(i, 9) * 32L)
-                pop.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 480f))
+                pop.animateTo(1f, springy(dampingRatio = 0.62f, stiffness = 480f))
             }
             Column(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)) {
-                if (paused) Pill(whenSaid(m.atMillis), Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp))
+                // Where you went on in another app, it says which.
+                if (paused || moved) Pill(
+                    listOfNotNull(whenSaid(m.atMillis).takeIf { paused }, appName(ime, m.app).takeIf { moved }).joinToString(" · "), Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp)
+                )
                 Bubble(
-                    m, first = paused || before!!.mine != m.mine || before.app != m.app, showApp = apps,
-                    Modifier.graphicsLayer {
+                    m, first = paused || before!!.mine != m.mine || before.app != m.app,
+                    last = next == null || next.mine != m.mine || next.app != m.app || next.atMillis - m.atMillis > PAUSE_MS, who, look,
+                    Modifier.litUp(lit === m).graphicsLayer {
                         val p = pop.value
                         transformOrigin = TransformOrigin(if (m.mine) 1f else 0f, 1f)
                         scaleX = 0.5f + 0.5f * p
@@ -233,28 +280,31 @@ private fun whenSaid(at: Long): String {
 }
 
 @Composable
-private fun Pill(text: String, modifier: Modifier) {
+private fun Pill(text: String, modifier: Modifier, onClick: (() -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
     Box(modifier, contentAlignment = Alignment.Center) {
-        Surface(shape = RoundedCornerShape(14.dp), color = colors.inverseSurface, contentColor = colors.inverseOnSurface, shadowElevation = 4.dp) {
-            Text(text, Modifier.padding(horizontal = 12.dp, vertical = 5.dp), style = MaterialTheme.typography.labelMedium)
+        Surface(shape = carved(14.dp), color = colors.inverseSurface, contentColor = colors.inverseOnSurface, shadowElevation = 4.dp) {
+            Text(
+                text, (if (onClick == null) Modifier else Modifier.clickable(onClickLabel = "Show it", onClick = onClick)).padding(horizontal = 12.dp, vertical = if (onClick == null) 5.dp else 9.dp),
+                style = MaterialTheme.typography.labelMedium, maxLines = if (onClick == null) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
 
 @Composable
-private fun Bubble(m: YapMessage, first: Boolean, showApp: Boolean, modifier: Modifier) {
+private fun Bubble(m: YapMessage, first: Boolean, last: Boolean, who: YapPerson, look: YapLook, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
-    val shape = if (m.mine) RoundedCornerShape(22.dp, if (first) 22.dp else 7.dp, 7.dp, 22.dp) else RoundedCornerShape(if (first) 22.dp else 7.dp, 22.dp, 22.dp, 7.dp)
+    val shape = if (m.mine) carved(22.dp, if (first) 22.dp else 7.dp, 7.dp, 22.dp) else carved(if (first) 22.dp else 7.dp, 22.dp, 22.dp, 7.dp)
     Row(
         modifier.fillMaxWidth().padding(top = if (first) 8.dp else 3.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp, if (m.mine) Alignment.End else Alignment.Start), verticalAlignment = Alignment.Bottom
     ) {
-        if (showApp && !m.mine) Box(Modifier.width(20.dp)) { if (first) AppIcon(m.app, 20.dp) }
+        // Beside the last of what they wrote, like somebody saying it.
+        if (!m.mine) Box(Modifier.width(30.dp)) { if (last) PersonFace(who, look, m.app, 30.dp) }
         Surface(
-            Modifier.widthIn(max = 280.dp), shape, if (m.mine) colors.primary else colors.surfaceContainerHighest, if (m.mine) colors.onPrimary else colors.onSurface, shadowElevation = 6.dp
+            Modifier.widthIn(max = 280.dp), shape, if (m.mine) colors.primary else if (LocalFinish.current.isFlowing && colors.surface.luminance() > 0.5f) colors.surfaceContainer else colors.surfaceContainerHighest, if (m.mine) colors.onPrimary else colors.onSurface, shadowElevation = 6.dp
         ) { Text(m.text, Modifier.padding(horizontal = 15.dp, vertical = 9.dp), style = MaterialTheme.typography.bodyLarge) }
-        if (showApp && m.mine) Box(Modifier.width(20.dp)) { if (first) AppIcon(m.app, 20.dp) }
     }
 }
 
@@ -278,8 +328,15 @@ private fun MessageBar(ime: YapInputMethodService, who: YapPerson, curve: Float,
         runCatching { focus.requestFocus() }
         snapshotFlow { draft.selection to draft.text.length }.collect { (at, _) -> ime.onNoteCursor(at.min, at.max) }
     }
-    LaunchedEffect(chat, direct) { if (!direct && messages.isNotEmpty()) onWord("Send opens $name. Once ${who.name} writes there, you can answer from here.") }
+    LaunchedEffect(chat, direct) {
+        if (!direct && messages.isNotEmpty()) onWord(
+            if (app.chats.neverReplies(chat)) "$name has no reply button on ${who.name}'s messages, so Send opens it"
+            else "Send opens $name. Once ${who.name} writes there, you can answer from here."
+        )
+    }
 
+    val edge = boardShape(curve)
+    val flows = LocalFinish.current.isFlowing
     fun send() {
         when (ime.sendInChat(who, chat)) {
             YapInputMethodService.Sent.YES, YapInputMethodService.Sent.NOTHING -> Unit
@@ -293,9 +350,8 @@ private fun MessageBar(ime: YapInputMethodService, who: YapPerson, curve: Float,
             .fillMaxWidth()
             .drawBehind {
                 // On under the keyboard's own corners, so the two are one.
-                val round = (EdgeRadius * curve.coerceIn(0f, 1.25f)).toPx()
-                drawRoundRect(colors.surfaceContainer, size = Size(size.width, size.height + EdgeRadius.toPx() * 2), cornerRadius = CornerRadius(round))
-                outwardCurve(colors.surfaceContainer, EdgeRadius.toPx() * (-curve).coerceIn(0f, 1f))
+                translate { drawOutline(edge.createOutline(Size(size.width, size.height + EdgeRadius.toPx() * 2), layoutDirection, this), colors.surfaceContainer) }
+                outwardCurve(colors.surfaceContainer, EdgeRadius.toPx() * (-curve).coerceIn(0f, 1f), flows = flows)
             }
             // Pulled down, it goes back where it came from. It gets to see the finger before the text
             // does, which would take the pull for itself; only a long message has a use for one.
@@ -318,6 +374,7 @@ private fun MessageBar(ime: YapInputMethodService, who: YapPerson, curve: Float,
                     }
                 }
             }
+            .gleam(curve)
             .padding(sides).padding(start = 6.dp, end = 8.dp, top = 9.dp, bottom = 2.dp),
         verticalAlignment = Alignment.Bottom
     ) {
@@ -328,7 +385,7 @@ private fun MessageBar(ime: YapInputMethodService, who: YapPerson, curve: Float,
             },
             contentAlignment = Alignment.Center
         ) {
-            AnimatedContent(chat.app, transitionSpec = { (scaleIn(spring(0.55f, 700f), 0.4f) + fadeIn()) togetherWith (scaleOut(targetScale = 0.4f) + fadeOut()) }, label = "app") { AppIcon(it, 28.dp) }
+            AnimatedContent(chat.app, transitionSpec = { (scaleIn(springy(0.55f, 700f), 0.4f) + fadeIn()) togetherWith (scaleOut(targetScale = 0.4f) + fadeOut()) }, label = "app") { AppIcon(it, 28.dp) }
         }
         BasicTextField(
             state = draft,
@@ -338,12 +395,23 @@ private fun MessageBar(ime: YapInputMethodService, who: YapPerson, curve: Float,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, autoCorrectEnabled = true),
             lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
             decorator = { field ->
-                Box(Modifier.background(colors.surfaceContainerHighest, RoundedCornerShape(22.dp)).padding(horizontal = 16.dp, vertical = 10.dp), contentAlignment = Alignment.CenterStart) {
+                Box(Modifier.background(colors.surfaceContainerHighest, carved(22.dp)).padding(horizontal = 16.dp, vertical = 10.dp), contentAlignment = Alignment.CenterStart) {
                     if (draft.text.isEmpty()) Text("Message ${who.name}", style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     field()
                 }
             }
         )
+        val asked = messages.lastOrNull()?.takeIf { !it.mine }?.text
+        val settings by app.repository.settings.collectAsState()
+        val answering = ime.tricks.reply
+        // What the pad says is in the bar as well, as you'd send it.
+        LaunchedEffect(answering?.text) { if (answering != null && answering.inChat && answering.from?.id == who.id) draft.edit { replace(0, length, answering.text) } }
+        if (settings.tricks.replyPad && asked != null && (draft.text.isEmpty() || answering != null)) Box(
+            Modifier.size(44.dp).clip(CircleShape).clickable(onClickLabel = "Answer with one finger") {
+                if (answering != null) ime.tricks.closeReply() else ime.tricks.answer(asked, who, inChat = true)
+            },
+            contentAlignment = Alignment.Center
+        ) { Icon(if (answering != null) Icons.Rounded.Keyboard else Icons.Rounded.ControlCamera, if (answering != null) "Back to keys" else "Reply Pad", Modifier.size(24.dp), tint = colors.primary) }
         val on by animateColorAsState(if (ready) colors.primary else colors.surfaceContainerHighest, tween(140), label = "send")
         Box(
             Modifier.size(44.dp).clickable(remember { MutableInteractionSource() }, null, enabled = ready || !direct, role = Role.Button, onClick = ::send),

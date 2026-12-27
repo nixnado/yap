@@ -1,8 +1,9 @@
 package com.yapdictate.android.ui.screens
 
+import com.yapdictate.android.ui.theme.springy
+import com.yapdictate.android.ui.theme.carved
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -18,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
@@ -81,7 +81,7 @@ fun HapticsLab(activity: MainActivity) {
             index = 0,
             count = totalItems,
             title = "Haptic feedback",
-            subtitle = "Every moment in Yap has its own Pixel motor feel",
+            subtitle = "Every moment in alo has its own Pixel motor feel",
             checked = settings.hapticFeedbackEnabled,
             onCheckedChange = { v -> repo.updateSettings { it.copy(hapticFeedbackEnabled = v) } },
         )
@@ -188,14 +188,14 @@ private fun GlidePad(onCross: () -> Unit) {
         ) {
             letters.forEachIndexed { i, c ->
                 val on = i == active
-                val scale by animateFloatAsState(if (on) 1.15f else 1f, spring(dampingRatio = 0.5f, stiffness = 2_000f), label = "padKey")
+                val scale by animateFloatAsState(if (on) 1.15f else 1f, springy(dampingRatio = 0.5f, stiffness = 2_000f), label = "padKey")
                 val bg by animateColorAsState(if (on) colors.primary else colors.surfaceBright, label = "padBg")
                 Box(
                     Modifier
                         .weight(1f)
                         .fillMaxHeight()
                         .graphicsLayer { scaleX = scale; scaleY = scale }
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(carved(12.dp))
                         .background(bg),
                     contentAlignment = Alignment.Center
                 ) {
@@ -219,7 +219,7 @@ private fun RatchetStrip(onDetent: (Int) -> Unit) {
             Modifier
                 .fillMaxWidth()
                 .height(52.dp)
-                .clip(RoundedCornerShape(26.dp))
+                .clip(carved(26.dp))
                 .background(if (dragging) colors.primaryContainer else colors.surfaceBright)
                 .pointerInput(Unit) {
                     val step = 12.dp.toPx()
@@ -267,7 +267,7 @@ private fun VoicePad(activity: MainActivity) {
             Text("Feel your voice", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant, modifier = Modifier.weight(1f))
             Switch(settings.voiceHaptics, { v -> app.repository.updateSettings { it.copy(voiceHaptics = v) } })
         }
-        Surface(shape = RoundedCornerShape(24.dp), color = if (listening) colors.primaryContainer else colors.surfaceBright) {
+        Surface(shape = carved(24.dp), color = if (listening) colors.primaryContainer else colors.surfaceBright) {
             Column(Modifier.fillMaxWidth().padding(14.dp)) {
                 YapWaveform(
                     level = level,

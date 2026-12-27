@@ -125,4 +125,46 @@ class AmbientTalkTest {
         assertEquals(CatchUpKind.QUESTION, quotes.first { it.from.id == "c" }.kind)
         assertSame(read[0], AmbientTalk.talks(read).single().lines[0])
     }
+
+    // ---------- a Mac that listens as well ----------
+
+    private fun mac(id: String, seconds: Int, who: String, text: String) = line(id, seconds, who, text).copy(mac = true)
+    private fun ids(talks: List<Talk>) = talks.map { t -> t.lines.map { it.id } }
+
+    /** You're out, and somebody talks at home. */
+    @Test fun twoPlacesAreTwoTalks() {
+        val talks = AmbientTalk.talks(listOf(line("a", 0, "Ana", "one"), mac("x", 20, "Sam", "eins"), line("b", 60, "Ana", "two"), mac("y", 90, "Sam", "zwei")))
+        assertEquals(listOf(listOf("a", "b"), listOf("x", "y")), ids(talks))
+        assertEquals(listOf(Ears.PHONE, Ears.MAC), talks.map { it.ears })
+        val rows = AmbientTalk.rows(talks, listOf(YapMomentBookmark("m", noon + 50_000)), ZoneOffset.UTC).map { it.key }.drop(1)
+        assertEquals("each by itself, and the mark where you were", listOf("talk-$noon", "a", "mark-m", "b", "talk-mac-${noon + 20_000}", "x", "y"), rows)
+    }
+
+    @Test fun oneRoomIsOneTalk() {
+        val heard = Overheard(listOf(line("a", 0, "Ana", "one"), mac("x", 1, "Ana", "One."), mac("y", 90, "Sam", "Two."), line("c", 200, "Ana", "three")), mapOf("a" to "x"))
+        val talk = AmbientTalk.talks(heard).single()
+        assertEquals(listOf("x", "y", "c"), talk.lines.map { it.id })
+        assertEquals(listOf("a"), talk.copies.map { it.id })
+        assertEquals(Ears.BOTH, talk.ears)
+        val later = Overheard(heard.all + line("d", 700, "Ana", "one") + mac("z", 701, "Ana", "One."), heard.copies + ("d" to "z"))
+        assertEquals("what's all copies is still the Mac's talk", listOf("x", "y", "c", "z"), AmbientTalk.talks(later).flatMap { t -> t.lines.map { it.id } })
+    }
+
+    /** What you're in the middle of stays at the end of the page, whatever a sync brings. */
+    @Test fun theTalkYoureInComesLast() {
+        val turns = listOf(line("a", 0, "Ana", "one"), mac("x", 30, "Sam", "eins"))
+        assertEquals(listOf(listOf("a"), listOf("x")), ids(AmbientTalk.talks(Overheard(turns))))
+        val live = AmbientTalk.talks(Overheard(turns), since = noon - 1_000)
+        assertEquals(listOf(listOf("x"), listOf("a")), ids(live))
+        assertEquals("a", AmbientTalk.rows(live, emptyList(), ZoneOffset.UTC).last().key)
+        assertEquals("not one from before you began", "x", AmbientTalk.talks(Overheard(turns), since = noon + 5_000).last().lines.last().id)
+    }
+
+    @Test fun aDayBeginsOnceThoughTwoTalksCrossMidnight() {
+        val late = 12 * 3_600 - 60
+        val talks = AmbientTalk.talks((0..3).map { line("a$it", late + it * 40, "Ana", "word $it") } + (0..3).map { mac("x$it", late + 5 + it * 40, "Sam", "wort $it") })
+        val rows = AmbientTalk.rows(talks, emptyList(), ZoneOffset.UTC)
+        assertEquals(2, rows.count { it is AmbientRow.Day })
+        assertEquals(rows.size, rows.map { it.key }.toSet().size)
+    }
 }

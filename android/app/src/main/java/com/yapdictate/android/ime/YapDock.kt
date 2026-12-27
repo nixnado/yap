@@ -1,11 +1,12 @@
 package com.yapdictate.android.ime
 
+import com.yapdictate.android.ui.theme.springy
+import com.yapdictate.android.ui.theme.LocalFinish
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -62,11 +63,13 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.yapdictate.android.core.YapPerson
 import com.yapdictate.android.people.PersonBadge
+import com.yapdictate.android.people.ShapeBadge
 import com.yapdictate.android.service.YapHaptic
 import com.yapdictate.android.speech.DictationState
 import com.yapdictate.android.ui.components.YapMorphBadge
@@ -169,12 +172,12 @@ internal fun Dock(
                     fun slotAt(x: Float) = (x / size.width * SLOTS).toInt().coerceIn(0, SLOTS - 1)
                     var held: HeldRow? = null
                     fun name(slot: Int) = onLabel(
-                        DockLabel(shown[slot]?.label ?: "Talk", origin.x + size.width / SLOTS.toFloat() * (slot + 0.5f))
+                        DockLabel(ime.wrote(shown[slot])?.let { "Answer ${it.name}" } ?: ime.unknown(shown[slot])?.let { "Who is $it?" } ?: shown[slot]?.label ?: "Talk", origin.x + size.width / SLOTS.toFloat() * (slot + 0.5f))
                     )
                     touch.x = down.position.x
                     touch.slot = slotAt(down.position.x)
                     ime.haptic()
-                    val rise = scope.launch { lift.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 1_100f)) }
+                    val rise = scope.launch { lift.animateTo(1f, springy(dampingRatio = 0.6f, stiffness = 1_100f)) }
                     // Held still, it tells you its name. Emoji and People have something better.
                     val telling = scope.launch {
                         val row = rowOf(touch.slot)
@@ -249,7 +252,7 @@ internal fun Dock(
                     .then(
                         if (tool == null) Modifier.clearAndSetSemantics { }
                         else Modifier.clearAndSetSemantics {
-                            contentDescription = tool.label
+                            contentDescription = ime.wrote(tool)?.let { "${tool.label}, ${it.name} has written" } ?: ime.unknown(tool)?.let { "Who is $it?" } ?: tool.label
                             onClick { use(slot); true }
                         }
                     ),
@@ -274,8 +277,14 @@ internal fun Dock(
                     scaleY = s
                 }
                 val who = if (tool == DockTool.People) ime.person ?: ime.asking else null
-                if (who == null) Icon(tool.icon, null, Modifier.size(22.dp).then(moves), tint = ink)
-                else WhoBadge(ime, who, asking = ime.person == null, moves)
+                // Bigger than what's in it, so that nothing's cut off while it fades.
+                Box(Modifier.size(44.dp).then(moves), contentAlignment = Alignment.Center) {
+                    val stranger = ime.stranger.takeIf { tool == DockTool.People }
+                    if (who == null && stranger != null) Box(Modifier.nods(stranger.key, true, faint = false)) { StrangerBadge(stranger, 28.dp) }
+                    else if (who == null) Icon(tool.icon, null, Modifier.size(22.dp), tint = ink)
+                    else WhoBadge(ime, who, asking = ime.person == null, Modifier)
+                    if (tool == DockTool.People) WroteBadge(ime, 17.dp, Modifier.align(Alignment.TopEnd).offset(x = (-1).dp, y = 1.dp))
+                }
             }
         }
     }
@@ -285,24 +294,68 @@ internal fun Dock(
 @Composable
 private fun WhoBadge(ime: YapInputMethodService, who: YapPerson, asking: Boolean, modifier: Modifier) {
     val settings by ime.yap.repository.settings.collectAsState()
+    PersonBadge(who, settings.look, 28.dp, modifier.nods(who.id, asking))
+}
+
+/** Moves a little, three times, to be noticed. */
+@Composable
+private fun Modifier.nods(who: String, asking: Boolean, faint: Boolean = asking): Modifier {
     val nod = remember { Animatable(0f) }
-    LaunchedEffect(who.id, asking) {
+    LaunchedEffect(who, asking) {
         if (!asking) return@LaunchedEffect
         repeat(3) {
             nod.animateTo(1f, tween(260))
-            nod.animateTo(0f, spring(dampingRatio = 0.35f, stiffness = 500f))
+            nod.animateTo(0f, springy(dampingRatio = 0.35f, stiffness = 500f))
             delay(500)
         }
     }
-    PersonBadge(
-        who, settings.look, 28.dp,
-        modifier.graphicsLayer {
-            scaleX = 1f + 0.16f * nod.value
-            scaleY = scaleX
-            rotationZ = -14f * nod.value
-            alpha = if (asking) 0.72f + 0.28f * nod.value else 1f
+    return graphicsLayer {
+        scaleX = 1f + 0.16f * nod.value
+        scaleY = scaleX
+        rotationZ = -14f * nod.value
+        alpha = if (faint) 0.72f + 0.28f * nod.value else 1f
+    }
+}
+
+/** Who the chat is with that's nobody's yet. */
+private fun YapInputMethodService.unknown(tool: DockTool?): String? = if (tool == DockTool.People && person == null && asking == null) stranger?.title else null
+
+private fun YapInputMethodService.wrote(tool: DockTool?): YapPerson? = if (tool == DockTool.People) waiting.firstOrNull() else null
+
+/**
+ * Whoever has written since you last looked, small, on the corner of the button that takes you to
+ * them. It knocks again each time they write. On their own badge it says how much there is instead.
+ */
+@Composable
+internal fun WroteBadge(ime: YapInputMethodService, size: Dp, modifier: Modifier = Modifier) {
+    val settings by ime.yap.repository.settings.collectAsState()
+    val now = ime.waiting.firstOrNull()
+    // Held on to while it goes.
+    var shown by remember { mutableStateOf(now) }
+    val pop = remember { Animatable(0f) }
+    LaunchedEffect(now?.id, now?.wroteAtMillis) {
+        if (now == null) {
+            pop.animateTo(0f, tween(130))
+            shown = null
+            return@LaunchedEffect
         }
-    )
+        if (shown?.id != now.id) pop.snapTo(0f)
+        shown = now
+        if (pop.value > 0.5f) pop.animateTo(1.45f, tween(110))
+        pop.animateTo(1f, springy(dampingRatio = 0.42f, stiffness = 480f))
+    }
+    val who = (now ?: shown) ?: return
+    Box(
+        modifier.graphicsLayer {
+            scaleX = pop.value
+            scaleY = pop.value
+            rotationZ = (1f - pop.value) * 40f
+        },
+        contentAlignment = Alignment.Center
+    ) {
+        ShapeBadge(who.shape, MaterialTheme.colorScheme.surfaceContainer, size + 4.dp)
+        PersonBadge(who, settings.look, size, text = who.waiting.takeIf { who.id == (ime.person ?: ime.asking)?.id && it > 0 }?.let { if (it > 9) "9+" else "$it" })
+    }
 }
 
 /** 1 right under the finger, falling off over the slots beside it. */
@@ -329,6 +382,9 @@ internal fun MicButton(ime: YapInputMethodService, centred: Boolean, touch: Dock
     val activeVoice = speechState is DictationState.Listening || speechState is DictationState.Finishing
     var pressed by remember { mutableStateOf(false) }
     val lit = pressed || activeVoice || (centred && touch.slot == MIC)
+    // In alo Originals one key has the ribbon: Enter where it does something, and otherwise this one.
+    val finish = LocalFinish.current
+    val leads = finish.isFlowing && ime.field.actionLabel == EnterAction.Newline
     val scale by animateFloatAsState(if (lit) 1.16f else 1f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "mic")
     val size by animateDpAsState(if (centred) 44.dp else 40.dp, MaterialTheme.motionScheme.fastSpatialSpec(), label = "micSize")
     val back by animateColorAsState(
@@ -337,7 +393,7 @@ internal fun MicButton(ime: YapInputMethodService, centred: Boolean, touch: Dock
         label = "micBack",
     )
     val ink by animateColorAsState(
-        if (lit) colors.onPrimary else if (centred) colors.onPrimaryContainer else colors.onSecondaryContainer,
+        if (lit) (if (finish.isFlowing) finish.onRibbon else colors.onPrimary) else if (leads) finish.onRibbon else if (finish.isFlowing) colors.primary else if (centred) colors.onPrimaryContainer else colors.onSecondaryContainer,
         MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "micInk",
     )
@@ -364,8 +420,9 @@ internal fun MicButton(ime: YapInputMethodService, centred: Boolean, touch: Dock
     ) {
         YapMorphBadge(
             from = MaterialShapes.Circle,
-            to = MaterialShapes.SoftBurst,
+            to = if (LocalFinish.current.isFlowing) MaterialShapes.Cookie9Sided else MaterialShapes.SoftBurst,
             morphed = lit,
+            ribbon = lit || leads,
             containerColor = back,
             size = size,
             rotateDegrees = 32f,

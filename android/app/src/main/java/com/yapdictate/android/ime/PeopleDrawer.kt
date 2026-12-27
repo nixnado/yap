@@ -1,5 +1,6 @@
 package com.yapdictate.android.ime
 
+import com.yapdictate.android.ui.theme.carved
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -24,9 +25,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Group
@@ -59,7 +60,8 @@ import com.yapdictate.android.core.NoteText
 import com.yapdictate.android.core.YapLook
 import com.yapdictate.android.core.YapPerson
 import com.yapdictate.android.notes.notePaper
-import com.yapdictate.android.people.AppIcon
+import com.yapdictate.android.people.PersonFace
+import com.yapdictate.android.people.CountBadge
 import com.yapdictate.android.people.PersonBadge
 import com.yapdictate.android.people.ShapeBadge
 import com.yapdictate.android.ui.theme.isDark
@@ -110,7 +112,12 @@ internal fun PeopleDrawer(ime: YapInputMethodService) {
     val who = ime.person
     if (settings.privacyLockEnabled) return EmptyDrawerState(Icons.Rounded.Lock, "Privacy Lock is on", "Turn it off in Settings to see your people here.")
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val whose = rememberWhose(ime)
+    val list = rememberLazyListState()
+    // A list stays with what it was showing, so what comes in at the top would be out of sight.
+    LaunchedEffect(whose?.let { it::class }) { if (whose != null && whose !is Whose.Loose) list.animateScrollToItem(0) }
+    LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (whose != null && whose !is Whose.Loose) item(key = "whose") { WhoseCard(ime, whose) }
         item(key = "who") {
             LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally)) {
                 if (people.isNotEmpty()) item(key = "nobody") {
@@ -119,7 +126,12 @@ internal fun PeopleDrawer(ime: YapInputMethodService) {
                     }
                 }
                 items(people, key = { it.id }) { p ->
-                    Face(p.name, p.id == who?.id, onClick = { ime.pickPerson(p.takeIf { it.id != ime.person?.id }) }) { PersonBadge(p, settings.look, 44.dp) }
+                    Face(p.name, p.id == who?.id, onClick = { ime.pickPerson(p.takeIf { it.id != ime.person?.id }) }) {
+                        Box {
+                            PersonBadge(p, settings.look, 44.dp)
+                            CountBadge(p.waiting, Modifier.align(Alignment.TopEnd))
+                        }
+                    }
                 }
                 item(key = "add") {
                     Face("Add", false, onClick = { ime.openPeople() }) {
@@ -128,7 +140,8 @@ internal fun PeopleDrawer(ime: YapInputMethodService) {
                 }
             }
         }
-        if (people.isEmpty()) item(key = "none") {
+        if (whose is Whose.Loose) item(key = "loose") { WhoseCard(ime, whose) }
+        if (people.isEmpty() && whose == null) item(key = "none") {
             Text(
                 "Add someone, and the keyboard takes on their colours when you write to them, with your notes and quick replies for them.",
                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp)
@@ -151,7 +164,7 @@ internal fun PeopleDrawer(ime: YapInputMethodService) {
             }
             items(snippets, key = { "s" + it.id }) { s ->
                 Surface(
-                    onClick = { ime.pasteClip(s.expansion, consumeFresh = false) }, shape = RoundedCornerShape(18.dp), color = colors.surfaceContainerHigh,
+                    onClick = { ime.pasteClip(s.expansion, consumeFresh = false) }, shape = carved(18.dp), color = colors.surfaceContainerHigh,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)
                 ) {
                     Column(Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
@@ -168,7 +181,7 @@ internal fun PeopleDrawer(ime: YapInputMethodService) {
 private fun Face(name: String, chosen: Boolean, onClick: () -> Unit, badge: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Column(
-        Modifier.width(62.dp).clip(RoundedCornerShape(18.dp)).background(if (chosen) colors.surfaceContainerHighest else colors.surfaceContainer)
+        Modifier.width(62.dp).clip(carved(18.dp)).background(if (chosen) colors.surfaceContainerHighest else colors.surfaceContainer)
             .clickable(onClick = onClick).semantics { selected = chosen }.padding(vertical = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -201,7 +214,7 @@ private fun TheirNotes(ime: YapInputMethodService, who: YapPerson) {
         all.filter { it.person == who.id }.forEach { note ->
             val paper = notePaper(note.paper)
             val title = NoteText.title(note.text).ifEmpty { "Empty note" }
-            Surface(onClick = { ime.openTheirNote(note.id) }, shape = RoundedCornerShape(16.dp), color = paper.sheet, modifier = Modifier.width(132.dp).height(52.dp)) {
+            Surface(onClick = { ime.openTheirNote(note.id) }, shape = carved(16.dp), color = paper.sheet, modifier = Modifier.width(132.dp).height(52.dp)) {
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 7.dp)) {
                     Text(title, style = MaterialTheme.typography.labelLarge, color = paper.ink.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
@@ -211,7 +224,7 @@ private fun TheirNotes(ime: YapInputMethodService, who: YapPerson) {
                 }
             }
         }
-        Surface(onClick = { ime.openTheirNote(null) }, shape = RoundedCornerShape(16.dp), color = colors.surfaceContainerHigh, modifier = Modifier.height(52.dp)) {
+        Surface(onClick = { ime.openTheirNote(null) }, shape = carved(16.dp), color = colors.surfaceContainerHigh, modifier = Modifier.height(52.dp)) {
             Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Add, null, Modifier.size(18.dp), tint = colors.primary)
                 Text("Note about ${who.name}", Modifier.padding(start = 6.dp).widthIn(max = 200.dp), style = MaterialTheme.typography.labelLarge, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -225,15 +238,16 @@ private fun TheirNotes(ime: YapInputMethodService, who: YapPerson) {
 private fun LastSaid(ime: YapInputMethodService, who: YapPerson) {
     val messages by remember(who.id) { ime.yap.people.messages(who.id) }.collectAsState()
     if (messages.isEmpty()) return
+    val look = ime.yap.repository.settings.collectAsState().value.look
     val colors = MaterialTheme.colorScheme
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = 10.dp).clip(RoundedCornerShape(18.dp)).background(colors.surfaceContainerHigh)
+        Modifier.fillMaxWidth().padding(horizontal = 10.dp).clip(carved(18.dp)).background(colors.surfaceContainerHigh)
             .clickable(onClickLabel = "All of it") { if (ime.canChat(who)) ime.openChat() else ime.openPeople(who.id) }.padding(horizontal = 12.dp, vertical = 9.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         messages.takeLast(2).forEach { m ->
             Row(verticalAlignment = Alignment.CenterVertically) {
-                AppIcon(m.app, 15.dp)
+                Box(Modifier.width(20.dp)) { if (!m.mine) PersonFace(who, look, m.app, 20.dp) }
                 Text(
                     if (m.mine) "You: ${m.text}" else m.text, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodySmall,
                     color = if (m.mine) colors.onSurfaceVariant else colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis

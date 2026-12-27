@@ -1,5 +1,6 @@
 package com.yapdictate.android.ui.screens
 
+import com.yapdictate.android.ui.theme.carved
 import android.Manifest
 import android.os.Build
 import androidx.compose.foundation.clickable
@@ -13,7 +14,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material3.Button
@@ -111,7 +111,7 @@ internal fun SharedMeetingSheet(activity: MainActivity, onClose: () -> Unit) {
                     Spacer(Modifier.height(16.dp))
                     OutlinedTextField(
                         name, { name = it }, label = { Text("Your name") }, singleLine = true,
-                        shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()
+                        shape = carved(20.dp), modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
@@ -137,7 +137,7 @@ internal fun SharedMeetingSheet(activity: MainActivity, onClose: () -> Unit) {
                     Spacer(Modifier.height(12.dp))
                     s.phones.forEach { phone ->
                         Surface(
-                            onClick = { link.connect(phone) }, shape = RoundedCornerShape(20.dp),
+                            onClick = { link.connect(phone) }, shape = carved(20.dp),
                             color = colors.secondaryContainer, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
                         ) {
                             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {

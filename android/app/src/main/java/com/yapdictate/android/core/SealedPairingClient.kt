@@ -100,10 +100,10 @@ internal class SealedPairingClient(private val send: (MacRequest) -> MacAnswer) 
         const val APPROVAL_MS = 75_000
         const val WRONG_PIN = "That PIN didn't match or has expired. Check it on your Mac, or choose Pair iPhone there for a new one."
         const val NO_CODE = "Your Mac isn't showing a PIN, or it has expired. Choose Pair iPhone there for a new one."
-        const val OLDER_MAC = "This Mac has an older Yap that can't encrypt pairing."
+        const val OLDER_MAC = "This Mac has an older alo that can't encrypt pairing."
         const val OLDER_PHONE = "This phone's Android is too old to encrypt pairing."
         const val DECLINED_HERE = "Not paired. The number has to be the same on your phone and your Mac."
         const val DECLINED_THERE = "The pairing wasn't approved on your Mac. Choose Pair iPhone there to try again."
-        const val NOT_AN_ANSWER = "Your Mac's answer made no sense to Yap. Update Yap on both, then try again."
+        const val NOT_AN_ANSWER = "Your Mac's answer made no sense to alo. Update alo on both, then try again."
     }
 }

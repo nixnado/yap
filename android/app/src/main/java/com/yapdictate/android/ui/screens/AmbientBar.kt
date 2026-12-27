@@ -1,7 +1,8 @@
 package com.yapdictate.android.ui.screens
 
+import com.yapdictate.android.ui.theme.springy
+import com.yapdictate.android.ui.theme.LocalFinish
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -63,6 +64,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.yapdictate.android.YapApplication
+import com.yapdictate.android.core.voice
 import com.yapdictate.android.core.Reach
 import com.yapdictate.android.core.Talk
 import com.yapdictate.android.service.YapHaptic
@@ -103,7 +105,7 @@ internal fun AmbientBar(
     var over by remember { mutableIntStateOf(-1) }
     /** How wide the row is. The button is at its start, so a finger's place on one is its place on the other. */
     var across by remember { mutableFloatStateOf(1f) }
-    val roll by animateFloatAsState(if (out) 1f else 0f, spring(dampingRatio = 0.74f, stiffness = 620f), label = "roll")
+    val roll by animateFloatAsState(if (out) 1f else 0f, springy(dampingRatio = 0.74f, stiffness = 620f), label = "roll")
     val choose by rememberUpdatedState(onCatchUp)
     val has by rememberUpdatedState(talk != null)
 
@@ -193,8 +195,8 @@ private fun Pill(label: String, icon: ImageVector, low: Boolean, modifier: Modif
             if (!low) Text(label, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.titleSmallEmphasized, maxLines = 1)
         }
     }
-    if (onClick == null) Surface(modifier, CircleShape, colors.surfaceContainerHigh, colors.onSurface, shadowElevation = 8.dp, content = inside)
-    else Surface(onClick, modifier, shape = CircleShape, color = colors.surfaceContainerHigh, contentColor = colors.onSurface, shadowElevation = 8.dp, content = inside)
+    if (onClick == null) Surface(modifier, CircleShape, colors.surfaceContainerHigh, colors.onSurface, shadowElevation = if (LocalFinish.current.isFlowing) 2.dp else 8.dp, content = inside)
+    else Surface(onClick, modifier, shape = CircleShape, color = colors.surfaceContainerHigh, contentColor = colors.onSurface, shadowElevation = if (LocalFinish.current.isFlowing) 2.dp else 8.dp, content = inside)
 }
 
 /** How much was said in that time, over the finger and never off the edge. [at] is how far along the row. */
@@ -203,7 +205,7 @@ private fun Pill(label: String, icon: ImageVector, low: Boolean, modifier: Modif
 private fun Covers(talk: Talk, how: Reach, at: Float) {
     val colors = MaterialTheme.colorScheme
     val said = remember(talk, how) { talk.last(how) }
-    val voices = remember(said) { said.distinctBy { it.speaker }.size }
+    val voices = remember(said) { said.distinctBy { it.voice }.size }
     Box(Modifier.fillMaxWidth().layout { inside, limits ->
         val bubble = inside.measure(Constraints(maxWidth = limits.maxWidth))
         layout(limits.maxWidth, bubble.height) { bubble.place((limits.maxWidth * at - bubble.width / 2f).roundToInt().coerceIn(0, limits.maxWidth - bubble.width), -66.dp.roundToPx()) }
@@ -221,7 +223,7 @@ private fun Covers(talk: Talk, how: Reach, at: Float) {
 @Composable
 private fun RowScope.Choice(i: Int, how: Reach, roll: Float, on: Boolean) {
     val colors = MaterialTheme.colorScheme
-    val lift by animateFloatAsState(if (on) 1f else 0f, spring(dampingRatio = 0.6f, stiffness = 900f), label = "lift")
+    val lift by animateFloatAsState(if (on) 1f else 0f, springy(dampingRatio = 0.6f, stiffness = 900f), label = "lift")
     Box(
         Modifier.weight(1f).fillMaxHeight().graphicsLayer {
             // Out of the button, one after another.
@@ -238,7 +240,7 @@ private fun RowScope.Choice(i: Int, how: Reach, roll: Float, on: Boolean) {
                 scaleY = 1f + 0.22f * lift
                 translationY = -7.dp.toPx() * lift
             },
-            CircleShape, if (on) colors.primary else colors.surfaceContainerHigh, if (on) colors.onPrimary else colors.onSurface, shadowElevation = 8.dp
+            CircleShape, if (on) colors.primary else colors.surfaceContainerHigh, if (on) colors.onPrimary else colors.onSurface, shadowElevation = if (LocalFinish.current.isFlowing) 2.dp else 8.dp
         ) { Box(contentAlignment = Alignment.Center) { Text(how.label, style = MaterialTheme.typography.titleSmallEmphasized, maxLines = 1) } }
     }
 }

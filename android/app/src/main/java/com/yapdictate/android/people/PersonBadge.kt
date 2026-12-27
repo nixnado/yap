@@ -1,9 +1,11 @@
 package com.yapdictate.android.people
 
+import com.yapdictate.android.ui.theme.LocalFinish
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Badge
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialShapes
@@ -53,15 +55,25 @@ internal fun personColors(person: YapPerson, look: YapLook): ColorScheme {
     return remember(theme, look, dark) { yapColorScheme(context, look.copy(mode = theme), dark) }
 }
 
-/** Their initial, on a shape and in colours of their own. */
+/** Their initial, or [text], on a shape and in colours of their own. */
 @Composable
-fun PersonBadge(person: YapPerson, look: YapLook, size: Dp, modifier: Modifier = Modifier) {
+fun PersonBadge(person: YapPerson, look: YapLook, size: Dp, modifier: Modifier = Modifier, text: String? = null) {
     val colors = personColors(person, look)
     ShapeBadge(person.shape, colors.primary, size, modifier) {
         // A letter keeps its place in the shape whatever size you read at.
-        val px = with(LocalDensity.current) { (size * 0.44f).toSp() }
-        Text(person.initial, style = MaterialTheme.typography.titleMedium.copy(fontSize = px, lineHeight = px), fontWeight = FontWeight.ExtraBold, color = colors.onPrimary, maxLines = 1)
+        val px = with(LocalDensity.current) { (size * if (size < 20.dp) 0.6f else 0.44f).toSp() }
+        Text(text ?: person.initial, style = MaterialTheme.typography.titleMedium.copy(fontSize = px, lineHeight = px), fontWeight = FontWeight.ExtraBold, color = colors.onPrimary, maxLines = 1)
     }
+}
+
+/** How much someone has written that you haven't seen, as a dot with a number in it. */
+@Composable
+internal fun CountBadge(count: Int, modifier: Modifier = Modifier) {
+    if (count <= 0) return
+    val colors = MaterialTheme.colorScheme
+    // What the flick is for.
+    val finish = LocalFinish.current
+    Badge(modifier, containerColor = if (finish.isFlowing) finish.flick else colors.error, contentColor = if (finish.isFlowing) finish.onFlick else colors.onError) { Text(if (count > 99) "99+" else "$count") }
 }
 
 @Composable

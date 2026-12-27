@@ -171,7 +171,7 @@ data class DiscoveredMac(
 /** Android 17+ silently drops LAN traffic from apps that lack ACCESS_LOCAL_NETWORK. */
 const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
 internal const val LOCAL_NETWORK_BLOCKED =
-    "Android is blocking Yap from your Wi-Fi network. Allow \"Nearby devices\" for Yap, then try again."
+    "Android is blocking alo from your Wi-Fi network. Allow \"Nearby devices\" for alo, then try again."
 
 /** Whether reaching [host] counts as local-network access. VPN addresses (Tailscale) don't. */
 fun isLocalNetworkHost(host: String): Boolean {
@@ -182,6 +182,11 @@ fun isLocalNetworkHost(host: String): Boolean {
     if (o.size != 4) return false
     return o[0] == 10 || (o[0] == 172 && o[1] in 16..31) || (o[0] == 192 && o[1] == 168) || (o[0] == 169 && o[1] == 254)
 }
+
+@Serializable
+private data class MacVoicesAnswer(val records: List<MacVoiceRecord>)
+/** The Mac merges what it's sent with what it has, so an empty list changes nothing there. */
+private const val VOICES_PLEASE = """{"records":[],"selfProfiles":true}"""
 
 @Serializable
 private data class YapSyncErrorBody(val error: String = "")
@@ -413,7 +418,7 @@ class YapMacSyncClient(
             runCatching {
                 val answer = transport.sendOpen(MacRequest("GET", SealedTransport.PING_PATH), host, port)
                 val ping = json.decodeFromString<YapSyncPing>(textOf(answer))
-                require(ping.isYap) { "Host is not running Yap." }
+                require(ping.isYap) { "Host is not running alo." }
                 ping
             }
         }
@@ -460,14 +465,14 @@ class YapMacSyncClient(
                 lastSyncedAtSeconds = null, lastErrorMessage = null,
             )
         }
-        if (!saved) throw MacSyncException("Yap couldn't save the pairing. Check this phone's free storage, then pair again.")
+        if (!saved) throw MacSyncException("alo couldn't save the pairing. Check this phone's free storage, then pair again.")
         return paired
     }
 
     /** As a Mac from before knows it: the PIN goes out and the token comes back for anyone to read. */
     private suspend fun pairInTheClear(host: String, port: Int, pin: String): YapSyncPairResponse = withContext(Dispatchers.IO) {
         // No network of yours, just whoever is close by.
-        if (lan.locate(host).isLinkLocalAddress) throw MacSyncException("Yap only pairs without encryption on your own Wi-Fi or Tailscale. Update Yap on your Mac to pair with it here.")
+        if (lan.locate(host).isLinkLocalAddress) throw MacSyncException("alo only pairs without encryption on your own Wi-Fi or Tailscale. Update alo on your Mac to pair with it here.")
         val req = YapSyncPairRequest(pin = pin, deviceName = deviceName, deviceId = repository.syncState.value.deviceId)
         val answer = transport.sendOpen(MacRequest("POST", "/v1/pair", json.encodeToString(req).toByteArray()), host, port)
         val resp = json.decodeFromString<YapSyncPairResponse>(textOf(answer, refused = SealedPairingClient.WRONG_PIN))
@@ -486,7 +491,25 @@ class YapMacSyncClient(
         resp
     }
 
-    suspend fun syncNow(full: Boolean = false): Result<YapSyncResponse> =
+    /** Fetches what's new without a word of it on screen, whether it works or not. True if the Mac answered. */
+    suspend fun syncQuietly(): Boolean = if (_activity.value == SyncActivity.Syncing) false else sync(full = false, quiet = true).isSuccess
+
+    /**
+     * Whose voices the Mac knows, by name. Nothing about this phone's people or chats is said to it:
+     * the list it's sent is empty. Only asked when both of you encrypt.
+     */
+    internal suspend fun voices(): Result<List<MacVoiceRecord>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val state = repository.syncState.value
+            check(state.isSealed) { "Your Mac doesn't encrypt yet." }
+            val request = MacRequest("POST", "/v1/sync/voiceprints", VOICES_PLEASE.toByteArray(), SYNC_VERSION_HEADERS, readTimeoutMs = 10_000)
+            json.decodeFromString<MacVoicesAnswer>(textOf(transport.send(request, checkNotNull(state.token), checkNotNull(state.host), state.port))).records
+        }
+    }
+
+    suspend fun syncNow(full: Boolean = false): Result<YapSyncResponse> = sync(full, quiet = false)
+
+    private suspend fun sync(full: Boolean, quiet: Boolean): Result<YapSyncResponse> =
         withContext(Dispatchers.IO) {
             val state = repository.syncState.value
             val host = state.host
@@ -494,7 +517,7 @@ class YapMacSyncClient(
             if (host.isNullOrBlank() || token.isNullOrBlank()) {
                 return@withContext Result.failure(IllegalStateException("Not paired with a Mac."))
             }
-            _activity.value = SyncActivity.Syncing
+            if (!quiet) _activity.value = SyncActivity.Syncing
             val result = runCatching {
                 val settings = repository.settings.value
                 val payload = YapSyncPayload(
@@ -535,7 +558,9 @@ class YapMacSyncClient(
                 repository.mergeSyncResponse(resp)
                 resp
             }
-            _activity.value = result.fold(
+            // It did work, so what went wrong before is over.
+            if (quiet) { if (result.isSuccess && _activity.value is SyncActivity.Failed) _activity.value = SyncActivity.Idle }
+            else _activity.value = result.fold(
                 onSuccess = { SyncActivity.Idle },
                 onFailure = { err ->
                     val msg = err.message ?: "Couldn't reach Mac"
@@ -619,7 +644,7 @@ class YapMacSyncClient(
                 // Paired again in the meantime: this key is history.
                 if (SealedSync.Keys(token).name != keyName) return
                 if (!repository.keepSealed(token, keyName)) {
-                    throw MacSyncException("Yap couldn't save that your Mac encrypts, so nothing was sent. Check this phone's free storage.")
+                    throw MacSyncException("alo couldn't save that your Mac encrypts, so nothing was sent. Check this phone's free storage.")
                 }
             }
         }

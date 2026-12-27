@@ -1,5 +1,7 @@
 package com.yapdictate.android.ui.components
 
+import com.yapdictate.android.ui.theme.LocalFinish
+import com.yapdictate.android.ui.theme.carved
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -109,8 +111,8 @@ fun <T> YapConnectedButtonGroup(
                         shapes = when {
                             items.size == 1 -> ToggleButtonShapes(
                                 shape = RoundedCornerShape(50),
-                                pressedShape = RoundedCornerShape(14.dp),
-                                checkedShape = RoundedCornerShape(14.dp),
+                                pressedShape = carved(14.dp),
+                                checkedShape = carved(14.dp),
                             )
                             index == 0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
                             index == items.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
@@ -286,11 +288,11 @@ fun YapSegmentedNavRow(
             Box(
                 Modifier
                     .size(40.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(iconBg),
+                    .clip(carved(14.dp))
+                    .background(if (LocalFinish.current.isFlowing) MaterialTheme.colorScheme.primaryContainer else iconBg),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(icon, null, Modifier.size(20.dp), tint = iconFg)
+                Icon(icon, null, Modifier.size(20.dp), tint = if (LocalFinish.current.isFlowing) MaterialTheme.colorScheme.primary else iconFg)
             }
         },
         supportingContent = { Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -370,8 +372,11 @@ fun YapMorphBadge(
     size: Dp,
     modifier: Modifier = Modifier,
     rotateDegrees: Float = 28f,
+    /** Has the ribbon in alo Originals, whatever [containerColor] is. */
+    ribbon: Boolean = false,
     content: @Composable () -> Unit,
 ) {
+    val finish = LocalFinish.current
     val morph = remember(from, to) { Morph(from, to) }
     val progress by animateFloatAsState(
         targetValue = if (morphed) 1f else 0f,
@@ -398,7 +403,7 @@ fun YapMorphBadge(
                 translate(-0.5f, -0.5f)
             }
             path.transform(m)
-            drawPath(path, bg)
+            if (ribbon && finish.isFlowing) drawPath(path, finish.ribbonOver(this.size)) else drawPath(path, bg)
         }
         content()
     }
@@ -553,6 +558,7 @@ fun YapLiveWordmark(
     style: TextStyle = MaterialTheme.typography.displayMedium,
     modifier: Modifier = Modifier,
 ) {
+    if (LocalFinish.current.isFlowing && text == "alo") return AloLettering(46.dp, modifier)
     val smoothEnergy by animateFloatAsState(
         targetValue = energy.coerceIn(0f, 1f),
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),

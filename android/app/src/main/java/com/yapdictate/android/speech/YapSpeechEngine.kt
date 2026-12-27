@@ -12,6 +12,9 @@ import android.speech.SpeechRecognizer
 import android.util.Log
 import com.yapdictate.android.core.MacDictation
 import com.yapdictate.android.core.YapMacCompute
+import com.yapdictate.android.service.SoundCue
+import com.yapdictate.android.service.YapSounds
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -97,6 +100,8 @@ class YapSpeechEngine(
      */
     private val streamToRecognizer: Boolean = false,
     private val mac: YapMacCompute? = null,
+    /** Says that it's listening, and that it has stopped. */
+    private val sounds: YapSounds? = null,
 ) {
     private val appContext = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
@@ -170,8 +175,27 @@ class YapSpeechEngine(
         if (active) stop() else if (!stopping) start()
     }
 
-    fun start() {
+    /** The start's sound, while it's heard: the microphone opens after it, or it would be in the recording. */
+    private var chiming: Job? = null
+    private var chimed = false
+
+    fun start(cue: SoundCue = SoundCue.PRESS) {
         if (active || stopping) return
+        chimed = false
+        if (sounds?.isOn != true) return listenNow()
+        active = true
+        ready = false
+        _state.value = DictationState.Listening("", ready = false)
+        val job = sounds.launch {
+            chimed = sounds.play(cue)
+            chiming = null
+            listenNow()
+        }
+        // With the phone silent there was nothing to wait for, and it's listening already.
+        chiming = job.takeIf { it.isActive }
+    }
+
+    private fun listenNow() {
         segments.clear()
         partial = ""
         active = true
@@ -213,6 +237,11 @@ class YapSpeechEngine(
     /** Stop listening and deliver whatever was heard as [DictationState.Done]. */
     fun stop() {
         if (!active) return
+        chiming?.let {
+            it.cancel()
+            chiming = null
+            return finish()
+        }
         active = false
         stopping = true
         _state.value = DictationState.Finishing(currentText())
@@ -272,6 +301,7 @@ class YapSpeechEngine(
         stopping = false
         _level.value = 0f
         releaseRecognizer()
+        over()
         _state.value = if (words.isBlank()) DictationState.Error("Didn't catch that") else DictationState.Done(words)
     }
 
@@ -309,6 +339,9 @@ class YapSpeechEngine(
 
     /** Abort without delivering a result. What was said is forgotten, down to the recording. */
     fun cancel() {
+        chiming?.cancel()
+        chiming = null
+        chimed = false
         active = false
         stopping = false
         clearCallbacks()
@@ -330,6 +363,9 @@ class YapSpeechEngine(
             return
         }
         wasPreempted = true
+        chiming?.cancel()
+        chiming = null
+        chimed = false
         val text = currentText()
         active = false
         stopping = false
@@ -560,7 +596,14 @@ class YapSpeechEngine(
         stopping = false
         _level.value = 0f
         releaseRecognizer()
+        over()
         _state.value = if (text.isBlank()) DictationState.Error("Didn't catch that") else DictationState.Done(text)
+    }
+
+    /** The microphone is closed, so the end can be heard, if the start was. */
+    private fun over() {
+        if (chimed) sounds?.launch { sounds.play(SoundCue.RELEASE) }
+        chimed = false
     }
 
     private fun fail(message: String) = fail(DictationState.Error(message))
@@ -571,6 +614,7 @@ class YapSpeechEngine(
         stopping = false
         _level.value = 0f
         releaseRecognizer()
+        over()
         Log.w(TAG, "[$tag] failed: ${error.message}")
         _state.value = error
     }

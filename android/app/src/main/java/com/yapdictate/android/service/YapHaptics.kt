@@ -104,7 +104,11 @@ class YapHaptics(
         return cache.getOrPut(h) { h.compose(strength) }
     }
 
+    /** Told of every buzz: from inside the phone it can feel like a knock. */
+    var onBuzz: (() -> Unit)? = null
+
     private fun vibrate(effect: VibrationEffect?) {
+        onBuzz?.invoke()
         val v = vibrator ?: return
         val e = effect ?: VibrationEffect.createOneShot(12, 120)
         val attrs = touchAttributes

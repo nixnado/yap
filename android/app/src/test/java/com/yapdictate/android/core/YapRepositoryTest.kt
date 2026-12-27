@@ -229,6 +229,71 @@ class YapRepositoryTest {
         assertEquals(listOf("before", "mac ${now + 3_000}", "after"), later.heard())
     }
 
+    private fun remote(id: String, at: Long, text: String = "mac $id", who: String = "Sam") = YapSyncAmbientTurnWire(id, who, text, at / 1000.0, "ambient")
+
+    @Test fun whatAMacHeardIsKeptApartAndComesBack() {
+        val repo = repository()
+        repo.addTurn("mine", timestampMillis = now)
+        repo.mergeSyncResponse(fromMac(now + 1_000, now + 2_000))
+        repo.flushTurns()
+        assertFalse("Sam" in File(folder.root, "turns.json").readText())
+        val again = repository().also { it.flushTurns() }
+        assertEquals(listOf("mine", "mac ${now + 1_000}", "mac ${now + 2_000}"), again.heard())
+        assertEquals(listOf(false, true, true), again.turns.value.map { it.mac })
+        again.forgetTalk(AmbientTalk.talks(again.turns.value).single { it.ears == Ears.PHONE })
+        assertEquals("said somewhere else meanwhile", 2, again.heard().size)
+        assertEquals(2, repository().also { it.flushTurns() }.heard().size)
+    }
+
+    /** From before it was written down who heard a line. */
+    @Test fun olderLinesOfAMacAreKnownByTheirId() {
+        File(folder.root, "turns.json").writeText("""[{"id":"0B0E1C52-8C1B-5D0E-9E1B-2F3A4B5C6D7E","speaker":"Speaker 2","text":"from the mac","timestampMillis":$now},{"id":"0B0E1C52-8C1B-4D0E-9E1B-2F3A4B5C6D7E","speaker":"Speaker 2","text":"from here","timestampMillis":$now}]""")
+        val repo = repository()
+        assertEquals(mapOf("from the mac" to "Speaker 2 · Mac", "from here" to "Speaker 2"), repo.turns.value.associate { it.text to it.speaker })
+        repo.addTurn("another", timestampMillis = now + 1)
+        repo.flushTurns()
+        val again = repository().also { it.flushTurns() }
+        assertEquals(listOf("from the mac", "from here", "another").toSet(), again.heard().toSet())
+        assertEquals("moved, not doubled", 3, again.turns.value.size)
+    }
+
+    @Test fun aMacThatHearsALotDoesntPushOutWhatThisPhoneHeard() {
+        val repo = repository()
+        repo.addTurn("mine", timestampMillis = now - 1_000_000)
+        val many = YapRepository.MAC_TURNS_KEPT + 5
+        repo.mergeSyncResponse(YapSyncResponse(ambientTurns = (0 until many).map { remote("M$it", now + it) }))
+        assertEquals(YapRepository.MAC_TURNS_KEPT, repo.turns.value.count { it.mac })
+        assertEquals("mine", repo.turns.value.first().text)
+        assertTrue(repo.turns.value.none { it.id == "M0" })
+    }
+
+    @Test fun aMacMayThinkBetterOfALine() {
+        val repo = repository()
+        repo.mergeSyncResponse(YapSyncResponse(ambientTurns = listOf(remote("A", now, "I think", "Speaker 1"), remote("B", now + 1, "Two", "Speaker 2"))))
+        repo.renameLines(setOf("B"), "Ana")
+        repo.mergeSyncResponse(YapSyncResponse(ambientTurns = listOf(remote("A", now, "I think we should go", "Sam"), remote("B", now + 1, "Two", "Ben"))))
+        assertEquals(listOf("Sam" to "I think we should go", "Ana" to "Two"), repo.turns.value.map { it.speaker to it.text })
+    }
+
+    @Test fun nothingAMacHeardIsKeptUnderPrivacyLock() {
+        val repo = repository()
+        repo.updateSettings { it.copy(privacyLockEnabled = true) }
+        repo.mergeSyncResponse(fromMac(now))
+        assertTrue(repo.turns.value.isEmpty())
+    }
+
+    @Test fun aRoomIsForgottenWithBothVersionsOfIt() {
+        val repo = repository()
+        repo.addTurn("the gallery on the hill closes early because of the storm", timestampMillis = now + 4_500)
+        repo.mergeSyncResponse(YapSyncResponse(ambientTurns = listOf(remote("A", now, "The gallery on the hill closes early because of the storm."))))
+        val talk = AmbientTalk.talks(OneRoom.of(repo.turns.value)).single()
+        assertEquals(Ears.BOTH, talk.ears)
+        repo.forgetTalk(talk)
+        assertTrue(repo.turns.value.isEmpty())
+        repo.mergeSyncResponse(YapSyncResponse(ambientTurns = listOf(remote("A", now, "The gallery"))))
+        assertTrue("and neither comes back", repo.turns.value.isEmpty() && repository().also { it.flushTurns() }.turns.value.isEmpty())
+    }
+
     @Test fun forgettingEverythingTakesMarksToo() {
         val repo = repository()
         // One from a clock that was fast.
@@ -277,5 +342,68 @@ class YapRepositoryTest {
         assertFalse(repo.savePairing { it.copy(host = "mac.local", token = "t", sealedKey = "k") })
         assertFalse(repo.syncState.value.isPaired)
         assertEquals("i", repo.syncState.value.identityKey)
+    }
+
+    // ---------- Privacy Lock ----------
+
+    private val settingsFile get() = File(folder.root, "settings.json")
+
+    @Test fun aNewYapIsntLocked() {
+        val repo = repository()
+        assertFalse(repo.settings.value.privacyLockEnabled)
+        assertFalse(repo.lockedItself.value)
+    }
+
+    @Test fun settingsThatCantBeReadCountAsLockedUntilYouSayOtherwise() {
+        repository().updateSettings { it.copy(ownerName = "Kim") }
+        repository()
+        settingsFile.writeText("{\"privacyLockEnabled\":fal")
+        val repo = repository()
+        assertTrue(repo.settings.value.privacyLockEnabled)
+        assertTrue(repo.lockedItself.value)
+        assertNull(repo.openCapture())
+        // Everything else is as it was last read.
+        assertEquals("Kim", repo.settings.value.ownerName)
+        // Saved again meanwhile, by a sync say, it's still locked and still says why.
+        repo.updateSettings { it.copy(ownerName = "Kim B") }
+        assertTrue(repository().run { settings.value.privacyLockEnabled && lockedItself.value })
+        repository().updateSettings { it.copy(privacyLockEnabled = false) }
+        assertFalse(repository().run { settings.value.privacyLockEnabled || lockedItself.value })
+    }
+
+    @Test fun settingsThatAreGoneCountAsLocked() {
+        repository().updateSettings { it.copy(ownerName = "Kim") }
+        repository()
+        settingsFile.delete()
+        assertTrue(repository().settings.value.privacyLockEnabled)
+    }
+
+    /** The phone is full, or something else is where the file should be. */
+    @Test fun aLockThatCouldntBeSavedStillHolds() {
+        val repo = repository()
+        repo.updateSettings { it.copy(ownerName = "Kim") }
+        val inTheWay = File(folder.root, "settings.json.tmp").apply { mkdirs() }
+        repo.updateSettings { it.copy(privacyLockEnabled = true) }
+        assertFalse("true" in Regex("\"privacyLockEnabled\":(\\w+)").find(settingsFile.readText())!!.groupValues[1])
+        assertTrue(repository().settings.value.privacyLockEnabled)
+        // Nor does it come off by halves.
+        repo.updateSettings { it.copy(privacyLockEnabled = false) }
+        assertTrue(repository().settings.value.privacyLockEnabled)
+        inTheWay.delete()
+        repo.updateSettings { it.copy(ownerName = "Kim B") }
+        assertFalse(repository().settings.value.privacyLockEnabled)
+    }
+
+    // ---------- whose voice ----------
+
+    @Test fun linesGivenToSomebodyKeepWhatTheyWereCalled() {
+        val repo = repository()
+        val line = repo.addTurn("words", speaker = "Speaker 2")
+        repo.renameLines(setOf(line.id), "Ana", person = "a")
+        assertEquals("Speaker 2" to "a", repo.turns.value.single().let { it.speaker to it.person })
+        repo.movePerson("a", "b")
+        assertEquals("b", repo.turns.value.single().person)
+        repo.renameLines(setOf(line.id), "Ana")
+        assertEquals("Ana" to null, repo.turns.value.single().let { it.speaker to it.person })
     }
 }

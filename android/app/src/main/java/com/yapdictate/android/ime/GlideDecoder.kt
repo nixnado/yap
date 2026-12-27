@@ -22,12 +22,10 @@ internal class GlideGuess(
 /** Where the letter keys are. Everything is measured in [pitch], the middle of one key to the middle of the next. */
 internal class GlideKeys(val x: DoubleArray, val y: DoubleArray, val pitch: Double) {
     companion object {
-        fun from(centers: Map<Char, Offset>): GlideKeys? {
+        fun from(centers: Map<Char, Offset>, layout: LetterLayout = LetterLayout.QWERTY): GlideKeys? {
             val keys = CharArray(26) { 'a' + it }.map { centers[it] ?: return null }
-            // Across the top row, so keys that have been resized still average out.
-            val pitch = (keys['p' - 'a'].x - keys['q' - 'a'].x) / 9.0
-            if (pitch <= 0) return null
-            return GlideKeys(DoubleArray(26) { keys[it].x.toDouble() }, DoubleArray(26) { keys[it].y.toDouble() }, pitch)
+            val pitch = layout.pitch(centers) ?: return null
+            return GlideKeys(DoubleArray(26) { keys[it].x.toDouble() }, DoubleArray(26) { keys[it].y.toDouble() }, pitch.toDouble())
         }
     }
 }

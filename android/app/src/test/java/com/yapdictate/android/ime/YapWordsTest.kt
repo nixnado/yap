@@ -145,4 +145,22 @@ class YapWordsTest {
         repeat(3) { YapWords.learnSwap(meant, read) }
         assertEquals(read, YapWords.glide(swipe, centers, prev = null).first())
     }
+
+    /** What it was heading for, not something rarer that it happens to look like. */
+    @Test
+    fun allButFinished() {
+        for ((typed, meant) in listOf("tomorr" to "tomorrow", "someth" to "something", "birthda" to "birthday", "probabl" to "probably")) {
+            val r = YapWords.suggest(typed)
+            assertTrue("$typed: ${r.autocorrect} ${r.candidates}", meant == r.autocorrect || meant.length - typed.length > 2 && meant in r.candidates)
+        }
+        // Finished as they are, however common what they begin.
+        for (word in listOf("there", "start", "point")) assertEquals(word, null, YapWords.suggest(word).autocorrect)
+    }
+
+    @Test
+    fun capitalsPutRight() {
+        assertEquals("The", YapWords.suggest("THe").autocorrect)
+        assertEquals(null, YapWords.suggest("NASA").autocorrect)
+        assertEquals(null, YapWords.suggest("The").autocorrect)
+    }
 }

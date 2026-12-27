@@ -1,5 +1,7 @@
 package com.yapdictate.android.ui.screens
 
+import com.yapdictate.android.ui.theme.LocalFinish
+import com.yapdictate.android.ui.theme.carved
 import android.content.Intent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -27,7 +29,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -39,6 +41,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Laptop
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
@@ -48,6 +51,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
@@ -73,6 +77,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.RoundedPolygon
@@ -85,6 +90,7 @@ import com.yapdictate.android.core.SyncActivity
 import com.yapdictate.android.core.YapDictationItem
 import com.yapdictate.android.core.YapDictationSource
 import com.yapdictate.android.speech.DictationState
+import com.yapdictate.android.service.SoundCue
 import com.yapdictate.android.ui.components.LocalPageRoom
 import com.yapdictate.android.ui.components.OrbMode
 import com.yapdictate.android.ui.components.YapActionPair
@@ -97,6 +103,7 @@ import com.yapdictate.android.ui.components.YapWaveform
 import com.yapdictate.android.ui.components.orbMode
 import com.yapdictate.android.ui.components.scrollingPage
 import com.yapdictate.android.widget.YapWidgets
+import com.yapdictate.android.ui.screens.playground.PlaygroundDoor
 import com.yapdictate.android.yap
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -143,14 +150,58 @@ fun DictateScreen(
         }
     }
 
-    val shown = history.firstOrNull { it.id == latestId } ?: history.firstOrNull()
+    val settings by app.repository.settings.collectAsState()
+    val locked = settings.privacyLockEnabled
+    // Locked, only what you've just said yourself.
+    val shown = history.firstOrNull { it.id == latestId } ?: history.firstOrNull().takeUnless { locked }
+    val latest: @Composable (YapDictationItem) -> Unit = { said ->
+        LatestCard(
+            item = said,
+            speaking = speaking,
+            paired = sync.isPaired,
+            onCopy = {
+                app.copyToClipboard(said.formattedText)
+                app.haptics.lightClick()
+                app.emit("Copied")
+            },
+            onShare = {
+                activity.startActivity(
+                    Intent.createChooser(
+                        Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, said.formattedText),
+                        null,
+                    )
+                )
+            },
+            onSpeak = { app.tts.toggleSpeak(said.formattedText) },
+            onMac = {
+                app.scope.launch {
+                    app.syncClient.pasteToMac(said)
+                        .onSuccess { app.emit(if (it.pasted) "Pasted on your Mac" else "Copied on your Mac") }
+                        .onFailure { app.emit(it.message ?: "Couldn't reach your Mac") }
+                }
+            },
+            nanoReady = nano == NanoStatus.Ready,
+            rewriting = rewriting,
+            onRewrite = { style ->
+                if (rewriting == null) {
+                    rewriting = style
+                    app.scope.launch {
+                        val done = app.rewriteDictation(said.id, style)
+                        rewriting = null
+                        app.emit(if (done != null) "${style.label} version copied" else "Gemini Nano couldn't rewrite that")
+                    }
+                }
+            },
+        )
+    }
+    val flows = LocalFinish.current.isFlowing
     val streamingWords = when (val s = state) {
         is DictationState.Listening -> s.text
         is DictationState.Finishing -> s.text
         else -> ""
     }
     val wordmarkEnergy = when (state) {
-        is DictationState.Listening -> (0.25f + level * 0.75f).coerceIn(0f, 1f)
+        is DictationState.Listening -> if (flows) 0f else (0.25f + level * 0.75f).coerceIn(0f, 1f)
         is DictationState.Finishing -> 0.5f
         is DictationState.Done -> 0.85f
         else -> 0f
@@ -185,6 +236,10 @@ fun DictateScreen(
         },
         modifier = Modifier.fillMaxSize(),
     ) {
+        if (flows) {
+            HomeScreen(activity, setup, state, onDevice, onMac, shown, onOpenHistory, latest)
+            return@PullToRefreshBox
+        }
         Column(
             Modifier
                 .fillMaxSize()
@@ -195,14 +250,18 @@ fun DictateScreen(
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 YapLiveWordmark(
-                    text = "yap",
+                    text = "alo",
                     energy = wordmarkEnergy,
                     color = colors.primary,
                     style = MaterialTheme.typography.displayMediumEmphasized,
                 )
                 Spacer(Modifier.weight(1f))
-                if (sync.isPaired) {
-                    StatusPill(Icons.Rounded.Laptop, sync.macName ?: "Mac", colors.tertiaryContainer, colors.onTertiaryContainer)
+                IconButton(onClick = { app.haptics.lightClick(); activity.searching = true }) { Icon(Icons.Rounded.Search, "Search everything", tint = colors.onSurfaceVariant) }
+                // While your Mac reads along, the pill beside it says so.
+                if (sync.isPaired && !onMac) {
+                    Box(Modifier.size(32.dp).clip(CircleShape).background(colors.tertiaryContainer), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Laptop, "Paired with ${sync.macName ?: "your Mac"}", Modifier.size(16.dp), tint = colors.onTertiaryContainer)
+                    }
                     Spacer(Modifier.size(6.dp))
                 }
                 StatusPill(
@@ -236,7 +295,7 @@ fun DictateScreen(
                         else -> {
                             app.haptics.startListening()
                             engine.reset()
-                            engine.start()
+                            engine.start(SoundCue.LATCH)
                         }
                     }
                 },
@@ -294,6 +353,9 @@ fun DictateScreen(
                 }
             }
 
+            val tricks = settings.tricks
+            if (!tricks.seen && setup.complete) PlaygroundDoor(tricks.done.size, { app.haptics.lightClick(); activity.playing = true }, Modifier.padding(bottom = 14.dp))
+
             Spacer(Modifier.height(6.dp))
             StatsRow(
                 wordsToday = YapWidgets.wordsToday(history),
@@ -303,44 +365,7 @@ fun DictateScreen(
 
             if (shown != null) {
                 Spacer(Modifier.height(14.dp))
-                LatestCard(
-                    item = shown,
-                    speaking = speaking,
-                    paired = sync.isPaired,
-                    onCopy = {
-                        app.copyToClipboard(shown.formattedText)
-                        app.haptics.lightClick()
-                        app.emit("Copied")
-                    },
-                    onShare = {
-                        activity.startActivity(
-                            Intent.createChooser(
-                                Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, shown.formattedText),
-                                null,
-                            )
-                        )
-                    },
-                    onSpeak = { app.tts.toggleSpeak(shown.formattedText) },
-                    onMac = {
-                        app.scope.launch {
-                            app.syncClient.pasteToMac(shown)
-                                .onSuccess { app.emit(if (it.pasted) "Pasted on your Mac" else "Copied on your Mac") }
-                                .onFailure { app.emit(it.message ?: "Couldn't reach your Mac") }
-                        }
-                    },
-                    nanoReady = nano == NanoStatus.Ready,
-                    rewriting = rewriting,
-                    onRewrite = { style ->
-                        if (rewriting == null) {
-                            rewriting = style
-                            app.scope.launch {
-                                val done = app.rewriteDictation(shown.id, style)
-                                rewriting = null
-                                app.emit(if (done != null) "${style.label} version copied" else "Gemini Nano couldn't rewrite that")
-                            }
-                        }
-                    },
-                )
+                latest(shown)
             }
             Spacer(Modifier.height(28.dp))
         }
@@ -362,7 +387,7 @@ private fun LiveTranscriptBox(text: String, listening: Boolean) {
     )
     Surface(
         modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
-        shape = RoundedCornerShape(24.dp),
+        shape = carved(24.dp),
         color = colors.surfaceContainerHigh,
     ) {
         Text(
@@ -382,7 +407,7 @@ private fun LiveTranscriptBox(text: String, listening: Boolean) {
 }
 
 private fun headline(state: DictationState): String = when (state) {
-    DictationState.Idle -> "Tap and talk.\nYap cleans it up."
+    DictationState.Idle -> "Tap and talk.\nalo cleans it up."
     is DictationState.Listening -> if (state.ready) "Listening…" else "Starting mic…"
     is DictationState.Finishing -> "Polishing…"
     is DictationState.Done -> "Copied ✓"
@@ -400,24 +425,24 @@ private fun StatusPill(icon: ImageVector, label: String, bg: Color, fg: Color) {
     ) {
         Icon(icon, null, Modifier.size(14.dp), tint = fg)
         Spacer(Modifier.size(4.dp))
-        Text(label, style = MaterialTheme.typography.labelMedium, color = fg)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = fg, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun SetupCard(activity: MainActivity, setup: SetupStatus, modifier: Modifier = Modifier) {
+internal fun SetupCard(activity: MainActivity, setup: SetupStatus, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(32.dp),
+        shape = carved(32.dp),
         color = colors.primaryContainer,
     ) {
         Column(Modifier.padding(20.dp)) {
-            Text("Let's get you yapping", style = MaterialTheme.typography.titleLargeEmphasized, color = colors.onPrimaryContainer)
+            Text("Let's get you talking", style = MaterialTheme.typography.titleLargeEmphasized, color = colors.onPrimaryContainer)
             Spacer(Modifier.height(4.dp))
             Text(
-                "Two quick steps and Yap works everywhere you type.",
+                "Two quick steps and alo works everywhere you type.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onPrimaryContainer.copy(alpha = 0.8f),
             )
@@ -436,7 +461,7 @@ private fun SetupCard(activity: MainActivity, setup: SetupStatus, modifier: Modi
                 number = 2,
                 from = MaterialShapes.Clover4Leaf,
                 to = MaterialShapes.Sunny,
-                title = "Turn on Yap Keyboard",
+                title = "Turn on alo Keyboard",
                 done = setup.keyboardEnabled,
                 action = "Open",
                 onAction = activity::openKeyboardSettings,
@@ -525,28 +550,31 @@ private fun StatTile(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val flows = LocalFinish.current.isFlowing
+    val colors = MaterialTheme.colorScheme
+    val ink = if (flows) colors.onSurface else fg
     Surface(
         onClick = onClick,
         interactionSource = interaction,
         modifier = modifier,
-        shape = RoundedCornerShape(28.dp),
-        color = bg,
+        shape = carved(28.dp),
+        color = if (flows) colors.surfaceContainerLow else bg,
     ) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             YapMorphBadge(
                 from = from,
                 to = to,
                 morphed = pressed,
-                containerColor = fg.copy(alpha = 0.16f),
+                containerColor = if (flows) colors.primaryContainer else fg.copy(alpha = 0.16f),
                 size = 42.dp,
                 rotateDegrees = 24f,
             ) {
-                Icon(icon, null, Modifier.size(19.dp), tint = fg)
+                Icon(icon, null, Modifier.size(19.dp), tint = if (flows) colors.primary else fg)
             }
             Spacer(Modifier.size(12.dp))
             Column {
-                Text(value, style = MaterialTheme.typography.headlineMediumEmphasized, color = fg)
-                Text(label, style = MaterialTheme.typography.labelMedium, color = fg.copy(alpha = 0.8f))
+                Text(value, style = MaterialTheme.typography.headlineMediumEmphasized, color = ink)
+                Text(label, style = MaterialTheme.typography.labelMedium, color = ink.copy(alpha = 0.8f))
             }
         }
     }
@@ -569,7 +597,7 @@ private fun LatestCard(
     val colors = MaterialTheme.colorScheme
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(32.dp),
+        shape = carved(32.dp),
         color = colors.surfaceContainerHigh,
     ) {
         Column(Modifier.padding(20.dp)) {

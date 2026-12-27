@@ -5,6 +5,9 @@ import android.view.inputmethod.EditorInfo
 
 enum class EnterAction { Newline, Go, Search, Send, Next, Done }
 
+/** What goes in a field, as far as it changes the keys. */
+enum class FieldKind { TEXT, EMAIL, WEB, NUMBER, DECIMAL, PHONE, DATE }
+
 /** Everything the keyboard needs to know about the field it's typing into. */
 data class FieldInfo(
     val actionLabel: EnterAction = EnterAction.Newline,
@@ -14,6 +17,9 @@ data class FieldInfo(
     /** The app asked for no suggestions. */
     val isUnsuggested: Boolean = false,
     val isNumeric: Boolean = false,
+    val kind: FieldKind = FieldKind.TEXT,
+    /** A number that may be below zero. */
+    val isSigned: Boolean = false,
     /** Word suggestions (off for passwords, emails, URLs, and fields that opt out). */
     val allowSuggestions: Boolean = true,
     val allowAutocorrect: Boolean = true,
@@ -57,6 +63,15 @@ fun describeField(inputType: Int, imeOptions: Int): FieldInfo {
         isIncognito = incognito,
         isUnsuggested = unsuggested,
         isNumeric = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE || cls == InputType.TYPE_CLASS_DATETIME,
+        kind = when {
+            cls == InputType.TYPE_CLASS_PHONE -> FieldKind.PHONE
+            cls == InputType.TYPE_CLASS_DATETIME -> FieldKind.DATE
+            cls == InputType.TYPE_CLASS_NUMBER -> if (inputType and InputType.TYPE_NUMBER_FLAG_DECIMAL != 0) FieldKind.DECIMAL else FieldKind.NUMBER
+            text && (variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS || variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS) -> FieldKind.EMAIL
+            text && variation == InputType.TYPE_TEXT_VARIATION_URI -> FieldKind.WEB
+            else -> FieldKind.TEXT
+        },
+        isSigned = cls == InputType.TYPE_CLASS_NUMBER && inputType and InputType.TYPE_NUMBER_FLAG_SIGNED != 0,
         allowSuggestions = suggests,
         allowAutocorrect = suggests,
         allowGlide = words,

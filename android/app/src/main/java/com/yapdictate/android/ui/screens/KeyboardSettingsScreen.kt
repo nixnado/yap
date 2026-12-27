@@ -1,5 +1,6 @@
 package com.yapdictate.android.ui.screens
 
+import com.yapdictate.android.ui.theme.carved
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
@@ -16,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -54,9 +54,11 @@ import com.yapdictate.android.ime.KeyReachStats
 import com.yapdictate.android.ime.YapKeyReachability
 import com.yapdictate.android.ime.outwardCurve
 import com.yapdictate.android.ui.components.YapConnectedButtonGroup
+import com.yapdictate.android.ui.components.YapSegmentedActionRow
 import com.yapdictate.android.ui.components.YapSegmentedSection
 import com.yapdictate.android.ui.components.YapSegmentedSwitchRow
 import com.yapdictate.android.ui.components.yapSegmentedItemColors
+import com.yapdictate.android.ui.screens.playground.PlaygroundDoor
 import com.yapdictate.android.yap
 import kotlin.math.roundToInt
 
@@ -71,6 +73,8 @@ internal fun KeyboardSettingsContent(activity: MainActivity, setup: SetupStatus)
     val colors = MaterialTheme.colorScheme
     var sandboxText by remember { mutableStateOf("") }
 
+    PlaygroundDoor(settings.tricks.done.size, { app.haptics.lightClick(); activity.playing = true })
+
     // 1. Setup & Activation
     YapSegmentedSection("Activation") {
         SegmentedListItem(
@@ -79,14 +83,14 @@ internal fun KeyboardSettingsContent(activity: MainActivity, setup: SetupStatus)
         ) {
             Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    if (setup.keyboardEnabled) "Yap Keyboard is enabled" else "Keyboard is off",
+                    if (setup.keyboardEnabled) "alo Keyboard is enabled" else "Keyboard is off",
                     style = MaterialTheme.typography.titleMediumEmphasized,
                 )
                 Text(
                     when {
                         setup.keyboardSelected -> "Active as your current keyboard"
-                        setup.keyboardEnabled -> "Switch to Yap from any text field"
-                        else -> "Enable Yap Keyboard in Android settings to type and dictate anywhere"
+                        setup.keyboardEnabled -> "Switch to alo from any text field"
+                        else -> "Enable alo Keyboard in Android settings to type and dictate anywhere"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant,
@@ -95,7 +99,7 @@ internal fun KeyboardSettingsContent(activity: MainActivity, setup: SetupStatus)
                     if (!setup.keyboardEnabled) {
                         Button(onClick = activity::openKeyboardSettings, shapes = ButtonDefaults.shapes()) { Text("Enable") }
                     } else if (!setup.keyboardSelected) {
-                        Button(onClick = activity::showKeyboardPicker, shapes = ButtonDefaults.shapes()) { Text("Switch to Yap") }
+                        Button(onClick = activity::showKeyboardPicker, shapes = ButtonDefaults.shapes()) { Text("Switch to alo") }
                     }
                     OutlinedButton(onClick = activity::openKeyboardSettings, shapes = ButtonDefaults.shapes()) { Text("System settings") }
                 }
@@ -133,7 +137,7 @@ internal fun KeyboardSettingsContent(activity: MainActivity, setup: SetupStatus)
         ) {
             Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Yap observes which letters you miss or clip with your thumbs and adapts touch targets — and can organically grow hard-to-reach keys between sessions.",
+                    "alo observes which letters you miss or clip with your thumbs and adapts touch targets — and can organically grow hard-to-reach keys between sessions.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant,
                 )
@@ -233,11 +237,24 @@ internal fun KeyboardSettingsContent(activity: MainActivity, setup: SetupStatus)
         )
     }
     Text(
-        "Tips: long-press top row for numbers, hold comma or the emoji button and slide to a favourite (stay on one to pin it), long-press period for ? ! ' \" - / @, drag spacebar to move cursor, drag left from delete to erase exactly what you want (slow for letters, fast for words), hold mic for push-to-talk.",
+        "Tips: hold a key and slide for its number, accents and signs. Hold comma or the emoji button and slide to a favourite (stay on one to pin it). Drag along the space bar to move the cursor. Drag left from delete to erase exactly what you want (slow for letters, fast for words). Hold the mic for push-to-talk. The rest is in the Playground.",
         style = MaterialTheme.typography.bodySmall,
         color = colors.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 12.dp),
     )
+
+    YapSegmentedSection("How you write") {
+        YapSegmentedActionRow(
+            index = 0, count = 1,
+            title = "What it has learned",
+            subtitle = "Sentences you've written and what you say after what, to finish yours and suggest the next. It stays on this phone, sealed, and nothing is learned in private fields or under Privacy Lock.",
+            action = "Forget",
+        ) {
+            app.haptics.keyTick()
+            app.writing.forgetLearned()
+            app.emit("Forgotten. Your pocket and your words are still there")
+        }
+    }
 
     YapSegmentedSection("Clipboard history") {
         SegmentedListItem(
@@ -272,7 +289,7 @@ internal fun KeyboardSettingsContent(activity: MainActivity, setup: SetupStatus)
         ) {
             Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "One-time codes, card and bank account numbers, passwords, and anything an app marks as sensitive are never kept. Yap tells most of them by how they look, so clear the history if one slips through.",
+                    "One-time codes, card and bank account numbers, passwords, and anything an app marks as sensitive are never kept. alo tells most of them by how they look, so clear the history if one slips through.",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
                 )
@@ -298,8 +315,8 @@ internal fun KeyboardSettingsContent(activity: MainActivity, setup: SetupStatus)
                 OutlinedTextField(
                     value = sandboxText,
                     onValueChange = { sandboxText = it },
-                    placeholder = { Text("Tap here to test Yap Keyboard, clipboard bar & organic keys…") },
-                    shape = RoundedCornerShape(20.dp),
+                    placeholder = { Text("Tap here to test alo Keyboard, clipboard bar & organic keys…") },
+                    shape = carved(20.dp),
                     minLines = 2,
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth(),
@@ -326,7 +343,7 @@ private fun ReachabilityMapPreview(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(carved(20.dp))
             .background(colors.surfaceContainerHighest.copy(alpha = 0.7f))
             .padding(horizontal = 8.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -336,8 +353,7 @@ private fun ReachabilityMapPreview(
                 Modifier.fillMaxWidth().height(34.dp),
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                if (rowIdx == 1) Spacer(Modifier.weight(0.45f))
-                if (rowIdx == 2) Spacer(Modifier.weight(1.2f))
+                YapKeyReachability.layout.edge(rowIdx).let { if (it > 0) Spacer(Modifier.weight(it)) }
                 row.forEach { ch ->
                     val targetW = weights[ch] ?: 1f
                     val animW by animateFloatAsState(
@@ -362,7 +378,7 @@ private fun ReachabilityMapPreview(
                         Modifier
                             .weight(animW.coerceAtLeast(0.6f))
                             .fillMaxHeight()
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(carved(8.dp))
                             .background(bg),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -385,8 +401,7 @@ private fun ReachabilityMapPreview(
                         }
                     }
                 }
-                if (rowIdx == 1) Spacer(Modifier.weight(0.45f))
-                if (rowIdx == 2) Spacer(Modifier.weight(1.2f))
+                YapKeyReachability.layout.edge(rowIdx).let { if (it > 0) Spacer(Modifier.weight(it)) }
             }
         }
     }
@@ -407,7 +422,7 @@ private fun CurveTile(curve: KeyboardCurve, chosen: Boolean, modifier: Modifier,
         MaterialTheme.motionScheme.fastSpatialSpec(),
         label = "ring",
     )
-    val shape = RoundedCornerShape(20.dp)
+    val shape = carved(20.dp)
     Column(
         modifier.clip(shape).selectable(chosen, role = Role.RadioButton, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
