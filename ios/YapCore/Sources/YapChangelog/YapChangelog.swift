@@ -210,6 +210,19 @@ public enum YapChangelog {
     public static let entries: [YapChangelogEntry] = [
         YapChangelogEntry(
             version: "0.1.88",
+            build: 38,
+            date: "2026-12-26",
+            headline: "Near-instant Parakeet pause-time dictation, Pebble Round 2 & Time 2 3-tap pairing, Keyboard Private Mode, Snap Creative Kit, calmer Ambient timelines, and upgraded Spaces 3DGS refinement.",
+            highlights: [
+                YapChangelogHighlight("Parakeet Pause-Time Speedup", "Speculatively reads completed speech during natural pauses so stopping dictation pastes almost instantly, with zero dropped endings and strict fail-closed Privacy Lock checks.", category: .dictation),
+                YapChangelogHighlight("Pebble Round 2 & Time 2 Companion", "3-tap iPhone pairing with your Mac bridge, alo Ink watchface, offline marks, Strike That, and The Ask — strictly honoring Privacy Lock and Ghost Mode.", category: .mac),
+                YapChangelogHighlight("Keyboard Private Mode & Typing Intelligence", "Fail-closed Private Mode for the iOS Keyboard alongside upgraded on-device typing intelligence and personal learning controls.", category: .keyboard),
+                YapChangelogHighlight("Spaces 3DGS Photorealism & Hardening", "Upgraded Mac Metal 3DGS refinement with ARKit frame anchoring, synchronized Privacy Lock gating, and tighter 60-second budgeting.", category: .compute),
+                YapChangelogHighlight("Calmer Ambient & Snap Sharing", "Collapsed Ambient activity blocks by default, added Snap Creative Kit sharing from Camera Studio, and hardened dictation restart formatting.", category: .ambient)
+            ]
+        ),
+        YapChangelogEntry(
+            version: "0.1.88",
             build: 37,
             date: "2026-12-26",
             headline: "Minimal expandable Camera Studio with 9 built-in film stocks & Camera Kits, upgraded iOS Keyboard with horizontal emoji picker, saved stickers & faster taps, 5 new sound packs, and instant Space recognition.",

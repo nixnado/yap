@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.103 · Dec 26, 2026
+
+- **Parakeet Pause-Time Speedup (macOS + iOS):** Speculatively reads completed Parakeet speech segments during natural pauses before you stop dictating, cutting stop-to-paste latency from ~100–150 ms down to < 1 ms on paused utterances with zero dropped endings and strict Privacy Lock re-checks.
+- **Pebble Round 2 & Time 2 Watch Companion (macOS + iOS):** Ships a native Mac Pebble bridge, 3-tap iPhone pairing, the `alo Ink` watchface, offline timestamped marks, `Strike That`, `The Ask`, and bundled `.pbw` apps — zero terminal or Node required and strictly fail-closed under Privacy Lock and Ghost Mode.
+- **Spaces 3DGS Photorealism Trainer (macOS + iOS):** Upgraded Mac Metal 3D Gaussian Splatting refinement with rigid SE(3) ARKit frame re-anchoring, outlier-weighted pose alignment, full-pipeline 60 s wall-clock budgeting, synchronized Privacy Lock command gating, and strict persisted-lock validation.
+- **Keyboard Private Mode & Local Typing Intelligence (iOS):** Added a fail-closed Private Mode for the iOS Keyboard alongside improved local typing intelligence and learning journal controls.
+- **Cleaner Ambient Timeline & Snap Creative Kit (macOS + iOS):** Collapsed Ambient activity blocks by default for a calmer timeline, added Snap Creative Kit sharing from Camera Studio, fixed dictation restart formatting (`"we paired we planned"` + splice-index crash guard), and switched open Ambient Vault episodes to unlinked `0600` scratch descriptors so zero plaintext `.wav` audio ever touches the session folder.
+- **Yap for iOS `0.1.88` (Build 38):**
+  - Ships Parakeet pause-time speedup, Pebble Round 2 / Time 2 3-tap pairing, Keyboard Private Mode & local typing intelligence, Snap Creative Kit sharing, collapsed Ambient activity rows, and Spaces 3DGS photorealism upgrades.
+
 ## 0.1.102 · Dec 26, 2026
 
 - **Camera Studio & Personal Film Kits (iOS):** Rebuilt Yap Camera to stay minimal by default (a single compact Studio pill beside Close) and expand smoothly into a full Camera Studio drawer with **9 built-in 3D-LUT film stocks** (`Portra 400`, `Gold 200`, `CineStill 800T`, `Tri-X 400`, `HP5 Soft`, `Velvia 50`, `Kodachrome 64`, `Ektar 100`, `Superia 400`) alongside `.cube` LUT imports, GPU crimson highlight **halation**, filmic **Push/Pull (`−2` to `+3` EV)**, **`3:2`** 35mm framing, archival **35mm / 120 / Quartz Date** rebates, **6 one-tap Camera Kits**, direct vertical-drag viewfinder EV compensation, a throttled 16-bin live histogram, and Zero-SDK **Quick-Snap** sharing from the post-capture pill — strictly fail-closed under Privacy Lock.
