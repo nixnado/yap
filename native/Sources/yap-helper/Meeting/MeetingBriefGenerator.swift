@@ -211,7 +211,8 @@ enum MeetingBriefGenerator {
         }
         let eventKeys = brief.events.map { wordKey($0.title) }
         brief.actions = brief.actions.filter { a in
-            !eventKeys.contains { similar(wordKey(a.text), $0) } || demoted.contains(a)
+            let passesQuality = OpenLoopQualityGate.cleanBriefAction(a.text) != nil
+            return passesQuality && (!eventKeys.contains { similar(wordKey(a.text), $0) } || demoted.contains(a))
         }
         let actionKeys = brief.actions.map { wordKey($0.text) }
         brief.decisions = brief.decisions.filter { d in !actionKeys.contains { similar(wordKey(d), $0) } }

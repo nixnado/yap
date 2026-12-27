@@ -633,6 +633,10 @@ struct AmbientOpenLoop: Codable, Identifiable, Equatable, Sendable {
     /// Sessions where the user reopened a false-positive auto-done suggestion so future slice
     /// commits of those sessions never re-suggest it.
     var rejectedDoneSessionIds: [String]? = nil
+    /// Turn identity used to update an item when live ASR is revised.
+    var sourceTurnId: String? = nil
+    /// Explicit deadline extracted by a structured backend.
+    var due: String? = nil
 
     /// True when this loop was auto-suggested done from a later conversation.
     var isAutoSuggestedDone: Bool { completed && completionSource == .autoSuggested }
