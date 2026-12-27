@@ -549,6 +549,7 @@ public enum YapSettingsCatalog {
         .init(id: "mac.pairing", title: "Paired Computers & Sync", keywords: ["mac", "pair", "pin", "tailscale", "bonjour", "sync history", "revert"], page: .mac),
         .init(id: "mac.unpair", title: "Unpair This Mac", keywords: ["remove", "forget", "disconnect"],
               page: .mac, isDestructive: true),
+        .init(id: "mac.pebble", title: "Pebble", keywords: ["watch", "wearable", "alo", "ink", "watchface", "pair", "install"], page: .mac),
         .init(id: "mac.compute", title: "Compute & Streaming", keywords: ["mac", "offload", "remote", "fallback"], page: .mac),
         .init(id: "mac.compute.makima", title: "Who Answers in Makima",
               keywords: ["makima", "lyla", "model", "priority", "private cloud compute", "apple intelligence", "on-device", "assistant", "ai"], page: .mac),
