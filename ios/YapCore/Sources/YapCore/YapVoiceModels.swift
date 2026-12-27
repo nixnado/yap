@@ -44,6 +44,8 @@ public enum YapDictationSource: String, Codable, Sendable {
     case actionButton
     /// Arrived from the paired Mac through Yap Sync.
     case mac
+    /// Said into the user's Pebble.
+    case watch
 
     public init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
@@ -56,6 +58,7 @@ public enum YapDictationSource: String, Codable, Sendable {
         case .keyboard: return "Keyboard"
         case .actionButton: return "Action Button"
         case .mac: return "Mac"
+        case .watch: return "Watch"
         }
     }
 
@@ -65,6 +68,7 @@ public enum YapDictationSource: String, Codable, Sendable {
         case .keyboard: return "keyboard"
         case .actionButton: return "button.horizontal.top.press"
         case .mac: return "macbook"
+        case .watch: return "watch.analog"
         }
     }
 }

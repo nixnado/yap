@@ -274,10 +274,12 @@ struct FakeAlo {
     var lockNumber: UInt32 = 0
     var battery: UInt8 = 80
     var body: UInt8 = 1
+    /// Of its microphone while Ambient is on: 1 is a tenth of each second, 2 that somebody speaks.
+    var listening: UInt8 = 0
     private(set) var version: UInt8 = 0
     private var next: (toWatch: SymmetricKey, fromWatch: SymmetricKey, proof: Data, version: UInt8)?
     private var toWatch = SymmetricKey(size: .bits128), fromWatch = SymmetricKey(size: .bits128)
-    private var sent: UInt32 = 0
+    private var sent: UInt32 = 0, soundsSent: UInt32 = 0
     private var heard: [UInt8: UInt32] = [:]
     var isOpen: Bool { version > 0 }
 
@@ -285,7 +287,7 @@ struct FakeAlo {
 
     mutating func open(toWatch: Data, fromWatch: Data, version: UInt8) {
         (self.toWatch, self.fromWatch, self.version) = (SymmetricKey(data: toWatch), SymmetricKey(data: fromWatch), version)
-        (sent, heard) = (0, [:])
+        (sent, soundsSent, heard) = (0, 0, [:])
     }
 
     mutating func close() { (version, next) = (0, nil) }
@@ -318,7 +320,7 @@ struct FakeAlo {
             return Data([version, 0, 0x11]) + nonce + middle + proof("watch")
         }
         guard op == 0x12, let next, next.version == version, payload == next.proof else { return fail(2) }
-        (toWatch, fromWatch, self.version, sent, heard) = (next.toWatch, next.fromWatch, version, 0, [:])
+        (toWatch, fromWatch, self.version, sent, soundsSent, heard) = (next.toWatch, next.fromWatch, version, 0, 0, [:])
         self.next = nil
         return status()
     }
@@ -334,6 +336,15 @@ struct FakeAlo {
         var head = Data([version, 1])
         head.little(sent)
         let box = try! AES.GCM.seal(plain, using: fromWatch, nonce: Self.nonce(2, 1, sent), authenticating: head)
+        return head + box.ciphertext + box.tag
+    }
+
+    /// A packet of sound, which goes over a characteristic of its own and counts for itself.
+    mutating func seal(sound plain: Data) -> Data {
+        soundsSent += 1
+        var head = Data([version, 1])
+        head.little(soundsSent)
+        let box = try! AES.GCM.seal(plain, using: fromWatch, nonce: Self.nonce(2, 2, soundsSent), authenticating: head)
         return head + box.ciphertext + box.tag
     }
 
@@ -359,7 +370,7 @@ struct FakeAlo {
         data.little(UInt16(0))
         data.little(UInt64(1_798_300_000_000))
         data.little(UInt64(5_000))
-        if version >= 2 { data += [body ?? self.body, 0, 0, 0] }
+        if version >= 2 { data += [body ?? self.body, listening, 0, 0] }
         return seal(data)
     }
 

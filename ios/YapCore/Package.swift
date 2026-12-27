@@ -124,8 +124,14 @@ let package = Package(
         ),
         .target(
             name: "YapWatch",
-            dependencies: ["YapCore"],
+            dependencies: ["YapCore", "CSpeexDecoder"],
             swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
+        // Turns the watch's Speex into sound. Decoding only, and for YapWatch alone. Its README says where it is from.
+        .target(
+            name: "CSpeexDecoder",
+            exclude: ["README.md", "COPYING"],
+            cSettings: [.define("EXPORT", to: ""), .headerSearchPath("."), .headerSearchPath("libspeex")]
         ),
         .target(
             name: "YapChangelog",

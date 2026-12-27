@@ -321,8 +321,10 @@ final class YapAppModel: ObservableObject {
     /// lies face down, the user's watch says that they are not here, or somebody nearby is in Ghost
     /// Mode. A meeting is never paused by the second and the third.
     var isAmbientPaused: Bool {
-        speechService.isAmbientCapturePaused || isGhostPaused || ((isAmbientFlipPaused || watchHold != nil) && activeMeeting == nil)
+        isAmbientHeldHere || (watchHold != nil && activeMeeting == nil)
     }
+    /// For a reason that has nothing to do with where the user's watch is.
+    var isAmbientHeldHere: Bool { speechService.isAmbientCapturePaused || isGhostPaused || (isAmbientFlipPaused && activeMeeting == nil) }
     /// Why the user's watch has Ambient Listening paused, if it does (`YapWatchService`).
     @Published private(set) var watchHold: YapRecordingPauseReason?
     /// The user's Pebble. Bluetooth is not touched before one was paired.
@@ -6201,9 +6203,13 @@ extension YapAppModel: YapGhostCapture {
 
 extension YapAppModel {
     /// The watch has Ambient Listening pause here, or no longer. A meeting goes on either way.
-    func setWatchHold(_ hold: YapRecordingPauseReason?) {
+    ///
+    /// - Parameter watchMayListen: the watch may listen in place of this iPhone, whose microphone stays shut.
+    /// - Parameter isHeard: it does, so Ambient Listening is not paused at all.
+    func setWatchHold(_ hold: YapRecordingPauseReason?, watchMayListen: Bool = false, isHeard: Bool = false) {
+        speechService.setAmbientWatchPaused(hold != nil, watchListens: watchMayListen)
+        let hold = isHeard ? nil : hold
         guard hold != watchHold else { return }
-        speechService.setAmbientWatchPaused(hold != nil)
         watchHold = hold
         noteTimelineGap()
         refreshLiveActivity()
@@ -6220,6 +6226,28 @@ extension YapAppModel {
         bookmarks = store.loadBookmarks()
         YapWidgetReloader.shared.note(.bookmarksChanged)
         return true
+    }
+
+    /// What the user said into their watch goes among their dictations, with the time it was said at. It is not put on the
+    /// clipboard: the iPhone may be in somebody else's hands.
+    func keepJot(_ words: String, said: DateInterval) {
+        guard !isPrivacyLockOnOrUnknown else { return }
+        let text = formatter.format(
+            words, config: settings.formatting, vocabulary: settings.activeVocabulary, snippets: settings.activeSnippets,
+            learned: store.loadLearnedCorrections())
+        guard !text.isEmpty else { return }
+        store.appendDictation(YapDictationItem(
+            rawText: words, formattedText: text, createdAt: said.start, durationSeconds: YapDictationDuration.saved(said.duration),
+            engineUsed: settings.speechEngine, source: .watch))
+        history = store.loadHistory()
+        YapWidgetReloader.shared.note(.dictationsChanged)
+        sync.requestAutoSync()
+    }
+
+    func forgetJots(from start: Date, to end: Date) {
+        for jot in store.loadHistory() where jot.source == .watch && jot.createdAt <= end && jot.createdAt.addingTimeInterval(jot.durationSeconds) >= start {
+            deleteHistoryItem(jot)
+        }
     }
 
     /// Forgets what this iPhone heard from `start` to `end`: struck by the wearer, or heard after they had left. What

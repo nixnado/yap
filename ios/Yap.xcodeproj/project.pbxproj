@@ -344,6 +344,7 @@
 		A10BA2000000000000000009 /* YapSealedParcelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10BA1000000000000000009 /* YapSealedParcelTests.swift */; };
 		A10BA2000000000000000006 /* AloWatchManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10BA1000000000000000006 /* AloWatchManagerTests.swift */; };
 		A10BA2000000000000000005 /* AloSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10BA1000000000000000005 /* AloSessionTests.swift */; };
+		A10BA2000000000000000010 /* AloAudioTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10BA1000000000000000010 /* AloAudioTests.swift */; };
 		A10BA2000000000000000004 /* PebbleProtocolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10BA1000000000000000004 /* PebbleProtocolTests.swift */; };
 		4E5AA2000000000000000039 /* YapChatSourceAuditTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000039 /* YapChatSourceAuditTests.swift */; };
 		4E5AA2000000000000000003 /* YapMeshBench.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E5AA1000000000000000003 /* YapMeshBench.swift */; };
@@ -685,6 +686,7 @@
 		A10BA1000000000000000009 /* YapSealedParcelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapSealedParcelTests.swift"; path = "YapCore/Tests/YapCoreTests/YapSealedParcelTests.swift"; sourceTree = "<group>"; };
 		A10BA1000000000000000006 /* AloWatchManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AloWatchManagerTests.swift"; path = "YapCore/Tests/YapCoreTests/AloWatchManagerTests.swift"; sourceTree = "<group>"; };
 		A10BA1000000000000000005 /* AloSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AloSessionTests.swift"; path = "YapCore/Tests/YapCoreTests/AloSessionTests.swift"; sourceTree = "<group>"; };
+		A10BA1000000000000000010 /* AloAudioTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AloAudioTests.swift"; path = "YapCore/Tests/YapCoreTests/AloAudioTests.swift"; sourceTree = "<group>"; };
 		A10BA1000000000000000004 /* PebbleProtocolTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PebbleProtocolTests.swift"; path = "YapCore/Tests/YapCoreTests/PebbleProtocolTests.swift"; sourceTree = "<group>"; };
 		4E5AA1000000000000000039 /* YapChatSourceAuditTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapChatSourceAuditTests.swift"; path = "YapCore/Tests/YapCoreTests/YapChatSourceAuditTests.swift"; sourceTree = "<group>"; };
 		4E5AA1000000000000000003 /* YapMeshBench.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapMeshBench.swift"; path = "YapCore/Tests/YapCoreTests/YapMeshBench.swift"; sourceTree = "<group>"; };
@@ -1595,6 +1597,7 @@
 				A10BA1000000000000000009 /* YapSealedParcelTests.swift */,
 				A10BA1000000000000000006 /* AloWatchManagerTests.swift */,
 				A10BA1000000000000000005 /* AloSessionTests.swift */,
+				A10BA1000000000000000010 /* AloAudioTests.swift */,
 				A10BA1000000000000000004 /* PebbleProtocolTests.swift */,
 				4E5AA1000000000000000039 /* YapChatSourceAuditTests.swift */,
 				7ACEA1000000000000000001 /* YapTraceContractTests.swift */,
@@ -2388,6 +2391,7 @@
 				A10BA2000000000000000009 /* YapSealedParcelTests.swift in Sources */,
 				A10BA2000000000000000006 /* AloWatchManagerTests.swift in Sources */,
 				A10BA2000000000000000005 /* AloSessionTests.swift in Sources */,
+				A10BA2000000000000000010 /* AloAudioTests.swift in Sources */,
 				A10BA2000000000000000004 /* PebbleProtocolTests.swift in Sources */,
 				4E5AA2000000000000000039 /* YapChatSourceAuditTests.swift in Sources */,
 				7ACEA2000000000000000001 /* YapTraceContractTests.swift in Sources */,

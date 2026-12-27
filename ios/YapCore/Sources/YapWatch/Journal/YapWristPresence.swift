@@ -1,4 +1,5 @@
 import Foundation
+import YapCore
 
 /// Whether the wearer of the watch is where this iPhone is.
 ///

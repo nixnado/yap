@@ -27,6 +27,13 @@ public struct AloWatchHost {
     public var pause: (AloPauseRequest) -> Void = { _ in }
     /// Never called while anything speaks against it.
     public var context: (Date, [AloContext]) -> Void = { _, _ in }
+    /// Ambient Listening is on and this device hears nothing of the wearer, for no other reason than that they are not
+    /// where it is, or that it has no microphone. Only then does the watch listen in its place, if the user let it.
+    public var needsEars: () -> Bool = { false }
+    /// There is a place for what the wearer says into the watch.
+    public var takesJots: () -> Bool = { false }
+    /// What the watch records. Everything but the end of it is never called while anything speaks against it.
+    public var audio: (AloAudioEvent) -> Void = { _ in }
     /// The watch is there, or no longer.
     public var linked: (Bool) -> Void = { _ in }
     /// In dBm, now and then while Ambient Listening is on.
@@ -125,6 +132,11 @@ public final class AloWatchManager: ObservableObject {
     @Published public private(set) var apps: [PebbleShelfItem] = []
     /// Privacy Lock. While it is on nothing of the watch is shown, and nothing is done but to lock it too.
     @Published public private(set) var isLocked = true
+    /// The user lets this device use the watch's microphone for Ambient Listening. Asked for each watch and on each
+    /// device, and off until then.
+    @Published public private(set) var mayListen = false
+    /// The watch says that it does, and shows a red dot for it.
+    @Published public private(set) var isListening = false
 
     public var host: AloWatchHost
 
@@ -147,6 +159,8 @@ public final class AloWatchManager: ObservableObject {
         var retry: TimeInterval = 3
         var strength: TimeInterval = 5
         var restart: TimeInterval = 180
+        /// The longest that a wearer can talk into the watch in one go.
+        var jot: TimeInterval = 600
         var packets = PebblePPoGATT.Timing()
         var transfer = PebbleTransfer.Timing()
     }
@@ -166,6 +180,8 @@ public final class AloWatchManager: ObservableObject {
     private var wasGhostOn = false
     private var isCharging = false
     private var toldState: AloPhoneState?
+    /// What is being taken in of the watch's microphone.
+    private var stream: AloAudioStream?
     private var day: AloEnsoDay?
     private var refusals = 0
     /// Watches that turned out to be somebody else's. All of them look the same until they are asked for a proof, and
@@ -216,6 +232,8 @@ public final class AloWatchManager: ObservableObject {
     /// Whether there is a watch to speak of. Bluetooth is not touched, nor asked for, before there is.
     public var hasWatch: Bool { record?.key != nil || card.id != nil }
     public var isConnected: Bool { session?.isOpen == true }
+    /// Whether this `alo os` knows how to.
+    public var canListen: Bool { info?.canListen ?? version.map { $0 >= AloOSVersion(0, 2, 0) } ?? false }
     /// `alo os` goes on through the device the watch is paired with. A guest may only when the watch has none.
     public var canInstall: Bool { target != nil && (role == .phone || ownership?.mayPair == true) }
 
@@ -236,10 +254,12 @@ public final class AloWatchManager: ObservableObject {
         isLocked = locked
         if locked {
             // Nothing that was begun goes on behind it, and the screen has nothing left to show.
+            endRecording(isKept: false)
+            stopListening()
             if pairing != nil { cancelPairing() }
             if update.isRunning, expected == nil { work?.cancel() }
             if appWork != nil { work?.cancel() }
-            (board, version, battery, apps) = (nil, nil, nil, [])
+            (board, version, battery, apps, mayListen) = (nil, nil, nil, [], false)
             closeProtocol()
         } else {
             show()
@@ -281,6 +301,7 @@ public final class AloWatchManager: ObservableObject {
         board = info?.board ?? card.board
         version = info?.version ?? card.version
         apps = shelf.items
+        mayListen = card.mayListen == true
     }
 
     // MARK: - Being there
@@ -406,6 +427,9 @@ public final class AloWatchManager: ObservableObject {
 
     private func disconnected() {
         let wasOpen = isConnected
+        // The watch sends nothing of it again: what came is all there is.
+        endRecording(isKept: true)
+        isListening = false
         (target, ports, info, ownership, isControlOn, session, battery) = (nil, [], nil, nil, false, nil, nil)
         (toldState, isWatchGhost, isCharging) = (nil, false, false)
         opening?.cancel()
@@ -475,18 +499,22 @@ public final class AloWatchManager: ObservableObject {
             if target == card.id { remember() }
             guard found.protocolVersion <= AloSession.newest, found.protocolVersion > 0 else { return setLink(.needsAppUpdate) }
             settleUpdate()
-            if isControlOn { talk() } else { radio.subscribe(.control, true) }
+            if isControlOn { return talk() }
+            // First, so that it is on when there is a session.
+            if ports.contains(.audio) { radio.subscribe(.audio, true) }
+            radio.subscribe(.control, true)
         case .pebbleStatus:
             ownership = PebbleLinkStatus(data)
             answered(port, ownership != nil)
         case .control: heard(data)
+        case .audio: heard(audio: data)
         case .protocolFromWatch:
             guard let protocolSession, !isLocked else {
                 hasHeardOthers = true
                 return
             }
             protocolSession.receive(data)
-        case .audio, .enso, .protocolToWatch: break
+        case .enso, .protocolToWatch: break
         }
     }
 
@@ -542,6 +570,9 @@ public final class AloWatchManager: ObservableObject {
     }
 
     private func open(_ key: AloWatchKey, version: UInt8) {
+        // A new session has nothing of the one before it.
+        endRecording(isKept: true)
+        isListening = false
         var next = AloSession(key: key, version: version)
         let steps = next.start()
         session = next
@@ -614,7 +645,10 @@ public final class AloWatchManager: ObservableObject {
         card.spoken = max(card.spoken, session?.version ?? 1)
         setLink(.connected)
         host.linked(true)
+        toldState = nil
         take(status)
+        // It began while nobody here could hear it. A recording says so itself in every other case.
+        if status.isRecording { send(.stopRecording) }
         tellState(isNew: true)
         if let day { send(.enso(day)) }
         if role == .phone { keepProtocolOpen() }
@@ -628,8 +662,9 @@ public final class AloWatchManager: ObservableObject {
         act(card.lock.status(isLocked: status.isLocked, number: status.lockNumber, isLockedHere: isLocked))
         matchGhost()
         if let body = status.body, body != .unknown, mayTakeIn { host.context(now(), [.body(status.isCharging ? .onCharger : body)]) }
-        // There is nothing here that could make the watch's sound into speech, so none is taken: the red bar goes.
-        if status.isRecording { send(.stopRecording) }
+        let isListening = !isLocked && status.isListening
+        if isListening != self.isListening { self.isListening = isListening }
+        if toldState != nil { settle() }
     }
 
     /// Whether anything about the wearer may be taken in now. Every word of it is asked again each time. What comes
@@ -646,8 +681,9 @@ public final class AloWatchManager: ObservableObject {
             guard isOn || !isLocked else { return }
             host.setGhost(isOn)
             matchGhost()
+            settle()
         case .event(let event): take(event)
-        case .recording(let isOn): if isOn { send(.stopRecording) }
+        case .recording(let state): recording(state)
         case .unpaired: forgetKey()
         case .pause(let request): if !isLocked { host.pause(request) }
         case .context(let date, let all):
@@ -717,12 +753,18 @@ public final class AloWatchManager: ObservableObject {
     public func stateChanged() {
         guard mayGoOn() else { return }
         matchGhost()
-        tellState(isNew: false)
+        settle()
         startPulse()
     }
 
+    /// The watch hears of what has changed, and what may not go on any longer ends.
+    private func settle() {
+        tellState(isNew: false)
+        if let stream, !mayTake(stream.recording.kind) { breakOff() }
+    }
+
     private func tellState(isNew: Bool) {
-        let state = host.state()
+        let state = state
         guard isConnected, !isLocked, isNew || state != toldState else { return }
         toldState = state
         send(.phoneState(state))
@@ -748,6 +790,83 @@ public final class AloWatchManager: ObservableObject {
                 if !self.host.isLocked() { self.radio.readStrength() }
             }
         }
+    }
+
+    // MARK: - Its microphone
+
+    /// What the watch is told. That it may listen is only in there while every single thing it takes is so, and each of
+    /// them is asked for anew.
+    private var state: AloPhoneState {
+        let state = host.state().subtracting(.mayListen)
+        guard card.mayListen == true, info?.canListen == true, (session?.version ?? 1) >= 2, mayTakeIn, host.needsEars() else { return state }
+        // Ambient Listening goes on, on the wrist.
+        return state.subtracting(.paused).union(.mayListen)
+    }
+
+    public func setMayListen(_ next: Bool) {
+        guard mayGoOn(), hasWatch else { return }
+        (card.mayListen, mayListen) = (next, next)
+        settle()
+    }
+
+    /// At once, and not only when the watch hears of the lock: one that is with a Mac never does.
+    private func stopListening() {
+        isListening = false
+        guard toldState?.contains(.mayListen) == true else { return }
+        toldState = []
+        send(.phoneState([]))
+    }
+
+    /// What the wearer says into the watch is theirs, and needs no Ambient Listening. What the watch hears by itself
+    /// needs all of it.
+    private func mayTake(_ kind: AloRecording.Kind) -> Bool { mayKeep && (kind == .jot ? host.takesJots() : state.contains(.mayListen)) }
+
+    private var mayKeep: Bool { !host.isLocked() && !host.isGhost() && !isWatchGhost }
+
+    private func recording(_ new: AloRecordState) {
+        guard new.isOn else {
+            guard new.number == stream?.recording.number else { return }
+            return endRecording(isKept: new.end?.isKept ?? false)
+        }
+        // The end of the one before was lost.
+        endRecording(isKept: true)
+        guard new.isPlayable, let kind = new.kind, mayTake(kind) else {
+            // The red bar goes. The red dot goes by itself, once the watch is told that it may not listen.
+            if new.kind != .ambient { send(.stopRecording) }
+            return settle()
+        }
+        let now = now(), recording = AloRecording(number: new.number, kind: kind, startedAt: abs(now.timeIntervalSince(new.clock)) < 300 ? new.clock : now)
+        guard let next = AloAudioStream(recording) else { return send(.stopRecording) }
+        stream = next
+        host.audio(.began(recording))
+    }
+
+    private func heard(audio frame: Data) {
+        // It counts as heard even when nobody wants it.
+        guard let plain = session?.receive(audio: frame), let packet = AloAudioPacket(plain), var stream else { return }
+        guard mayTake(stream.recording.kind) else { return breakOff() }
+        guard let samples = stream.take(packet) else { return }
+        self.stream = stream
+        host.audio(.heard(stream.recording, samples))
+        if stream.recording.kind == .jot, stream.seconds >= timing.jot { breakOff() }
+    }
+
+    /// Two ticks: what the watch says itself when nothing was kept.
+    public func tellNothingWasKept() {
+        guard mayGoOn() else { return }
+        send(.haptic([20, 90, 20]))
+    }
+
+    /// It may not go on. What came before that may stay, unless this is Privacy Lock or Ghost Mode.
+    private func breakOff() {
+        if stream?.recording.kind == .jot { send(.stopRecording) }
+        endRecording(isKept: true)
+    }
+
+    private func endRecording(isKept: Bool) {
+        guard let ended = stream?.recording else { return }
+        stream = nil
+        host.audio(.ended(ended, isKept: isKept && mayKeep))
     }
 
     // MARK: - Pairing
@@ -802,7 +921,7 @@ public final class AloWatchManager: ObservableObject {
         // The watch is told only that it is paired. If the key cannot be kept, pairing has to be done again.
         guard (try? keys.keep(next)) != nil else { return failPairing(.failed) }
         record = next
-        (card.lock, card.handled, card.spoken) = (AloLockSync(), [], 1)
+        (card.lock, card.handled, card.spoken, card.mayListen, mayListen) = (AloLockSync(), [], 1, nil, false)
         if let target { finishPairing(target) }
         host.keyChanged()
         talk()
@@ -828,6 +947,8 @@ public final class AloWatchManager: ObservableObject {
         let next = AloWatchRecord(key: nil, changedAt: now())
         _ = try? keys.keep(next)
         record = next
+        endRecording(isKept: true)
+        isListening = false
         session = nil
         host.linked(false)
         setLink(target == nil ? .none : .notRecognized)
@@ -862,7 +983,7 @@ public final class AloWatchManager: ObservableObject {
     private func letGo() {
         shelf.removeAll()
         card = AloWatchCard()
-        (board, version, apps) = (nil, nil, [])
+        (board, version, apps, mayListen) = (nil, nil, [], false)
         setLink(.none)
         // After the watch has heard it.
         later(timing.retry) { [weak self] in
@@ -1009,15 +1130,22 @@ public final class AloWatchManager: ObservableObject {
         if let battery, battery < Self.leastBattery, !isCharging { throw AloInstallFailure.lowBattery }
         // What the watch says of itself without being asked for a proof is enough to see whether there is anything
         // to do. It is not enough to write to it.
+        var newer: AloRelease?
         if let board = info?.board, let version = info?.version {
             guard policy.allows(board) else { throw AloInstallFailure.notYet(board) }
-            guard try await feed.latest(for: board).version > version else {
+            let latest = try await feed.latest(for: board)
+            guard latest.version > version else {
                 update = .upToDate(version)
                 return
             }
+            newer = latest
         }
         let (board, _) = try AloFirmwareInstaller.target(try await openProtocol().watchVersion(), info: info, policy: policy)
-        let release = try await feed.latest(for: board)
+        // The one that was found to be newer, and not whatever the list says when it is read again: an older one is as
+        // well signed.
+        let release: AloRelease
+        if let newer { release = newer } else { release = try await feed.latest(for: board) }
+        guard release.board == board else { throw AloInstallFailure.wrongBoard }
         update = .downloading(release.version)
         let bundle: AloFirmwareBundle
         if let kept = self.bundle, kept.board == board, kept.version == release.version { bundle = kept } else {

@@ -1,6 +1,7 @@
 import XCTest
 @testable import YapCore
 @testable import YapWatch
+@testable import YapWatch
 
 /// What a watch adds to a day: the lines of the timeline, the songs, and that this iPhone stops listening when its
 /// owner has left.
@@ -437,5 +438,69 @@ final class YapWatchDayTests: XCTestCase {
         XCTAssertEqual(recorder.currentReason, .asleep)
         _ = recorder.update(isCapturing: true, sessionId: nil, reasons: [.awayFromPhone, .user], at: at(1))
         XCTAssertEqual(recorder.currentReason, .user)
+    }
+
+    // MARK: - What the watch hears in place of the iPhone
+
+    /// Loud and quiet stretches, in seconds, at 16 kHz.
+    private func sound(_ stretches: [(isLoud: Bool, seconds: Double)]) -> [Float] {
+        stretches.flatMap { one in (0..<Int(one.seconds * 16_000)).map { one.isLoud ? 0.2 * sin(Float($0) * 0.3) : 0 } }
+    }
+
+    func testTheEarPlacesWhatItHearsByTheRecordingAndNotByWhenItArrives() throws {
+        let start = Date(timeIntervalSince1970: 1_798_300_000)
+        var ear = YapWatchEar(startedAt: start), said: [(utterance: YapUtterance, startedAt: Date)] = []
+        // In packets of eight frames, all of them at once.
+        let samples = sound([(false, 2), (true, 1), (false, 3), (true, 2), (false, 0.5)])
+        for first in stride(from: 0, to: samples.count, by: 2_560) { said += ear.append(Array(samples[first..<min(first + 2_560, samples.count)])) }
+        XCTAssertEqual(said.count, 1)
+        // With a little of the quiet before it.
+        XCTAssertEqual(said[0].startedAt.timeIntervalSince(start), 1.7, accuracy: 0.05)
+        let last = try XCTUnwrap(ear.finish())
+        XCTAssertEqual(last.startedAt.timeIntervalSince(start), 5.7, accuracy: 0.05)
+        XCTAssertGreaterThan(last.utterance.duration, 2)
+        XCTAssertNil(ear.finish())
+    }
+
+    func testWhatTheEarDropsIsGoneAndTheRestStaysInItsPlace() throws {
+        let start = Date(timeIntervalSince1970: 1_798_300_000)
+        var ear = YapWatchEar(startedAt: start)
+        XCTAssertTrue(ear.append(sound([(true, 4)])).isEmpty)
+        ear.drop()
+        XCTAssertNil(ear.finish())
+        let said = ear.append(sound([(false, 1), (true, 1), (false, 2)]))
+        XCTAssertEqual(said.count, 1)
+        XCTAssertEqual(said[0].startedAt.timeIntervalSince(start), 4.7, accuracy: 0.05)
+    }
+
+    func testTheWatchListensOnlyForAnIPhoneThatNothingElseHolds() {
+        var holds = YapAmbientHolds()
+        XCTAssertFalse(holds.isHeldByWatchAlone)
+        _ = holds.setWatch(true)
+        XCTAssertTrue(holds.isHeldByWatchAlone)
+        for hold in [
+            { (holds: inout YapAmbientHolds, isOn: Bool) in _ = holds.set(isOn, byFlip: false) }, { _ = $0.set($1, byFlip: true) }, { _ = $0.setGhost($1) },
+            { _ = $0.setMeeting(isActive: $1) }, { _ = $0.setJot($1) },
+        ] {
+            hold(&holds, true)
+            XCTAssertFalse(holds.isHeldByWatchAlone)
+            hold(&holds, false)
+            XCTAssertTrue(holds.isHeldByWatchAlone)
+        }
+        // Talking into the watch is a dictation: Ambient Listening does not take it down as well, and a meeting does.
+        holds = YapAmbientHolds()
+        XCTAssertTrue(holds.setJot(true))
+        XCTAssertFalse(holds.setMeeting(isActive: true))
+        XCTAssertTrue(holds.setMeeting(isActive: false))
+        XCTAssertFalse(holds.setJot(false))
+    }
+
+    func testWhatIsSaidIntoTheWatchIsADictation() throws {
+        XCTAssertEqual(YapDictationSource.watch.displayLabel, "Watch")
+        XCTAssertEqual(try JSONDecoder().decode([YapDictationSource].self, from: Data(#"["watch","something new"]"#.utf8)), [.watch, .app])
+        // A Mac from before there were watches takes it for one of the iPhone's.
+        XCTAssertEqual(YapDictationSource.watch.syncValue, "app")
+        XCTAssertTrue(YapWidgetDictationSourceFilter.thisDevice.includes(.watch))
+        XCTAssertFalse(YapWidgetDictationSourceFilter.computer.includes(.watch))
     }
 }

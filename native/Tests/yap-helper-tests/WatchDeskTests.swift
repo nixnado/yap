@@ -21,15 +21,28 @@ final class WatchDeskTests: XCTestCase {
         let mine = repository.appendingPathComponent("native/Sources/yap-helper/Watch"), core = repository.appendingPathComponent("ios/YapCore")
         guard FileManager.default.fileExists(atPath: core.path) else { throw XCTSkip("no iOS sources here") }
         func names(_ folder: URL) throws -> Set<String> { Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)) }
-        let theirs = core.appendingPathComponent("Sources/YapWatch"), shared = try names(theirs)
+        // What the iPhone's journal makes of the watch is the iPhone's alone.
+        let theirs = core.appendingPathComponent("Sources/YapWatch"), shared = try names(theirs).subtracting(["Journal"])
         XCTAssertEqual(
             try names(mine).subtracting(["WatchDesk.swift", "WatchSettingsSection.swift"]),
             shared.union(["AloWatchBluetooth.swift", "YapSealedParcel.swift"]))
         var pairs = shared.map { (mine.appendingPathComponent($0), theirs.appendingPathComponent($0)) }
         pairs.append((mine.appendingPathComponent("AloWatchBluetooth.swift"), repository.appendingPathComponent("ios/Yap/Services/AloWatchBluetooth.swift")))
         pairs.append((mine.appendingPathComponent("YapSealedParcel.swift"), core.appendingPathComponent("Sources/YapCore/Watch/YapSealedParcel.swift")))
-        for name in ["PebbleProtocolTests.swift", "AloSessionTests.swift", "AloWatchManagerTests.swift"] {
+        for name in ["PebbleProtocolTests.swift", "AloSessionTests.swift", "AloWatchManagerTests.swift", "AloAudioTests.swift"] {
             pairs.append((URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent(name), core.appendingPathComponent("Tests/YapCoreTests/\(name)")))
+        }
+        // Speex, down to its license.
+        let speex = [repository.appendingPathComponent("native/Sources/CSpeexDecoder"), core.appendingPathComponent("Sources/CSpeexDecoder")]
+        let files = try speex.map { folder in
+            Set(try XCTUnwrap(FileManager.default.enumerator(atPath: folder.path)).compactMap { $0 as? String }.filter { !folder.appendingPathComponent($0).hasDirectoryPath })
+        }
+        XCTAssertEqual(files[0], files[1])
+        XCTAssertGreaterThan(files[0].count, 40)
+        for name in files[0] {
+            var isFolder: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: speex[0].appendingPathComponent(name).path, isDirectory: &isFolder), !isFolder.boolValue else { continue }
+            pairs.append((speex[0].appendingPathComponent(name), speex[1].appendingPathComponent(name)))
         }
         for (one, other) in pairs { XCTAssertTrue(try Data(contentsOf: one) == Data(contentsOf: other), one.lastPathComponent) }
     }
@@ -52,12 +65,18 @@ final class WatchDeskTests: XCTestCase {
     }
 
     /// The watch and this Mac, with the key that came from the iPhone.
-    @MainActor private func desk(_ watch: FakeWatch, _ ambient: AmbientRecordingController, _ gate: PeoplePrivacyGate) throws -> WatchDesk {
+    @MainActor private func desk(
+        _ watch: FakeWatch, _ ambient: AmbientRecordingController, _ gate: PeoplePrivacyGate, ghost: GhostService? = nil, notebook: WatchNotebook = WatchNotebook()
+    ) throws -> WatchDesk {
         let key = try XCTUnwrap(AloWatchKey(Data(0...31))), keys = AloWatchKeyStore(secrets: YapperMemorySecrets())
         try keys.keep(AloWatchRecord(key: key, changedAt: Date(timeIntervalSince1970: 1_000)))
         watch.alo = FakeAlo(key: key)
         (watch.version, watch.hasOwner) = (AloOSVersion(0, 2, 0), true)
-        return WatchDesk(radio: watch, ambient: ambient, meeting: MeetingController(), ghost: nil, gate: gate, keys: keys, folder: folder)
+        let desk = WatchDesk(
+            radio: watch, ambient: ambient, meeting: MeetingController(), ghost: ghost, gate: gate, notebook: notebook, keys: keys,
+            folder: folder.appendingPathComponent("watch"))
+        desk.jots.settles = 0
+        return desk
     }
 
     @MainActor private func ambient() -> AmbientRecordingController {
@@ -95,6 +114,163 @@ final class WatchDeskTests: XCTestCase {
         watch.lock()
         await until("muted") { ambient.isPrivacyMutedOrAboutToBe }
         await until("and closed") { desk.manager.isLocked }
+    }
+
+    // MARK: - What it hears
+
+    /// A Mac with Ghost Mode to ask, dictations to keep, and an Ambient that is on and has no microphone.
+    @MainActor private final class Room {
+        let watch = FakeWatch(), gate = PeoplePrivacyGate(isScreenLocked: false, observing: false), radio = GhostFakeTransport()
+        let ambient: AmbientRecordingController, ghost: GhostService, history: URL
+        var isKeeping = true, words: String? = "buy two lemons"
+
+        init(_ ambient: AmbientRecordingController, _ folder: URL) {
+            (self.ambient, history) = (ambient, folder.appendingPathComponent("history.jsonl"))
+            ghost = GhostService(
+                ambient: ambient, meeting: MeetingController(), transport: radio, tokenHashes: { [] }, file: folder.appendingPathComponent("ghost.json"))
+        }
+
+        var notebook: WatchNotebook {
+            WatchNotebook(isOpen: { [unowned self] in self.isKeeping }, read: { [unowned self] _ in self.words }, file: history)
+        }
+
+        var entries: [HistoryEntry] { History.entries(from: history) }
+
+        /// The same voice over and over, three frames a packet.
+        func talk(_ seconds: Double, of number: UInt16, from first: Int = 0) {
+            for first in stride(from: first, to: first + Int(seconds * 50), by: 3) {
+                let packet = AloAudioTests.packet(number, first: first, (0..<3).map { AloAudioTests.frames[(first + $0) % 60] })
+                if let frame = watch.alo?.seal(sound: packet) { watch.onEvent?(.value(.audio, frame)) }
+            }
+        }
+    }
+
+    @MainActor private func room() throws -> (Room, WatchDesk) {
+        let ambient = ambient()
+        var config = Config()
+        (config.ambientEnabled, config.paused, config.ambientRoomAlerts, config.ambientAgentContext) = (true, false, false, false)
+        (config.ambientExtractOpenLoops, config.meetingEmotionHeatmap, config.ambientDeferOnBatteryThermal) = (false, false, false)
+        ambient.applyConfig(config)
+        let room = Room(ambient, folder), desk = try desk(room.watch, ambient, room.gate, ghost: room.ghost, notebook: room.notebook)
+        // As in the app, whenever Ambient has something new to say of itself.
+        desk.deafFor = 0
+        ambient.onSnapshotChange = { [weak desk] _ in DispatchQueue.main.async { MainActor.assumeIsolated { desk?.lockChanged() } } }
+        desk.lockChanged()
+        return (room, desk)
+    }
+
+    @MainActor func testWhatIsSaidIntoTheWatchIsADictationOfThisMac() async throws {
+        let (room, desk) = try room(), began = Date().addingTimeInterval(-3)
+        await until("a session") { desk.manager.link == .connected }
+        room.watch.record(at: began)
+        var jotting: [Bool] = []
+        desk.onJotting = { jotting.append($0) }
+        room.talk(3, of: 7)
+        await until("under way") { desk.isJotting }
+        room.watch.stopRecording()
+        await until("kept") { room.entries.count == 1 }
+        XCTAssertEqual(jotting.last, false, "and Ambient goes on after it")
+        let entry = try XCTUnwrap(room.entries.first)
+        XCTAssertEqual(entry.delivery, "watch")
+        XCTAssertEqual(entry.text, Formatter.format("buy two lemons"))
+        XCTAssertEqual(entry.audioSeconds, 3)
+        XCTAssertNil(entry.transcribeMs)
+        XCTAssertEqual(try XCTUnwrap(entry.date).timeIntervalSince(began), 0, accuracy: 1.1, "with the time it was said")
+        // Another one, which the wearer has forgotten with the minute it was in. The one that was typed here stays.
+        History.append(text: "typed", raw: nil, audioSeconds: 1, transcribeMs: 5, delivery: "pasted", to: room.history)
+        XCTAssertTrue(desk.manager.host.strike(began.addingTimeInterval(-1), Date()))
+        XCTAssertEqual(room.entries.map(\.text), ["typed"])
+        XCTAssertEqual(room.entries.first?.transcribeMs, 5)
+        room.words = nil
+        room.watch.record(9)
+        room.talk(3, of: 9)
+        room.watch.stopRecording(9)
+        await until("told that nothing was made out") { room.watch.commands.contains(0x29) }
+        // Whoever keeps no dictations has none from the watch either, and it does not record.
+        room.isKeeping = false
+        room.watch.record(8)
+        await until("stopped") { room.watch.commands.contains(0x2B) }
+    }
+
+    @MainActor func testNothingIsTakenFromTheWatchUnderAMuteOrInGhostMode() async throws {
+        for change in ["muted", "screen locked", "muted and open again", "ghost"] {
+            let (room, desk) = try room()
+            await until("a session") { desk.manager.link == .connected }
+            desk.jots.settles = 0.3
+            room.watch.record()
+            room.talk(3, of: 7)
+            room.watch.stopRecording()
+            await until("read") { desk.jots.isReading }
+            switch change {
+            case "screen locked":
+                room.gate.setScreenLocked(true)
+                XCTAssertTrue(desk.manager.isLocked)
+            case "ghost": room.ghost.set(true)
+            default:
+                room.ambient.setPrivacyMuted(true)
+                if change == "muted" { desk.lockChanged() } else { room.ambient.setPrivacyMuted(false) }
+            }
+            try await Task.sleep(for: .milliseconds(500))
+            XCTAssertEqual(room.entries, [], change)
+            XCTAssertFalse(desk.jots.isReading, change)
+        }
+    }
+
+    @MainActor func testTheWatchListensForAnAmbientWithoutAMicrophone() async throws {
+        let (room, desk) = try room(), heard = PhoneSyncLiveFlag(false)
+        room.ambient.sliceTranscriberOverride = { _, slice in
+            heard.set(slice.primarySamples.contains { abs($0) > 0.1 })
+            var doc = MeetingTranscriptDocument(
+                id: "slice", title: "", createdAt: ISO8601DateFormatter().string(from: Date()), captureMode: .singleMic,
+                segments: [MeetingSegment(speakerId: "A", speakerLabel: "Speaker 1", start: 0.5, end: 3, text: "the kitchen sink on Thursday")])
+            doc.isAmbient = true
+            return doc
+        }
+        // Nobody could come by in this test, so nothing waits to see whether somebody does.
+        room.ambient.setGhostWatched(false)
+        await until("on, and deaf") { room.ambient.snapshot.isWithoutMicrophone }
+        await until("a session") { desk.manager.link == .connected }
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertEqual(room.watch.state, 0, "a Mac says nothing of itself without a reason")
+        desk.manager.setMayListen(true)
+        await until("it may") { room.watch.state == 17 }
+        room.watch.record(kind: 1)
+        room.talk(9, of: 7)
+        room.watch.stopRecording(reason: 8)
+        await until("a conversation") { room.ambient.snapshot.lastSealedSessionId != nil }
+        XCTAssertTrue(room.ambient.waitUntilQuiescentForTesting())
+        XCTAssertTrue(heard.isOn)
+        let session = try XCTUnwrap(room.ambient.snapshot.lastSealedSessionId), dir = folder.appendingPathComponent(session)
+        XCTAssertEqual(MeetingStore.loadTranscript(in: dir)?.segments.map(\.text), ["the kitchen sink on Thursday"])
+
+        // The next one goes with a mute, all of it, and the watch hears of that at once.
+        room.watch.record(8, kind: 1)
+        room.talk(9, of: 8)
+        try await Task.sleep(for: .milliseconds(50))
+        room.ambient.setPrivacyMuted(true)
+        desk.lockChanged()
+        await until("not any more") { room.watch.state == 0 }
+        room.talk(3, of: 8, from: 450)
+        XCTAssertTrue(room.ambient.waitUntilQuiescentForTesting())
+        XCTAssertEqual(MeetingStore.loadTranscript(in: dir)?.segments.count, 1)
+        let others = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { FileManager.default.fileExists(atPath: folder.appendingPathComponent("\($0)/transcript.json").path) }
+        XCTAssertLessThanOrEqual(others.count, 1)
+    }
+
+    @MainActor func testAMacWithAMeetingOrGhostModeDoesNotAskTheWatchToListen() async throws {
+        let (room, desk) = try room()
+        await until("on, and deaf") { room.ambient.snapshot.isWithoutMicrophone }
+        await until("a session") { desk.manager.link == .connected }
+        desk.manager.setMayListen(true)
+        await until("it may") { room.watch.state == 17 }
+        room.ghost.set(true)
+        await until("Ghost Mode") { room.watch.state.map { $0 & 16 == 0 } ?? false }
+        room.ghost.set(false)
+        await until("off") { room.watch.state == 17 }
+        room.ambient.setPausedForManualMeeting(true)
+        XCTAssertFalse(room.ambient.snapshot.isWithoutMicrophone)
+        desk.lockChanged()
+        await until("a meeting") { room.watch.state == 0 }
     }
 
     // MARK: - The key, from the iPhone

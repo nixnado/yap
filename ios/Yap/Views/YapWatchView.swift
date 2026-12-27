@@ -3,8 +3,7 @@ import UniformTypeIdentifiers
 import YapCore
 import YapWatch
 
-/// Settings → Watch: the user's Pebble. Pairing it, `alo os`, and its watchfaces. Nothing to set, and nothing about the
-/// wearer.
+/// Settings → Watch: the user's Pebble. Pairing it, `alo os`, its microphone and its watchfaces. Nothing about the wearer.
 struct YapWatchView: View {
     @EnvironmentObject private var model: YapAppModel
     @ObservedObject var watch: AloWatchManager
@@ -26,6 +25,7 @@ struct YapWatchView: View {
                     if let pairing = watch.pairing { pair(pairing) } else if watch.hasWatch {
                         status
                         system
+                        if watch.canListen { listening }
                         if watch.link == .connected || watch.link == .noAloOS || !watch.apps.isEmpty { faces }
                         forget
                     } else { start }
@@ -60,7 +60,7 @@ struct YapWatchView: View {
             VStack(spacing: 14) {
                 YapSoftSymbol(name: "watch.analog", size: 64)
                 Text("Pair Your Pebble").font(.yap(20, .bold, relativeTo: .title3, limit: 1.4))
-                Text("Mark moments from your wrist, and Ambient stops listening when you walk away from this iPhone.")
+                Text("Record and mark moments from your wrist. Ambient stops listening when you walk away from this iPhone.")
                     .font(.yap(15, relativeTo: .subheadline, limit: 2)).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                 Button("Pair Watch") { watch.beginPairing() }
@@ -185,6 +185,18 @@ struct YapWatchView: View {
         }
     }
 
+    // MARK: Its microphone
+
+    private var listening: some View {
+        Section {
+            Toggle("Listen With the Watch", isOn: Binding { watch.mayListen } set: { watch.setMayListen($0) })
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("watch_listen")
+        } footer: {
+            Text("When you walk away from this iPhone, Ambient goes on through your watch. A red dot on it shows when it may listen.")
+        }
+    }
+
     // MARK: Watchfaces
 
     private var faces: some View {
@@ -263,6 +275,7 @@ enum YapWatchCopy {
             case .locked: return install(.locked)
             case .nothingThere: return "There’s no alo os for this watch yet."
             case .offline: return "Couldn’t download it. Check your connection and try again."
+            case .notSigned: return "This alo os isn’t signed by its makers, so nothing was sent to the watch."
             case .wrongFile: return "The download was damaged, so nothing was sent to the watch."
             }
         }

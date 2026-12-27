@@ -59,11 +59,39 @@ Between a Mac and an iPhone that both support it, everything a paired iPhone sen
 A Pebble with `alo os` pairs with one user: a number is compared on both screens, and the key that comes of it stays in the Keychain of the iPhone and goes to paired Macs over iPhone Sync, sealed once more from device to device. Everything said to and by the watch after that is encrypted and authenticated (AES-GCM). With `alo os` 0.2 or later each session has forward secrecy (X25519), and Yap never goes back to the older version with a watch that had it.
 
 - Yap keeps what the watch says about the day on the iPhone only, and takes nothing in while Privacy Lock or Ghost Mode is on, or Ambient is off or paused. Nothing of it is logged or made up for later.
+- **What you say into the watch** becomes one of your dictations. Only you can start it, on the watch, and a red bar shows on it. The audio is decoded and transcribed on your own iPhone or Mac, held in memory only, and never saved. Privacy Lock or Ghost Mode coming on at any point before it is written down, or a flick of the wrist, throws all of it away.
+- **The watch only listens by itself** if you turn on *Listen With the Watch*, per device, and then only while Ambient is on and that device cannot hear you: you walked away from the iPhone, or the Mac has no microphone. Yap tells the watch to stop the moment Privacy Lock, Ghost Mode or a pause comes on, and drops whatever arrives after that. A red dot shows on the watch while it may listen.
+- **The watch cannot notice somebody nearby in Ghost Mode.** Only your iPhone or Mac can, and while the watch listens they may be in another room.
 - On a Mac, `~/Library/Application Support/yap/watch/` has which watch it is and its state, and never the key.
-- Firmware is written only to a board that Yap knows and that both the watch and the file name themselves. It is checked against the SHA-256 list of its release. That list comes from the same place as the file, over HTTPS, and is **not a signature**: whoever controls the releases of `alo os` controls what is installed.
+- Firmware is written only to a board that Yap knows and that both the watch and the file name themselves, and only if its release is signed (below).
 - Watchfaces (`.pbw`) are programs. Install those you trust.
 - The watch's clock and its watchfaces use the Pebble Protocol, whose only protection is the encryption of the Bluetooth link.
 - A stolen watch key opens new sessions. Forget the watch and pair it again to replace it.
+
+### Signed releases of `alo os`
+
+Each release has `SHA256SUMS`, one line per file with its SHA-256 in hex, two spaces and its name, and `SHA256SUMS.sig`: an Ed25519 signature (RFC 8032, no prehash, no context) over the exact bytes of `SHA256SUMS`. It is the 64 raw bytes and nothing else, no Base64 and no line break.
+
+Yap has the public key built in (`AloReleaseKey.swift`):
+
+```
+8f8f188334616b3f16d8b11f3635f04cc9ddfc5d9d3d131fdc9bd238ad9a56ff
+```
+
+It checks the signature before it reads a line of the list, and the list before it uses a file. If the signature is missing, has another length or does not fit, nothing is downloaded and nothing is sent to the watch. Taking over the place the releases are at is therefore not enough to install anything.
+
+- The private key is in `~/.alo-signing/alo-os-ed25519.key` on the machine that makes the releases, 32 bytes, mode `0600`. It belongs in no repository, CI secret or chat. **Keep a copy offline:** without it, no release can be signed that the apps already out there accept.
+- `swift scripts/sign-alo-os-manifest.swift <folder>/SHA256SUMS` checks every file on the list, signs it, and checks the result with the key in the app.
+- A signature says who made a release, not that it is the newest. Somebody who controls the downloads could offer an older signed one. Yap never replaces an `alo os` with one that is not newer, but a watch that still has PebbleOS would get it.
+- There is one key and no way to revoke it but an update of Yap.
+
+To check a release without Yap:
+
+```sh
+printf 302a300506032b65700321008f8f188334616b3f16d8b11f3635f04cc9ddfc5d9d3d131fdc9bd238ad9a56ff | xxd -r -p > key.der
+openssl pkeyutl -verify -pubin -inkey key.der -keyform DER -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig   # OpenSSL 3
+shasum -a 256 -c SHA256SUMS
+```
 
 ## Reporting a vulnerability
 

@@ -1,6 +1,7 @@
 import Foundation
 
-/// What the latest release of `alo os` has for a board: a name, and what the file has to add up to.
+/// What the latest release of `alo os` has for a board: a name, and what the file has to add up to. `AloReleaseFeed` makes
+/// one out of nothing but a list that is signed.
 public struct AloRelease: Equatable, Sendable {
     public let version: AloOSVersion
     let board: AloWatchBoard
@@ -50,6 +51,8 @@ public struct AloReleaseFeed: Sendable {
         /// There is no release, or none for this board.
         case nothingThere
         case offline
+        /// The list of checksums has no signature, or not that of who makes `alo os`.
+        case notSigned
         case wrongFile
     }
 
@@ -58,11 +61,13 @@ public struct AloReleaseFeed: Sendable {
     static let maxSumsBytes = 64 * 1024
 
     let load: @Sendable (URL, Int) async throws -> Data
+    let key: AloReleaseKey
     /// Privacy Lock as it is saved, read each time.
     let isLocked: @Sendable () -> Bool
 
-    init(isLocked: @escaping @Sendable () -> Bool, load: @escaping @Sendable (URL, Int) async throws -> Data) {
+    init(isLocked: @escaping @Sendable () -> Bool, key: AloReleaseKey = .alo, load: @escaping @Sendable (URL, Int) async throws -> Data) {
         self.isLocked = isLocked
+        self.key = key
         self.load = load
     }
 
@@ -75,8 +80,13 @@ public struct AloReleaseFeed: Sendable {
         return data
     }
 
+    /// Before a name or a number on the list is believed, and before anything else is fetched, it has to be signed.
     public func latest(for board: AloWatchBoard) async throws -> AloRelease {
-        let sums = try await get("SHA256SUMS", limit: Self.maxSumsBytes)
+        let sums = try await get("SHA256SUMS", limit: Self.maxSumsBytes), signature: Data
+        do { signature = try await get("SHA256SUMS.sig", limit: AloReleaseKey.signatureBytes) } catch Failure.nothingThere, Failure.wrongFile {
+            throw Failure.notSigned
+        }
+        guard key.hasSigned(sums, signature) else { throw Failure.notSigned }
         guard let release = AloRelease(sums: String(decoding: sums, as: UTF8.self), board: board) else { throw Failure.nothingThere }
         return release
     }

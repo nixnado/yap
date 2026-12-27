@@ -429,7 +429,8 @@ enum PebbleFiles {
         board: AloWatchBoard, state: UInt8 = 2, version: AloOSVersion = AloOSVersion(0, 1, 0), oldest: UInt8 = 1, newest: UInt8 = 0
     ) -> Data {
         var data = Data([oldest, board.kind == .round2 ? 1 : 2, board.rawValue, state])
-        data.little(UInt32(0x1F))
+        // A watch of version 2 can listen, among other things.
+        data.little(UInt32(newest >= 2 ? 0x7DF : 0x1F))
         data += [version.major, version.minor, version.patch, newest]
         data.text("v4.48.0-alo-os-\(version)-dirty", 32)
         return data

@@ -35,6 +35,8 @@ final class AloWatchManagerTests: XCTestCase {
     private var takesMarks = true, lockCalls = 0, links: [Bool] = [], pauses: [AloPauseRequest] = [], keyChanges = 0
     private var downloads: [String] = []
     private var files: [String: Data] = [:]
+    private let maker = Curve25519.Signing.PrivateKey()
+    private var needsEars = false, takesJots = true, sounds: [AloAudioEvent] = []
 
     override func setUp() async throws {
         watch = FakeWatch()
@@ -48,7 +50,8 @@ final class AloWatchManagerTests: XCTestCase {
 
     private func release(_ board: AloWatchBoard, file: Data? = nil) {
         let file = file ?? PebbleFiles.firmware(board), name = "normal_\(board.hardware)_v4.48.0-alo-os-0.2.0-dirty.pbz"
-        files = [name: file, "SHA256SUMS": Data("\(PebbleFiles.sha256(file).map { String(format: "%02x", $0) }.joined())  \(name)\n".utf8)]
+        let sums = Data("\(PebbleFiles.sha256(file).map { String(format: "%02x", $0) }.joined())  \(name)\n".utf8)
+        files = [name: file, "SHA256SUMS": sums, "SHA256SUMS.sig": try! maker.signature(for: sums)]
     }
 
     private func manager(_ role: AloWatchManager.Role = .phone, policy: AloInstallPolicy = .standard) -> AloWatchManager {
@@ -74,8 +77,11 @@ final class AloWatchManagerTests: XCTestCase {
         host.pause = { [unowned self] in self.pauses.append($0) }
         host.context = { [unowned self] in self.contexts += $1 }
         host.linked = { [unowned self] in self.links.append($0) }
+        host.needsEars = { [unowned self] in self.needsEars }
+        host.takesJots = { [unowned self] in self.takesJots }
+        host.audio = { [unowned self] in self.sounds.append($0) }
         host.keyChanged = { [unowned self] in self.keyChanges += 1 }
-        let feed = AloReleaseFeed(isLocked: { [saved] in saved.isOn }) { [weak self] url, limit in
+        let feed = AloReleaseFeed(isLocked: { [saved] in saved.isOn }, key: AloReleaseKey(maker.publicKey)) { [weak self] url, limit in
             try await MainActor.run { [weak self] in
                 guard let self else { throw AloReleaseFeed.Failure.offline }
                 self.downloads.append(url.lastPathComponent)
@@ -217,8 +223,29 @@ final class AloWatchManagerTests: XCTestCase {
         let manager = try await paired()
         manager.installOS()
         await until("looked") { manager.update == .upToDate(AloOSVersion(0, 2, 0)) }
-        XCTAssertEqual(downloads, ["SHA256SUMS"])
+        XCTAssertEqual(downloads, ["SHA256SUMS", "SHA256SUMS.sig"])
         XCTAssertFalse(watch.wasProtocolOpened)
+    }
+
+    /// Whoever can put files where the releases are still has not made one.
+    func testAReleaseThatIsNotSignedIsNeitherFetchedNorInstalled() async throws {
+        let good = files
+        for change in ["no signature", "somebody else's", "of another list"] {
+            startOver()
+            (files, downloads) = (good, [])
+            switch change {
+            case "no signature": files["SHA256SUMS.sig"] = nil
+            case "somebody else's": files["SHA256SUMS.sig"] = try Curve25519.Signing.PrivateKey().signature(for: XCTUnwrap(files["SHA256SUMS"]))
+            default: files["SHA256SUMS"]? += Data("\n".utf8)
+            }
+            let manager = try await paired(newest: 1)
+            manager.installOS()
+            await until("refused") { !manager.update.isRunning }
+            XCTAssertEqual(manager.update, .failed(.download(.notSigned)), change)
+            XCTAssertFalse(downloads.contains { $0.hasSuffix(".pbz") }, change)
+            XCTAssertEqual(watch.putCommands, 0, change)
+            XCTAssertFalse(watch.isUpdating, change)
+        }
     }
 
     func testALowBatteryWaits() async throws {
@@ -238,6 +265,7 @@ final class AloWatchManagerTests: XCTestCase {
         watch.dropsLinkAfterPuts = 3
         manager.installOS()
         await until("done", 15) { manager.update == .done(AloOSVersion(0, 2, 0)) }
+        XCTAssertEqual(downloads.filter { $0 == "SHA256SUMS" }.count, 1, "what was newer when it was read is what is installed")
         XCTAssertEqual(watch.flash[1], PebbleFiles.image(.getafixDVT2, slot: 1, tag: "v4.48.0-alo-os-0.2.0-dirty"))
         XCTAssertEqual(watch.flash[3], PebbleFiles.resources)
         XCTAssertEqual(watch.resumedAt.first, 0)
@@ -503,12 +531,224 @@ final class AloWatchManagerTests: XCTestCase {
         await until("the watch itself") { self.pauses.last?.isByWatch == true }
     }
 
-    /// There is no way to make its sound into speech here, so the watch is not left recording into nothing.
-    func testARecordingThatNobodyCanHearIsStopped() async throws {
+    // MARK: - Its microphone
+
+    private var heard: Int { sounds.reduce(0) { if case .heard(_, let samples) = $1 { return $0 + samples.count } else { return $0 } } }
+    private var ends: [Bool] { sounds.compactMap { if case .ended(_, let isKept) = $0 { return isKept } else { return nil } } }
+
+    func testWhatTheWearerSaysIsHeardWithoutAmbient() async throws {
+        state = []
+        let manager = try await paired(), began = Date().addingTimeInterval(-1)
+        XCTAssertTrue(watch.touched.contains(.audio))
+        watch.record(at: began)
+        watch.talk(0..<12)
+        watch.stopRecording()
+        await until("over") { self.ends == [true] }
+        guard case .began(let recording)? = sounds.first else { return XCTFail("nothing began") }
+        XCTAssertEqual(recording.kind, .jot)
+        XCTAssertEqual(recording.startedAt.timeIntervalSince(began), 0, accuracy: 0.01)
+        XCTAssertEqual(heard, 12 * 320)
+        XCTAssertFalse(watch.commands.contains(0x2B), "nobody stopped it")
+        // Once more, with an end that is lost and a clock that is years off.
+        sounds = []
+        watch.record(8, at: Date(timeIntervalSince1970: 1_000))
+        watch.talk(0..<3, of: 8)
+        watch.record(9)
+        await until("the next") { self.ends == [true] }
+        guard case .began(let next)? = sounds.first else { return XCTFail("nothing began") }
+        XCTAssertEqual(next.startedAt.timeIntervalSinceNow, 0, accuracy: 5)
+        watch.talk(0..<3, of: 8)
+        await settle()
+        XCTAssertEqual(heard, 3 * 320, "and what belongs to the one before is not heard")
+        withExtendedLifetime(manager) {}
+    }
+
+    func testARecordingGoesWithPrivacyLockAndGhostMode() async throws {
+        for change in ["lock", "ghost", "somebody nearby", "the watch's ghost", "struck", "locked there"] {
+            startOver()
+            (isLocked, isGhost, isGhostOn, sounds) = (false, false, false, [])
+            let manager = try await paired()
+            watch.record()
+            watch.talk(0..<3)
+            await until("heard") { self.heard == 960 }
+            switch change {
+            case "lock":
+                isLocked = true
+                manager.refreshLock()
+            case "ghost":
+                isGhostOn = true
+                manager.stateChanged()
+            // Nothing tells the manager: the next packet asks by itself.
+            case "somebody nearby": isGhost = true
+            case "the watch's ghost": watch.say { $0.seal(Data([0x25, 1, 0, 0, 0, 0])) }
+            case "struck": watch.stopRecording(reason: 7)
+            default: watch.stopRecording(reason: 3)
+            }
+            watch.talk(3..<9)
+            await until(change) { self.ends == [false] }
+            await settle()
+            XCTAssertEqual(heard, 960, change)
+            if ["ghost", "somebody nearby"].contains(change) { XCTAssertTrue(watch.commands.contains(0x2B), "the red bar goes: \(change)") }
+            // Nor does another one begin.
+            guard change != "struck", change != "locked there" else { continue }
+            sounds = []
+            watch.record(8)
+            watch.talk(0..<3, of: 8)
+            await settle()
+            XCTAssertEqual(sounds, [], change)
+        }
+    }
+
+    func testARecordingWithNoPlaceToGoIsStopped() async throws {
+        takesJots = false
         let manager = try await paired()
-        watch.say { $0.seal(Data([0x2A, 1, 0, 1, 0, 1, 4, 0x80, 0x3E, 0x40, 1]) + Data(count: 18)) }
+        watch.record()
         await until("stopped") { self.watch.commands.contains(0x2B) }
-        _ = manager
+        takesJots = true
+        watch.record(8, codec: 2)
+        await until("nor one that cannot be read") { self.watch.commands.filter { $0 == 0x2B }.count == 2 }
+        XCTAssertEqual(sounds, [])
+        withExtendedLifetime(manager) {}
+    }
+
+    func testALinkThatIsLostKeepsWhatWasSaid() async throws {
+        let manager = try await paired()
+        watch.record()
+        watch.talk(0..<3)
+        await until("heard") { self.heard == 960 }
+        watch.disconnectNow()
+        await until("kept") { self.ends == [true] }
+        withExtendedLifetime(manager) {}
+    }
+
+    func testTheWatchMayListenOnlyWhileEverythingIsSo() async throws {
+        let manager = try await paired()
+        state = [.ambient, .paused]
+        needsEars = true
+        manager.stateChanged()
+        await until("paused") { self.watch.state == 9 }
+        XCTAssertFalse(manager.mayListen, "nobody said that it may")
+        manager.setMayListen(true)
+        await until("Ambient goes on, on the wrist") { self.watch.state == 17 }
+
+        // This iPhone hears for itself again.
+        (needsEars, state) = (false, [.ambient])
+        manager.stateChanged()
+        await until("not any more") { self.watch.state == 1 }
+        needsEars = true
+        manager.stateChanged()
+        await until("once more") { self.watch.state == 17 }
+
+        isGhost = true
+        manager.stateChanged()
+        await until("somebody nearby is in Ghost Mode") { self.watch.state == 1 }
+        isGhost = false
+        manager.stateChanged()
+        await until("no longer") { self.watch.state == 17 }
+
+        isGhostOn = true
+        manager.stateChanged()
+        await until("Ghost Mode here") { self.watch.state == 1 && self.watch.alo?.isGhost == true }
+        isGhostOn = false
+        manager.stateChanged()
+        await until("and off") { self.watch.state == 17 }
+
+        state = []
+        manager.stateChanged()
+        await until("Ambient is off") { self.watch.state == 0 }
+        state = [.ambient]
+        manager.stateChanged()
+        await until("and on") { self.watch.state == 17 }
+
+        isLocked = true
+        manager.refreshLock()
+        await until("locked") { self.watch.alo?.isLocked == true }
+        XCTAssertEqual(watch.state, 0, "and it was told to stop before that")
+        let last = try XCTUnwrap(watch.commands.lastIndex(of: 0x22)), lock = try XCTUnwrap(watch.commands.lastIndex(of: 0x23))
+        XCTAssertLessThan(last, lock)
+        XCTAssertFalse(manager.mayListen, "nor does the screen say so")
+        isLocked = false
+        manager.refreshLock()
+        await until("opened by the user, it may again") { self.watch.state == 17 }
+        XCTAssertTrue(manager.mayListen)
+
+        manager.setMayListen(false)
+        await until("the user says no") { self.watch.state == 1 }
+    }
+
+    /// Nothing tells a Mac's watch of the Mac's lock but this.
+    func testAMacThatLocksTakesTheMicrophoneBack() async throws {
+        needsEars = true
+        let manager = try await paired(.guest)
+        manager.setMayListen(true)
+        await until("it may") { self.watch.state == 17 }
+        watch.record(kind: 1)
+        watch.talk(0..<3)
+        await until("heard") { self.heard == 960 }
+        isLocked = true
+        manager.refreshLock()
+        XCTAssertEqual(ends, [false])
+        await until("not any more") { self.watch.state == 0 }
+        XCTAssertFalse(watch.commands.contains(0x23))
+        XCTAssertFalse(manager.isListening)
+    }
+
+    func testAnOldWatchIsNeverAskedToListen() async throws {
+        needsEars = true
+        let manager = try await paired(newest: 1)
+        manager.setMayListen(true)
+        await settle()
+        XCTAssertEqual(watch.state, 1)
+    }
+
+    func testWhatTheWatchHearsByItselfNeedsAllOfIt() async throws {
+        let manager = try await paired()
+        // It was never allowed.
+        watch.record(kind: 1)
+        watch.talk(0..<3)
+        await settle()
+        XCTAssertEqual(sounds, [])
+        XCTAssertFalse(watch.commands.contains(0x2B), "which would stop only what the wearer began")
+        needsEars = true
+        manager.setMayListen(true)
+        await until("it may") { self.watch.state == 17 }
+        watch.alo?.listening = 1
+        watch.say { $0.status() }
+        await until("it does") { manager.isListening }
+        watch.record(8, kind: 1)
+        watch.talk(0..<3, of: 8)
+        // A gap, as after a burst that found no room.
+        watch.talk(6..<9, of: 8)
+        await until("heard") { self.heard == 9 * 320 }
+        watch.stopRecording(8, reason: 8)
+        await until("and kept") { self.ends == [true] }
+        // The wearer comes back in the middle of a sentence.
+        sounds = []
+        watch.record(9, kind: 1)
+        watch.talk(0..<3, of: 9)
+        await until("heard again") { self.heard == 960 }
+        needsEars = false
+        watch.talk(3..<6, of: 9)
+        await until("the packet after it is not") { self.ends == [true] }
+        XCTAssertEqual(heard, 960)
+        watch.disconnectNow()
+        await until("gone") { !manager.isListening }
+    }
+
+    func testThatItMayListenIsForOneWatchAndIsForgottenWithIt() async throws {
+        needsEars = true
+        let first = try await paired()
+        first.setMayListen(true)
+        await until("it may") { self.watch.state == 17 }
+        // Another launch.
+        let second = manager()
+        second.start()
+        XCTAssertTrue(second.mayListen)
+        second.forget()
+        XCTAssertFalse(second.mayListen)
+        second.setMayListen(true)
+        XCTAssertFalse(second.mayListen, "there is no watch")
+        withExtendedLifetime(first) {}
     }
 
     // MARK: - The session
@@ -575,7 +815,7 @@ final class AloWatchManagerTests: XCTestCase {
 
     func testAGuestTouchesNothingOfThePebbleAppsAndGivesThePhoneItsTurn() async throws {
         let manager = try await paired(.guest)
-        XCTAssertEqual(watch.touched, [.info, .control], "anything else would have macOS ask to pair")
+        XCTAssertEqual(watch.touched, [.info, .control, .audio], "anything else would have macOS ask to pair")
         XCTAssertFalse(manager.canInstall)
         manager.installOS()
         await until("not from here") { !manager.update.isRunning }
@@ -852,6 +1092,25 @@ final class FakeWatch: AloWatchRadio {
     private var pairKey: P256.KeyAgreement.PrivateKey?, theirPublic = Data(), pairNonce = Data()
 
     private func notify(_ frame: Data) { onEvent?(.value(.control, frame)) }
+
+    /// - Parameter kind: 0 is the wearer's, 1 what it hears by itself.
+    func record(_ number: UInt16 = 7, kind: UInt8 = 0, codec: UInt8 = 1, at date: Date = Date()) {
+        alo?.isRecording = kind == 0
+        say { alo in alo.seal(Data([0x2A]) + AloAudioTests.state(number, isOn: true, kind: alo.version >= 2 ? kind : nil, codec: [codec, 4], at: date)) }
+    }
+
+    /// Three frames a packet.
+    func talk(_ frames: Range<Int>, of number: UInt16 = 7) {
+        for first in stride(from: frames.lowerBound, to: frames.upperBound, by: 3) {
+            let packet = AloAudioTests.packet(number, first: first, Array(AloAudioTests.frames[first..<min(first + 3, frames.upperBound)]))
+            if let frame = alo?.seal(sound: packet) { onEvent?(.value(.audio, frame)) }
+        }
+    }
+
+    func stopRecording(_ number: UInt16 = 7, reason: UInt8 = 1) {
+        alo?.isRecording = false
+        say { alo in alo.seal(Data([0x2A]) + AloAudioTests.state(number, isOn: false, reason: reason)) }
+    }
     func say(_ make: (inout FakeAlo) -> Data) { if alo != nil { notify(make(&alo!)) } }
 
     func lock() {

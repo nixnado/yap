@@ -1,8 +1,40 @@
+import Combine
 import Foundation
 
+/// Where what the wearer says into the watch goes on this Mac: among the dictations.
+struct WatchNotebook {
+    /// The user keeps their dictations at all. Without that there is no place for one, and the watch does not record.
+    var isOpen: () -> Bool = { false }
+    /// 16 kHz in, words out, on this Mac.
+    var read: ([Float]) async -> String? = { _ in nil }
+    var file: URL = Paths.history
+    var changed: () -> Void = {}
+
+    static let delivery = "watch"
+
+    func keep(_ words: String, said: DateInterval) {
+        let text = Formatter.format(words)
+        guard isOpen(), !text.isEmpty else { return }
+        History.append(text: text, raw: words, audioSeconds: said.duration, transcribeMs: nil, delivery: Self.delivery, at: said.start, to: file)
+        changed()
+    }
+
+    /// Of the last ones: a strike from longer ago is of a day that this Mac had no watch.
+    func strike(from start: Date, to end: Date) {
+        let struck = History.entries(limit: 200, from: file).filter { entry in
+            guard entry.delivery == Self.delivery, entry.syncId == nil, let said = entry.date else { return false }
+            // Saved with the second it began in.
+            return said <= end && said.addingTimeInterval((entry.audioSeconds ?? 0) + 1) >= start
+        }
+        struck.forEach { History.delete($0, at: file) }
+        if !struck.isEmpty { changed() }
+    }
+}
+
 /// The user's Pebble on the Mac. The iPhone has it while it is near; when the iPhone is away this Mac finds the watch by
-/// itself, with the key the iPhone gave it. It locks when the watch locks, and forgets what the wearer strikes. It asks the
-/// watch for nothing about them: that is for the iPhone's journal.
+/// itself, with the key the iPhone gave it. It locks when the watch locks, and forgets what the wearer strikes. What they
+/// say into it is one of their dictations, and if they let it, it listens for an Ambient that has no microphone here. It
+/// keeps nothing else of what the watch says about them: that is for the iPhone's journal.
 ///
 /// The code under it is the iPhone's (`AloWatchManager`), and a test compares the two. Nothing here is logged.
 @MainActor
@@ -11,6 +43,22 @@ final class WatchDesk {
     private let ambient: AmbientRecordingController
     private let meeting: MeetingController
     private let isGhostNear: () -> Bool
+    let jots = AloJots()
+    private let notebook: WatchNotebook
+    /// Goes up with every Ghost Mode, and with the screen's lock. Privacy Mute counts for itself.
+    private var turn = 0
+    /// The wearer talks into the watch: a dictation, and no part of what Ambient hears.
+    private(set) var isJotting = false { didSet { if isJotting != oldValue { onJotting(isJotting) } } }
+    var onJotting: (Bool) -> Void = { _ in }
+    /// Since when this Mac has no microphone. It loses one for a moment whenever another takes its place, and the watch
+    /// clicks each time it begins to listen.
+    private var deafSince: Date?
+    var deafFor: TimeInterval = 3
+    /// What the watch hears by itself: since when, and how far it is.
+    private var hearing: (since: Date, until: Date)?
+    /// Its sound comes in bursts. What was said before this may still be on its way, and was struck.
+    private var struckUntil = Date.distantPast
+    private var observations: Set<AnyCancellable> = []
 
     /// Nil in a test, and where using Bluetooth would have macOS end Yap, as with `GhostService.makeTransport`.
     static func makeRadio() -> AloWatchRadio? {
@@ -22,10 +70,11 @@ final class WatchDesk {
 
     init(
         radio: AloWatchRadio, ambient: AmbientRecordingController, meeting: MeetingController, ghost: GhostService?, gate: PeoplePrivacyGate,
-        keys: AloWatchKeyStore = AloWatchKeyStore(), folder: URL = Paths.support.appendingPathComponent("watch", isDirectory: true)
+        notebook: WatchNotebook = WatchNotebook(), keys: AloWatchKeyStore = AloWatchKeyStore(), folder: URL = Paths.support.appendingPathComponent("watch", isDirectory: true)
     ) {
         self.ambient = ambient
         self.meeting = meeting
+        self.notebook = notebook
         isGhostNear = { [weak ghost] in ghost?.isPausedNearby ?? false }
         // Privacy Mute is this Mac's Privacy Lock. Asked of the recorder itself, on any thread.
         manager = AloWatchManager(
@@ -36,20 +85,99 @@ final class WatchDesk {
         manager.host.setGhost = { [weak ghost] in ghost?.set($0) }
         manager.host.lock = { ambient.setPrivacyMuted(true) }
         manager.host.strike = { [weak self] in self?.strike(from: $0, to: $1) ?? false }
-        gate.watch { [weak self] _ in self?.manager.refreshLock() }
+        manager.host.needsEars = { [weak self] in self?.needsEars ?? false }
+        manager.host.state = { [weak self] in self.map { $0.needsEars && $0.manager.mayListen } == true ? .ambient : [] }
+        manager.host.takesJots = { [weak self] in self?.notebook.isOpen() ?? false }
+        manager.host.audio = { [weak self] in self?.take($0) }
+        jots.mayKeep = { [weak self] in self.map { !$0.manager.host.isLocked() && !$0.manager.host.isGhost() } ?? false }
+        jots.turn = { [weak self] in self.map { $0.turn + $0.ambient.privacyMuteCount } ?? 0 }
+        jots.read = { [weak self] in await self?.notebook.read($0) }
+        jots.keep = { [weak self] in self?.notebook.keep($0, said: $1) }
+        jots.lost = { [weak self] in self?.manager.tellNothingWasKept() }
+        gate.watch { [weak self] _ in self?.lockChanged() }
+        if let ghost {
+            // Told of a published value before it is there.
+            ghost.$state.map { _ in () }.merge(with: ghost.$isPausedNearby.map { _ in () }).dropFirst(2).receive(on: DispatchQueue.main)
+                .sink { [weak self] in self?.ghostChanged() }.store(in: &observations)
+        }
         manager.start()
+        lockChanged()
+    }
+
+    /// Privacy Mute or the lock of the screen, or whether this Mac hears anything by itself, is another now.
+    func lockChanged() {
+        if manager.host.isLocked() {
+            turn += 1
+            jots.drop()
+        }
+        let isDeaf = ambient.snapshot.isWithoutMicrophone
+        if isDeaf != (deafSince != nil) {
+            deafSince = isDeaf ? Date() : nil
+            if isDeaf {
+                Task { [weak self, deafFor] in
+                    try? await Task.sleep(for: .seconds(deafFor + 0.01))
+                    self?.manager.stateChanged()
+                }
+            }
+        }
+        manager.refreshLock()
+        manager.stateChanged()
+    }
+
+    private func ghostChanged() {
+        if manager.host.isGhost() {
+            turn += 1
+            jots.drop()
+            // Whoever is out now was there a moment ago already.
+            if isGhostNear() { notebook.strike(from: Date().addingTimeInterval(-GhostWindowEngine.reach), to: .distantFuture) }
+        }
+        manager.stateChanged()
+    }
+
+    // MARK: - What the watch records
+
+    /// Ambient is on and this Mac has no microphone. With one it hears the room itself, and everything would be there twice.
+    private var needsEars: Bool {
+        ambient.snapshot.isWithoutMicrophone && !meeting.isRecording && deafSince.map { Date().timeIntervalSince($0) >= deafFor } == true
+    }
+
+    private func take(_ event: AloAudioEvent) {
+        switch event {
+        case .began(let recording):
+            guard recording.kind == .jot else { return hearing = (recording.startedAt, recording.startedAt) }
+            isJotting = true
+            jots.began(recording)
+        case .heard(let recording, let samples):
+            guard recording.kind == .ambient else { return jots.heard(samples) }
+            guard let said = hearing?.until else { return }
+            hearing?.until = said.addingTimeInterval(Double(samples.count) / AloRecording.sampleRate)
+            if said >= struckUntil { ambient.hearWatch(samples, saidAt: said) }
+        case .ended(let recording, let isKept):
+            guard recording.kind == .ambient else {
+                isJotting = false
+                return jots.ended(isKept: isKept)
+            }
+            if isKept { ambient.watchIsQuiet() } else if let hearing { takeBack(from: hearing.since) }
+            hearing = nil
+        }
+    }
+
+    private func takeBack(from start: Date) {
+        ambient.dropWindow(from: start)
+        // Somebody in Ghost Mode is near: they decide when it goes on.
+        if !isGhostNear() { ambient.endWindow() }
     }
 
     /// A strike that came at once. One from while the watch was alone is dealt with by the iPhone, which gets it too.
     private func strike(from start: Date, to end: Date) -> Bool {
+        // What was said into the watch here is here and nowhere else yet.
+        jots.strike(from: start, to: end)
+        notebook.strike(from: start, to: end)
+        struckUntil = max(struckUntil, min(end, Date()))
         guard Date().timeIntervalSince(end) < 120 else { return false }
-        ambient.dropWindow(from: start)
+        takeBack(from: start)
         meeting.dropWindow(from: start)
-        // Somebody in Ghost Mode is near: they decide when it goes on.
-        if !isGhostNear() {
-            ambient.endWindow()
-            meeting.endWindow()
-        }
+        if !isGhostNear() { meeting.endWindow() }
         return true
     }
 }

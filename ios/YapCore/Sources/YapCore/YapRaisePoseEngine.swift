@@ -296,11 +296,16 @@ public struct YapAmbientHolds: Equatable, Sendable {
     public private(set) var isHeldByGhost = false
     /// Like a flip: a meeting is recorded wherever the watch is.
     public private(set) var isHeldByWatch = false
+    /// The user talks into their watch. That is theirs, as a dictation is, and no part of what is said around them.
+    public private(set) var isHeldByJot = false
     private var isMeetingActive = false
 
     public init() {}
 
-    public var isHeld: Bool { isHeldByUser || isHeldByGhost || ((isHeldByFlip || isHeldByWatch) && !isMeetingActive) }
+    public var isHeld: Bool { isHeldByUser || isHeldByGhost || ((isHeldByFlip || isHeldByWatch || isHeldByJot) && !isMeetingActive) }
+
+    /// Nothing but the watch holds it: the watch may listen in place of this iPhone.
+    public var isHeldByWatchAlone: Bool { isHeldByWatch && !isHeldByJot && !isHeldByUser && !isHeldByGhost && !isHeldByFlip && !isMeetingActive }
 
     /// Returns whether the capture is held, all told.
     public mutating func set(_ isHeld: Bool, byFlip: Bool) -> Bool {
@@ -318,6 +323,12 @@ public struct YapAmbientHolds: Equatable, Sendable {
     /// whether the capture is held, all told.
     public mutating func setWatch(_ isHeld: Bool) -> Bool {
         isHeldByWatch = isHeld
+        return self.isHeld
+    }
+
+    /// The user begins to talk into their watch, or is done. Returns whether the capture is held, all told.
+    public mutating func setJot(_ isHeld: Bool) -> Bool {
+        isHeldByJot = isHeld
         return self.isHeld
     }
 

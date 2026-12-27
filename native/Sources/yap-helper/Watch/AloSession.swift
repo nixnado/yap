@@ -118,6 +118,9 @@ struct AloSession {
         }
     }
 
+    /// A notification of the audio characteristic. Nil for anything that is not of this session.
+    mutating func receive(audio frame: Data) -> Data? { isOpen ? open(frame, .audio) : nil }
+
     private static func nonce(_ direction: UInt8, _ channel: AloChannel, _ counter: UInt32) throws -> AES.GCM.Nonce {
         var data = Data([direction, channel.rawValue]) + Data(count: 6)
         data.little(counter)

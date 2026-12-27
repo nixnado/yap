@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The watch in Settings ▸ iPhone & Nearby. Nothing to set, and nothing about the wearer.
+/// The watch in Settings ▸ iPhone & Nearby. One thing to set, and nothing about the wearer.
 struct WatchSettingsSection: View {
     let desk: WatchDesk?
 
@@ -102,6 +102,12 @@ private struct WatchRows: View {
             Text("alo os")
             if case .failed(let problem) = watch.update { Text(WatchCopy.update(problem)) } else if !watch.canInstall { Text("Your iPhone updates it and adds watchfaces.") }
         }
+        if watch.canListen {
+            Toggle(isOn: Binding { watch.mayListen } set: { watch.setMayListen($0) }) {
+                Text("Listen with the watch")
+                Text("While this Mac has no microphone, Ambient uses the one in your watch. A red dot on it shows when it may listen.")
+            }
+        }
         if watch.canInstall { faces }
         LabeledContent {
             Button("Forget…") { isForgetting = true }.buttonStyle(MatteButtonStyle()).disabled(watch.update.isRunning)
@@ -187,6 +193,7 @@ enum WatchCopy {
             case .locked: return install(.locked)
             case .nothingThere: return "There’s no alo os for this watch yet."
             case .offline: return "Couldn’t download it. Check your connection and try again."
+            case .notSigned: return "This alo os isn’t signed by its makers, so nothing was sent to the watch."
             case .wrongFile: return "The download was damaged, so nothing was sent to the watch."
             }
         }

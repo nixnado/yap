@@ -73,6 +73,8 @@ struct AloWatchCard: Codable, Equatable, Sendable {
     var lock = AloLockSync()
     /// On a Mac: the last lock of the watch that it has followed.
     var followedLock: UInt32?
+    /// The user let this device listen through the watch. Nil is no.
+    var mayListen: Bool?
     /// Numbers of the last events that were dealt with. They can come again.
     var handled: [UInt32] = []
 

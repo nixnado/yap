@@ -25,6 +25,11 @@ final class YapWatchService: ObservableObject {
     private var isReadingMotion = false
     /// Asked for on the watch: by the wearer's palm, or by the watch, which does not say why.
     private var pause: (until: Date, isByWatch: Bool)?
+    /// What the wearer says into the watch, until it is among their dictations.
+    private let jots = AloJots()
+    /// Goes up with every Privacy Lock and Ghost Mode.
+    private var turn = 0
+    private var background: YapBackgroundHold?
 
     private var pauseEnds: Task<Void, Never>?
     private var presenceDue: Task<Void, Never>?
@@ -50,6 +55,7 @@ final class YapWatchService: ObservableObject {
         ledger = file.load()
         days = ledger.day
         manager.host = host()
+        setUpJots()
         follow()
         manager.start()
     }
@@ -57,7 +63,7 @@ final class YapWatchService: ObservableObject {
     private func host() -> AloWatchHost {
         var host = AloWatchHost()
         host.isLocked = { [weak app] in app?.isPrivacyLockOnOrUnknown ?? true }
-        host.isGhost = { [weak self] in self?.mayTakeNothingIn ?? true }
+        host.isGhost = { [weak self] in self?.isGhost ?? true }
         host.isGhostOn = { [weak app] in app?.ghost.isOn ?? false }
         host.state = { [weak self] in self?.state ?? [] }
         host.lock = { [weak app] in app?.setPrivacyLockEnabled(true) }
@@ -67,6 +73,9 @@ final class YapWatchService: ObservableObject {
         host.stopAnswer = { [weak app] in app?.speechService.stopReadAloud() }
         host.pause = { [weak self] in self?.pauseAsked($0) }
         host.context = { [weak self] in self?.take($1, at: $0) }
+        host.needsEars = { [weak self] in self?.needsEars ?? false }
+        host.takesJots = { [weak self] in self != nil }
+        host.audio = { [weak self] in self?.take($0) }
         host.linked = { [weak self] in self?.linked($0) }
         host.strength = { [weak self] in self?.heard(at: $0) }
         host.keyChanged = { [weak self] in self?.syncKey(always: true) }
@@ -84,8 +93,16 @@ final class YapWatchService: ObservableObject {
             app.$isAmbientFlipPaused.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
             app.$isGhostPaused.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
             app.ghost.$state.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
-            app.speechService.$isSpeakingCatchUp.removeDuplicates().map { _ in () }.eraseToAnyPublisher()
+            app.speechService.$isSpeakingCatchUp.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            // A call takes the microphone, and gives it back.
+            app.speechService.$isEngineHot.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            app.speechService.$isAmbientCapturing.removeDuplicates().map { _ in () }.eraseToAnyPublisher()
         ).receive(on: DispatchQueue.main).sink { [weak self] in self?.stateChanged() }.store(in: &observations)
+        // A published value is not there yet when it is told of.
+        manager.$isListening.removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.hold() }
+            .store(in: &observations)
+        manager.$mayListen.removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.hold() }
+            .store(in: &observations)
         let center = NotificationCenter.default
         center.publisher(for: .NSSystemTimeZoneDidChange).merge(with: center.publisher(for: .NSSystemClockDidChange))
             .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.manager.timeChanged() }.store(in: &observations)
@@ -101,16 +118,18 @@ final class YapWatchService: ObservableObject {
 
     /// Privacy Lock was switched. The watch locks and opens with this iPhone.
     func lockChanged() {
+        if app.isPrivacyLockOnOrUnknown { dropJots() }
         manager.refreshLock()
         guard app.isPrivacyLockOnOrUnknown else { return drawRing() }
         ledger.pause(at: Date())
     }
 
-    /// Ghost Mode, here or of somebody nearby, or a pause that the wearer asked for: nothing about the wearer is taken
-    /// down either. When it cannot be read that there is none, there is.
-    private var mayTakeNothingIn: Bool {
-        app.ghost.isOn || app.isGhostPaused || app.store.ghostModeIfKnown() != false || pause.map { !$0.isByWatch } == true
-    }
+    /// Ghost Mode, here or of somebody nearby. When it cannot be read that there is none, there is.
+    private var isGhost: Bool { app.ghost.isOn || app.isGhostPaused || app.store.ghostModeIfKnown() != false }
+
+    /// That, or a pause that the wearer asked for: nothing about the wearer is taken down either. What they say into the
+    /// watch themselves is.
+    private var mayTakeNothingIn: Bool { isGhost || pause.map { !$0.isByWatch } == true }
 
     private var admission: YapWatchLedger.Admission {
         .init(isLocked: app.isPrivacyLockOnOrUnknown, isGhost: mayTakeNothingIn, isAmbientOn: app.isAmbientListening)
@@ -129,11 +148,19 @@ final class YapWatchService: ObservableObject {
         // What went on is over as far as may be known, and is not filled in later. While Ambient Listening is paused the
         // watch says nothing either.
         if !admission.isGranted || app.isAmbientPaused { ledger.pause(at: Date()) }
-        manager.stateChanged()
+        if isGhost {
+            dropJots()
+            app.speechService.forgetWatch()
+        }
+        hold()
     }
 
-    /// Somebody nearby is in Ghost Mode: what the watch said since goes too.
-    func takeBack(since cutoff: Date) { ledger.forget(since: cutoff) }
+    /// Somebody nearby is in Ghost Mode: what the watch said since goes too, and what was said into it.
+    func takeBack(since cutoff: Date) {
+        ledger.forget(since: cutoff)
+        jots.strike(from: cutoff, to: .distantFuture)
+        app.forgetJots(from: cutoff, to: .distantFuture)
+    }
 
     /// Everything the timeline keeps was deleted.
     func forgetDays() {
@@ -144,6 +171,8 @@ final class YapWatchService: ObservableObject {
 
     private func strike(from start: Date, to end: Date) -> Bool {
         app.strike(from: start, to: end)
+        jots.strike(from: start, to: end)
+        app.forgetJots(from: start, to: end)
         // By the minute. What came after a strike from hours ago stays.
         if Date().timeIntervalSince(end) < 120 { ledger.forget(since: start) }
         YapHaptics.light()
@@ -201,6 +230,48 @@ final class YapWatchService: ObservableObject {
         }
     }
 
+    // MARK: - What the watch records
+
+    /// The wearer left this iPhone, and nothing else keeps it from listening: the watch may, if they let it. While this
+    /// iPhone hears them itself, or a meeting is recorded here, everything would be written down twice.
+    private var needsEars: Bool {
+        app.isAmbientListening && app.speechService.isAmbientCapturing && app.activeMeeting == nil && presence.isAway && pause == nil && !app.isAmbientHeldHere
+    }
+
+    private func take(_ event: AloAudioEvent) {
+        switch event {
+        case .began(let recording):
+            guard recording.kind == .jot else { return app.speechService.watchBegan(at: recording.startedAt) }
+            app.speechService.setJotting(true)
+            jots.began(recording)
+        case .heard(let recording, let samples):
+            if recording.kind == .jot { jots.heard(samples) } else { app.speechService.watchHeard(samples) }
+        case .ended(let recording, let isKept):
+            guard recording.kind == .jot else { return app.speechService.watchEnded(isKept: isKept) }
+            app.speechService.setJotting(false)
+            jots.ended(isKept: isKept)
+            // This iPhone may be asleep in a pocket, and reading takes a moment.
+            if jots.isReading, background == nil { background = YapBackgroundHold(name: "Yap watch recording") }
+        }
+    }
+
+    private func setUpJots() {
+        jots.mayKeep = { [weak self] in self.map { !$0.app.isPrivacyLockOnOrUnknown && !$0.isGhost } ?? false }
+        jots.turn = { [weak self] in self?.turn ?? 0 }
+        jots.read = { [weak self] samples in
+            guard let app = self?.app else { return nil }
+            return await app.speechService.readJot(samples, preferred: app.settings.speechEngine)
+        }
+        jots.keep = { [weak self] in self?.app.keepJot($0, said: $1) }
+        jots.lost = { [weak self] in self?.manager.tellNothingWasKept() }
+        jots.done = { [weak self] in self?.background = nil }
+    }
+
+    private func dropJots() {
+        turn += 1
+        jots.drop()
+    }
+
     // MARK: - Pauses
 
     private func pauseAsked(_ request: AloPauseRequest) {
@@ -230,9 +301,14 @@ final class YapWatchService: ObservableObject {
 
     /// Whether Ambient Listening is to stand still, and what the timeline says of it. A pause that the watch asked for by
     /// itself is "Paused" and no more: it does not say why, and nobody is to guess.
+    ///
+    /// While the watch listens in place of this iPhone, Ambient Listening goes on. Only when it says so itself, though:
+    /// until then nobody hears anything, and the timeline has a gap.
     private func hold() {
         let reason: YapRecordingPauseReason? = pause != nil ? .user : presence.isAway ? .awayFromPhone : nil
-        app.setWatchHold(app.isAmbientListening ? reason : nil)
+        let mayListen = needsEars && manager.mayListen
+        app.setWatchHold(app.isAmbientListening ? reason : nil, watchMayListen: mayListen, isHeard: mayListen && manager.isListening)
+        manager.stateChanged()
     }
 
     // MARK: - Where the wearer is

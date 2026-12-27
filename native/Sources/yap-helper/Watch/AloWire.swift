@@ -47,6 +47,8 @@ public struct AloWatchInfo: Equatable, Sendable {
     public let board: AloWatchBoard?
     public let isPaired: Bool
     public let canPair: Bool
+    /// It can listen by itself while Ambient Listening is on.
+    public let canListen: Bool
     public let version: AloOSVersion
     public let tag: String
 
@@ -63,7 +65,7 @@ public struct AloWatchInfo: Equatable, Sendable {
             let state = try reader.byte()
             isPaired = state & 1 != 0
             canPair = state & 2 != 0
-            try reader.skip(4)
+            canListen = try reader.little(UInt32.self) & 1 << 9 != 0
             version = AloOSVersion(try reader.byte(), try reader.byte(), try reader.byte())
             // Zero from a watch from before there was a second one.
             newestVersion = max(protocolVersion, try reader.byte())
@@ -87,6 +89,8 @@ public struct AloWatchStatus: Equatable, Sendable {
     public let clock: Date
     /// Nil from a session of version 1.
     public let body: AloBody?
+    /// Its microphone is on by itself: a tenth of each second, or for as long as somebody speaks.
+    public let isListening: Bool
 
     init(_ data: Data) throws {
         var reader = AloByteReader(data)
@@ -102,7 +106,12 @@ public struct AloWatchStatus: Equatable, Sendable {
         try reader.skip(2)
         clock = try reader.wallClock()
         try reader.skip(8)
-        body = reader.left >= 4 ? AloBody(rawValue: try reader.byte()) : nil
+        guard reader.left >= 4 else {
+            (body, isListening) = (nil, false)
+            return
+        }
+        body = AloBody(rawValue: try reader.byte())
+        isListening = try reader.byte() != 0
     }
 }
 
@@ -216,6 +225,10 @@ public struct AloPhoneState: OptionSet, Equatable, Sendable {
     public static let answering = AloPhoneState(rawValue: 4)
     /// Ambient Listening is paused. Only this has the watch say so, after it asked. Version 2.
     public static let paused = AloPhoneState(rawValue: 8)
+    /// The watch may turn its own microphone on, for speech, as long as Ambient Listening is on and not paused. A
+    /// consent of its own, which the user gives and which the manager takes out again whenever something speaks
+    /// against it. Version 2.
+    public static let mayListen = AloPhoneState(rawValue: 16)
 
     /// What a session of this version may say. An older watch takes nothing with a bit it does not know.
     func known(in version: UInt8) -> AloPhoneState { version >= 2 ? self : intersection([.ambient, .meeting, .answering]) }
@@ -314,7 +327,7 @@ public enum AloMessage: Equatable, Sendable {
     case locked(UInt32)
     case ghostMode(Bool, lock: UInt32)
     case event(AloWatchEvent)
-    case recording(Bool)
+    case recording(AloRecordState)
     case unpaired
     case result(UInt8, AloResult)
     case pause(AloPauseRequest)
@@ -331,9 +344,7 @@ public enum AloMessage: Equatable, Sendable {
             case .lock: self = .locked(try reader.little())
             case .ghostMode: self = .ghostMode(try reader.byte() != 0, lock: try reader.little())
             case .mark, .strikeThat, .askStop: self = .event(try AloWatchEvent(op, payload))
-            case .recordState:
-                try reader.skip(2)
-                self = .recording(try reader.byte() != 0)
+            case .recordState: self = .recording(try AloRecordState(payload))
             case .unpair: self = .unpaired
             case .result:
                 let answered = try reader.byte()
