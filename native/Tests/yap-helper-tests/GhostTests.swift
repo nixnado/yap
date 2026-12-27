@@ -303,6 +303,38 @@ final class GhostTests: XCTestCase {
         XCTAssertNotEqual(controller.snapshot.phase, .pausedGhostNearby)
     }
 
+    /// Strike That, from a watch: the minute goes, and Ambient goes on by itself.
+    func testStrikeThatTakesTheEndAndGoesOnListening() {
+        let controller = makeController()
+        let lock = NSLock()
+        var slices: [SealedAudioSlice] = []
+        controller.sliceFinalizerOverride = { slice in
+            lock.withLock { slices.append(slice) }
+            return .discarded(words: 0)
+        }
+        speak(controller, seconds: 60)
+        let done = expectation(description: "off the disk")
+        controller.strike(from: Date().addingTimeInterval(-20)) { done.fulfill() }
+        wait(for: [done], timeout: 10)
+        XCTAssertTrue(controller.waitUntilQuiescentForTesting())
+        let kept = Double(slices.first?.primarySamples.count ?? 0) / 16_000
+        XCTAssertTrue((30...41).contains(kept), "\(kept)")
+        XCTAssertNotEqual(controller.snapshot.phase, .pausedGhostNearby)
+    }
+
+    func testStrikeThatDoesNotEndAPauseForSomebodyNearby() {
+        let controller = makeController()
+        controller.sliceFinalizerOverride = { _ in .discarded(words: 0) }
+        speak(controller, seconds: 60)
+        controller.dropWindow(from: Date().addingTimeInterval(-20))
+        let done = expectation(description: "off the disk")
+        controller.strike(from: Date().addingTimeInterval(-60)) { done.fulfill() }
+        wait(for: [done], timeout: 10)
+        XCTAssertTrue(controller.waitUntilQuiescentForTesting())
+        XCTAssertEqual(controller.snapshot.phase, .pausedGhostNearby)
+        XCTAssertEqual(controller.listeningNow().microphone, .waiting)
+    }
+
     /// Sealed a moment ago, and waiting because a window may still reach it.
     func testASliceWaitsUntilNoWindowCanReachIt() {
         let controller = makeController()

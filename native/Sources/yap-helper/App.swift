@@ -2622,6 +2622,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             // Settings → Models shows an iPhone's samples as they come in.
             phoneTelemetryReceived: { _ in PhoneResourceTelemetryMonitor.shared.telemetryArrived() },
             versionGate: .strict,
+            wearables: wearableHost(),
             updates: PhoneSyncUpdateHost(
                 report: { [updater] in updater.report(peer: $0) }, checkAndInstall: { [updater] in updater.checkAndInstall(remotely: true) })
         )
@@ -2696,6 +2697,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             return environment
         }
         phoneSync = service
+        // Privacy Mute is not kept from one run to the next, and a lock from the wrist is.
+        if service.engine.wearables.store.isLocked { ambientController.setPrivacyMuted(true, durationSeconds: nil) }
+        Task { await service.engine.wearables.recordings.resume() }
         service.apply(enabled: config.phoneSyncEnabled)
         // Linux servers. The lock is read anew for every request, and what is allowed under it from the
         // file, which says no when it cannot be read.
@@ -3200,6 +3204,153 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             }
         }
         return shutter.acceptResponse(ticket: ticket, value: told) ?? .locked
+    }
+
+    // MARK: - Wearables
+
+    /// What a paired Pebble may see of this Mac and have it do. See `Wearables/`.
+    private func wearableHost() -> WearableHost {
+        let ambient = ambientController, vault = ambientVaultSwitch
+        return WearableHost(
+            facts: { [weak self] in
+                // Asked on Ambient's own queue, so a pause asked for a moment ago has taken effect.
+                let liveLocked = ambient.liveRecapInput().isVaultLocked
+                guard let self else { return WearableFacts() }
+                var facts = await MainActor.run { self.wearableFacts() }
+                facts.isLocked = WearableLock.isLocked() || vault.isOn || liveLocked
+                return facts
+            },
+            words: { [weak self] in
+                guard let self else { return (nil, 0) }
+                let told = await self.phoneSyncRemoteRecap(window: .five, depth: .live, summarizer: self.remoteRecapSummarizer)
+                return (told.recentLine, await MainActor.run { self.phoneSyncRemoteSession(liveLocked: false).markCount })
+            },
+            perform: { [weak self] action, date in await self?.performWearable(action, at: date) ?? .declined },
+            mute: { [weak self] in
+                guard let self else { return }
+                self.ambientController.setPrivacyMuted(true, durationSeconds: nil)
+                if self.meetingController.isRecording, !self.meetingController.isPaused { self.meetingController.togglePause() }
+            },
+            transcribe: { [weak self] samples in
+                guard let engine = self?.phoneSync?.engine else { throw PhoneSyncComputeFailure.unavailable }
+                return try await engine.transcribeForWearable(samples)
+            },
+            finalize: { [weak self] directory in
+                guard let self else { return }
+                self.store?.reloadMeetings()
+                self.meetingController.finalizeKept(directory, config: self.config)
+            },
+            today: { [weak self] in self?.wearableDaySpans() ?? [] },
+            meetingsRoot: MeetingStore.rootDirectory)
+    }
+
+    /// All but whether it is locked, which is left at yes.
+    @MainActor
+    private func wearableFacts() -> WearableFacts {
+        var facts = WearableFacts()
+        let snapshot = ambientController.snapshot
+        facts.isGhost = ghost?.isOn ?? false
+        if ambientController.isPrivacyMutedOrAboutToBe {
+            facts.ambient = .paused
+        } else if !snapshot.isEnabled || config.paused {
+            facts.ambient = .off
+        } else {
+            switch snapshot.phase {
+            case .idleListening, .capturingEpisode, .finalizing: facts.ambient = .listening
+            case .pausedForManualMeeting: facts.ambient = .meeting
+            case .privacyMuted: facts.ambient = .paused
+            case .off: facts.ambient = .off
+            case .pausedGhostNearby, .pausedClamshell, .sleeping: facts.ambient = .held
+            }
+        }
+        if meetingController.isRecording {
+            facts.meeting = meetingController.isPaused ? .paused : .recording
+            facts.elapsed = meetingController.currentSessionSeconds
+        } else if meetingController.isFinalizing {
+            facts.meeting = .finalizing
+        }
+        return facts
+    }
+
+    /// Nil when it was done.
+    @MainActor
+    private func performWearable(_ action: WearableAction, at date: Date) async -> WearableRefusal? {
+        switch action {
+        case .lock:
+            return .declined
+        case .pause:
+            ambientController.setPrivacyMuted(true, durationSeconds: nil)
+            return nil
+        case .resume:
+            return await startAmbientFromRemote().ok ? nil : .declined
+        case .meetingStart:
+            return await performPhoneSyncRemote(.startMeeting).ok ? nil : .declined
+        case .meetingStop:
+            guard meetingController.isRecording else { return nil }
+            return await performPhoneSyncRemote(.stopSession).ok ? nil : .declined
+        case .ghostOn, .ghostOff:
+            guard let ghost, ghost.isOffered, ghost.canSwitch else { return .noGhost }
+            ghost.set(action == .ghostOn)
+            return nil
+        case .strike:
+            // As `forgetAmbient`: nothing that already heard or read these words keeps them.
+            systemPrivacyEpoch.advance()
+            ambientSearch?.reset()
+            if config.meetingQuestionSearch != .off { meetingSearch.reset() }
+            catchUpPrivacyClosed()
+            store?.withholdRelated(nil)
+            meetingController.strike(from: date)
+            await withCheckedContinuation { done in ambientController.strike(from: date) { done.resume() } }
+            // Again, for a recap that was being written while the words were still there.
+            catchUpPrivacyClosed()
+            store?.releaseRelated(nil)
+            store?.reloadMeetings()
+            if config.hud, phase.isIdle, !speaker.isSpeaking { hud.flash(symbol: "eraser.fill", "Forgot the last minute", for: 1.8) }
+            return nil
+        case .mark:
+            return await markForWearable(date) ? nil : .nothingToMark
+        }
+    }
+
+    /// Marks a moment that may be long past, when the watch was out of reach.
+    @MainActor
+    private func markForWearable(_ date: Date) async -> Bool {
+        if let started = meetingController.liveSessionStartedAt, meetingController.isRecording, date >= started {
+            addMeetingMoment(openComposer: false, at: date)
+            return true
+        }
+        let ambient = ambientController.snapshot
+        if ambient.isEnabled, Date().timeIntervalSince(date) < 15 || ambient.activeEpisodeStartedAt.map({ $0 <= date }) == true {
+            return await withCheckedContinuation { done in pinAmbientNow { done.resume(returning: $0) } }
+        }
+        let found = MeetingStore.listSessions().first {
+            !$0.isEncrypted && $0.status != .recording && AmbientTimelineStore.span(of: $0).contains(date)
+        }
+        guard let found else { return false }
+        let directory = MeetingStore.sessionDirectory(id: found.id)
+        var moments = MeetingStore.loadMoments(in: directory)
+        MeetingStore.mergeOrAppendMoment(
+            timestamp: date.timeIntervalSince(AmbientTimelineStore.span(of: found).lowerBound), userNote: nil, into: &moments)
+        MeetingStore.saveMoments(moments, in: directory)
+        store?.reloadMeetings()
+        return true
+    }
+
+    @MainActor
+    private func wearableDaySpans() -> [WearableDay.Span] {
+        let midnight = Calendar.current.startOfDay(for: Date())
+        var spans = (store?.meetingSessions ?? []).filter { !$0.isEncrypted }.compactMap { record -> WearableDay.Span? in
+            let span = AmbientTimelineStore.span(of: record)
+            return span.upperBound < midnight
+                ? nil : WearableDay.Span(start: span.lowerBound, end: span.upperBound, isMeeting: !record.isAmbient)
+        }
+        if let started = meetingController.liveSessionStartedAt, meetingController.isRecording {
+            spans.append(.init(start: started, end: Date(), isMeeting: true))
+        }
+        if let started = ambientController.snapshot.activeEpisodeStartedAt {
+            spans.append(.init(start: started, end: Date(), isMeeting: false))
+        }
+        return spans
     }
 
     private func toggleQuickRecapFromHotkey() {
@@ -5694,6 +5845,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
         meetingController.onSessionFinalized = { [weak self] doc, reason in
             guard let self else { return }
+            try? self.phoneSync?.engine.wearables.store.setUnfinished(doc.id, false)
             let dir = MeetingStore.sessionDirectory(id: doc.id)
             let liveDraftNotes = self.store?.selectedMeetingId == doc.id ? (self.store?.selectedMeetingNotes ?? "") : ""
             // A room session stays even if this Mac heard nothing: the room's package upgrades it.
@@ -6027,6 +6179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         ambientController.onAmbientAlert = { [weak self] event in
             DispatchQueue.main.async {
                 guard let self else { return }
+                self.phoneSync?.engine.wearables.heard(isName: event.kind == .nameCall)
                 if self.hookEngine.hasActiveSubscriber(for: .ambientAlert) {
                     self.hookEngine.emit(.ambientAlert(event))
                 }
@@ -7394,13 +7547,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     /// Pins the meeting clock. Instant bookmarks never take focus; with `openComposer` the
     /// Quick-Note composer opens on the pill, anchored to the same timestamp.
-    private func addMeetingMoment(openComposer: Bool) {
+    private func addMeetingMoment(openComposer: Bool, at date: Date = Date()) {
         guard meetingController.isRecording, let sessionId = meetingController.activeSessionID else { return }
         if meetingMomentsSessionId != sessionId {
             resetActiveMeetingMoments(
                 sessionId: sessionId, moments: MeetingStore.loadMoments(in: MeetingStore.sessionDirectory(id: sessionId)))
         }
-        let t = meetingController.currentSessionSeconds
+        let t = max(0, meetingController.currentSessionSeconds - max(0, Date().timeIntervalSince(date)))
         var moments = meetingMoments
         let moment: MeetingMoment
         let merged: Bool

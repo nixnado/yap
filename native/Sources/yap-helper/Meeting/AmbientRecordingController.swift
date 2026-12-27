@@ -1421,58 +1421,74 @@ final class AmbientRecordingController: @unchecked Sendable {
     /// By time and nothing else: nobody is recognised, and nothing kept about anybody is touched.
     /// Not written to the log.
     func dropWindow(from cutoff: Date) {
-        workQueue.async { [self] in
-            let now = Date()
-            ghostHolding = false
-            ghostHeld = true
-            ghostWindows.append((cutoff, now))
-            ghostWindows.removeFirst(max(0, ghostWindows.count - 16))
-            stateMachine.trimTail(seconds: now.timeIntervalSince(cutoff))
+        workQueue.async { [self] in dropWindowLocked(from: cutoff) }
+    }
 
-            var emptied: Set<UUID> = []
-            pendingFinalizeSlices = pendingFinalizeSlices.compactMap { job in
-                guard let cut = ghostCutLocked(job) else { return job }
-                guard let slice = job.slice.cut(atSeconds: cut) else {
-                    if let ep = episodes[job.episodeToken] { ep.pendingJobs = max(0, ep.pendingJobs - 1) }
-                    emptied.insert(job.episodeToken)
-                    return nil
-                }
-                var kept = job
-                kept.slice = slice
-                // What is left of the audio is all there is, and these are its words as well.
-                kept.excludedSpans = job.excludedSpans.filter { ($0.first ?? 0) < cut }
-                return kept
-            }
-            // Before the episode is closed, which finishes it from what is in memory.
-            scrubCommittedLocked(from: cutoff)
-            // The rest of the open slice is sealed, and the microphone closed, as for a mute.
-            ghostSealEnd = cutoff
-            teardownCaptureLocked(flushOpenSlice: true)
-            ghostSealEnd = nil
-            _ = micRing.drain(into: &scratchDrain)
-            _ = sysRing.drain(into: &scratchDrain)
-            scratchDrain.removeAll()
-            roomAwareness.reset()
-            screenCollector.clear()
-            let cues = AmbientTimelineStore.pruneCues(since: cutoff, in: storage.cuesURL)
-            let cuesCb = onCuesUpdated
-            DispatchQueue.main.async { cuesCb?(cues) }
-            emptied.forEach(finalizeEpisodeIfDrained)
-            publishSnapshotLocked()
+    /// Strike That: the same, for somebody who asked for it here, and then goes on listening. Held for
+    /// somebody nearby in Ghost Mode, it stays held. `completion` is called once it is off the disk too.
+    func strike(from cutoff: Date, completion: @escaping @Sendable () -> Void) {
+        workQueue.async { [self] in
+            let wasHeld = ghostHeld
+            onAssistantReset?()
+            dropWindowLocked(from: cutoff)
+            if !wasHeld { endWindowLocked() }
+            ioQueue.async(execute: completion)
         }
+    }
+
+    private func dropWindowLocked(from cutoff: Date) {
+        let now = Date()
+        ghostHolding = false
+        ghostHeld = true
+        ghostWindows.append((cutoff, now))
+        ghostWindows.removeFirst(max(0, ghostWindows.count - 16))
+        stateMachine.trimTail(seconds: now.timeIntervalSince(cutoff))
+
+        var emptied: Set<UUID> = []
+        pendingFinalizeSlices = pendingFinalizeSlices.compactMap { job in
+            guard let cut = ghostCutLocked(job) else { return job }
+            guard let slice = job.slice.cut(atSeconds: cut) else {
+                if let ep = episodes[job.episodeToken] { ep.pendingJobs = max(0, ep.pendingJobs - 1) }
+                emptied.insert(job.episodeToken)
+                return nil
+            }
+            var kept = job
+            kept.slice = slice
+            // What is left of the audio is all there is, and these are its words as well.
+            kept.excludedSpans = job.excludedSpans.filter { ($0.first ?? 0) < cut }
+            return kept
+        }
+        // Before the episode is closed, which finishes it from what is in memory.
+        scrubCommittedLocked(from: cutoff)
+        // The rest of the open slice is sealed, and the microphone closed, as for a mute.
+        ghostSealEnd = cutoff
+        teardownCaptureLocked(flushOpenSlice: true)
+        ghostSealEnd = nil
+        _ = micRing.drain(into: &scratchDrain)
+        _ = sysRing.drain(into: &scratchDrain)
+        scratchDrain.removeAll()
+        roomAwareness.reset()
+        screenCollector.clear()
+        let cues = AmbientTimelineStore.pruneCues(since: cutoff, in: storage.cuesURL)
+        let cuesCb = onCuesUpdated
+        DispatchQueue.main.async { cuesCb?(cues) }
+        emptied.forEach(finalizeEpisodeIfDrained)
+        publishSnapshotLocked()
     }
 
     /// Nobody near is in it any more. A mute, a meeting and sleep hold on.
     func endWindow() {
-        workQueue.async { [self] in
-            guard ghostHeld else { return }
-            ghostHeld = false
-            if isEnabled && !privacyMuted && !pausedForManualMeeting && !isSleeping {
-                if hardwareEnabled { currentRoute = router.currentDecision() }
-                applyCurrentRouteLocked()
-            }
-            publishSnapshotLocked()
+        workQueue.async { [self] in endWindowLocked() }
+    }
+
+    private func endWindowLocked() {
+        guard ghostHeld else { return }
+        ghostHeld = false
+        if isEnabled && !privacyMuted && !pausedForManualMeeting && !isSleeping {
+            if hardwareEnabled { currentRoute = router.currentDecision() }
+            applyCurrentRouteLocked()
         }
+        publishSnapshotLocked()
     }
 
     /// Where in a slice begins what is not to be kept. Nil when all of it is.
