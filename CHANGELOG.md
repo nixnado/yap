@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.104 · Dec 27, 2026
+
+- **Yap is now alo (macOS + iOS):** Full rebrand to **alo** across macOS, iOS, Keyboard, Live Activity, Share Extension, and documentation, with refitted app icons (Light, Dark, and Tinted on iOS; 10-size macOS `AppIcon.icns`), a seamless `Yap.app → alo.app` auto-update migration that preserves your existing settings, history, vault, and permissions, and a one-time upgrade notice.
+- **Native alo Watch Manager & `alo os` OTA (macOS + iOS):** Direct pure-Swift BLE PPoGATT, PutBytes firmware OTA with Ed25519-signed `SHA256SUMS.sig` verification (`xrehpicx/alo-os`), X25519 encrypted protocol v2, built-in BSD Speex watch mic decoder for watch dictations and opt-in "Listen With the Watch" ambient listening — strictly fail-closed under Privacy Lock and Ghost Mode.
+- **alo Camera V2, Cover It & Lift Anything (iOS):** Quiet session grouping with Behind-the-Shot Reels, Develop view, sensitive paper detection, tracked opaque **Cover It** video redaction (with fail-closed blackout when a target is lost), and single-tap **Lift Anything** subject cutout stickers to your vault and keyboard — all Vision work pinned off the Neural Engine.
+- **3-Tier Ambient Events & Sub-Second Live Name Callouts (macOS + iOS + CLI):** Natural-language Ambient Event rules ("When Pooja talks about chocolates", "When you hear the doorbell"), 3-shot Sound-by-Example enrollment, `yap event` agent CLI with explicit owner approval, and sub-second live name callouts during active listening.
+- **Notes That Stick to Things in Spaces (iOS + macOS):** Anchor notes directly onto objects in your Spaces with on-device object sight and automatic relocation when you revisit.
+- **`yap-mlx` Vision & Gemma 4 E2B Raw Audio (macOS):** Upgraded `yap-mlx` to `mlx-swift-lm` 3.33.0 with local image and raw audio multimodal inference guarded by fail-closed `MediaAccess` (local-only on MLX/GPU, keeping ANE reserved for speech).
+- **alo for iOS `0.1.88` (Build 39):**
+  - Ships the full **Yap → alo** rebrand & refitted icons, Native `alo` Watch Manager with Speex mic decoding & Ed25519 `alo os` OTA, `alo` Camera V2 & Behind-the-Shot Reels, tracked Cover It video redaction, single-tap Lift Anything stickers, Notes That Stick to Things in Spaces, 3-Tier Ambient Events, and sub-second Live Name Callouts.
+
 ## 0.1.103 · Dec 26, 2026
 
 - **Parakeet Pause-Time Speedup (macOS + iOS):** Speculatively reads completed Parakeet speech segments during natural pauses before you stop dictating, cutting stop-to-paste latency from ~100–150 ms down to < 1 ms on paused utterances with zero dropped endings and strict Privacy Lock re-checks.

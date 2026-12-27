@@ -210,6 +210,19 @@ public enum YapChangelog {
     public static let entries: [YapChangelogEntry] = [
         YapChangelogEntry(
             version: "0.1.88",
+            build: 39,
+            date: "2026-12-27",
+            headline: "Welcome to alo: new brand & refitted icons, Native Watch Manager with Speex voice & signed alo os OTA, Camera V2 & Behind-the-Shot Reels, Cover It video redaction, Lift Anything stickers, Sticky Notes in Spaces, and Ambient Events.",
+            highlights: [
+                YapChangelogHighlight("Yap is now alo", "Full rebrand to alo across iPhone, Keyboard, Live Activity, Share Extension, and Mac with refitted Light, Dark, and Tinted icons — keeping all your existing data, pairings, and settings intact.", category: .design),
+                YapChangelogHighlight("Native alo Watch Manager", "Direct Bluetooth connection for Pebble with alo os, Ed25519-signed 1-tap firmware updates, X25519 encryption, built-in Speex watch dictation, and opt-in Listen With the Watch ambient capture.", category: .mac),
+                YapChangelogHighlight("Camera V2, Cover It & Lift Anything", "Automatic camera session grouping with Behind-the-Shot Reels, tracked opaque Cover It video redaction with fail-closed blackout, and single-tap Lift Anything cutouts straight to alo Keyboard.", category: .capture),
+                YapChangelogHighlight("Ambient Events & Sub-Second Name Callouts", "Write plain-English rules for people, topics, or custom recorded sounds, plus sub-second live alerts when someone calls your name.", category: .ambient),
+                YapChangelogHighlight("Notes That Stick to Things in Spaces", "Pin notes directly to objects in your Spaces so they recognize and follow the things you care about.", category: .design)
+            ]
+        ),
+        YapChangelogEntry(
+            version: "0.1.88",
             build: 38,
             date: "2026-12-26",
             headline: "Near-instant Parakeet pause-time dictation, Pebble Round 2 & Time 2 3-tap pairing, Keyboard Private Mode, Snap Creative Kit, calmer Ambient timelines, and upgraded Spaces 3DGS refinement.",
