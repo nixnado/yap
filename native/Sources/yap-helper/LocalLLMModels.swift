@@ -8,6 +8,7 @@ enum LocalLLMModelChoice: String, Codable, CaseIterable, Identifiable, Sendable 
     case auto
     case qwen35_08b = "qwen3.5-0.8b"
     case gemma4_e2b = "gemma4-e2b"
+    case qwen3_4b = "qwen3-4b"
     case gemma4_e4b = "gemma4-e4b"
     case lfm25_8b_moe = "lfm2.5-8b-a1b"
     case lfm25_12b_gguf = "lfm2.5-1.2b-gguf"
@@ -20,7 +21,7 @@ enum LocalLLMModelChoice: String, Codable, CaseIterable, Identifiable, Sendable 
     var id: String { rawValue }
 
     /// Every concrete model, smallest first (everything except `.auto`).
-    static let models: [LocalLLMModelChoice] = [.qwen35_08b, .gemma4_e2b, .gemma4_e4b, .lfm25_8b_moe, .lfm25_12b_gguf]
+    static let models: [LocalLLMModelChoice] = [.qwen35_08b, .gemma4_e2b, .qwen3_4b, .gemma4_e4b, .lfm25_8b_moe, .lfm25_12b_gguf]
 
     /// Below this, Auto picks Qwen 3.5 0.8B; at or above it, Gemma 4 E2B.
     static let gemmaTierThresholdBytes: UInt64 = 16 * 1024 * 1024 * 1024
@@ -39,6 +40,7 @@ enum LocalLLMModelChoice: String, Codable, CaseIterable, Identifiable, Sendable 
         case .auto: return "Auto"
         case .qwen35_08b: return "Qwen 3.5 0.8B (4-bit)"
         case .gemma4_e2b: return "Gemma 4 E2B (4-bit)"
+        case .qwen3_4b: return "Qwen 3 4B Instruct (4-bit)"
         case .gemma4_e4b: return "Gemma 4 E4B (4-bit)"
         case .lfm25_8b_moe: return "LFM 2.5 8B-A1B MoE (4-bit)"
         case .lfm25_12b_gguf: return "LFM 2.5 1.2B (Legacy GGUF)"
@@ -51,6 +53,7 @@ enum LocalLLMModelChoice: String, Codable, CaseIterable, Identifiable, Sendable 
         case .auto: return "Auto"
         case .qwen35_08b: return "Qwen 3.5 0.8B"
         case .gemma4_e2b: return "Gemma 4 E2B"
+        case .qwen3_4b: return "Qwen 3 4B"
         case .gemma4_e4b: return "Gemma 4 E4B"
         case .lfm25_8b_moe: return "LFM 2.5 8B-A1B"
         case .lfm25_12b_gguf: return "LFM 2.5 1.2B"
@@ -61,6 +64,7 @@ enum LocalLLMModelChoice: String, Codable, CaseIterable, Identifiable, Sendable 
         switch self {
         case .auto: return "Picks the best model for this Mac's memory."
         case .qwen35_08b: return "Smallest and quickest. Good for 8 GB Macs. ~170–250 ms rewrites."
+        case .qwen3_4b: return "Sharpest action items and structured extraction on 16 GB+ Macs. ~205 ms."
         case .gemma4_e2b: return "Best quality for its size. ~260 ms rewrites, ~60 ms titles."
         case .gemma4_e4b: return "Stronger reasoning and action-item quality on 24 GB+ Macs."
         case .lfm25_8b_moe: return "Largest mixture-of-experts model, run without thinking. ~220–280 ms."
@@ -74,6 +78,7 @@ enum LocalLLMModelChoice: String, Codable, CaseIterable, Identifiable, Sendable 
         case .auto, .lfm25_12b_gguf: return nil
         case .qwen35_08b: return "mlx-community/Qwen3.5-0.8B-4bit"
         case .gemma4_e2b: return "mlx-community/gemma-4-e2b-it-4bit"
+        case .qwen3_4b: return "mlx-community/Qwen3-4B-Instruct-2507-4bit"
         case .gemma4_e4b: return "mlx-community/gemma-4-e4b-it-4bit"
         case .lfm25_8b_moe: return "mlx-community/LFM2.5-8B-A1B-MLX-4bit"
         }
@@ -87,6 +92,7 @@ enum LocalLLMModelChoice: String, Codable, CaseIterable, Identifiable, Sendable 
         case .auto: return Self.auto.resolved().approxRAMGB
         case .qwen35_08b: return 0.7
         case .gemma4_e2b: return 2.8
+        case .qwen3_4b: return 2.6
         case .gemma4_e4b: return 4.8
         case .lfm25_8b_moe: return 5.0
         case .lfm25_12b_gguf: return 1.0
@@ -97,7 +103,7 @@ enum LocalLLMModelChoice: String, Codable, CaseIterable, Identifiable, Sendable 
     var minRAMGB: Int {
         switch self {
         case .auto, .qwen35_08b, .lfm25_12b_gguf: return 8
-        case .gemma4_e2b: return 16
+        case .gemma4_e2b, .qwen3_4b: return 16
         case .gemma4_e4b: return 24
         case .lfm25_8b_moe: return 24
         }

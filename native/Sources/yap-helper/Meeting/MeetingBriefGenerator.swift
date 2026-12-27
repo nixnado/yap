@@ -38,12 +38,17 @@ enum MeetingBriefGenerator {
     static let actionsBlockId = "actions"
     static let eventsBlockId = "events"
 
-    static var isAvailable: Bool { SpeechRewriter.isEngineAvailable || ComputeServers.shared.hasServer }
+    static var isAvailable: Bool { SpeechRewriter.isEngineAvailable || ComputeServers.shared.hasServer || AppleIntelligenceActionEngine.isAvailable(.cloud) || AppleIntelligenceActionEngine.isAvailable(.device) }
 
     /// Below this a meeting has nothing worth briefing (a title is enough).
     static let minimumWords = 60
     /// Sized for the local server's 4K-token context: prompt + excerpt + answer.
     static let maxExcerptChars = 4_800
+    static var dynamicExcerptChars: Int {
+        if SpeechRewriter.isEngineAvailable { return 16_000 }
+        if AppleIntelligenceActionEngine.isAvailable(.cloud) || AppleIntelligenceActionEngine.deviceContextSize >= 8_000 { return 12_000 }
+        return maxExcerptChars
+    }
     static let maxSummaryChars = 420
     static let maxItemChars = 200
     static let maxDecisions = 6
@@ -367,7 +372,7 @@ enum MeetingBriefGenerator {
     ) async -> MeetingBrief? {
         guard isAvailable,
             let excerpt = MeetingTitleGenerator.buildContextExcerpt(
-                doc: doc.namingEveryoneInOverlaps(), notes: notes, maxChars: maxExcerptChars)
+                doc: doc.namingEveryoneInOverlaps(), notes: notes, maxChars: dynamicExcerptChars)
         else { return nil }
         if mayAskServer, let raw = await fromServer(messages(excerpt: excerpt), for: doc), let brief = parse(raw) { return brief }
         guard SpeechRewriter.isEngineAvailable,
