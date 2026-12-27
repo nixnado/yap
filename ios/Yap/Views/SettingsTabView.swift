@@ -9,7 +9,7 @@ import YapCore
 ///   Camera                  Camera Theme
 ///   Sound Effects           On or off · Sound Pack
 ///   Features                Ambient & Meetings · Dictation & Correction · Keyboard · Vibes & Visual Capture
-///   Connected & Compute     Paired Computers & Sync · Compute & Streaming · On-Device Models & Storage
+///   Connected & Compute     Paired Computers & Sync · Pebble · Compute & Streaming · On-Device Models & Storage
 ///   People                  My Yapper ID
 ///   System & Privacy        Shortcuts, Controls & Widgets · Privacy & Data
 ///   About & Setup           What's New · Run Setup Guide, and the version
@@ -127,6 +127,8 @@ struct SettingsTabView: View {
             VibesSettingsView()
         case .macSync:
             MacSyncView()
+        case .pebble:
+            YapPebbleView()
         case .compute:
             ComputeSettingsView()
         case .models:
@@ -376,6 +378,8 @@ struct SettingsTabView: View {
                     Text(syncSummary(now: context.date))
                 }
             }
+
+            YapSettingsLink(.pebble, "Pebble", systemImage: "watch.analog", value: "", identifier: "settings_pebble")
 
             // Where a dictation is turned into text: a paired Mac, or this iPhone.
             YapSettingsLink(

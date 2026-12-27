@@ -2261,6 +2261,27 @@ extension YapSyncManager {
         return outcome
     }
 
+    // MARK: Pebble
+
+    /// What pairs the watch beside this iPhone with the primary Mac.
+    func pebbleSetup() async throws -> YapPebbleSetup {
+        let store = store
+        return try await remoteAPI.pebbleSetup(from: try pebbleMac(), isPrivacyLocked: { store.loadPrivacyLockEnabled() || store.isPrivacyLockOnOrUnknown })
+    }
+
+    /// The watches paired with the primary Mac, after `change` when there is one.
+    func pebbles(change: YapPebbleChange? = nil) async throws -> YapPebbles {
+        let store = store
+        return try await remoteAPI.pebbles(
+            on: try pebbleMac(), change: change, isPrivacyLocked: { store.loadPrivacyLockEnabled() || store.isPrivacyLockOnOrUnknown })
+    }
+
+    private func pebbleMac() throws -> YapPairedMac {
+        guard isPrivacyLocked != true else { throw YapComputeFailure.privacyLocked }
+        guard let mac = pairedMacs.first(where: \.isPrimarySync) else { throw YapComputeFailure.unreachable }
+        return mac
+    }
+
     // MARK: Offloading a Dictation
 
     /// What `YapSpeechService` is given: whether a Mac may take the next dictation, a

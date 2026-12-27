@@ -1107,6 +1107,19 @@ final class MeetingController: @unchecked Sendable {
         onStateChange?()
     }
 
+    /// Strike That: takes back what was recorded from `cutoff` on, and goes on recording. Held for
+    /// somebody nearby in Ghost Mode, that is gone already and it stays held.
+    func strike(from cutoff: Date) {
+        guard isRecording, !isGhostPaused else { return }
+        dropWindow(from: cutoff)
+        endWindow()
+    }
+
+    /// A finished recording from a watch, complete but for its transcript.
+    func finalizeKept(_ sessionDir: URL, config: Config) {
+        enqueueFinalization(sessionDir: sessionDir, config: config, reason: .initial)
+    }
+
     func togglePause() {
         setPaused(!isPaused)
     }

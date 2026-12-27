@@ -6432,6 +6432,7 @@ private struct SettingsView: View {
         case .tts: readAloudVoiceSection
         case .makima: MakimaSettingsSection(store: store)
         case .iphone: PhoneSyncSettingsSection(store: store)
+        case .pebble: WearableSettingsSection(store: store)
         case .computeServers: ComputeServersSettingsSection()
         case .nearby: NearbySettingsSection(store: store)
         case .spaces: SpacesSettingsSection(store: store)

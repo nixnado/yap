@@ -673,6 +673,17 @@ final class WindowPreviewTests: XCTestCase {
                 $0.selectedTab = .settings
                 $0.selectedSettingsCategory = .dictation
             }),
+            ("settings-devices-pebble", CGSize(width: 680, height: 820), { store in
+                store.selectedTab = .settings
+                store.selectedSettingsCategory = .devices
+                store.focusSettingsAnchor = "pebble"
+                store.config.phoneSyncEnabled = true
+                store.phoneSync.snapshot.wearables = WearableEngine.Snapshot(
+                    devices: [
+                        WearableDevice(id: "1", name: "Pebble Round 2", app: .alo, tokenHash: "", pairedAt: 0),
+                        WearableDevice(id: "2", name: "Pebble Round 2", app: .face, tokenHash: "", pairedAt: 0),
+                    ], isLockedByWatch: false, style: .enso, code: "482913", line: "alo1:", expiresAt: Date().addingTimeInterval(280))
+            }),
             ("settings-devices-nearby", CGSize(width: 680, height: 820), { store in
                 store.selectedTab = .settings
                 store.selectedSettingsCategory = .devices

@@ -85,6 +85,8 @@ enum YapSettingsRoute: String, Hashable, CaseIterable {
     case silentTyping = "silent-typing"
     case vibes
     case macSync = "mac-sync"
+    /// alo and alo Ink: installing them, and pairing a watch with the Mac.
+    case pebble
     case compute
     case models
     case shortcuts
@@ -118,6 +120,7 @@ enum YapSettingsRoute: String, Hashable, CaseIterable {
         case "stickers", "keyboard_stickers", "import-stickers": self = .keyboardStickers
         case "silent", "silent_typing", "shorthand": self = .silentTyping
         case "sync", "macsync", "mac_sync": self = .macSync
+        case "watch": self = .pebble
         case "speech-models", "storage": self = .models
         case "widgets", "controls", "action-button": self = .shortcuts
         case "sound-effects", "sound-pack": self = .sounds
@@ -176,6 +179,8 @@ final class YapAppModel: ObservableObject {
     @Published var settingsPath: [YapSettingsRoute] = []
     /// A QR code of `yap server pair` was opened: Compute & Streaming shows what it says.
     @Published var serverPairing: YapServerPairingLink?
+    /// `yap://pebble/pair` was opened, and the user is to be asked.
+    @Published var asksToPairPebble = false
     @Published var history: [YapDictationItem] = []
     @Published var turns: [YapTranscriptTurn] = []
     @Published var meetings: [YapMeetingSession] = []
@@ -1392,6 +1397,7 @@ final class YapAppModel: ObservableObject {
     // place in Yap (`YapWidgetLink.destination(for:)`). And `yap://notes`, the wall of notes.
     // `yap://id/…`, the same card as `https://yap.raj.how/id#…`, and a `.yapper` file are somebody's
     // Yapper ID (`openYapperID`).
+    // `yap://pebble/pair` comes from alo's settings in the Pebble app, and leads to Settings → Pebble.
     // `yap://pair-server?…` is the QR code of `yap server pair`: it fills in Add Linux Server.
     // From Spotlight: `yap://meeting/<uuid>?t=<seconds>`, and `yap://moment/<uuid>`.
 
@@ -1468,6 +1474,11 @@ final class YapAppModel: ObservableObject {
             guard let link = YapServerPairingLink(url) else { break }
             openSettings(.compute)
             serverPairing = link
+        case YapPebbleSetup.linkHost:
+            // Anybody can make this link. It has nothing in it that is used, and nothing is paired
+            // before the user says so.
+            openSettings(.pebble)
+            asksToPairPebble = YapPebbleSetup.isPairLink(url)
         case "camera":
             YapVisualCaptureService.shared.openCamera(from: .link)
         case YapLipReadLink.host:

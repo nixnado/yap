@@ -213,6 +213,40 @@ public struct YapRemoteMacAPI: Sendable {
         return try Self.answer(YapReachSelectionResponse.self, in: response).outcome(from: mac, askedAt: askedAt)
     }
 
+    // MARK: Pebble
+
+    /// `POST /v1/wearables/pair-via-phone`: what lets the watch beside this iPhone pair with `mac`, once and
+    /// within five minutes. Sealed, or not asked.
+    public func pebbleSetup(from mac: YapPairedMac, isPrivacyLocked: @Sendable () -> Bool) async throws -> YapPebbleSetup {
+        let body = try await pebble("POST", "/v1/wearables/pair-via-phone", nil, mac, isPrivacyLocked)
+        guard let answer = try? JSONDecoder().decode([String: String].self, from: body), let setup = answer["setup"].flatMap(YapPebbleSetup.init)
+        else { throw YapComputeFailure.badResponse }
+        return setup
+    }
+
+    /// `GET /v1/wearables`, or `POST` with something to change: the watches paired with `mac`.
+    public func pebbles(
+        on mac: YapPairedMac, change: YapPebbleChange? = nil, isPrivacyLocked: @Sendable () -> Bool
+    ) async throws -> YapPebbles {
+        let sent = try change.map(Self.encodedBody)
+        let body = try await pebble(sent == nil ? "GET" : "POST", "/v1/wearables", sent, mac, isPrivacyLocked)
+        guard let answer = try? JSONDecoder().decode(YapPebbles.self, from: body) else { throw YapComputeFailure.badResponse }
+        return answer
+    }
+
+    private func pebble(
+        _ method: String, _ path: String, _ body: Data?, _ mac: YapPairedMac, _ isPrivacyLocked: @Sendable () -> Bool
+    ) async throws -> Data {
+        guard !isPrivacyLocked() else { throw YapComputeFailure.privacyLocked }
+        var headers = Self.authorization(mac.token)
+        if method == "POST" { headers["Content-Type"] = "application/json" }
+        let request = YapHTTPRequest(method: method, path: path, headers: headers, body: body ?? Data())
+        let response = try await exchange(request, with: mac, over: sealed, timeout: YapRemoteMacTiming.actionTimeout)
+        guard !isPrivacyLocked(), response.status != 423 else { throw YapComputeFailure.privacyLocked }
+        if let failure = YapMacComputeAPI.failure(for: response) { throw failure }
+        return response.body
+    }
+
     // MARK: What a Mac Remembers
 
     /// `POST /v1/remote/makima/search`: the lines `mac` has for a question to Makima. Sealed, or not asked. The Mac says no

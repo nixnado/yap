@@ -150,7 +150,7 @@ source=Notarized Developer ID
 
 ## 4. Publish the GitHub Release
 
-Upload **both** `dist/Yap-X.Y.Z-arm64.dmg` and `dist/SHA256SUMS.txt` (Yap's built-in auto-updater expects both exact asset names on the latest GitHub Release):
+Upload **both** `dist/Yap-X.Y.Z-arm64.dmg` and `dist/SHA256SUMS.txt` (Yap's built-in auto-updater expects both exact asset names on the latest GitHub Release), and the two Pebble apps, `native/Resources/alo-pebble.pbw` and `native/Resources/alo-ink-watchface.pbw`:
 
 ```sh
 VERSION="$(node -p "require('./package.json').version")"
@@ -159,6 +159,8 @@ TAG="v${VERSION}"
 gh release create "$TAG" \
   "dist/Yap-${VERSION}-arm64.dmg" \
   dist/SHA256SUMS.txt \
+  native/Resources/alo-pebble.pbw \
+  native/Resources/alo-ink-watchface.pbw \
   --title "Yap ${TAG}" \
   --latest \
   --notes-file - <<'EOF'

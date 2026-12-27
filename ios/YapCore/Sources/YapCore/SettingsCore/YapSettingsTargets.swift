@@ -21,6 +21,7 @@ public enum YapSettingsScreen: String, CaseIterable, Sendable {
     case ambient
     case vibes
     case macSync = "mac-sync"
+    case pebble
     case compute
     case models
     case shortcuts
@@ -310,6 +311,7 @@ public extension YapSettingsCatalog {
             "mac.autoSync": .init(.macSync, section: "Paired Computers & Sync"),
             "mac.pairing": .init(.macSync),
             "mac.unpair": .init(.macSync, section: "Paired Computers & Sync"),
+            "mac.pebble": .init(.pebble),
             "mac.compute": .init(.compute),
             "mac.compute.makima": .init(.compute, "compute_makima", section: "Makima in Chats"),
             "mac.compute.server": .init(.compute, "compute_add_server", section: "Linux Servers"),

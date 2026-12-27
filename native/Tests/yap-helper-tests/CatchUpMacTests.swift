@@ -469,7 +469,7 @@ final class CatchUpMacTests: XCTestCase {
     /// Every way to lock or forget goes through the one function that empties Catch-Up.
     func testEveryLockAndForgetReachesCatchUp() throws {
         let app = try source("App.swift")
-        XCTAssertEqual(app.components(separatedBy: "catchUpPrivacyClosed()").count - 1, 6, "the function, the locks, and both ways to forget, before and after")
+        XCTAssertEqual(app.components(separatedBy: "catchUpPrivacyClosed()").count - 1, 8, "the function, the locks, and all three ways to forget, before and after")
         for cleared in ["quickRecapLiveTail?.clearCache()", "remoteRecapSummarizer.clearCache()", "quickRecapController.privacyClosed()"] {
             XCTAssertTrue(app.contains(cleared), cleared)
         }

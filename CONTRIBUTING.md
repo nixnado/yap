@@ -37,6 +37,7 @@ Before opening an issue or pull request, check how your idea fits these principl
 | `ios/Yap/` | iOS app views, services, camera, sync, meetings, ambient, and keyboard integration |
 | `ios/Shared/` | Code intentionally shared between the iOS app and extensions (e.g. `YapKeyboard`, `YapLiveActivity`, `YapShareExtension`) |
 | `ios/YapSyncTests/` | Simulator-hosted integration tests for `YapSyncManager`, pairing, version gates, and `YapArtworkCache` |
+| `pebble/`, `pebble-watchface/` | alo and alo Ink for Pebble (C and PebbleKit JS). Built into `native/Resources/*.pbw` by `node scripts/build-pebble.mjs`; the Mac's end is `native/Sources/yap-helper/Wearables/` |
 | `docs/` | Architecture notes, benchmarks, and code-generated images |
 
 ---
