@@ -61,6 +61,15 @@ enum YapStickerCutoutService {
         }
     }
 
+    /// The same for a photo whose foreground subject is lifted in one step (e.g. close-up camera capture).
+    static func lift(
+        _ picture: CGImage, caption: String?, store: YapSharedStore,
+        isPrivacyLocked: @escaping @Sendable () -> Bool
+    ) async throws -> YapStickerLift.Kept {
+        let photo = try await open(picture, isPrivacyLocked: isPrivacyLocked)
+        return try await liftSticker(from: photo, at: nil, caption: caption, store: store, isPrivacyLocked: isPrivacyLocked)
+    }
+
     /// Off the main thread, with the lock asked around it. It stops when whoever asked for it does.
     private static func run<Made: Sendable>(
         _ isPrivacyLocked: @escaping @Sendable () -> Bool,
