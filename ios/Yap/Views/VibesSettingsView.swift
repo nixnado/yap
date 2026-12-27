@@ -50,6 +50,9 @@ struct VibesSettingsView: View {
             Section {
                 Toggle("Live QR Scanner in Camera", isOn: model.settingBinding(\.cameraLiveQREnabled))
                     .yapSettingRow("vibes_settings_live_qr")
+                Toggle("Auto-Open UPI QR", isOn: model.settingBinding(\.cameraAutoOpenUPIQR))
+                    .disabled(!model.settings.cameraLiveQREnabled)
+                    .yapSettingRow("vibes_settings_auto_open_upi_qr")
                 Picker("Default UPI App", selection: Binding(
                     get: { model.settings.defaultUPIApp },
                     set: { app in
@@ -94,7 +97,9 @@ struct VibesSettingsView: View {
     }
 
     private var codesFooter: String {
-        let text = "Point the camera at a QR code to open it with one tap. Links open in their own app, and UPI codes in the payment app you choose here. Codes are never saved."
+        let text = model.settings.cameraAutoOpenUPIQR
+            ? "Point the camera at a UPI QR code to open it in your payment app automatically. Other QR codes open with one tap. Codes are never saved."
+            : "Point the camera at a QR code to open it with one tap. Links open in their own app, and UPI codes in the payment app you choose here. Codes are never saved."
         let app = model.settings.defaultUPIApp
         guard app != .automatic, !launcher.isInstalled(app) else { return text }
         return text + " \(app.name) isn’t available on this iPhone, so the first UPI app that is gets the code."

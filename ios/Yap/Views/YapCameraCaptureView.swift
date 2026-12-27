@@ -2247,6 +2247,7 @@ struct YapCameraCaptureView: View {
     /// The Dimension opened from the camera's Spaces button.
     @State private var openedSpaceDimension: SpaceDimensionTarget?
     @State private var lookMemo = YapCameraLookMemo()
+    @State private var upiAutoOpenGate = YapUPIAutoOpenGate()
 
     private struct SpaceDimensionTarget: Identifiable, Equatable {
         let spaceID: String
@@ -2342,7 +2343,10 @@ struct YapCameraCaptureView: View {
         .onChange(of: reelPicture, initial: true) { _, _ in showReelPicture() }
         // A paper that is nobody else's to see is not in the reel, and neither is a code.
         .onChange(of: sense.understanding.shutter == .closedLock) { _, isPrivate in reel.setPrivatePaper(isPrivate) }
-        .onReceive(camera.codes.$offer) { reel.setCode($0 != nil) }
+        .onReceive(camera.codes.$offer) { offer in
+            reel.setCode(offer != nil)
+            maybeAutoOpenUPI(offer)
+        }
         .onChange(of: YapEars(isListening: model.isAmbientListening || model.activeMeeting != nil, isGhostNearby: isGhostNearby), initial: true) { before, now in
             reel.setListening(now.isListening, isGhostNearby: now.isGhostNearby)
             // The next clip is silent, or has its sound again.
@@ -2484,6 +2488,7 @@ struct YapCameraCaptureView: View {
             evHideTask?.cancel()
             showEVHud = false
             camera.codes.setActive(false)
+            upiAutoOpenGate.reset()
             isHeldByPrivacyLock = false
             assist.close()
             camera.stop()
@@ -2516,6 +2521,9 @@ struct YapCameraCaptureView: View {
         }
         .onChange(of: isReadingCodes, initial: true) { _, isReading in
             camera.codes.setActive(isReading)
+        }
+        .onChange(of: model.settings.cameraAutoOpenUPIQR) { _, isEnabled in
+            if !isEnabled { upiAutoOpenGate.reset() }
         }
         .onChange(of: isWatchingLens, initial: true) { _, isWatching in
             // Asked again for every frame, and not on the main thread.
@@ -2569,6 +2577,7 @@ struct YapCameraCaptureView: View {
             if locked { isChoosingLook = false }
             if locked { openedSpaceDimension = nil }
             if locked { camera.codes.purge() }
+            if locked { upiAutoOpenGate.reset() }
             if locked { craft.close() }
             if locked { assist.close() }
             if locked { sense.forget() }
@@ -2588,6 +2597,7 @@ struct YapCameraCaptureView: View {
         // have done already.
         .onChange(of: camera.lockRefusals) {
             camera.codes.purge()
+            upiAutoOpenGate.reset()
             craft.close()
             assist.close()
             sense.forget()
@@ -3544,6 +3554,26 @@ struct YapCameraCaptureView: View {
                 }
             )
         }
+    }
+
+    /// Automatically launches the chosen UPI app as soon as a UPI QR code is scanned.
+    /// Strictly UPI-only: links, Wi-Fi, contacts, and text always wait for an explicit tap.
+    private func maybeAutoOpenUPI(_ offer: YapLiveQRCode.Offer?) {
+        guard let offer,
+              surface == .capture,
+              isReadingCodes,
+              camera.codes.choosing == nil,
+              model.settings.cameraAutoOpenUPIQR,
+              offer.action.kind == .upi,
+              !isLockedNow()
+        else { return }
+        guard upiAutoOpenGate.shouldAutoOpen(
+            action: offer.action,
+            payload: offer.payload,
+            isEnabled: model.settings.cameraAutoOpenUPIQR,
+            at: YapQRCodeWatcher.now
+        ) else { return }
+        open(offer.action, scanned: offer.payload, upiApp: model.settings.defaultUPIApp)
     }
 
     /// The pill was tapped: out of Yap and into the app the code is for.

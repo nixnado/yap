@@ -641,6 +641,7 @@ final class YapQRCodeAndUPITests: XCTestCase {
     func testSettingsFromBeforeKeepEverythingAndGetTheDefaults() throws {
         var settings = YapSettings(privacyLockEnabled: true)
         settings.cameraLiveQREnabled = false
+        settings.cameraAutoOpenUPIQR = false
         settings.defaultUPIApp = .phonePe
         let data = try JSONEncoder().encode(settings)
         XCTAssertEqual(try JSONDecoder().decode(YapSettings.self, from: data), settings)
@@ -652,14 +653,54 @@ final class YapQRCodeAndUPITests: XCTestCase {
         // An app from a later build, and a switch that is no switch.
         saved["defaultUPIApp"] = "someNewApp"
         saved["cameraLiveQREnabled"] = "yes"
+        saved["cameraAutoOpenUPIQR"] = "yes"
         for _ in 0..<2 {
             let read = try decoded()
             XCTAssertEqual(read.defaultUPIApp, .automatic)
             XCTAssertTrue(read.cameraLiveQREnabled)
+            XCTAssertTrue(read.cameraAutoOpenUPIQR)
             XCTAssertTrue(read.privacyLockEnabled)
             saved["defaultUPIApp"] = nil
             saved["cameraLiveQREnabled"] = nil
+            saved["cameraAutoOpenUPIQR"] = nil
         }
+    }
+
+    func testAutoOpenGateOnlyOpensUPIAndPreventsLoops() {
+        var gate = YapUPIAutoOpenGate()
+        let upiAction = YapQRCodeAction(scanned: merchant)
+        let webPayload = "https://alo.raj.how"
+        let wifiPayload = "WIFI:T:WPA;S:Cafe;P:latte123;;"
+        let telPayload = "tel:+919876543210"
+        let textPayload = "hello world"
+
+        // Strictly UPI-only: web, Wi-Fi, contact, and plain text never auto-open.
+        for payload in [webPayload, wifiPayload, telPayload, textPayload] {
+            XCTAssertFalse(
+                gate.shouldAutoOpen(action: YapQRCodeAction(scanned: payload), payload: payload, isEnabled: true, at: 10),
+                "non-UPI payload must never auto-open: \(payload)"
+            )
+        }
+
+        // Disabled setting never auto-opens even for UPI.
+        XCTAssertFalse(gate.shouldAutoOpen(action: upiAction, payload: merchant, isEnabled: false, at: 10))
+
+        // Enabled setting auto-opens a UPI QR code immediately.
+        XCTAssertTrue(gate.shouldAutoOpen(action: upiAction, payload: merchant, isEnabled: true, at: 10))
+        // Returning from the payment app while still pointing at the same standee must not loop.
+        XCTAssertFalse(gate.shouldAutoOpen(action: upiAction, payload: merchant, isEnabled: true, at: 10.5))
+        XCTAssertFalse(gate.shouldAutoOpen(action: upiAction, payload: merchant, isEnabled: true, at: 30))
+
+        // A different UPI code waits only the short switch cooldown.
+        let otherMerchant = "upi://pay?pa=bakery@okhdfcbank&pn=Bakery"
+        let otherAction = YapQRCodeAction(scanned: otherMerchant)
+        XCTAssertFalse(gate.shouldAutoOpen(action: otherAction, payload: otherMerchant, isEnabled: true, at: 11.0))
+        XCTAssertTrue(gate.shouldAutoOpen(action: otherAction, payload: otherMerchant, isEnabled: true, at: 12.0))
+
+        // Reset (camera closed or Privacy Lock) forgets the payload completely.
+        gate.reset()
+        XCTAssertFalse(String(reflecting: gate).contains("okhdfcbank"))
+        XCTAssertTrue(gate.shouldAutoOpen(action: upiAction, payload: merchant, isEnabled: true, at: 12.1))
     }
 
     func testSearchFindsBothRows() {
@@ -669,6 +710,8 @@ final class YapQRCodeAndUPITests: XCTestCase {
         }
         for query in ["QR", "qr code", "live qr"] { XCTAssertEqual(found(query).first, "vibes.liveQR", query) }
         XCTAssertTrue(found("QR").contains("vibes.defaultUPIApp"))
+        XCTAssertTrue(found("UPI").contains("vibes.autoOpenUPI"))
+        XCTAssertTrue(found("auto open").contains("vibes.autoOpenUPI"))
     }
 
     // MARK: - The App and Its Extensions
@@ -709,7 +752,7 @@ final class YapQRCodeAndUPITests: XCTestCase {
             XCTAssertFalse(files.isEmpty, folder)
             for file in files {
                 let text = try String(contentsOf: file, encoding: .utf8)
-                for name in ["YapQRCode", "YapUPI", "defaultUPIApp", "cameraLiveQREnabled"] {
+                for name in ["YapQRCode", "YapUPI", "defaultUPIApp", "cameraLiveQREnabled", "cameraAutoOpenUPIQR"] {
                     XCTAssertFalse(text.contains(name), "\(file.lastPathComponent): \(name)")
                 }
             }
@@ -745,6 +788,11 @@ final class YapQRCodeAndUPITests: XCTestCase {
         // The list of apps is the tracker's, and goes with everything else of a code.
         XCTAssertFalse(camera.contains("YapUPIPayload"))
         XCTAssertTrue(camera.contains("if locked { camera.codes.purge() }"))
+        XCTAssertTrue(camera.contains("if locked { upiAutoOpenGate.reset() }"))
+        let autoOpen = try XCTUnwrap(camera.components(separatedBy: "private func maybeAutoOpenUPI(").last?.components(separatedBy: "\n    }").first)
+        for part in ["isReadingCodes", "cameraAutoOpenUPIQR", "offer.action.kind == .upi", "!isLockedNow()", "upiAutoOpenGate.shouldAutoOpen("] {
+            XCTAssertTrue(autoOpen.contains(part), part)
+        }
         func body(of start: String, in text: String) throws -> String {
             try XCTUnwrap(text.components(separatedBy: start).dropFirst().first?.components(separatedBy: "\n    }").first, start)
         }

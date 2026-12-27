@@ -454,6 +454,8 @@ public enum YapSettingsCatalog {
             keywords: ["qr", "pay", "payment", "gpay"] + YapUPIApp.priority.map(\.name),
             page: .vibes, keyPath: \State.settings.defaultUPIApp
         ).erased(),
+        toggle("vibes.autoOpenUPI", "Auto-Open UPI QR", ["auto open", "instant", "payment", "pay", "scan", "upi", "qr"],
+               .vibes, .primary, \.settings.cameraAutoOpenUPIQR),
         toggle("vibes.glimpse", "Glimpse", ["motion", "live photo", "moving"],
                .vibes, .primary, \.settings.glimpseEnabled),
         toggle("vibes.snapContext", "Snap Context", ["people", "who", "meeting"],

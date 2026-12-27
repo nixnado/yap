@@ -671,6 +671,9 @@ public struct YapSettings: Codable, Equatable, Sendable {
     public var moodAnalysisEnabled: Bool
     /// Offer to open a QR code the camera sees while it is there to take a photo.
     public var cameraLiveQREnabled: Bool
+    /// Automatically open UPI QR codes in the chosen payment app as soon as the camera scans one.
+    /// Applies strictly to UPI QR codes; all other QR codes still wait for a tap.
+    public var cameraAutoOpenUPIQR: Bool
     /// Film the camera being used, small, and keep that with the photos that were taken (`YapSessionReelPolicy`).
     public var cameraSessionReelEnabled: Bool
     /// The payment app a UPI code is opened in.
@@ -755,6 +758,7 @@ public struct YapSettings: Codable, Equatable, Sendable {
         soundTaggingEnabled: Bool = true,
         moodAnalysisEnabled: Bool = true,
         cameraLiveQREnabled: Bool = true,
+        cameraAutoOpenUPIQR: Bool = true,
         cameraSessionReelEnabled: Bool = true,
         defaultUPIApp: YapUPIApp = .automatic,
         hardwareDeckStyle: YapHardwareDeckStyle = .default,
@@ -805,6 +809,7 @@ public struct YapSettings: Codable, Equatable, Sendable {
         self.soundTaggingEnabled = soundTaggingEnabled
         self.moodAnalysisEnabled = moodAnalysisEnabled
         self.cameraLiveQREnabled = cameraLiveQREnabled
+        self.cameraAutoOpenUPIQR = cameraAutoOpenUPIQR
         self.cameraSessionReelEnabled = cameraSessionReelEnabled
         self.defaultUPIApp = defaultUPIApp
         self.hardwareDeckStyle = hardwareDeckStyle
@@ -877,6 +882,7 @@ public struct YapSettings: Codable, Equatable, Sendable {
         soundTaggingEnabled = flag(.soundTaggingEnabled, d.soundTaggingEnabled)
         moodAnalysisEnabled = flag(.moodAnalysisEnabled, d.moodAnalysisEnabled)
         cameraLiveQREnabled = flag(.cameraLiveQREnabled, d.cameraLiveQREnabled)
+        cameraAutoOpenUPIQR = flag(.cameraAutoOpenUPIQR, d.cameraAutoOpenUPIQR)
         // One that is there and cannot be read may have been switched off. Nothing is filmed on a guess.
         cameraSessionReelEnabled = c.contains(.cameraSessionReelEnabled)
             ? (try? c.decode(Bool.self, forKey: .cameraSessionReelEnabled)) ?? false : d.cameraSessionReelEnabled
