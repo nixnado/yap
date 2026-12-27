@@ -413,6 +413,8 @@ final class YapAppModel: ObservableObject {
     private var alertEngine = YapAmbientAlertEngine()
     /// Mention Alerts on the live window, and what switches them on and off.
     private var liveMentions: YapLivePerceptionBus.Subscription?
+    /// Ambient Events on the live window.
+    private var liveEvents: YapLivePerceptionBus.Subscription?
     private var liveMentionObservation: AnyCancellable?
 
     /// The dictation, or the meeting, being recorded began with a sound, so it ends with one.
@@ -823,6 +825,7 @@ final class YapAppModel: ObservableObject {
         publishAmbientActivity(false)
         notifier.activate()
         YapAmbientEventService.shared.attach(to: self)
+        YapAmbientEventService.shared.onLiveWordsWanted = { [weak self] in self?.readLiveForEvents($0) }
         vibes.attach(to: self)
         YapVisualCaptureService.shared.attach(to: self)
         YapDeckMeter.shared.attach(to: self)
@@ -4629,6 +4632,18 @@ final class YapAppModel: ObservableObject {
         )
         for alert in alerts {
             notifier.post(alert)
+        }
+    }
+
+    private func readLiveForEvents(_ isWanted: Bool) {
+        if let liveEvents { speechService.livePerception.unsubscribe(liveEvents) }
+        // Published on the main thread, by the speech service.
+        liveEvents = !isWanted ? nil : speechService.livePerception.subscribe { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self, self.isAmbientListening || self.activeMeeting != nil, !self.isGhostPaused, !self.isDictating,
+                      !self.speechService.isQuarantined(event.timestamp) else { return }
+                YapAmbientEventService.shared.hearLive(event.settledText, from: event.timestamp, lasting: event.duration)
+            }
         }
     }
 

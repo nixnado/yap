@@ -8118,11 +8118,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                         isLocked: JournalCLI.isPrivacyLocked(),
                         isPaused: ambient.isPrivacyMutedOrAboutToBe || ambient.isForgetting || !ambient.activeMutedPeers.isEmpty
                             || ambient.snapshot.phase == .pausedGhostNearby || MeshDesk.savedGhostMode(ghostFile) != false)
-                }, doing: doing)
+                }, doing: doing, onLiveWordsWanted: { [weak self] isWanted in DispatchQueue.main.async { self?.readLiveForEvents(isWanted) } })
             ambientController.onEventTurns = { [weak runtime] doc, since, isSealed, isWanted in
                 runtime?.hear(doc, since: since, isSealed: isSealed, isWanted: isWanted)
             }
             ambientController.onEventMicrophone = { [weak runtime] in runtime?.hearMicrophone($0) }
+        }
+    }
+
+    /// Ambient Events on the live window. The microphone is only read live while somebody subscribes.
+    private var liveEvents: LivePerceptionBus.Subscription?
+    private func readLiveForEvents(_ isWanted: Bool) {
+        guard isWanted != (liveEvents != nil) else { return }
+        if let liveEvents { ambientController.livePerception.unsubscribe(liveEvents) }
+        let runtime = MainActor.assumeIsolated { store?.ambientEvents.runtime }
+        liveEvents = !isWanted ? nil : ambientController.livePerception.subscribe { [weak runtime] event in
+            runtime?.hearLive(event.settledText, from: event.timestamp, lasting: event.duration)
         }
     }
 
