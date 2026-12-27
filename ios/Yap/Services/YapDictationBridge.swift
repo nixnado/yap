@@ -3780,20 +3780,28 @@ final class YapAppModel: ObservableObject {
     /// Calls one speaker of a meeting recorded here something else: "Speaker 1" becomes
     /// "Raj" in every turn of theirs, at once and for good. In a meeting still being
     /// recorded, what they say from here on is under the new name too.
-    func renameSpeaker(inMeetingID id: String, from old: String, to new: String) {
-        guard let name = YapSpeakerLabel.cleaned(new),
-              let uuid = YapMeetingLibrary.sessionID(fromLocalID: id) else { return }
-        speakerSessions[uuid]?.rename(from: old, to: name)
+    func renameSpeaker(inMeetingID id: String, from old: String, to new: String) -> Bool {
+        guard !isPrivacyLockOnOrUnknown, !people.isLocked, let name = YapSpeakerLabel.cleaned(new),
+              let uuid = YapMeetingLibrary.sessionID(fromLocalID: id) else { return false }
         let changed = store.renameSpeaker(inMeetingID: id, from: old, to: name)
         yapLog(.app, "meeting.speaker_renamed", ["turns": changed])
-        guard changed > 0 else { return }
-        if activeMeeting?.id != uuid { people.noteNamed(meeting: uuid, from: old, to: name) }
+        guard changed > 0, !isPrivacyLockOnOrUnknown else { return false }
+        speakerSessions[uuid]?.rename(from: old, to: name)
+        if activeMeeting?.id != uuid {
+            // After a merge the destination also has turns. Learn only from the speaker just selected.
+            let key = YapSpeakerPalette.normalized(old)
+            let ids = Set(turns.lazy.filter {
+                $0.sessionId == uuid && $0.origin != .mac && YapSpeakerPalette.normalized($0.speaker) == key
+            }.map(\.id))
+            people.noteNamed(meeting: uuid, from: old, to: name, turnIDs: ids)
+        }
         turns = store.loadTurns()
         recapEngine.clearCache()
         refreshCatchUp()
         YapWidgetReloader.shared.note(.turnPersisted)
         YapHaptics.light()
         sync.requestAutoSync(after: 6)
+        return true
     }
 
     // MARK: - A Meeting's Cover

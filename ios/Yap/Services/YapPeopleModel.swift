@@ -189,8 +189,8 @@ final class YapPeopleModel: ObservableObject {
         reload()
     }
 
-    func noteNamed(meeting: UUID, from old: String, to name: String) {
-        try? library.noteNamed(meeting: meeting, from: old, to: name)
+    func noteNamed(meeting: UUID, from old: String, to name: String, turnIDs: Set<UUID>) {
+        try? library.noteNamed(meeting: meeting, from: old, to: name, turnIDs: turnIDs)
         reload()
     }
 

@@ -1761,7 +1761,7 @@ final class YapBuild10MeetingTests: XCTestCase {
         }
 
         // A rename reaches the store, and the meeting still going on.
-        let rename = block(in: model, from: "func renameSpeaker(inMeetingID id: String, from old: String, to new: String) {")
+        let rename = block(in: model, from: "func renameSpeaker(inMeetingID id: String, from old: String, to new: String) -> Bool {")
         XCTAssertTrue(rename.contains("speakerSessions[uuid]?.rename(from: old, to: name)"))
         XCTAssertTrue(rename.contains("store.renameSpeaker(inMeetingID: id, from: old, to: name)"))
 
@@ -1829,10 +1829,10 @@ final class YapBuild10MeetingTests: XCTestCase {
         XCTAssertTrue(buttons.contains(".buttonStyle(.bordered)"))
         XCTAssertEqual(buttons.components(separatedBy: ".buttonBorderShape(.capsule)").count - 1, 2)
         // ...its cards the grouped surface with dividers between rows, its empty state,
-        // alert and sheet the system's, and its text the system's styles.
+        // sheets the system's, and its text the system's styles.
         for native in [
             "Color(.secondarySystemGroupedBackground)", "Divider()", "ContentUnavailableView {", "ProgressView(value:",
-            ".alert(\"Rename Speaker\", isPresented: isRenamingSpeaker) {", ".presentationDetents([.medium, .large])",
+            ".sheet(isPresented: isRenamingSpeaker", "YapAssignSpeakerSheet(", ".presentationDetents([.medium, .large])",
             ".presentationDragIndicator(.visible)", "ShareLink(item:", ".contextMenu {", "Label(\"All Speakers\"",
             ".font(.title2.bold())", ".font(.headline)", ".font(.body)", ".font(.subheadline)", ".font(.footnote)",
         ] {
@@ -1857,7 +1857,7 @@ final class YapBuild10MeetingTests: XCTestCase {
         XCTAssertEqual(detail.components(separatedBy: "speakersCard(").count - 1, 2, "declared once, drawn once")
         // ...the lock takes down everything that names a speaker or quotes one...
         let locking = block(in: detail, from: ".onChange(of: isPrivacyLocked) { _, locked in")
-        for cleared in ["speakerFilter = nil", "renamingSpeaker = nil", "speakerNameDraft = \"\"", "query = \"\"", "viewing = nil"] {
+        for cleared in ["speakerFilter = nil", "renamingSpeaker = nil", "toast = nil", "query = \"\"", "viewing = nil"] {
             XCTAssertTrue(locking.contains(cleared), cleared)
         }
         // ...and neither the line of facts nor the three actions say anything of it.

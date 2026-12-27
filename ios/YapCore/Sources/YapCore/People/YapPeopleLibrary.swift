@@ -387,11 +387,13 @@ public final class YapPeopleLibrary {
 
     /// The user named a speaker on the meeting's own page: that teaches as much as a card does.
     /// Called after the turns have the name.
-    public func noteNamed(meeting: UUID, from old: String, to name: String, now: Date = Date()) throws {
+    public func noteNamed(
+        meeting: UUID, from old: String, to name: String, turnIDs: Set<UUID>? = nil, now: Date = Date()
+    ) throws {
         guard !isLocked(), voiceprints.isOptedIn else { return }
         let turns = store.loadTurns().filter { $0.sessionId == meeting }
         let speaker = Speaker(meeting: meeting, label: name, turns: turns.filter {
-            YapSpeakerPalette.normalized($0.speaker) == YapSpeakerPalette.normalized(name)
+            (turnIDs?.contains($0.id) ?? true) && YapSpeakerPalette.normalized($0.speaker) == YapSpeakerPalette.normalized(name)
         })
         guard !speaker.turns.isEmpty, let heard = Self.heard(speaker, in: try memory.load().voices) else { return }
         if let known = heard.recognizedAs {

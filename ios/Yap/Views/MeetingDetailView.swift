@@ -78,7 +78,6 @@ struct MeetingDetailView: View {
     @State private var speakerFilter: String?
     /// The speaker being given a name, as they are called now.
     @State private var renamingSpeaker: String?
-    @State private var speakerNameDraft = ""
     @State private var isShowingCover = false
     /// The page has been at `focusTurn`. Coming back to it, it stays where it was left.
     @State private var hasShownFocusTurn = false
@@ -286,18 +285,15 @@ struct MeetingDetailView: View {
         } message: {
             Text("The meeting, its audio, transcript, marked moments and cover are removed from this iPhone. This can't be undone.")
         }
-        .alert("Rename Speaker", isPresented: isRenamingSpeaker) {
-            TextField("Name", text: $speakerNameDraft)
-                .textInputAutocapitalization(.words)
-                .autocorrectionDisabled()
-            Button("Cancel", role: .cancel) {
-                renamingSpeaker = nil
+        .sheet(isPresented: isRenamingSpeaker) {
+            if let speaker = renamingSpeaker {
+                YapAssignSpeakerSheet(
+                    currentSpeaker: speaker, shares: YapMeetingSpeakers.shares(turns: entry.turns),
+                    tints: YapSpeakerPalette.tints(for: entry.speakers), people: model.people
+                ) { name in
+                    commitSpeakerName(entry, as: name)
+                }
             }
-            Button("Save") {
-                commitSpeakerName(entry)
-            }
-        } message: {
-            Text("Every turn of \(renamingSpeaker ?? "this speaker") in this meeting gets the new name.")
         }
     }
 
@@ -384,7 +380,7 @@ struct MeetingDetailView: View {
                 // Nor does anything else that names a speaker or quotes one stay up.
                 speakerFilter = nil
                 renamingSpeaker = nil
-                speakerNameDraft = ""
+                toast = nil
                 query = ""
                 focusedTurn = nil
                 viewing = nil
@@ -956,22 +952,18 @@ struct MeetingDetailView: View {
     }
 
     private func beginRenaming(_ speaker: String) {
-        // A name Yap gave is replaced; a name somebody gave is corrected.
-        speakerNameDraft = YapSpeakerLabel.isGenerated(speaker) ? "" : speaker
+        guard !model.isPrivacyLockOnOrUnknown, !model.people.isLocked else { return }
         renamingSpeaker = speaker
     }
 
-    private func commitSpeakerName(_ entry: YapMeetingLibraryEntry) {
-        defer {
-            renamingSpeaker = nil
-            speakerNameDraft = ""
-        }
-        guard let old = renamingSpeaker, let name = YapSpeakerLabel.cleaned(speakerNameDraft), name != old else { return }
-        model.renameSpeaker(inMeetingID: entry.id, from: old, to: name)
+    private func commitSpeakerName(_ entry: YapMeetingLibraryEntry, as name: String) {
+        defer { renamingSpeaker = nil }
+        guard let old = renamingSpeaker, !entry.isLocked,
+              model.renameSpeaker(inMeetingID: entry.id, from: old, to: name) else { return }
         if speakerFilter == YapSpeakerPalette.normalized(old) {
             speakerFilter = YapSpeakerPalette.normalized(name)
         }
-        show("Renamed to \(name)")
+        show("Assigned to \(name)")
     }
 
     /// Shows one speaker's turns alone, or everybody's again.
@@ -1059,7 +1051,7 @@ struct MeetingDetailView: View {
                 Button {
                     beginRenaming(share.speaker)
                 } label: {
-                    Label("Rename Speaker…", systemImage: "pencil")
+                    Label("Assign Speaker…", systemImage: "person.crop.circle.badge.plus")
                 }
             }
             Button {
@@ -1080,7 +1072,7 @@ struct MeetingDetailView: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 if wantsName {
-                    Label("Name", systemImage: "pencil")
+                    Label("Assign", systemImage: "person.crop.circle.badge.plus")
                         .labelStyle(.titleAndIcon)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -1106,7 +1098,7 @@ struct MeetingDetailView: View {
             .accessibilityElement(children: .ignore)
         }
         .accessibilityLabel("\(share.speaker), \(share.percentLabel) of the talking")
-        .accessibilityHint(canRename ? "Renames this speaker, or shows only their turns" : "Shows only their turns")
+        .accessibilityHint(canRename ? "Assigns this speaker, or shows only their turns" : "Shows only their turns")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("meeting_detail_speaker_row")
     }
@@ -2241,6 +2233,144 @@ private struct MeetingActionRow: View {
     }
 }
 
+// MARK: - Assign Speaker
+
+private struct YapAssignSpeakerSheet: View {
+    let currentSpeaker: String
+    let shares: [YapSpeakerTalkShare]
+    let tints: [String: YapSpeakerTint]
+    @ObservedObject var people: YapPeopleModel
+    let onAssign: (String) -> Void
+
+    @EnvironmentObject private var model: YapAppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+
+    private var locked: Bool { people.isLocked || model.isPrivacyLockOnOrUnknown }
+
+    var body: some View {
+        NavigationStack {
+            if locked {
+                Color.clear.onAppear { dismiss() }
+            } else {
+                choices(YapSpeakerAssignmentOptions(
+                    currentSpeaker: currentSpeaker, shares: shares, people: people.contents.people, query: query
+                ))
+                .navigationTitle("Assign Speaker")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { dismiss() }
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .onAppear {
+            if !locked { people.reload() }
+        }
+        .task {
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                if locked {
+                    query = ""
+                    dismiss()
+                    return
+                }
+            }
+        }
+    }
+
+    private func choices(_ options: YapSpeakerAssignmentOptions) -> some View {
+        List {
+            Section {
+                HStack {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Search or enter a name", text: $query)
+                        .textInputAutocapitalization(.words)
+                        .autocorrectionDisabled()
+                        .submitLabel(.done)
+                        .onSubmit { if let name = options.submittedName { onAssign(name) } }
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("meeting_assign_speaker_name")
+                    if !query.isEmpty {
+                        Button { query = "" } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                                .frame(width: 44, height: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear")
+                    }
+                }
+                if let name = options.customName {
+                    Button { onAssign(name) } label: {
+                        Label("Use “\(name)”", systemImage: "plus.circle").frame(minHeight: 44)
+                    }
+                }
+                if options.showYou {
+                    speakerButton(YapPeopleLibrary.selfName)
+                }
+            } header: {
+                speakerLabel(currentSpeaker)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .textCase(nil)
+                    .accessibilityElement(children: .combine)
+            }
+
+            if !options.inMeeting.isEmpty {
+                Section("In This Meeting") {
+                    ForEach(options.inMeeting) { share in speakerButton(share.speaker) }
+                }
+            }
+            if !options.people.isEmpty {
+                Section("People & Voices") {
+                    ForEach(options.people) { person in
+                        Button { onAssign(person.name) } label: {
+                            HStack(spacing: 12) {
+                                YapPersonInitials(name: person.name, size: 32)
+                                Text(person.name)
+                                Spacer()
+                                if person.profileID != nil {
+                                    Image(systemName: "waveform")
+                                        .foregroundStyle(.secondary)
+                                        .accessibilityLabel("Voice profile")
+                                }
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    private func speakerButton(_ name: String) -> some View {
+        Button { onAssign(name) } label: {
+            speakerLabel(name).frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func speakerLabel(_ name: String) -> some View {
+        HStack(spacing: 10) {
+            Circle().fill(YapSpeakerPalette.tint(for: name, in: tints).fillColor)
+                .frame(width: 12, height: 12)
+            Text(name)
+            Spacer()
+            if let share = shares.first(where: { $0.id == YapSpeakerPalette.normalized(name) }) {
+                Text(YapEditorialFormat.count(share.turns, "turn"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
 // MARK: - Transcript Turn
 
 /// One turn of a transcript: the speaker's dot and name in their color, when it was said,
@@ -2336,7 +2466,7 @@ struct MeetingTurnRow: View {
             }
             if let onRenameSpeaker {
                 Button(action: onRenameSpeaker) {
-                    Label("Rename Speaker…", systemImage: "pencil")
+                    Label("Assign Speaker…", systemImage: "person.crop.circle.badge.plus")
                 }
             }
             ShareLink(item: "\(turn.speaker): \(turn.text)")
@@ -2348,7 +2478,7 @@ struct MeetingTurnRow: View {
             if let onSeek { Button("Move Playhead Here", action: onSeek) }
             if let onPlay { Button("Play from Here", action: onPlay) }
             if let onRenameSpeaker {
-                Button("Rename Speaker", action: onRenameSpeaker)
+                Button("Assign Speaker", action: onRenameSpeaker)
             }
         }
         .accessibilityIdentifier("meeting_turn_row")
