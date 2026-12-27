@@ -45,6 +45,7 @@ struct AmbientTabView: View {
 
     @State private var filter: YapAmbientFilter = .all
     @State private var expanded: Set<String> = []
+    @State private var expandedActivityGroups: Set<String> = []
     @State private var isSearching = false
     @FocusState private var searchFocused: Bool
     @State private var isConfirmingClear = false
@@ -787,15 +788,41 @@ struct AmbientTabView: View {
     // MARK: - Journal
 
     private func journal(_ blocks: [YapAmbientJournalBlock], on day: String, palette: YapVibesPalette?) -> some View {
-        LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(blocks) { block in
-                // One view a block whichever kind it is, so the lazy stack can count them without
-                // building them.
+        let entries = YapAmbientJournal.groupedEntries(blocks)
+        return LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(entries) { entry in
+                // One view per entry whichever kind it is, so the lazy stack can count them without
+                // building them. Consecutive Activity trace rows are collapsed by default.
                 VStack(alignment: .leading, spacing: 0) {
-                    row(block, context: block.item.flatMap { library.ambient.context(of: $0.id, on: day) }, palette: palette)
+                    switch entry {
+                    case .block(let block):
+                        row(block, context: block.item.flatMap { library.ambient.context(of: $0.id, on: day) }, palette: palette)
+                    case .activityGroup(let group):
+                        AmbientTraceGroupView(
+                            group: group,
+                            isExpanded: !isPrivacyLocked && expandedActivityGroups.contains(group.id),
+                            isPrivacyLocked: isPrivacyLocked,
+                            onToggle: {
+                                guard !isPrivacyLocked else { return }
+                                withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .snappy(duration: 0.24)) {
+                                    if expandedActivityGroups.contains(group.id) {
+                                        expandedActivityGroups.remove(group.id)
+                                    } else {
+                                        expandedActivityGroups.insert(group.id)
+                                    }
+                                }
+                            }
+                        )
+                    }
                 }
-                .id(block.id)
+                .id(entry.id)
             }
+        }
+        .onChange(of: isPrivacyLocked) { _, locked in
+            if locked { expandedActivityGroups.removeAll() }
+        }
+        .onChange(of: day) { _, _ in
+            expandedActivityGroups.removeAll()
         }
         .environment(\.yapFoundTurn, foundTurn)
         .accessibilityElement(children: .contain)

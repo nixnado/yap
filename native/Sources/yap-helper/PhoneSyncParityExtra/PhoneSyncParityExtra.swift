@@ -8,7 +8,9 @@ import Foundation
 // request goes through the same checks in the same order: no web page, a known path, POST, a
 // paired iPhone, a body within its limit, then the gate. The gate is asked again once the work is
 // done, so a vault switched on meanwhile still keeps the answer here. What works only on what the
-// iPhone sent (`worksOnlyOnWhatWasSent`) has nothing of this Mac's for a vault to keep.
+// iPhone sent (`worksOnlyOnWhatWasSent`) has nothing of this Mac's for a vault to keep. A Space is
+// the exception (`stopsForPrivacyLock`): it is the inside of somebody's home and a minute of work, so
+// the gate is asked all the while it is made, and a lock that goes on ends it.
 //
 // `yap.log` hears a route, a status and a duration. It is never handed anything else, so nothing
 // that was said, asked, named or sent can be in it.
@@ -22,6 +24,7 @@ enum PhoneSyncParityExtraRoute: String, CaseIterable, Sendable {
     case search = "/v1/compute/search"
     case voiceprints = "/v1/sync/voiceprints"
     case coverArt = "/v1/compute/cover-art"
+    case reconstructSpace = "/v1/compute/reconstruct-space"
     case fireHook = "/v1/remote/hooks/fire"
     case agentPanels = "/v1/remote/agent-panels"
 
@@ -31,6 +34,7 @@ enum PhoneSyncParityExtraRoute: String, CaseIterable, Sendable {
         switch self {
         case .isolateVoice, .moodRibbon:
             return PhoneSyncParityAudio.maxBase64Length + 256 * 1024
+        case .reconstructSpace: return 25 * 1024 * 1024
         case .meetingIntel: return 2 * 1024 * 1024
         case .voiceprints: return 4 * 1024 * 1024
         case .agentPanels: return 512 * 1024
@@ -52,15 +56,19 @@ enum PhoneSyncParityExtraRoute: String, CaseIterable, Sendable {
     /// new route says which it is.
     var worksOnlyOnWhatWasSent: Bool {
         switch self {
-        case .isolateVoice, .moodRibbon, .meetingIntel, .coverArt: return true
+        case .isolateVoice, .moodRibbon, .meetingIntel, .coverArt, .reconstructSpace: return true
         case .search, .voiceprints, .fireHook, .agentPanels: return false
         }
     }
 
+    /// Closed by Privacy Lock (Privacy Mute, the Ambient Vault, or settings that cannot be read)
+    /// before, while and after it is worked on.
+    var stopsForPrivacyLock: Bool { !worksOnlyOnWhatWasSent || self == .reconstructSpace }
+
     /// What `PhoneSyncEngine` answers. Only what an iPhone asks for today: studio compute on
-    /// what the iPhone sent (`.isolateVoice`, `.coverArt`) and E2EE voiceprint sync (`.voiceprints`).
-    /// The others answer 404 until there is something on the iPhone that uses them.
-    static let served: Set<PhoneSyncParityExtraRoute> = [.isolateVoice, .coverArt, .voiceprints]
+    /// what the iPhone sent (`.isolateVoice`, `.coverArt`, `.reconstructSpace`) and E2EE voiceprint
+    /// sync (`.voiceprints`). The others answer 404 until there is something on the iPhone that uses them.
+    static let served: Set<PhoneSyncParityExtraRoute> = [.isolateVoice, .coverArt, .reconstructSpace, .voiceprints]
 
     static func isServed(_ path: String) -> Bool { PhoneSyncParityExtraRoute(rawValue: path).map(served.contains) ?? false }
 
@@ -86,7 +94,7 @@ struct PhoneSyncParityGate: Equatable, Sendable {
         computeEnabled: true, vaultLocked: false, privacyLocked: false, hooksPaused: false)
 
     func refusal(for route: PhoneSyncParityExtraRoute) -> PhoneSyncHTTPResponse? {
-        if !route.worksOnlyOnWhatWasSent {
+        if route.stopsForPrivacyLock {
             if vaultLocked {
                 return .computeError(403, "The Ambient Vault is locked on this Mac", code: "vault_locked")
             }
@@ -123,6 +131,11 @@ enum PhoneSyncParityFailure: Error, Equatable {
         case PhoneSyncAudioDecoder.Failure.tooLong: self = .tooLong
         case PhoneSyncAudioDecoder.Failure.invalid, PhoneSyncAudioDecoder.Failure.tooShort: self = .invalid
         case LocalImageGenerationError.busyRecording: self = .busy
+        case SpaceSplatTrainer.Failure.invalidBundle, SpaceSplatTrainer.Failure.tooFewFrames: self = .invalid
+        case SpaceSplatTrainer.Failure.outputTooLarge: self = .tooLarge
+        // Too slow just now counts as busy: the iPhone may ask again.
+        case SpaceSplatTrainer.Failure.cancelled, SpaceSplatTrainer.Failure.timedOut: self = .busy
+        // `metalUnavailable`, `notEnoughMemory`, `poorQuality` and `invalidConfig` too.
         default: self = .unavailable
         }
     }
@@ -138,6 +151,11 @@ enum PhoneSyncParityFailure: Error, Equatable {
         case .tooLong: return .computeError(413, "The recording is too long", code: "too_long")
         }
     }
+}
+
+/// The gate closed while something was being worked on.
+struct PhoneSyncParityRefused: Error {
+    let response: PhoneSyncHTTPResponse
 }
 
 // MARK: - The app's side
@@ -169,6 +187,8 @@ struct PhoneSyncParityHost {
             -> [YapVoiceprintSyncRecord] = { _, _ in throw PhoneSyncParityFailure.unavailable }
     /// Turns an already sanitized prompt into a PNG.
     var renderCover: (PhoneSyncCoverRender) async throws -> Data = { _ in throw PhoneSyncParityFailure.unavailable }
+    /// Runs local Metal 3DGS photometric reconstruction on a `.yapscan` bundle and returns a binary `.ply`.
+    var reconstructSpace: (Data) async throws -> Data = { _ in throw PhoneSyncParityFailure.unavailable }
     /// The iPhone events the owner of this Mac lets run their hooks. None until they say so.
     var allowedHookEvents: () async -> Set<PhoneSyncHookEvent> = { [] }
     /// Hands an event to the hooks already set up on this Mac.
@@ -265,9 +285,12 @@ final class PhoneSyncParityHandler: @unchecked Sendable {
             case .search: return .json(200, try await search(try decode(body)))
             case .voiceprints: return .json(200, try await syncVoiceprints(try decode(body), device: device))
             case .coverArt: return .json(200, try await coverArt(try decode(body)))
+            case .reconstructSpace: return try await reconstructSpace(body)
             case .fireHook: return try await fireHook(body, device: device)
             case .agentPanels: return try await agentPanels(try decode(body), device: device)
             }
+        } catch let refused as PhoneSyncParityRefused {
+            return refused.response
         } catch {
             return PhoneSyncParityFailure(error).response
         }
@@ -276,6 +299,44 @@ final class PhoneSyncParityHandler: @unchecked Sendable {
     private func decode<Value: Decodable>(_ body: Data) throws -> Value {
         guard let value = try? JSONDecoder().decode(Value.self, from: body) else { throw PhoneSyncParityFailure.invalid }
         return value
+    }
+
+    // MARK: While it is worked on
+
+    /// How often the gate is asked again during `whileAllowed`.
+    static let gateInterval = Duration.milliseconds(250)
+
+    /// Runs `work` for as long as the gate lets `route` through, and does not begin it if the gate has closed
+    /// since the request was let in: waiting for the compute slot takes a while. The gate reads what is saved
+    /// anew every time. Once it refuses, `work` is cancelled and its result, if there is one, is dropped, also
+    /// when the gate has opened again by then.
+    func whileAllowed<Output: Sendable>(
+        _ route: PhoneSyncParityExtraRoute, _ work: @escaping @Sendable () async throws -> Output
+    ) async throws -> Output {
+        try await withThrowingTaskGroup(of: Output.self) { group in
+            group.addTask {
+                // In the same task as the work, with nothing between the two.
+                try await self.mustBeOpen(for: route)
+                try Task.checkCancellation()
+                return try await work()
+            }
+            group.addTask {
+                while true {
+                    try await Task.sleep(for: Self.gateInterval)
+                    try await self.mustBeOpen(for: route)
+                }
+            }
+            defer { group.cancelAll() }
+            // Work that found the lock by itself is refused for the lock, and not for having failed.
+            let first = await group.nextResult()
+            try await mustBeOpen(for: route)
+            guard let done = try first?.get() else { throw CancellationError() }
+            return done
+        }
+    }
+
+    private func mustBeOpen(for route: PhoneSyncParityExtraRoute) async throws {
+        if let refusal = await host.gate().refusal(for: route) { throw PhoneSyncParityRefused(response: refusal) }
     }
 
     // MARK: The one slot

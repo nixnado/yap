@@ -106,12 +106,12 @@ public final class YapReedStripView: UIView {
 
     // MARK: Touches
 
-    /// Whether a touch at `point` is Reed's: all of the strip, and the bar but for the
-    /// microphone, or for all of it while the SwiftUI bar has it.
+    /// Whether a touch at `point` is Reed's: all of the strip, and the bar but for the Private Mode key
+    /// and the microphone, or for all of it while the SwiftUI bar has it.
     func claims(_ point: CGPoint) -> Bool {
         guard let layout = controller.layout, bounds.contains(point) else { return false }
         if point.y >= layout.barFrame.maxY { return true }
-        return !yieldsBar && !controller.micFrame.contains(point)
+        return !yieldsBar && !controller.micFrame.contains(point) && !controller.privateFrame.contains(point)
     }
 
     // MARK: Layout

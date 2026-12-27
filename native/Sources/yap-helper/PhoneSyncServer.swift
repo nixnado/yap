@@ -333,6 +333,7 @@ final class YapPhoneSyncServer: @unchecked Sendable {
     /// The same for a meeting's voices, which may be an hour of them. As long as the iPhone waits
     /// (`YapMacParityEndpoint.isolateVoice.timeout`).
     static let isolateVoiceResponseTimeout: TimeInterval = 600
+    static let reconstructSpaceResponseTimeout: TimeInterval = 240
     /// A paired iPhone sending more than `maxBodyBytes` of audio or of a photo gets this many
     /// times as long to send it, since a tailnet over a mobile network is slow uphill.
     static let largeBodyTimeoutFactor: Double = 4
@@ -647,6 +648,7 @@ final class YapPhoneSyncServer: @unchecked Sendable {
     /// names its path in the clear, so it is given as long as any other.
     static func responseTimeout(for path: String) -> TimeInterval {
         if path == PhoneSyncParityExtraRoute.isolateVoice.rawValue { return isolateVoiceResponseTimeout }
+        if path == PhoneSyncParityExtraRoute.reconstructSpace.rawValue { return reconstructSpaceResponseTimeout }
         // A catch-up recognizes what Ambient has not transcribed yet and then asks the LLM, so
         // it is given as long as a transcription is.
         // So is the end of a pairing: someone has to say yes at this Mac.
@@ -800,7 +802,11 @@ final class YapPhoneSyncServer: @unchecked Sendable {
             // A clean-up nobody waits for any more would keep the compute slot, and the only place
             // for a large body, for as long as ten minutes.
             // So would an answer of Makima's that was stopped on the iPhone.
-            if asksSomebody || request.path == PhoneSyncParityExtraRoute.isolateVoice.rawValue || request.path == PhoneSyncComputeRoute.chat {
+            if asksSomebody
+                || request.path == PhoneSyncParityExtraRoute.isolateVoice.rawValue
+                || request.path == PhoneSyncParityExtraRoute.reconstructSpace.rawValue
+                || request.path == PhoneSyncComputeRoute.chat
+            {
                 watchForHangUp(session)
             }
         }

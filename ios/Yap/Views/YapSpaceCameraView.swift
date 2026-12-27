@@ -2013,6 +2013,8 @@ final class YapSpaceRoomScanner: YapSpaceEye, @preconcurrency ARSessionDelegate 
     private var lastSplatSampleAt = Date.distantPast
     private var lastBundleSampleAt = Date.distantPast
     private var lastSignatureSampleAt = Date.distantPast
+    private var lastDepthPose: simd_float4x4?
+    private var lastDepthTimestamp: TimeInterval = 0
     private var isSamplingSignature = false
     private var bestWorldMap: ARWorldMap?
     private var bestWorldMapPoints = 0
@@ -2065,6 +2067,8 @@ final class YapSpaceRoomScanner: YapSpaceEye, @preconcurrency ARSessionDelegate 
         lastSplatSampleAt = .distantPast
         lastBundleSampleAt = .distantPast
         lastSignatureSampleAt = .distantPast
+        lastDepthPose = nil
+        lastDepthTimestamp = 0
         isSamplingSignature = false
         (bestWorldMap, bestWorldMapPoints, lastMapSnapshotAt, isCapturingMap) = (nil, 0, .distantPast, false)
         if let capture {
@@ -2114,6 +2118,8 @@ final class YapSpaceRoomScanner: YapSpaceEye, @preconcurrency ARSessionDelegate 
         lastSplatSampleAt = .distantPast
         lastBundleSampleAt = .distantPast
         lastSignatureSampleAt = .distantPast
+        lastDepthPose = nil
+        lastDepthTimestamp = 0
         isSamplingSignature = false
         (bestWorldMap, bestWorldMapPoints, lastMapSnapshotAt, isCapturingMap) = (nil, 0, .distantPast, false)
         #if DEBUG && targetEnvironment(simulator)
@@ -2190,7 +2196,28 @@ final class YapSpaceRoomScanner: YapSpaceEye, @preconcurrency ARSessionDelegate 
         }
         flats = liveFlats
 
-        if let depthData = frame.smoothedSceneDepth ?? frame.sceneDepth {
+        // Motion-blur gate: estimate camera angular & linear speed to skip fast-swinging blurred frames.
+        let camTransform = frame.camera.transform
+        let frameTs = frame.timestamp
+        var isMotionSteady = true
+        if let prevPose = lastDepthPose, frameTs > lastDepthTimestamp {
+            let dt = Float(frameTs - lastDepthTimestamp)
+            if dt > 0.01 && dt < 2.0 {
+                let prevPos = SIMD3<Float>(prevPose.columns.3.x, prevPose.columns.3.y, prevPose.columns.3.z)
+                let curPos = SIMD3<Float>(camTransform.columns.3.x, camTransform.columns.3.y, camTransform.columns.3.z)
+                let linSpeed = simd_distance(curPos, prevPos) / dt
+                let prevFwd = SIMD3<Float>(prevPose.columns.2.x, prevPose.columns.2.y, prevPose.columns.2.z)
+                let curFwd = SIMD3<Float>(camTransform.columns.2.x, camTransform.columns.2.y, camTransform.columns.2.z)
+                let cosA = min(max(simd_dot(simd_normalize(prevFwd), simd_normalize(curFwd)), -1.0), 1.0)
+                let angSpeed = acos(cosA) / dt
+                if angSpeed > 1.35 || linSpeed > 1.10 { isMotionSteady = false }
+            }
+        }
+        lastDepthPose = camTransform
+        lastDepthTimestamp = frameTs
+
+        // Prefer raw sceneDepth over temporally smoothed depth to avoid trailing edge bleed during sweeps.
+        if let depthData = frame.sceneDepth ?? frame.smoothedSceneDepth {
             let depthMap = depthData.depthMap
             let confidenceMap = depthData.confidenceMap
 
@@ -2233,8 +2260,8 @@ final class YapSpaceRoomScanner: YapSpaceEye, @preconcurrency ARSessionDelegate 
                 cameraToWorld: frame.camera.transform
             )
 
-            // Capture colored, surface-oriented 3D splat surfels alongside LiDAR depth at ~3 Hz.
-            if now.timeIntervalSince(lastSplatSampleAt) >= 0.32 {
+            // Capture colored, surface-oriented 3D splat surfels alongside LiDAR depth at ~3 Hz (steady frames only).
+            if isMotionSteady, now.timeIntervalSince(lastSplatSampleAt) >= 0.32 {
                 lastSplatSampleAt = now
                 let imageBuffer = frame.capturedImage
                 if CVPixelBufferGetPlaneCount(imageBuffer) >= 2 {
@@ -2299,7 +2326,7 @@ final class YapSpaceRoomScanner: YapSpaceEye, @preconcurrency ARSessionDelegate 
                                     depthHeight: height,
                                     depthMillimeters: depthMM,
                                     confidence: confBytes,
-                                    isSmoothedDepth: frame.smoothedSceneDepth != nil,
+                                    isSmoothedDepth: frame.sceneDepth == nil && frame.smoothedSceneDepth != nil,
                                     trackingState: "normal",
                                     exposureDuration: frame.camera.exposureDuration,
                                     exposureOffset: frame.camera.exposureOffset
@@ -2742,6 +2769,8 @@ struct YapSpaceRoomScannerView: View {
             id = made.id
         }
         spaces.recordCurrentPlaceIfAuthorized(for: id)
+        // If a Mac is selected for compute, automatically kick off real Metal 3DGS refinement in the background.
+        spaces.refineSpaceOnMacIfNeeded(spaceID: id)
         leave()
         onMade(id)
         YapHaptics.success()

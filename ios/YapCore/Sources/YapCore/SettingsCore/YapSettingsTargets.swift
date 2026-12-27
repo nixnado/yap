@@ -183,7 +183,6 @@ public extension YapSettingsCatalog {
             "studio.fieldProfiles": studio(.studioVoice, "field_profiles"),
             "studio.rememberedFields": studio(.studioVoice, "remembered_fields"),
             "studio.meetingNotes": studio(.studioVoice, "meeting_notes"),
-            "studio.learningLamp": studio(.studioVoice, "learning_lamp"),
             "studio.darkroom": studio(.studioVoice, "darkroom"),
             "studio.voiceModifiers": studio(.studioVoice, "voice_modifiers"),
             "studio.speakToPick": studio(.studioVoice, "speak_to_pick"),
@@ -259,6 +258,7 @@ public extension YapSettingsCatalog {
             "keyboard.autoListen": key("auto_listen", layout),
             "keyboard.toolbarExtras": key("toolbar_extras", layout),
             "keyboard.autoReturn": key("auto_return", layout),
+            "keyboard.forgetRecent": .init(.keyboard, "keyboard_forget_recent", section: "Reset"),
             "keyboard.resetDictionary": .init(.keyboard, "keyboard_reset_dictionary", section: "Reset"),
             "keyboard.resetSettings": .init(.keyboard, "keyboard_reset_settings", section: "Reset"),
 

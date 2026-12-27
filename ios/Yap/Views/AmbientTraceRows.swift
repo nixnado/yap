@@ -1,6 +1,57 @@
 import SwiftUI
 import YapCore
 
+/// A consecutive run of Ambient Trace rows, collapsed by default into one compact summary row.
+/// Tapping expands to show every place header and work span inside; hidden under Privacy Lock.
+struct AmbientTraceGroupView: View {
+    let group: YapAmbientActivityGroup
+    let isExpanded: Bool
+    let isPrivacyLocked: Bool
+    let onToggle: () -> Void
+
+    var body: some View {
+        if !isPrivacyLocked {
+            VStack(alignment: .leading, spacing: 0) {
+                Button(action: onToggle) {
+                    HStack(alignment: .center, spacing: 8) {
+                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(YapEditorialPalette.ink2)
+                            .frame(width: 14)
+                        Text(group.title)
+                            .font(.yap(15, .medium, relativeTo: .subheadline, limit: 2.2))
+                            .foregroundStyle(YapEditorialPalette.ink)
+                            .lineLimit(1)
+                        Spacer(minLength: 8)
+                        Text(group.summary)
+                            .font(YapJournalType.meta)
+                            .foregroundStyle(YapEditorialPalette.ink2)
+                            .fixedSize()
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(group.title), \(group.summary)")
+                .accessibilityHint(isExpanded ? "Collapses activity" : "Expands activity")
+                .accessibilityIdentifier("ambient_trace_group_header")
+
+                if isExpanded {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(group.rows) { row in
+                            AmbientTraceRowView(row: row)
+                        }
+                    }
+                    .padding(.leading, 14)
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("ambient_trace_group")
+        }
+    }
+}
+
 /// A line of the timeline from Ambient Trace: a place over what was done there, or a span of work.
 struct AmbientTraceRowView: View {
     let row: YapAmbientTraceRow

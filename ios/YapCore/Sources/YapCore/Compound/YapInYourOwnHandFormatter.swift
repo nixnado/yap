@@ -43,6 +43,25 @@ public struct YapOwnHandFieldStyle: Codable, Equatable, Sendable {
     }
 }
 
+/// How one message began and ended, and nothing of what it said.
+public struct YapChatMessageMark: Codable, Hashable, Sendable {
+    /// It began in lowercase, or `false` with a capital. `nil` where it says neither.
+    public var isRelaxedStart: Bool?
+    /// It ended with no period, or `false` with one.
+    public var isOpenEnding: Bool?
+
+    public init(isRelaxedStart: Bool? = nil, isOpenEnding: Bool? = nil) {
+        self.isRelaxedStart = isRelaxedStart
+        self.isOpenEnding = isOpenEnding
+    }
+
+    public init(of typedMessage: String) {
+        let evidence = YapInYourOwnHandFormatter.evidence(in: typedMessage + "\n")
+        isRelaxedStart = evidence.relaxed == evidence.capital ? nil : evidence.relaxed > evidence.capital
+        isOpenEnding = evidence.open == evidence.period ? nil : evidence.open > evidence.period
+    }
+}
+
 /// How this person writes in chats, for a field with nothing in it yet. Four numbers, and
 /// none of the messages they came from.
 public struct YapChatStyleProfile: Codable, Equatable, Sendable {
@@ -87,12 +106,16 @@ public struct YapChatStyleProfile: Codable, Equatable, Sendable {
     /// formatting is not their hand.
     public mutating func observe(typedMessage: String, style: YapOwnHandFieldStyle, isPrivacyLocked: Bool) {
         guard !isPrivacyLocked, !style.isSensitive, style.register == .chat else { return }
-        let evidence = YapInYourOwnHandFormatter.evidence(in: typedMessage + "\n")
-        if evidence.relaxed != evidence.capital {
-            if evidence.relaxed > evidence.capital { relaxedStarts += 1 } else { capitalStarts += 1 }
+        observe(YapChatMessageMark(of: typedMessage))
+    }
+
+    /// The same, of a message that is not kept.
+    public mutating func observe(_ mark: YapChatMessageMark) {
+        if let isRelaxed = mark.isRelaxedStart {
+            if isRelaxed { relaxedStarts += 1 } else { capitalStarts += 1 }
         }
-        if evidence.open != evidence.period {
-            if evidence.open > evidence.period { openEndings += 1 } else { periodEndings += 1 }
+        if let isOpen = mark.isOpenEnding {
+            if isOpen { openEndings += 1 } else { periodEndings += 1 }
         }
         if relaxedStarts + capitalStarts > Self.cap {
             relaxedStarts /= 2
@@ -116,6 +139,9 @@ public struct YapChatStyleProfile: Codable, Equatable, Sendable {
 }
 
 public enum YapInYourOwnHandFormatter {
+    /// Makes the list of everyday words, which takes a moment the first time. Off the main thread.
+    public static func warm() { _ = everydayWords.count }
+
     /// - Parameters:
     ///   - dictated: the dictation, already formatted.
     ///   - contextBefore: `documentContextBeforeInput`.

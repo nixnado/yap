@@ -1058,11 +1058,6 @@ private enum YapSplatShaders {
 
         float cutStrength = u.cutaway.y;
         float yUp = -pos.y;
-        if (cutStrength > 0.01f && yUp > u.cutaway.x) {
-            float over = (yUp - u.cutaway.x) / 0.14f;
-            opa *= clamp(1.0f - over * cutStrength, 0.0f, 1.0f);
-            if (opa < 1.0f / 255.0f) return out;
-        }
 
         float4 pCam4 = u.viewMat * float4(pos, 1.0f);
         float3 t = pCam4.xyz;
@@ -1083,23 +1078,19 @@ private enum YapSplatShaders {
             float3(2.0f*(x*z + r*y),        2.0f*(y*z - r*x),        1.0f - 2.0f*(x*x + y*y))
         );
 
-        // Automatic dollhouse cutaway: fade back-facing vertical outer wall surfels when viewing from outside/above.
-        if (cutStrength > 0.01f && scl.z < min(scl.x, scl.y) * 0.40f) {
+        // True back-face dollhouse cutaway: peels downward-facing ceilings and near interior walls
+        // facing away from the outside orbit camera cleanly on single, L-shaped, and multi-height rooms.
+        if (cutStrength > 0.01f && scl.z < min(scl.x, scl.y) * 0.45f) {
             float3 nPly = normalize(R[2]);
-            if (abs(nPly.y) < 0.45f) {
-                float2 rel = abs(float2(pos.x - u.cutaway.z, pos.z - u.cutaway.w));
-                float shellFrac = max(
-                    u.shellBounds.x > 0.1f ? rel.x / u.shellBounds.x : 0.0f,
-                    u.shellBounds.y > 0.1f ? rel.y / u.shellBounds.y : 0.0f
-                );
-                if (shellFrac > 0.58f) {
-                    float3 toCam = normalize(u.camPosNearZ.xyz - pos);
-                    float facing = dot(nPly, toCam);
-                    float wallFade = smoothstep(-0.08f, 0.14f, facing);
-                    float shellWeight = smoothstep(0.58f, 0.80f, shellFrac) * cutStrength;
-                    opa *= mix(1.0f, wallFade, shellWeight);
-                    if (opa < 1.0f / 255.0f) return out;
-                }
+            if (nPly.y > 0.45f && yUp > u.cutaway.x) {
+                opa *= (1.0f - cutStrength);
+                if (opa < 1.0f / 255.0f) return out;
+            } else if (abs(nPly.y) < 0.55f) {
+                float3 toCam = normalize(u.camPosNearZ.xyz - pos);
+                float facing = dot(nPly, toCam);
+                float wallFade = smoothstep(-0.05f, 0.18f, facing);
+                opa *= mix(1.0f, wallFade, cutStrength);
+                if (opa < 1.0f / 255.0f) return out;
             }
         }
         float3x3 M = float3x3(R[0] * scl.x, R[1] * scl.y, R[2] * scl.z);
@@ -1791,7 +1782,7 @@ final class YapSpaceStage: ObservableObject {
         splatFloorY = bounds.floorY
         splatRoomHeight = bounds.height
         splatDefaultDistance = max(0.85, bounds.radius * 1.38)
-        let ceilingCutY: Float = bounds.height > 1.75 ? (bounds.ceilingY - 0.24) : 1e6
+        let ceilingCutY: Float = bounds.height > 1.65 ? (bounds.floorY + 1.45) : 1e6
         metalView.setCutawayGeometry(
             ceilingCutY: ceilingCutY,
             plyCenterXZ: SIMD2<Float>(bounds.center.x, -bounds.center.z),

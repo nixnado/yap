@@ -252,6 +252,70 @@ final class YapKeyboardTypingAPIHostedTests: XCTestCase {
         try image.pngData()?.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png"))
     }
 
+    // MARK: - Private Mode and the User's Own Hand
+
+    func testAPrivateDictationSaysSoAndLeavesNothingBehind() throws {
+        var settings = store.loadSettings()
+        settings.autoCopyDictations = true
+        store.saveSettings(settings)
+        let host = showKeyboard()
+        let session = host.surface.session
+        session.togglePrivateMode()
+        var copies = 0
+        host.viewModel.onOwnCopy = { copies += 1 }
+        let request = try dictate(host)
+        XCTAssertEqual(store.loadPendingKeyboardRequest()?.isPrivateMode, true)
+        XCTAssertEqual(store.consumePendingKeyboardCommand()?.isPrivateMode, true)
+        hear("meet me", host, request)
+        finish("Meet me there.", host, request)
+        XCTAssertTrue(field.text.hasPrefix("Meet me there."), field.text)
+        XCTAssertNil(store.loadKeyboardSession().finalText, "nothing of it stays in the App Group")
+        XCTAssertEqual(copies, 0, "nor on the clipboard, whatever Settings say")
+        XCTAssertEqual(host.viewModel.note, "Inserted")
+        XCTAssertNil(host.viewModel.cancelledTake)
+    }
+
+    func testPrivateModeThatGoesOnInTheMiddleOfADictationCountsForAllOfIt() throws {
+        let host = showKeyboard()
+        let request = try dictate(host)
+        XCTAssertNil(store.loadPendingKeyboardRequest()?.isPrivateMode)
+        // Yap has not read the command to start: nothing may take its place.
+        host.surface.session.togglePrivateMode()
+        XCTAssertEqual(store.loadPendingKeyboardRequest()?.isPrivateMode, true)
+        XCTAssertEqual(store.consumePendingKeyboardCommand()?.action, .startDictation)
+        hear("meet me", host, request)
+        let told = store.consumePendingKeyboardCommand()
+        XCTAssertEqual(told?.requestId, request)
+        XCTAssertEqual(told?.isPrivateMode, true)
+        host.surface.session.togglePrivateMode()
+        host.viewModel.voiceHoldEnded()
+        let stop = store.consumePendingKeyboardCommand()
+        XCTAssertEqual(stop?.action, .stopDictation)
+        XCTAssertEqual(stop?.isPrivateMode, true, "it was on while some of it was said")
+        XCTAssertTrue(store.isPrivateKeyboardDictation(requestId: request, isMarked: false))
+    }
+
+    func testADictationIntoAChatIsWrittenAsTheUserWritesThere() throws {
+        let host = showKeyboard()
+        let session = host.surface.session
+        field.returnKeyType = .send
+        host.controller.textDidChange(nil)
+        for _ in 0..<6 { session.learning.messageWasSent("yeah on my way") }
+        func said(_ words: String) throws -> String {
+            field.view.text = ""
+            host.controller.textDidChange(nil)
+            finish(words, host, try dictate(host))
+            return field.text.trimmingCharacters(in: .whitespaces)
+        }
+        XCTAssertEqual(try said("Sounds good."), "sounds good")
+        session.togglePrivateMode()
+        XCTAssertEqual(try said("Sounds good."), "Sounds good.", "nothing of theirs is looked at")
+        session.togglePrivateMode()
+        XCTAssertEqual(try said("Sounds good."), "sounds good")
+        session.isPrivacyLocked = true
+        XCTAssertEqual(session.inTheirOwnHand("Sounds good."), "Sounds good.")
+    }
+
     // MARK: - Follow-Ups
 
     /// Types with the deck's own keys, with the app calling back for each as a real one does.

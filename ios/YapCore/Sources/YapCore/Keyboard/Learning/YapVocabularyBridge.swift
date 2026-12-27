@@ -76,17 +76,43 @@ public enum YapVocabularyBridge {
     /// Distills `dictations` and adds the terms to the model. Handing over the same
     /// dictations again changes nothing.
     ///
-    /// - Parameter isOptedIn: The user has switched on learning from dictations. Without it
-    ///   the dictations are not even read.
+    /// - Parameters:
+    ///   - names: The people the user knows and was in meetings with. Everyday words among them are
+    ///     left out, whoever is called by one.
+    ///   - isOptedIn: The user has switched on learning from dictations. Without it the dictations
+    ///     are not even read.
+    ///   - isForgotten: The user had this word forgotten.
     /// - Returns: how many terms were new to the model.
     @discardableResult
     public static func learn(
         from dictations: [String],
+        names: [String] = [],
         into model: YapPersonalKeyboardModel,
         isOptedIn: Bool,
-        limit: Int = 200
+        limit: Int = 200,
+        isForgotten: (String) -> Bool = { _ in false }
     ) -> Int {
         guard isOptedIn, model.allowsLearning(isSensitiveField: false) else { return 0 }
-        return model.adoptVocabulary(distill(dictations, limit: limit), isSensitiveField: false)
+        var seen = Set<String>()
+        let terms = (terms(inNames: names, limit: limit) + distill(dictations, limit: limit)).filter {
+            seen.insert(YapKeyboardEditDistance.normalized($0.text)).inserted && !isForgotten($0.text)
+        }
+        return model.adoptVocabulary(terms, isSensitiveField: false)
+    }
+
+    /// What a voice nobody has named yet is called.
+    private static let placeholders: Set<String> = ["you", "me", "speaker", "unknown", "guest", "someone"]
+
+    /// The words of people's names that are nobody's but theirs: "Priya" and "Raman", not "Mark".
+    static func terms(inNames names: [String], limit: Int) -> [YapVocabularyTerm] {
+        var terms: [YapVocabularyTerm] = []
+        for word in names.lazy.flatMap({ $0.split(whereSeparator: \.isWhitespace) }) {
+            guard terms.count < limit else { break }
+            guard let term = YapPersonalKeyboardModel.term(word.trimmingCharacters(in: .punctuationCharacters)),
+                  term.display.count >= 2, term.display.first?.isUppercase == true, !placeholders.contains(term.key),
+                  YapGlideLexicon.shouldKeepUserTerm(term.display) else { continue }
+            terms.append(YapVocabularyTerm(text: term.display, count: 2))
+        }
+        return terms
     }
 }

@@ -675,6 +675,7 @@ public struct YapKeyboardCorrectorEngine {
             || textReplacements[key] != nil || personalModel?.isAllowlisted(key) == true {
             return true
         }
+        if personalModel?.ownSpelling(of: key) != nil { return true }
         return !spellChecker.isMisspelled(word, language: language)
     }
 
@@ -1043,6 +1044,10 @@ public struct YapKeyboardCorrectorEngine {
             }
 
             if tokenGuard?.protects(text) == true { return nil }
+            // The same for a name the user has typed or said before, and a word they write often.
+            if Self.contractions[key] == nil, let own = personalModel?.ownSpelling(of: key) {
+                return pattern == .lower && own != text && misspelled() ? make(own, .lexiconCasing) : nil
+            }
 
             if let contraction = Self.contractions[key] {
                 return make(shaped(contraction), .contraction)
@@ -1105,6 +1110,11 @@ public struct YapKeyboardCorrectorEngine {
                 for term in begun.prefix(2) { add(pattern == .upper ? term.uppercased() : term, .learnedTerm) }
             }
             if let rewrite = learnedRewrites[key] { add(rewrite, .learnedTerm) }
+            // The beginning of a name is no word, and what it might have been is not what it will be. Only
+            // a word of the user's own: of everyday ones there are enough below.
+            if text.count >= 3, let own = personalModel?.completions(for: text, limit: 1).first, !YapEverydayWords.contains(own) {
+                add(shaped(own), .completion)
+            }
             if context.traits.spellCheckingEnabled, text.count >= 2, misspelled() {
                 for guess in guesses().sorted(by: { $0.score > $1.score }) {
                     add(shaped(guess.word), .correction)

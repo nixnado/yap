@@ -75,6 +75,9 @@ final class KeyboardExtensionViewModel: ObservableObject {
     /// Whether the field may hold a password, a code or an identifier. No dictation is timed
     /// there, nor where nobody can say.
     var isSensitiveField: (() -> Bool)?
+    /// Private Mode, as the key on the bar has it. A dictation taken in it is in this keyboard and
+    /// nowhere else.
+    var isPrivateMode: () -> Bool = { false }
     /// What kind of field the cursor is in right now. Nothing of a dictation is typed or copied
     /// but in an ordinary one, nor is one started, and one that nobody can say is none.
     var fieldSensitivity: (() -> YapFieldSensitivity)?
@@ -423,6 +426,7 @@ final class KeyboardExtensionViewModel: ObservableObject {
                 startedAt: readySince, noteID: id, isDraft: true, isContinued: true))
         }
         dropAftermath()
+        if isPrivateMode() { lastResult = nil }
         // The transcript is the largest thing the keyboard holds. It goes with the keyboard
         // and is read again if Catch-Up is opened next time.
         wantsTurns = false
@@ -738,22 +742,8 @@ final class KeyboardExtensionViewModel: ObservableObject {
     }
 
     private var blendSave: Task<Void, Never>?
-
-    /// "Hide Indicator" on the bar: the switch in the Studio, turned off from here. It is no part
-    /// of a Shortcut's profile, so it is saved whichever one is on. Without Full Access it holds
-    /// for as long as the keyboard is up.
-    func hideLearningIndicator() {
-        guard keyboardPreferences.customization.fields.showsLearningLamp else { return }
-        let previous = keyboardPreferences
-        savedKeyboardPreferences.customization.fields.showsLearningLamp = false
-        keyboardPreferences.customization.fields.showsLearningLamp = false
-        // An older read that is still on its way must not bring it back.
-        keyboardPreferencesGeneration &+= 1
-        onKeyboardPreferencesChanged?(previous)
-        guard hasFullAccess else { return }
-        let store = self.store
-        ioQueue.async { _ = store.updateKeyboardPreferences { $0.customization.fields.showsLearningLamp = false } }
-    }
+    /// Private Mode went on while a dictation was under way, and Yap has not been told.
+    private var owesPrivateMode = false
 
     /// The bar was pulled down to Reed, or back up. The Studio's switch says the same
     /// afterwards. Returns whether anything will: without Full Access nothing can be saved.
@@ -899,8 +889,10 @@ final class KeyboardExtensionViewModel: ObservableObject {
             openSystemSettings?()
 
         case .startWarm:
+            let isPrivate = isPrivateMode()
             let request = YapKeyboardPendingRequest(
-                trigger: trigger, anchor: currentAnchor?(), noteID: noteID, isDraft: isDraft ? true : nil)
+                trigger: trigger, anchor: currentAnchor?(), noteID: noteID, isDraft: isDraft ? true : nil,
+                isPrivateMode: isPrivate ? true : nil)
             begin(request)
             stopTimingSend()
             store.postKeyboardCommand(YapKeyboardCommand(
@@ -909,10 +901,12 @@ final class KeyboardExtensionViewModel: ObservableObject {
                 requestId: request.id,
                 trigger: trigger,
                 noteID: noteID,
-                isDraft: isDraft ? true : nil
+                isDraft: isDraft ? true : nil,
+                isPrivateMode: isPrivate ? true : nil
             ))
-            // Yap has been asked to listen: nothing waits for these. A note is not sent.
-            if noteID == nil {
+            // Yap has been asked to listen: nothing waits for these. A note is not sent, and nothing is
+            // timed in Private Mode.
+            if noteID == nil, !isPrivate {
                 checkPrivacyLockForSend()
                 checkFieldForSend()
                 sendTracker.dictationStarted(at: startedAt)
@@ -1033,6 +1027,7 @@ final class KeyboardExtensionViewModel: ObservableObject {
 
     private func begin(_ request: YapKeyboardPendingRequest) {
         endInk()
+        owesPrivateMode = false
         activeRequest = request
         uninterruptedRequest = request.id
         finishAskedAt = nil
@@ -1071,7 +1066,8 @@ final class KeyboardExtensionViewModel: ObservableObject {
             requestId: requestId,
             // Again: there is room for one command at a time, and Yap may not have read the last.
             noteID: request.noteID,
-            isDraft: request.isDraft
+            isDraft: request.isDraft,
+            isPrivateMode: request.isPrivateMode
         ))
         phase = .processing
         watchFinish(of: requestId)
@@ -1166,6 +1162,7 @@ final class KeyboardExtensionViewModel: ObservableObject {
         lastHandledFinalId = session.finalTextId
         if request.noteID != nil, text.isEmpty { return noteWasWritten(request) }
         guard !text.isEmpty else { return }
+        defer { clearHandover(of: request) }
         placeLate(text, for: request, ink: ink, completedAt: session.updatedAt, now: now)
     }
 
@@ -1193,7 +1190,7 @@ final class KeyboardExtensionViewModel: ObservableObject {
             }
         }
         guard isInOrdinaryField else {
-            pendingIsInHistory = true
+            pendingIsInHistory = request.isInHistory
             return withhold(text)
         }
         // As it is saved, and not as this keyboard last heard: this may be its first word since.
@@ -1210,7 +1207,7 @@ final class KeyboardExtensionViewModel: ObservableObject {
         if goesIn {
             land(text, offersUndo: true)
         } else {
-            offer(text)
+            offer(text, isInHistory: request.isInHistory)
         }
     }
 
@@ -1287,7 +1284,8 @@ final class KeyboardExtensionViewModel: ObservableObject {
         if inkRequest != nil { discardInk?() }
         // One slip of a finger is not to cost a minute of talking. Yap closes the microphone now, and
         // holds on to what it has for as long as Undo is on the bar.
-        let take = mayUseDrafts ? YapCancelledTake(
+        // Undo would put it in a draft, and one taken in Private Mode is not written down.
+        let take = mayUseDrafts && request.isPrivateMode != true ? YapCancelledTake(
             requestID: request.id, noteID: request.noteID ?? UUID(), isDraft: request.noteID == nil || request.isDraft == true,
             heard: liveText, startedAt: Date(timeIntervalSince1970: request.startedAt), wasListening: phase.isListening,
             generation: store.draftsUnlockedGeneration, isSpoken: UIAccessibility.isVoiceOverRunning
@@ -1305,6 +1303,41 @@ final class KeyboardExtensionViewModel: ObservableObject {
         drafts?.closeIfBlank()
         refreshIdlePhase()
         if let take { offerUndo(of: take) }
+    }
+
+    // MARK: - Private Mode
+
+    /// The user tapped the key. A dictation that is under way is a private one from now on, and stays
+    /// one: what was said in Private Mode is in it.
+    func privateModeDidChange(_ isOn: Bool, in field: YapKeyboardFieldContext) {
+        cadenceField(field)
+        guard isOn else { return }
+        stopTimingSend()
+        guard var request = activeRequest ?? overdue, request.isPrivateMode != true else { return }
+        request.isPrivateMode = true
+        if activeRequest != nil { activeRequest = request } else { overdue = request }
+        // Yap looks here before it keeps anything.
+        store.savePendingKeyboardRequest(request)
+        // And stops sending it to a Mac now. There is room for one command at a time: while Yap has not
+        // answered the one to start, this would take its place, and waits until it has.
+        owesPrivateMode = true
+        if phase.isListening { sayPrivateMode(of: request) }
+    }
+
+    private func sayPrivateMode(of request: YapKeyboardPendingRequest) {
+        guard owesPrivateMode else { return }
+        owesPrivateMode = false
+        store.postKeyboardCommand(YapKeyboardCommand(
+            action: .retargetDictation, payload: "keyboard", requestId: request.id, noteID: request.noteID,
+            isDraft: request.isDraft, isPrivateMode: true
+        ))
+    }
+
+    /// The words of a private dictation were handed over in the App Group. Once they are here they are
+    /// taken out of it.
+    private func clearHandover(of request: YapKeyboardPendingRequest) {
+        guard request.isPrivateMode == true || isPrivateMode(), store.loadKeyboardSession().requestId == request.id else { return }
+        store.saveKeyboardSession(YapKeyboardSessionState(status: .idle, requestId: request.id))
     }
 
     // MARK: - Undo of a Cancelled Dictation
@@ -1798,6 +1831,7 @@ final class KeyboardExtensionViewModel: ObservableObject {
                 countTake(request)
             }
             phase = .listening(hold: request.trigger == .hold)
+            sayPrivateMode(of: request)
             liveText = session.partialText
             ink(session.partialText, for: request)
             audioLevel = session.audioLevel
@@ -1833,6 +1867,7 @@ final class KeyboardExtensionViewModel: ObservableObject {
             if !text.isEmpty, session.finalTextId != lastHandledFinalId {
                 lastHandledFinalId = session.finalTextId
                 place(text, for: request, completedAt: session.updatedAt)
+                clearHandover(of: request)
             }
             abandonRequest()
             refreshIdlePhase()
@@ -1919,7 +1954,7 @@ final class KeyboardExtensionViewModel: ObservableObject {
     /// "Dictation ready" with Insert and Discard. A reply must never land in another chat.
     private func place(_ text: String, for request: YapKeyboardPendingRequest, completedAt: Date) {
         guard isInOrdinaryField else {
-            pendingIsInHistory = request.isLipReading != true
+            pendingIsInHistory = request.isInHistory
             return withhold(text)
         }
         if inkRequest == request.id {
@@ -1942,7 +1977,7 @@ final class KeyboardExtensionViewModel: ObservableObject {
                 return
             case .untidy:
                 log("deliver", ["request": request.id, "decision": "ask", "reason": "ink_untidy", "chars": text.count])
-                offer(text)
+                offer(text, isInHistory: request.isInHistory)
                 return
             case .none:
                 // An app that cannot have marked text: it goes in as it always did.
@@ -1974,7 +2009,7 @@ final class KeyboardExtensionViewModel: ObservableObject {
                 "lost": request.anchorLoss?.rawValue,
                 "chars": text.count
             ])
-            offer(text, isInHistory: request.isLipReading != true)
+            offer(text, isInHistory: request.isInHistory)
         }
     }
 
@@ -2025,7 +2060,7 @@ final class KeyboardExtensionViewModel: ObservableObject {
         lastDeliveryAt = Date()
         showsResultActions = inserted
         offersUndoFirst = inserted && offersUndo
-        if copies, settings.autoCopyDictations, hasFullAccess {
+        if copies, settings.autoCopyDictations, hasFullAccess, !isPrivateMode() {
             // Nobody pressed Copy: it stays on this iPhone, and never replaces what was
             // just copied on a Mac nearby (Universal Clipboard). Copy still goes there.
             UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]], options: [.localOnly: true])
@@ -2054,7 +2089,7 @@ final class KeyboardExtensionViewModel: ObservableObject {
         pendingText = nil
         stopTimingSend()
         log("pending.discard")
-        flash(pendingIsInHistory ? "Discarded · Still in Yap" : "Discarded · Still Copied")
+        flash(pendingIsInHistory ? "Discarded · Still in Yap" : isPrivateMode() ? "Discarded" : "Discarded · Still Copied")
     }
 
     // MARK: - Result Actions
@@ -2291,11 +2326,11 @@ final class KeyboardExtensionViewModel: ObservableObject {
 
     // MARK: - Typing Pace
 
-    /// The field the letter keys type into. Nothing is timed under Privacy Lock, in a field
+    /// The field the letter keys type into. Nothing is timed under Privacy Lock, in Private Mode, in a field
     /// that may hold something private or did not say what it is, or where it cannot be kept.
     func cadenceField(_ field: YapKeyboardFieldContext) {
         let isBlocked = settings.privacyLockEnabled || !knowsPrivacyLock || !hasFullAccess || !field.hasTraits
-            || !field.traits.policy.allowsLearning
+            || !field.traits.policy.allowsLearning || isPrivateMode()
         if cadence.isBlocked != isBlocked { cadence.isBlocked = isBlocked }
     }
 
@@ -2701,8 +2736,16 @@ final class KeyboardViewController: UIInputViewController {
             macDraft: YapContinueFromMacModel(store: store, worker: Self.keptRunning(on: "app.yap.keyboard.mac")),
             incoming: makeIncomingChips(),
             keepsakes: store,
-            followUpWorker: Self.keptRunningFromTheCall(on: "app.yap.keyboard.followups")
+            followUpWorker: Self.keptRunningFromTheCall(on: "app.yap.keyboard.followups"),
+            // Without Full Access the App Group cannot be written.
+            keepsLearningLocally: !hasFullAccess
         )
+        viewModel.isPrivateMode = { [weak typing] in typing?.isPrivateMode ?? true }
+        typing.onPrivateModeChange = { [weak self, weak typing] isOn in
+            guard let typing else { return }
+            self?.viewModel.privateModeDidChange(isOn, in: typing.field)
+        }
+        typing.onSay = { [weak self] in self?.viewModel.flash($0) }
         // From here on every change to them reaches the session as it is made.
         viewModel.onKeyboardPreferencesChanged = { [weak self] previous in
             guard let self else { return }
@@ -2879,7 +2922,6 @@ final class KeyboardViewController: UIInputViewController {
         studio.onInsertDictation = { [weak self] text in self?.viewModel.insertProofed(text) }
         studio.fieldSensitivity = { [weak self] in self?.currentField().sensitivity ?? .unknown }
         studio.onBlendChange = { [weak self] blend in self?.viewModel.setBlend(blend) }
-        studio.onHideLearningIndicator = { [weak self] in self?.viewModel.hideLearningIndicator() }
         studio.onCatchUpOpen = { [weak self] in self?.viewModel.loadTurnsIfNeeded() }
         studio.snippets = { [weak self] in self?.viewModel.settings.activeSnippets ?? [] }
         typing.feedback.soundPack = viewModel.settings.soundPack
@@ -2897,6 +2939,7 @@ final class KeyboardViewController: UIInputViewController {
         viewModel.onKeyboardFilesChanged = { [weak studio, weak typing] in
             studio?.reload()
             typing?.silent.reload()
+            typing?.learningWasChangedElsewhere()
         }
         // Murmur, and a message to be written whole, are Yap's to do: no keyboard has the microphone.
         typing.silent.onOpenYap = { [weak self] url, completion in
@@ -3498,6 +3541,11 @@ final class KeyboardViewController: UIInputViewController {
             DispatchQueue.main.async { completion(success) }
         }
     }
+}
+
+private extension YapKeyboardPendingRequest {
+    /// Yap has it in its history. Not a lip-read sentence, nor one from Private Mode.
+    var isInHistory: Bool { isLipReading != true && isPrivateMode != true }
 }
 
 private struct KeyboardExtensionRootView: View {

@@ -334,6 +334,7 @@ public struct YapKeyboardSurfacePalette: Equatable {
     ///   - craft: the Customization Studio's keycaps. A colorway of its own goes before `theme`;
     ///     without one the theme is what it says.
     ///   - isSafelit: the Darkroom Safelight is on: everything in one deep red.
+    ///   - isPrivateMode: the keyboard wears `YapKeyboardTheme.privateMode` and nothing the user chose.
     public static func resolve(
         appearance: YapKeyboardAppearanceMode,
         fallbackIsDark: Bool,
@@ -346,8 +347,26 @@ public struct YapKeyboardSurfacePalette: Equatable {
         glideTrailColor: YapGlideTrailColor = .themeAccent,
         glideTrailStyle: YapGlideTrailStyle = .default,
         craft: YapKeycapCraftConfig = .default,
-        isSafelit: Bool = false
+        isSafelit: Bool = false,
+        isPrivateMode: Bool = false
     ) -> YapKeyboardSurfacePalette {
+        if isPrivateMode {
+            var palette = themed(
+                YapKeyboardTheme.privateMode,
+                from: systemGlass(
+                    dark: true, overSystemBackdrop: false, isHeldAgainstBackdrop: false, blendsWithDock: blendsWithDock,
+                    accessibility: accessibility, isGlassEra: isGlassEra
+                ),
+                hostIsDark: true, blendsWithDock: blendsWithDock, accessibility: accessibility
+            )
+            // All of the tray, on dark glass as well: a tint of it would look like any dark keyboard.
+            let tray = YapKeyboardTheme.privateMode.trayBackdrop
+            palette.tray = .plate(tray, foot: blendsWithDock ? YapKeyboardTrayTreatment.bottomFeather : 0)
+            palette.sandboxBackdrop = UIColor(tray)
+            palette.glideTrailStyle = glideTrailStyle
+            palette.colorTrail(.themeAccent)
+            return palette
+        }
         var palette = resolveTheme(
             appearance: appearance, fallbackIsDark: fallbackIsDark, overSystemBackdrop: overSystemBackdrop,
             accessibility: accessibility, isGlassEra: isGlassEra, theme: craft.colorway ?? theme,

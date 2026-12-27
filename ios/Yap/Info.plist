@@ -72,8 +72,13 @@
 	</array>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<false/>
+	<key>SCSDKClientId</key>
+	<string>f9a29612-5c98-4596-a3e0-ad81bacec8f7</string>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
+		<string>snapchat</string>
+		<string>bitmoji-sdk</string>
+		<string>itms-apps</string>
 		<string>tez</string>
 		<string>gpay</string>
 		<string>phonepe</string>

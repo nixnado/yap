@@ -2066,8 +2066,10 @@ struct YapCameraCaptureView: View {
     @StateObject private var lens = YapLensSmudgeWatcher()
     /// Live 16-bin luminance histogram active only while the expanded Studio drawer is open.
     @StateObject private var histogram = YapCameraHistogramWatcher()
-    /// Zero-SDK share sheet presenter for snapping freshly captured photos/clips to Snapchat or any app.
+    /// Fallback share sheet presenter when Snapchat is unavailable.
     @State private var quickSharer = YapMomentSharer()
+    /// Snap Creative Kit bridge for sending freshly captured live camera/AR moments directly to Snapchat Preview.
+    @State private var snapBridge = YapSnapCreativeBridge()
     @State private var evDragStart: Double?
     @State private var lastEVHapticStep = 0
     @State private var showEVHud = false
@@ -2299,6 +2301,7 @@ struct YapCameraCaptureView: View {
             lens.purge()
             histogram.purge()
             quickSharer.dismiss()
+            snapBridge.clearSession()
             evHideTask?.cancel()
             showEVHud = false
             camera.codes.setActive(false)
@@ -2388,7 +2391,10 @@ struct YapCameraCaptureView: View {
             if locked { assist.close() }
             if locked { lens.purge() }
             if locked { histogram.purge() }
-            if locked { quickSharer.dismiss() }
+            if locked {
+                quickSharer.dismiss()
+                snapBridge.clearSession()
+            }
             if locked { showEVHud = false }
             if locked { closeForPrivacyLock() } else { reopenAfterPrivacyLock() }
         }
@@ -2401,6 +2407,7 @@ struct YapCameraCaptureView: View {
             lens.purge()
             histogram.purge()
             quickSharer.dismiss()
+            snapBridge.clearSession()
             showEVHud = false
             closeForPrivacyLock()
             reopenAfterPrivacyLock()
@@ -3450,7 +3457,9 @@ struct YapCameraCaptureView: View {
                 onUndo: { undo(saved.moment) },
                 onLock: { lock(saved.moment) },
                 onSend: canSendTo ? { sendTo(saved.moment) } : nil,
-                onQuickShare: !isPrivacyLocked ? { quickShare(saved.moment) } : nil
+                onQuickShare: snapBridge.canQuickSnap(saved.moment, isPrivacyLocked: isPrivacyLocked)
+                    ? { quickShare(saved.moment) } : nil,
+                isSnapchatQuickSnap: snapBridge.isSnapchatInstalled
             )
             // Undone or locked, it does not fade out with the photo in it.
             .transition(.identity)
@@ -3486,14 +3495,22 @@ struct YapCameraCaptureView: View {
         sendingTo = now
     }
 
-    /// Zero-SDK Quick-Snap: hands the freshly developed, EXIF-stripped photo/clip to iOS Share Sheet
-    /// (Snapchat, Messages, AirDrop, etc.). Strictly fail-closed under Privacy Lock.
+    /// Live Quick-Snap: sends freshly captured camera moments directly into Snapchat Snap Preview
+    /// via Creative Kit (never gallery imports), falling back to the EXIF-stripped iOS Share Sheet
+    /// if Snapchat is not installed. Strictly fail-closed under Privacy Lock.
     private func quickShare(_ moment: YapVisualMoment) {
-        guard !isLockedNow(), let now = visual.moment(moment.id), !now.isLocked else { return }
+        guard !isLockedNow(),
+              let now = visual.moment(moment.id),
+              !now.isLocked,
+              snapBridge.canQuickSnap(now, isPrivacyLocked: false)
+        else { return }
         YapHaptics.light()
         dropNotice()
-        quickSharer.share([now]) {
-            Self.topViewController()
+        snapBridge.sendLiveSnap(now) {
+            guard !isLockedNow(), let latest = visual.moment(now.id), !latest.isLocked else { return }
+            quickSharer.share([latest]) {
+                Self.topViewController()
+            }
         }
     }
 
@@ -3701,7 +3718,8 @@ struct YapCameraCaptureView: View {
             )
             isSaving = false
             if let moment {
-                // Saved already. The pill takes the place of the one for the photo before.
+                // Saved already. Register as a freshly captured live shutter moment eligible for Quick-Snap.
+                snapBridge.registerLiveCapture(moment.id)
                 show(.saved(id: moment.id, destination: destination), for: seconds)
                 layFlat(moment)
                 AccessibilityNotification.Announcement(moment.page == nil ? "Photo saved" : "Page saved").post()
@@ -3834,6 +3852,7 @@ struct YapCameraCaptureView: View {
             let moment = await visual.capture(clip: clip, kind: kind, meetingId: meetingId, look: look, permit: permit)
             isSaving = false
             if let moment {
+                snapBridge.registerLiveCapture(moment.id)
                 show(
                     .saved(id: moment.id, destination: destination),
                     for: YapCaptureUndo.savedDuration(voiceOverRunning: UIAccessibility.isVoiceOverRunning)
@@ -4016,8 +4035,10 @@ private struct YapCaptureUndoPill: View {
     let onLock: () -> Void
     /// Nil without a Chats tab, and under Privacy Lock.
     let onSend: (() -> Void)?
-    /// Zero-SDK Quick-Snap (Snapchat / Share Sheet). Nil under Privacy Lock.
+    /// Live Quick-Snap (Snapchat Snap Preview via Creative Kit, or Share Sheet fallback). Nil under Privacy Lock or for gallery imports.
     let onQuickShare: (() -> Void)?
+    /// Whether Snapchat is installed so the button reflects direct Snap Preview handoff.
+    var isSnapchatQuickSnap: Bool = false
 
     @MainActor static var lockFailure: String {
         YapMomentAuthenticator.isAvailable ? "Couldn't lock it" : "Set a passcode to lock it"
@@ -4108,12 +4129,25 @@ private struct YapCaptureUndoPill: View {
 
             if let onQuickShare, !isLocked, !hasLockFailed {
                 Button(action: onQuickShare) {
-                    Image(systemName: "square.and.arrow.up").font(.system(size: 14, weight: .semibold))
-                        .frame(width: 32, height: 32).background(Color.white.opacity(0.18), in: Circle()).padding(6).contentShape(Rectangle()).padding(-6)
+                    if isSnapchatQuickSnap {
+                        Text("Snap")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.black)
+                            .fixedSize()
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 32)
+                            .background(Color(red: 1.0, green: 0.99, blue: 0.0), in: Capsule())
+                            .padding(.vertical, 6)
+                            .contentShape(Rectangle())
+                            .padding(.vertical, -6)
+                    } else {
+                        Image(systemName: "square.and.arrow.up").font(.system(size: 14, weight: .semibold))
+                            .frame(width: 32, height: 32).background(Color.white.opacity(0.18), in: Circle()).padding(6).contentShape(Rectangle()).padding(-6)
+                    }
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Snap or Share")
-                .accessibilityHint("Share directly to Snapchat, Messages, or other apps")
+                .accessibilityLabel(isSnapchatQuickSnap ? "Send to Snapchat" : "Share")
+                .accessibilityHint(isSnapchatQuickSnap ? "Opens this fresh capture directly in Snapchat Snap Preview" : "Share to Messages, AirDrop, or other apps")
                 .accessibilityIdentifier("camera_quick_snap_button")
             }
         }

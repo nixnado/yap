@@ -559,9 +559,6 @@ struct KeyboardSandboxView: View {
         }
         .onAppear {
             // The Mic key on the letters: push-to-talk right there, the letters still up.
-            sandbox.session.studio.onHideLearningIndicator = {
-                model.updateKeyboardPreferences { $0.customization.fields.showsLearningLamp = false }
-            }
             sandbox.session.onMicTap = { voiceTapped() }
             sandbox.session.onMicHoldBegan = { voiceHoldBegan() }
             sandbox.session.onMicHoldEnded = { voiceHoldEnded() }
@@ -1128,10 +1125,11 @@ struct KeyboardSandboxView: View {
 
     private func startSandboxDictation(_ trigger: YapDictationTrigger) {
         sandbox.showsResultActions = false
-        model.sandboxStart(trigger: trigger) { dictated in
+        model.sandboxStart(trigger: trigger, isPrivateMode: sandbox.session.isPrivateMode) { dictated in
             sandbox.insert(dictated + " ")
             sandbox.showsResultActions = true
-            sandbox.flash(model.settings.autoCopyDictations ? "Inserted · Copied" : "Inserted")
+            let isCopied = model.settings.autoCopyDictations && !sandbox.session.isPrivateMode
+            sandbox.flash(isCopied ? "Inserted · Copied" : "Inserted")
         }
     }
 }

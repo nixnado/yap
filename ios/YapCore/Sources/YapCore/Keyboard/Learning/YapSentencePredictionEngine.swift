@@ -120,6 +120,8 @@ public final class YapSentencePredictionEngine: @unchecked Sendable {
     /// How long to wait for another process that is using the file, in seconds. Set before the
     /// engine is shared.
     var fileLockTimeout: TimeInterval = 2
+    /// Says what was learned lately, so that it can be taken back. Set before the engine is shared.
+    var journal: YapKeyboardLearningJournal?
 
     /// Reads what was saved, if anything. A few milliseconds: make it off the main thread.
     ///
@@ -234,6 +236,7 @@ public final class YapSentencePredictionEngine: @unchecked Sendable {
         return learn(isSensitiveField: isSensitiveField) { time in
             for phrase in phrases {
                 note(phrase, \.uses, at: time)
+                journal?.note(.sentence(phrase.id))
                 if let contextKey { learned[phrase.id]?.context = String(contextKey.prefix(40)) }
             }
             return true
@@ -683,6 +686,46 @@ public final class YapSentencePredictionEngine: @unchecked Sendable {
         guard storageURL != nil else { return true }
         resetIsPending = true
         return (try? withFile { url in try reset(url) }) != nil
+    }
+
+    /// Takes back sentences that were learned lately, as often as each was, here and on the disk. The
+    /// file has another reset in it afterwards: a process that still has them does not write them back.
+    ///
+    /// - Returns: whether it holds on the disk too.
+    @discardableResult
+    func unlearn(_ counts: [UInt64: Int]) -> Bool {
+        diskLock.lock()
+        defer { diskLock.unlock() }
+        func changed() -> [Learned] {
+            lock.withLock {
+                for (id, count) in counts {
+                    guard var entry = learned[id] else { continue }
+                    entry.uses -= count
+                    // Picked from the bar it may have been, but only since it was written.
+                    learned[id] = entry.uses > 0 ? entry : nil
+                }
+                currentEpoch += 1
+                return Array(learned.values)
+            }
+        }
+        guard storageURL != nil, !counts.isEmpty else {
+            _ = changed()
+            return true
+        }
+        do {
+            return try withFile { url in
+                try catchUp(url)
+                guard !lock.withLock({ privacyLocked || wasWipedByLock }) else { return false }
+                let next = changed()
+                resetID = UUID()
+                try write(next, to: url)
+                lock.withLock { hasUnsavedChanges = false }
+                return true
+            } ?? false
+        } catch {
+            _ = changed()
+            return false
+        }
     }
 
     /// Runs `work` while no other process, and no other engine in this one, uses the file.

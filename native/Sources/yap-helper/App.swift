@@ -2709,17 +2709,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     /// Voice isolation and cover art for a paired iPhone. The gate is read afresh for every
     /// request and again before its answer. The Ambient Vault and Privacy Mute hold back what reads
-    /// this Mac's own (`worksOnlyOnWhatWasSent`), never work on what the iPhone itself sent. No
-    /// hook may be fired: there is no switch for that.
+    /// this Mac's own (`worksOnlyOnWhatWasSent`), never work on what the iPhone itself sent, but for a
+    /// Space (`stopsForPrivacyLock`). No hook may be fired: there is no switch for that.
     private func phoneSyncParityHost() -> PhoneSyncParityHost {
-        let ambient = ambientController
+        let ambient = ambientController, vault = ambientVaultSwitch
         return .live(
             gate: { [weak self] in
                 guard let self else { return .closed }
                 let config = await MainActor.run { self.config }
+                // Asked several times a second while a Space is made: nothing here waits for Ambient's queue.
                 return PhoneSyncParityGate(
                     computeEnabled: config.phoneSyncComputeEnabled && !config.paused,
-                    vaultLocked: config.ambientEncryptWithSecureEnclave || ambient.liveRecapInput().isVaultLocked,
+                    vaultLocked: config.ambientEncryptWithSecureEnclave || vault.isOn,
                     privacyLocked: ambient.isPrivacyMutedOrAboutToBe, hooksPaused: true)
             },
             compute: phoneSyncComputeHost(), hookEngine: hookEngine, allowedHookEvents: { [] })

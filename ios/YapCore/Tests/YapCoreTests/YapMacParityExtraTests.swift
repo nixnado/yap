@@ -94,6 +94,11 @@ final class YapMacParityExtraTests: XCTestCase {
             + Data(bytes(width) + bytes(512)) + Data([8, 6, 0, 0, 0]) + Data(count: 32)
     }
 
+    /// The least that is a `.yapscan`: its magic, version 1, and a manifest of two bytes. The Mac's
+    /// tests hold the same bytes, and the same `ply`.
+    private static let yapscan = Data("YSCN".utf8) + little(1, 4) + little(2, 4) + Data("{}".utf8)
+    private static let ply = Data("ply\nformat binary_little_endian 1.0\nelement vertex 0\nend_header\n".utf8)
+
     private let turns = [YapMeetingIntelTurn(id: "t1", speaker: "Asha", start: 0, end: 4, text: "pay wall")]
 
     private func failure<T>(_ work: () async throws -> T) async -> YapMacParityExtraFailure? {
@@ -139,6 +144,7 @@ final class YapMacParityExtraTests: XCTestCase {
             }),
             (.voiceprints, { _ = try await YapVoiceprintLibrary(store: store).sync(with: mac, over: client) }),
             (.coverArt, { _ = try await client.renderCover(.init(kind: .dayCover, seed: 1), id: "d", on: mac, store: store) }),
+            (.reconstructSpace, { _ = try await client.reconstructSpace(yapscan: Self.yapscan, on: mac) }),
             (.fireHook, { _ = try await client.fireHook(.init(event: .meetingEnded), on: mac) }),
             (.agentPanels, { _ = try await client.agentPanels(on: mac) }),
             // What asks it in the app is `YapperHandoffClient`.
@@ -237,7 +243,8 @@ final class YapMacParityExtraTests: XCTestCase {
 
     // MARK: The wire
 
-    /// What goes over the wire, request and answer, for every endpoint. The same text is in the
+    /// What goes over the wire, request and answer, for every endpoint that speaks JSON, which is all
+    /// but `/v1/compute/reconstruct-space` (`yapscan` out, `ply` in). The same text is in the
     /// tests of the other side: change one and the other has to change with it.
     private static let contract: [(path: String, request: String, answer: String)] = [
         ("/v1/compute/isolate-voice",
@@ -324,6 +331,98 @@ final class YapMacParityExtraTests: XCTestCase {
         for (sent, known) in zip(transport.sent.value, Self.contract) {
             XCTAssertEqual(Self.comparable(sent.request.body), Self.comparable(Self.filled(known.request)), known.path)
         }
+    }
+
+    // MARK: A Space from a scan
+
+    func testAScanGoesOutAndASplatComesBackAsTheyAre() async throws {
+        let transport = FakeMac { _, _ in YapHTTPResponse(status: 200, body: Self.ply) }
+        let splat = try await client(transport).reconstructSpace(yapscan: Self.yapscan, on: mac)
+        XCTAssertEqual(splat, Self.ply)
+        XCTAssertEqual(transport.sent.value.count, 1)
+        let request = try XCTUnwrap(transport.sent.value.first?.request)
+        XCTAssertEqual(request.path, "/v1/compute/reconstruct-space")
+        XCTAssertEqual(request.method, "POST")
+        XCTAssertEqual(request.headers["Authorization"], "Bearer secret")
+        XCTAssertEqual(request.headers["Content-Type"], "application/octet-stream")
+        XCTAssertEqual(request.body, Self.yapscan, "not JSON, and not base64 in JSON")
+        // What the Mac takes and how long it is given: `PassE3WiringTests` holds the same two.
+        XCTAssertEqual(YapMacParityEndpoint.reconstructSpace.maxBodyBytes, 25 * 1024 * 1024)
+        XCTAssertEqual(YapMacParityEndpoint.reconstructSpace.timeout, 240)
+        XCTAssertTrue(YapMacParityEndpoint.reconstructSpace.needsCompute)
+    }
+
+    func testOnlyAScanThatFitsIsSent() async {
+        let transport = FakeMac { _, _ in YapHTTPResponse(status: 200, body: Self.ply) }
+        let limit = YapMacParityEndpoint.reconstructSpace.maxBodyBytes
+        let bad: [(String, Data, YapMacParityExtraFailure)] = [
+            ("nothing", Data(), .invalid), ("only the magic", Data("YSCN".utf8), .invalid),
+            ("a byte short of a header", Self.yapscan.prefix(11), .invalid),
+            ("another magic", Data("YSCM".utf8) + Self.yapscan.dropFirst(4), .invalid),
+            ("lower case", Data("yscn".utf8) + Self.yapscan.dropFirst(4), .invalid),
+            ("not at the start", Data(count: 1) + Self.yapscan, .invalid), ("a splat", Self.ply, .invalid),
+            ("a byte too many", Self.yapscan + Data(count: limit - Self.yapscan.count + 1), .tooLarge),
+        ]
+        for (name, scan, expected) in bad {
+            let failure = await failure { try await client(transport).reconstructSpace(yapscan: scan, on: mac) }
+            XCTAssertEqual(failure, expected, name)
+        }
+        XCTAssertTrue(transport.sent.value.isEmpty)
+        // Bytes that do not start at zero, and as many as there may be.
+        let slice = (Data(count: 5) + Self.yapscan).dropFirst(5)
+        for scan in [slice, Self.yapscan + Data(count: limit - Self.yapscan.count)] {
+            let failure = await failure { try await client(transport).reconstructSpace(yapscan: scan, on: mac) }
+            XCTAssertNil(failure, "\(scan.count) bytes")
+        }
+        XCTAssertEqual(transport.sent.value.count, 2)
+    }
+
+    func testAnAnswerThatIsNoSplatIsNotTakenForOne() async {
+        let answers = [Data(), Data("ply\n".utf8), Data(#"{"plyBase64":"cGx5CmZvcm1hdA=="}"#.utf8), Data(count: 64), Self.yapscan + Data(count: 16)]
+        for body in answers {
+            let transport = FakeMac { _, _ in YapHTTPResponse(status: 200, body: body) }
+            let failure = await failure { try await client(transport).reconstructSpace(yapscan: Self.yapscan, on: mac) }
+            XCTAssertEqual(failure, .badResponse, "\(body.count) bytes")
+        }
+    }
+
+    func testPrivacyLockKeepsAScanHereAndASplatFromBeingShown() async {
+        let never = FakeMac { _, _ in YapHTTPResponse(status: 200, body: Self.ply) }
+        let before = await failure { try await client(never, locked: true).reconstructSpace(yapscan: Self.yapscan, on: mac) }
+        XCTAssertEqual(before, .privacyLocked)
+        XCTAssertTrue(never.sent.value.isEmpty)
+
+        // Four minutes is time enough to turn it on. What came back was a splat, and is not handed over.
+        let locked = Box(false)
+        let transport = FakeMac { _, _ in
+            locked.value = true
+            return YapHTTPResponse(status: 200, body: Self.ply)
+        }
+        let client = YapMacParityClient(transport: transport, versions: YapMacVersionCheck(gate: .lenient)) { locked.value }
+        let meanwhile = await failure { try await client.reconstructSpace(yapscan: Self.yapscan, on: mac) }
+        XCTAssertEqual(meanwhile, .privacyLocked)
+        XCTAssertEqual(transport.sent.value.count, 1)
+    }
+
+    func testABusyMacIsWorthAskingAgainForASplat() async throws {
+        let asked = Box(0)
+        let transport = FakeMac { _, _ in
+            asked.change { $0 += 1 }
+            return asked.value == 1
+                ? YapHTTPResponse(status: 503, body: Data(#"{"error":"Mac is busy","code":"busy"}"#.utf8))
+                : YapHTTPResponse(status: 200, body: Self.ply)
+        }
+        let first = await failure { try await client(transport).reconstructSpace(yapscan: Self.yapscan, on: mac) }
+        XCTAssertEqual(first, .busy)
+        XCTAssertEqual(first?.isTransient, true)
+        XCTAssertEqual(asked.value, 1, "nobody asks again unasked")
+        let second = try await client(transport).reconstructSpace(yapscan: Self.yapscan, on: mac)
+        XCTAssertEqual(second, Self.ply)
+        // A scan the Mac cannot read is no better the next time.
+        let refused = FakeMac(json: #"{"error":"Invalid request","code":"invalid"}"#, status: 400)
+        let invalid = await failure { try await client(refused).reconstructSpace(yapscan: Self.yapscan, on: mac) }
+        XCTAssertEqual(invalid, .invalid)
+        XCTAssertEqual(invalid?.isTransient, false)
     }
 
     // MARK: Voice isolation

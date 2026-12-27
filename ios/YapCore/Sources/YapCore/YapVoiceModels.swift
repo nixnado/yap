@@ -1115,6 +1115,9 @@ public struct YapKeyboardCommand: Identifiable, Codable, Equatable, Sendable {
     public var isDraft: Bool?
     /// The dictation that Undo brings back.
     public var cancelledRequestId: UUID?
+    /// The dictation is taken in Private Mode: its words go to the keyboard and nowhere else. `nil` for
+    /// any other.
+    public var isPrivateMode: Bool?
 
     public init(
         id: UUID = UUID(),
@@ -1127,10 +1130,12 @@ public struct YapKeyboardCommand: Identifiable, Codable, Equatable, Sendable {
         touchDownUptime: TimeInterval? = nil,
         noteID: UUID? = nil,
         isDraft: Bool? = nil,
-        cancelledRequestId: UUID? = nil
+        cancelledRequestId: UUID? = nil,
+        isPrivateMode: Bool? = nil
     ) {
         self.isDraft = isDraft
         self.cancelledRequestId = cancelledRequestId
+        self.isPrivateMode = isPrivateMode
         self.noteID = noteID
         self.id = id
         self.action = action
@@ -1446,6 +1451,8 @@ public struct YapKeyboardPendingRequest: Codable, Equatable, Sendable {
     /// When the keyboard stopped waiting for its text, in seconds since 1970. It is kept so that
     /// text that comes after all is still offered (`YapLateDelivery`). `nil` while it is awaited.
     public var gaveUpAt: TimeInterval?
+    /// It was asked for in Private Mode, or Private Mode went on while it was taken. `nil` for any other.
+    public var isPrivateMode: Bool?
 
     public enum AnchorLoss: String, Codable, Sendable {
         /// The cursor has been in another field since: another app, or another box in this one.
@@ -1471,10 +1478,12 @@ public struct YapKeyboardPendingRequest: Codable, Equatable, Sendable {
         isLipReading: Bool? = nil,
         noteID: UUID? = nil,
         isDraft: Bool? = nil,
-        isContinued: Bool? = nil
+        isContinued: Bool? = nil,
+        isPrivateMode: Bool? = nil
     ) {
         self.isDraft = isDraft
         self.isContinued = isContinued
+        self.isPrivateMode = isPrivateMode
         self.noteID = noteID
         self.isLipReading = isLipReading
         self.id = id

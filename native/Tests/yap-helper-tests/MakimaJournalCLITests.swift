@@ -34,6 +34,60 @@ final class MakimaJournalCLITests: XCTestCase {
         XCTAssertTrue(JournalCLI.isPrivacyLocked(configURL: config, env: [:]))
     }
 
+    /// Which settings let this Mac answer a paired iPhone, and which the CLI: that one takes silence for "off", no more.
+    func testOnlySettingsThatSayItIsOffAreNoLock() throws {
+        let (_, _, config) = try makeTempSupport()
+        func isLocked(_ env: [String: String] = [:]) -> [Bool] {
+            [JournalCLI.isPersistedPrivacyLocked(configURL: config, env: env), JournalCLI.isPrivacyLocked(configURL: config, env: env)]
+        }
+        XCTAssertEqual(isLocked(), [true, false], "no file")
+        let off = #""ambientEncryptWithSecureEnclave": false"#
+        let cases: [(String, String, [Bool])] = [
+            ("said so", "{\(off)}", [false, false]),
+            ("both said so", #"{\#(off), "privacyLockEnabled": false, "privacyLocked": false}"#, [false, false]),
+            ("not muted", #"{\#(off), "privacyMuted": false, "privacyMuteUntil": null}"#, [false, false]),
+            ("nothing in it", "{}", [true, false]),
+            ("the vault is not in it", #"{"privacyLockEnabled": false}"#, [true, false]),
+            ("the vault", #"{"ambientEncryptWithSecureEnclave": true}"#, [true, true]),
+            ("the lock", #"{\#(off), "privacyLockEnabled": true}"#, [true, true]),
+            ("the lock by its other name", #"{\#(off), "privacyLocked": true}"#, [true, true]),
+            ("muted", #"{\#(off), "privacyMuted": true}"#, [true, false]),
+            ("muted for a while", #"{\#(off), "privacyMuteUntil": 12}"#, [true, false]),
+            ("null for the vault", #"{"ambientEncryptWithSecureEnclave": null}"#, [true, true]),
+            ("a number for the vault", #"{"ambientEncryptWithSecureEnclave": 0}"#, [true, true]),
+            ("a word for the vault", #"{"ambientEncryptWithSecureEnclave": "false"}"#, [true, true]),
+            ("null for the lock", #"{\#(off), "privacyLockEnabled": null}"#, [true, true]),
+            ("a number for the lock", #"{\#(off), "privacyLockEnabled": 0}"#, [true, true]),
+            ("a word for the lock", #"{\#(off), "privacyLockEnabled": "no"}"#, [true, true]),
+            ("a list for the lock", #"{\#(off), "privacyLockEnabled": []}"#, [true, true]),
+            ("twice, on last", #"{\#(off), "privacyLockEnabled": false, "privacyLockEnabled": true}"#, [true, true]),
+            ("twice, on first", #"{\#(off), "privacyLockEnabled": true, "privacyLockEnabled": false}"#, [true, true]),
+            ("twice, once with an escape", #"{\#(off), "privacyLock\u0045nabled": true, "privacyLockEnabled": false}"#, [true, true]),
+            ("the vault twice", #"{\#(off), \#(off)}"#, [true, true]),
+            ("cut off", "{\(off)", [true, true]), ("empty", "", [true, true]), ("a list", "[]", [true, true]),
+            ("something after it", "{\(off)} {}", [true, true]),
+        ]
+        for (name, json, expected) in cases {
+            try Data(json.utf8).write(to: config)
+            XCTAssertEqual(isLocked(), expected, name)
+        }
+        try Data("{\(off)}".utf8).write(to: config)
+        XCTAssertEqual(isLocked(["YAP_PRIVACY_LOCK": "1"]), [true, true])
+        // There, and not to be read.
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: config.path)
+        XCTAssertEqual(isLocked(), [true, true])
+        try FileManager.default.removeItem(at: config)
+
+        // As the app saves it, when iPhone Sync is switched on for one.
+        var saved = Config()
+        saved.phoneSyncEnabled = true
+        saved.save(to: config)
+        XCTAssertEqual(isLocked(), [false, false])
+        saved.ambientEncryptWithSecureEnclave = true
+        saved.save(to: config)
+        XCTAssertEqual(isLocked(), [true, true])
+    }
+
     func testLoadSnapshotReadsFixtureRecordsAndRespectsSealedAndPrivacyLock() throws {
         let (_, support, config) = try makeTempSupport()
         try Data("{\"privacyLockEnabled\": false}".utf8).write(to: config)

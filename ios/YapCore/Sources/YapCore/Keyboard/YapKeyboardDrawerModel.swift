@@ -92,6 +92,8 @@ public final class YapKeyboardDrawerModel: ObservableObject {
     /// The drawer over the keys. `nil` when the keys are showing.
     @Published public private(set) var open: YapKeyboardDrawer?
     @Published public private(set) var isPrivacyLocked = false
+    /// Private Mode: what is picked is typed, and not remembered. What there is stays as it was.
+    @Published public private(set) var isPrivateMode = false
     /// The section of the emoji grid that is looked at. Not published: scrolling changes it, and
     /// the keyboard is not drawn again for that. `emojiJump` says when the grid has to go there.
     public private(set) var emojiCategory = YapEmojiCategory.smileys
@@ -268,6 +270,10 @@ public final class YapKeyboardDrawerModel: ObservableObject {
             loadShelf()
         }
         if let searchQuery { search(for: searchQuery) }
+    }
+
+    public func setPrivateMode(_ isOn: Bool) {
+        if isPrivateMode != isOn { isPrivateMode = isOn }
     }
 
     /// - Parameter ofEverything: Privacy Lock went on, or the user asked for it to be forgotten.
@@ -554,11 +560,11 @@ public final class YapKeyboardDrawerModel: ObservableObject {
 
     /// An emoji was typed. It is remembered at once, and saved where that can be done. The Recent
     /// section stays as it is while it is looked at, so that nothing moves under the finger.
-    /// Under Privacy Lock nothing is remembered.
+    /// Under Privacy Lock and in Private Mode nothing is remembered.
     ///
     /// - Parameter tone: a skin tone that was picked for it, which it keeps.
     public func picked(_ character: String, tone: YapEmojiSkinTone? = nil) {
-        guard !isPrivacyLocked else { return }
+        guard !isPrivacyLocked, !isPrivateMode else { return }
         remember { recents, favourites in
             recents.record(character)
             if let tone { recents.setSkinTone(tone, for: character) }
@@ -646,7 +652,8 @@ public final class YapKeyboardDrawerModel: ObservableObject {
     public func ribbon(over row: CGRect, key: CGFloat, openedAt: TimeInterval) -> YapEmojiRibbon {
         // What was read a moment ago is not shown on the strength of that alone.
         // Without Full Access there is what was picked since this keyboard came up.
-        let canPin = mayUsePrivateContent(), isOwn = canPin || (!isPrivacyLocked && !canStoreEmoji)
+        let mayUse = mayUsePrivateContent(), isOwn = mayUse || (!isPrivacyLocked && !canStoreEmoji)
+        let canPin = mayUse && !isPrivateMode
         let mine = isOwn ? favourites : YapEmojiFavourites()
         return YapEmojiRibbon(
             row: row, key: key,
@@ -655,14 +662,15 @@ public final class YapKeyboardDrawerModel: ObservableObject {
         )
     }
 
-    /// Whether emoji can be pinned: not under Privacy Lock, and not without Full Access.
-    public var canPinEmoji: Bool { canStoreEmoji && !isPrivacyLocked }
+    /// Whether emoji can be pinned: not under Privacy Lock or in Private Mode, and not without Full
+    /// Access.
+    public var canPinEmoji: Bool { canStoreEmoji && !isPrivacyLocked && !isPrivateMode }
 
     /// A pin came down onto an emoji, or off it. Returns whether that is so: Privacy Lock may
     /// have gone on.
     @discardableResult
     public func setPinned(_ isPinned: Bool, _ emoji: YapEmoji) -> Bool {
-        guard mayUsePrivateContent(), let store else { return false }
+        guard !isPrivateMode, mayUsePrivateContent(), let store else { return false }
         remember { _, favourites in favourites.setPinned(isPinned, emoji.character) }
         work { try? YapEmojiFavouritesStore(store: store).setPinned(isPinned, emoji.character) }
         return true
@@ -850,9 +858,9 @@ public final class YapKeyboardDrawerModel: ObservableObject {
 
     /// Records that a sticker was tapped so it moves to the front of Emoji `RECENT` (deferred
     /// while the user is actively looking at `RECENT`, so nothing shifts under their finger).
-    /// Fail-closed under Privacy Lock.
+    /// Fail-closed under Privacy Lock. Nothing is recorded in Private Mode.
     public func used(_ sticker: YapCustomSticker, now: Date = Date()) {
-        guard mayUsePrivateContent(), let store,
+        guard !isPrivateMode, mayUsePrivateContent(), let store,
               let index = stickers.firstIndex(where: { $0.id == sticker.id }) else { return }
         stickers[index].lastUsedAt = now
         expectsOwnEmoji = true

@@ -355,7 +355,7 @@ public enum YapMeetingNotesFormatter {
 
 // MARK: - The whole of it
 
-/// Whether Yap learns from this field, for the lamp on the bar.
+/// Whether Yap learns from this field.
 public enum YapLearningLamp: String, Sendable {
     case active
     /// The user turned it off, for this field or altogether.
@@ -377,6 +377,8 @@ public struct YapFieldProfileConfig: Codable, Equatable, Sendable {
     public var returnKeyProfiles: Bool
     /// Notes in a meeting: a timestamp key, bullets, and what was heard first on the bar.
     public var meetingNotesProfile: Bool
+    /// The lamp it was for has made way for the Private Mode key, which is always there. Still read and
+    /// written, for settings that an older Yap shares.
     public var showsLearningLamp: Bool
     public var darkroom: YapDarkroomSchedule
     /// Privacy Lock closes the microphone on the keyboard as well.

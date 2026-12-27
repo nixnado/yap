@@ -1,5 +1,5 @@
 {
-  "originHash" : "9f2a107db8bb4196cebf917d6669d68167a3d69fee7d8312f60928ac8414aee0",
+  "originHash" : "8bfdfaa3bcccabd52e4e8ccaa4537ddc5affbc53d07ed9527670579a042b1abe",
   "pins" : [
     {
       "identity" : "fluidaudio",
@@ -8,6 +8,15 @@
       "state" : {
         "revision" : "a4a2679591e9c9c2fa73c417f60c5cdc1930bdfb",
         "version" : "0.18.7"
+      }
+    },
+    {
+      "identity" : "snap-kit-spm",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/Snapchat/snap-kit-spm.git",
+      "state" : {
+        "revision" : "b4593a1ec3813af844806fef319ef68888611fba",
+        "version" : "2.6.0"
       }
     }
   ],

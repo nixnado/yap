@@ -72,6 +72,30 @@ struct MeetingAudioTrack: Sendable {
         self.source = source
     }
 
+    /// Reads 16-bit mono PCM from a duplicated private scratch descriptor (caller keeps ownership of `fd`).
+    init?(duplicatingScratchFD fd: Int32, frames: Int) {
+        guard fd >= 0, frames > 0 else { return nil }
+        let copy = dup(fd)
+        guard copy >= 0 else { return nil }
+        _ = fcntl(copy, F_SETFD, FD_CLOEXEC)
+        self.init(count: frames, source: .scratch(Opened(descriptor: copy)))
+    }
+
+    /// Creates a mode-0600 temporary file and immediately unlinks it so nothing stays on disk if Yap exits.
+    static func makePrivateScratchFD() throws -> Int32 {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("yap-audio-\(UUID().uuidString)")
+        let descriptor = open(url.path, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { throw Failure.noRoomToUnpack }
+        var result: Int32
+        repeat { result = Darwin.unlink(url.path) } while result != 0 && errno == EINTR
+        guard result == 0 else {
+            close(descriptor)
+            try? FileManager.default.removeItem(at: url)
+            throw Failure.cannotUnpackPrivately
+        }
+        return descriptor
+    }
+
     /// The sorted 16-bit mono `*.wav` files of one channel, end to end. Nil when there is no such folder
     /// or no audio in it. Throws when there is some that cannot be read: a channel taken for empty
     /// would be archived as such, and its files deleted. Repairs headers a crash left unfinished.

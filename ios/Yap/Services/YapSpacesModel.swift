@@ -21,14 +21,27 @@ final class YapSpacesModel: YapSpaceDesk, @unchecked Sendable {
     /// The card has something to say to somebody who may have scrolled away from it.
     let cardIsWanted = PassthroughSubject<Void, Never>()
 
+    /// Spaces currently undergoing automatic local Metal 3DGS refinement on a paired Compute Mac.
+    @Published private(set) var refiningSpaces: Set<String> = []
+    /// Display name of the paired Mac currently refining each Space.
+    @Published private(set) var refiningMacNames: [String: String] = [:]
+
     private unowned let app: YapAppModel
     private let lock: YapYapperLock
     private let voices = YapTableVoiceMemory()
     private var observations: Set<AnyCancellable> = []
+    private var refinementTasks: [String: Task<Void, Never>] = [:]
+    private lazy var parityClient = YapMacParityClient(
+        transport: YapPhoneSyncE2EETransport.standard,
+        versions: .standard,
+        isPrivacyLocked: { YapSharedStore.shared.loadSettings().privacyLockEnabled }
+    )
 
-    /// App-local defaults (never App Group) remembering the last active Space and each Space's last Dimension.
+    /// App-local defaults (never App Group) remembering the last active Space, each Space's last Dimension,
+    /// and which `.yapscan` bundles have already been refined on a paired Compute Mac.
     private static let lastSpaceKey = "yap.spaces.lastSpaceID"
     private static let lastDimensionsKey = "yap.spaces.lastDimensionsBySpace"
+    private static let refinedScanHashesKey = "yap.spaces.refinedScanHashes"
 
     init(app: YapAppModel) {
         self.app = app
@@ -113,7 +126,10 @@ final class YapSpacesModel: YapSpaceDesk, @unchecked Sendable {
         // The table first: nobody is heard or written down while the rest goes.
         MainActor.assumeIsolated {
             table.setLocked(locked)
-            if locked { voices.forget() }
+            if locked {
+                voices.forget()
+                cancelAllRefinements()
+            }
         }
         super.setLocked(locked)
     }
@@ -121,6 +137,7 @@ final class YapSpacesModel: YapSpaceDesk, @unchecked Sendable {
     override func letGo() {
         MainActor.assumeIsolated {
             players.stop()
+            cancelAllRefinements()
             // The pages with somebody's name on them.
             if app.meetingsNavigation.path.contains(where: \.isTogether) { app.meetingsNavigation.path.removeAll(where: \.isTogether) }
         }
@@ -366,6 +383,95 @@ final class YapSpacesModel: YapSpaceDesk, @unchecked Sendable {
             }
             if saved != nil { YapHaptics.success() }
             done?(saved != nil)
+        }
+    }
+
+    // MARK: Automatic Local Mac 3DGS Refinement
+
+    /// The user's selected Compute Mac, or `nil` when none is selected or Privacy Lock is on.
+    func selectedComputeMac() -> YapPairedMac? {
+        guard !isLocked, !lock.isLocked, !gate.isLocked else { return nil }
+        return YapMacStudio.mac(app)
+    }
+
+    private func cancelAllRefinements() {
+        for task in refinementTasks.values { task.cancel() }
+        refinementTasks.removeAll()
+        if !refiningSpaces.isEmpty { refiningSpaces.removeAll() }
+        if !refiningMacNames.isEmpty { refiningMacNames.removeAll() }
+    }
+
+    private static func isScanHashRefined(_ hash: String) -> Bool {
+        (UserDefaults.standard.stringArray(forKey: refinedScanHashesKey) ?? []).contains(hash)
+    }
+
+    private static func markScanHashRefined(_ hash: String) {
+        var list = UserDefaults.standard.stringArray(forKey: refinedScanHashesKey) ?? []
+        list.removeAll { $0 == hash }
+        list.append(hash)
+        UserDefaults.standard.set(Array(list.suffix(120)), forKey: refinedScanHashesKey)
+    }
+
+    /// Automatically sends a Space's `.yapscan` bundle over E2EE LAN to the user's selected Compute Mac
+    /// for real Metal GPU 3DGS reconstruction, and atomically replaces the Space's splat with the result.
+    /// Strictly fail-closed under Privacy Lock before sending, during compute, and before saving.
+    func refineSpaceOnMacIfNeeded(spaceID: String, force: Bool = false) {
+        guard !isLocked, !lock.isLocked, !gate.isLocked,
+              !refiningSpaces.contains(spaceID),
+              let mac = selectedComputeMac(),
+              let bundleAsset = scanBundle(for: spaceID),
+              let currentRoom = room(spaceID),
+              currentRoom.dimensions.contains(where: { $0.owner == engine.me }) else {
+            return
+        }
+        if !force, Self.isScanHashRefined(bundleAsset.hash) { return }
+        guard let bundleData = data(of: bundleAsset),
+              bundleData.count <= YapMacParityEndpoint.reconstructSpace.maxBodyBytes else {
+            if force { problem = "This room scan is too large to refine on \(mac.macName)." }
+            return
+        }
+
+        refiningSpaces.insert(spaceID)
+        refiningMacNames[spaceID] = mac.macName
+        let client = parityClient
+        let ticket = app.privacyShutter.beginRequest()
+        let gate = gate
+        let expectedHash = bundleAsset.hash
+
+        refinementTasks[spaceID] = Task { @MainActor [weak self] in
+            defer {
+                self?.refinementTasks.removeValue(forKey: spaceID)
+                self?.refiningSpaces.remove(spaceID)
+                self?.refiningMacNames.removeValue(forKey: spaceID)
+            }
+            do {
+                let plyData = try await client.reconstructSpace(yapscan: bundleData, on: mac)
+                guard !Task.isCancelled else { return }
+                let isValid = await Task.detached(priority: .userInitiated) { () -> Bool in
+                    guard !gate.isLocked else { return false }
+                    return (try? YapSplatCloud(ply: plyData)) != nil
+                }.value
+                guard let self, !Task.isCancelled, isValid,
+                      !self.isLocked, !self.lock.isLocked, !self.gate.isLocked,
+                      self.app.privacyShutter.isOpen(for: ticket) else {
+                    return
+                }
+                let saved: Void? = self.attempt { engine in
+                    let keptSplat = try engine.keep(plyData, .splat)
+                    let owned = (try? engine.contents().rooms.first(where: { $0.id == spaceID })?.dimensions.filter({ $0.owner == engine.me })) ?? []
+                    for dim in owned {
+                        _ = try? engine.changeDimension(dim.id, look: .some(YapSpaceLook(splat: keptSplat, photos: dim.look?.photos ?? [])))
+                    }
+                }
+                if saved != nil {
+                    Self.markScanHashRefined(expectedHash)
+                    YapHaptics.success()
+                }
+            } catch {
+                guard let self, !Task.isCancelled, force, !(error is CancellationError) else { return }
+                let failure = error as? YapMacParityExtraFailure ?? .unreachable
+                self.problem = failure.studioMessage(mac: mac.macName)
+            }
         }
     }
 }

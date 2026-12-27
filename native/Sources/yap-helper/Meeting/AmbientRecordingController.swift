@@ -1528,10 +1528,7 @@ final class AmbientRecordingController: @unchecked Sendable {
                 let spans = [(start: from, end: from + 3600)]
                 if let spool = io.spool, spool.scrubSpans(spans) {
                     if let waveform = spool.waveformCache() { WaveformCache.save(waveform, in: plan.dir) }
-                    _ = MeetingStorageTier.writeCompactAAC(
-                        streamingFromWAVChunksIn: spool.micDirectory,
-                        mixingWith: spool.hasSystemChannel ? spool.sysDirectory : nil,
-                        to: plan.dir.appendingPathComponent("audio.m4a"), gain: io.gain)
+                    _ = spool.writeCompactAAC(to: plan.dir.appendingPathComponent("audio.m4a"), gain: io.gain)
                 } else {
                     AmbientEpisodeArchiver.scrubArchivedAudio(in: plan.dir, spans: spans)
                 }
@@ -1978,12 +1975,7 @@ final class AmbientRecordingController: @unchecked Sendable {
                     if !upd.spans.isEmpty {
                         if let spool = io.spool, spool.scrubSpans(upd.spans) {
                             if let wf = spool.waveformCache() { WaveformCache.save(wf, in: upd.plan.dir) }
-                            _ = MeetingStorageTier.writeCompactAAC(
-                                streamingFromWAVChunksIn: spool.micDirectory,
-                                mixingWith: spool.hasSystemChannel ? spool.sysDirectory : nil,
-                                to: upd.plan.dir.appendingPathComponent("audio.m4a"),
-                                gain: io.gain
-                            )
+                            _ = spool.writeCompactAAC(to: upd.plan.dir.appendingPathComponent("audio.m4a"), gain: io.gain)
                         } else {
                             // Also when a chunk still has the sound: `audio.m4a` is not made from it then,
                             // but erased by itself.
@@ -3984,11 +3976,13 @@ final class AmbientRecordingController: @unchecked Sendable {
     /// not be sealed: one last try, while the words are still in RAM.
     private func retryUnsealedFolderIO(_ io: EpisodeIO, plan: PersistPlan, token: UUID) {
         guard plan.encryptWithVault, !io.materialized, io.lastEncryptedDoc != nil, !isForgottenFromIO(token) else { return }
-        _ = materializeIO(io, snapshot: plan.snapshot, title: plan.snapshot.title, dir: plan.dir)
+        _ = materializeIO(io, snapshot: plan.snapshot, title: plan.snapshot.title, dir: plan.dir, privateSpool: true)
     }
 
     /// ioQueue: makes the episode's folder and takes its lock, unless that is done already.
-    private func materializeIO(_ io: EpisodeIO, snapshot: MeetingTranscriptDocument, title: String, dir: URL) -> Bool {
+    private func materializeIO(
+        _ io: EpisodeIO, snapshot: MeetingTranscriptDocument, title: String, dir: URL, privateSpool: Bool
+    ) -> Bool {
         guard !io.materialized else { return true }
         guard (try? MeetingStore.createSession(
             id: snapshot.id, title: title, captureMode: snapshot.captureMode,
@@ -3997,7 +3991,7 @@ final class AmbientRecordingController: @unchecked Sendable {
         // Held until the episode closes so retention / recovery never touch the live spool.
         io.lock = MeetingStore.acquireSessionLock(in: dir)
         io.materialized = true
-        io.spool = AmbientEpisodeSpool(sessionDir: dir)
+        io.spool = AmbientEpisodeSpool(sessionDir: dir, privateUnlinked: privateSpool)
         return true
     }
 
@@ -4133,7 +4127,8 @@ final class AmbientRecordingController: @unchecked Sendable {
         if let transcriptionError, !mutedPeerRegistry.activeMutedPeers().isEmpty {
             return .failed(transcriptionError)
         }
-        guard materializeIO(io, snapshot: plan.persist.snapshot, title: plan.title, dir: plan.dir) else {
+        let wantsPrivateSpool = plan.persist.encryptWithVault || io.vaultDEK != nil
+        guard materializeIO(io, snapshot: plan.persist.snapshot, title: plan.title, dir: plan.dir, privateSpool: wantsPrivateSpool) else {
             return .failed("could not create session folder")
         }
         guard io.materialized, fm.fileExists(atPath: plan.dir.path) else { return .forgotten }
@@ -4315,12 +4310,7 @@ final class AmbientRecordingController: @unchecked Sendable {
         if let wf = spool.waveformCache() { WaveformCache.save(wf, in: dir) }
         let now = Date()
         let due = spool.durationSeconds <= 15 * 60 || io.lastAACAt.map { now.timeIntervalSince($0) >= 300 } ?? true
-        if due, MeetingStorageTier.writeCompactAAC(
-            streamingFromWAVChunksIn: spool.micDirectory,
-            mixingWith: spool.hasSystemChannel ? spool.sysDirectory : nil,
-            to: dir.appendingPathComponent("audio.m4a"),
-            gain: io.gain)
-        {
+        if due, spool.writeCompactAAC(to: dir.appendingPathComponent("audio.m4a"), gain: io.gain) {
             io.lastAACAt = now
         }
     }
@@ -4394,10 +4384,16 @@ final class AmbientRecordingController: @unchecked Sendable {
             }
             let doc = persisted.doc
             let vaulted = plan.encryptWithVault || io.vaultDEK != nil
-            io.spool?.close()
             let waveform = io.spool?.waveformCache()
-            if io.spool != nil {
-                AmbientEpisodeArchiver.archiveSpool(in: plan.dir, gain: io.gain, waveform: waveform)
+            if let spool = io.spool {
+                if spool.privateUnlinked {
+                    _ = spool.writeCompactAAC(to: plan.dir.appendingPathComponent("audio.m4a"), gain: io.gain)
+                    if let waveform { WaveformCache.save(waveform, in: plan.dir) }
+                    spool.close()
+                } else {
+                    spool.close()
+                    AmbientEpisodeArchiver.archiveSpool(in: plan.dir, gain: io.gain, waveform: waveform)
+                }
             }
             var sealFailure = persisted.sealFailure
             if vaulted, sealFailure == nil {

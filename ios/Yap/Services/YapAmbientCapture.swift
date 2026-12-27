@@ -691,7 +691,7 @@ enum YapUtteranceRecognizer {
             return await YapModernDictationRecognizer.transcribe(
                 samples: utterance.samples,
                 sampleRate: utterance.sampleRate,
-                contextualStrings: YapSpeechVocabulary.shared.strings
+                contextualStrings: YapSpeechVocabulary.shared.strings(isOnDevice: true)
             )
         }
         return nil
@@ -763,7 +763,7 @@ enum YapUtteranceRecognizer {
         // Recognized on this iPhone wherever it can be. Ambient and meeting audio is
         // skipped where it cannot (`requiresOnDevice`), and never leaves the iPhone.
         request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
-        request.contextualStrings = YapSpeechVocabulary.shared.strings
+        request.contextualStrings = YapSpeechVocabulary.shared.strings(isOnDevice: request.requiresOnDeviceRecognition)
         request.append(buffer)
         request.endAudio()
 
@@ -796,22 +796,30 @@ final class YapSpeechVocabulary: @unchecked Sendable {
 
     private let lock = NSLock()
     private var stored: [String] = []
+    private var storedWithTyped: [String] = []
 
     private init() {}
 
-    var strings: [String] {
+    /// - Parameter isOnDevice: the recognizer works on this iPhone and nowhere else. Only that one is
+    ///   told what the user types: nothing they type leaves the iPhone.
+    func strings(isOnDevice: Bool) -> [String] {
         lock.lock()
         defer { lock.unlock() }
-        return stored
+        return isOnDevice ? storedWithTyped : stored
     }
 
-    func set(_ strings: [String]) {
-        var seen = Set<String>()
-        let unique = strings
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+    /// - Parameter typed: names and terms the user types on Yap Keyboard.
+    func set(_ strings: [String], typed: [String]) {
+        func list(_ strings: [String]) -> [String] {
+            var seen = Set<String>()
+            let unique = strings
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+            return Array(unique.prefix(Self.limit))
+        }
+        let (taught, all) = (list(strings), list(strings + typed))
         lock.lock()
-        stored = Array(unique.prefix(Self.limit))
+        (stored, storedWithTyped) = (taught, all)
         lock.unlock()
     }
 }

@@ -22,13 +22,40 @@ final class AmbientEpisodeSpool {
 
     final class ChannelWriter {
         let directory: URL
+        let privateUnlinked: Bool
         private var file: PCM16WAVFile?
+        private var scratchFD: Int32 = -1
         private var chunkIndex = 0
         private var framesInChunk: Int64 = 0
         private(set) var totalFrames: Int64 = 0
 
-        init(directory: URL) {
+        init(directory: URL, privateUnlinked: Bool = false) {
             self.directory = directory
+            self.privateUnlinked = privateUnlinked
+        }
+
+        deinit {
+            if scratchFD >= 0 {
+                Darwin.close(scratchFD)
+                scratchFD = -1
+            }
+        }
+
+        private func ensureScratchFD() throws -> Int32 {
+            if scratchFD >= 0 { return scratchFD }
+            scratchFD = try MeetingAudioTrack.makePrivateScratchFD()
+            return scratchFD
+        }
+
+        private func writeAllScratch(_ fd: Int32, bytes: UnsafeRawBufferPointer) throws {
+            guard let base = bytes.baseAddress, !bytes.isEmpty else { return }
+            var written = 0
+            while written < bytes.count {
+                let n = Darwin.write(fd, base + written, bytes.count - written)
+                if n < 0, errno == EINTR { continue }
+                guard n > 0 else { throw MeetingAudioTrack.Failure.noRoomToUnpack }
+                written += n
+            }
         }
 
         private func ensureFile() throws -> PCM16WAVFile {
@@ -43,6 +70,18 @@ final class AmbientEpisodeSpool {
         }
 
         func append(_ samples: ArraySlice<Float>) throws {
+            if privateUnlinked {
+                guard !samples.isEmpty else { return }
+                let fd = try ensureScratchFD()
+                var pcm = [Int16](repeating: 0, count: samples.count)
+                for (i, sample) in samples.enumerated() {
+                    let v = (sample * 32_768).rounded()
+                    pcm[i] = v.isNaN ? 0 : Int16(max(-32_768, min(32_767, v)))
+                }
+                try pcm.withUnsafeBytes { try writeAllScratch(fd, bytes: $0) }
+                totalFrames += Int64(samples.count)
+                return
+            }
             var offset = samples.startIndex
             while offset < samples.endIndex {
                 let f = try ensureFile()
@@ -56,6 +95,21 @@ final class AmbientEpisodeSpool {
         }
 
         func appendSilence(frames: Int64) throws {
+            if privateUnlinked {
+                guard frames > 0 else { return }
+                let fd = try ensureScratchFD()
+                let zeros = [Int16](repeating: 0, count: 16_384)
+                var remaining = frames
+                try zeros.withUnsafeBytes { raw in
+                    while remaining > 0 {
+                        let n = Int(min(remaining, Int64(zeros.count)))
+                        try writeAllScratch(fd, bytes: UnsafeRawBufferPointer(rebasing: raw.prefix(n * 2)))
+                        remaining -= Int64(n)
+                        totalFrames += Int64(n)
+                    }
+                }
+                return
+            }
             var remaining = frames
             while remaining > 0 {
                 let f = try ensureFile()
@@ -68,9 +122,20 @@ final class AmbientEpisodeSpool {
             }
         }
 
+        func audioTrack() -> MeetingAudioTrack? {
+            if privateUnlinked {
+                return MeetingAudioTrack(duplicatingScratchFD: scratchFD, frames: Int(totalFrames))
+            }
+            return try? MeetingAudioTrack(wavFilesIn: directory)
+        }
+
         func close() {
             file?.close(sync: true)
             file = nil
+            if scratchFD >= 0 {
+                Darwin.close(scratchFD)
+                scratchFD = -1
+            }
         }
 
         /// Zeroes episode-relative `spans` (in seconds) across already-written WAV chunks in this
@@ -80,6 +145,29 @@ final class AmbientEpisodeSpool {
         @discardableResult
         func scrubSpans(_ spans: [(start: Double, end: Double)]) -> Bool {
             guard !spans.isEmpty else { return true }
+            if privateUnlinked {
+                guard scratchFD >= 0, totalFrames > 0 else { return true }
+                guard let track = MeetingAudioTrack(duplicatingScratchFD: scratchFD, frames: Int(totalFrames)),
+                      var samples = try? track.readAll()
+                else { return false }
+                AmbientSliceScrubber.zeroAudioSpans(&samples, spans: spans, sampleRate: Double(AmbientEpisodeSpool.sampleRate))
+                var pcm = [Int16](repeating: 0, count: samples.count)
+                for i in 0..<samples.count {
+                    let v = (samples[i] * 32_768).rounded()
+                    pcm[i] = v.isNaN ? 0 : Int16(max(-32_768, min(32_767, v)))
+                }
+                return pcm.withUnsafeBytes { raw in
+                    guard let base = raw.baseAddress else { return true }
+                    var written = 0
+                    while written < raw.count {
+                        let n = Darwin.pwrite(scratchFD, base + written, raw.count - written, off_t(written))
+                        if n < 0, errno == EINTR { continue }
+                        guard n > 0 else { return false }
+                        written += n
+                    }
+                    return true
+                }
+            }
             close()
             framesInChunk = AmbientEpisodeSpool.chunkFrames
             return Self.scrubWAVDirectory(directory, spans: spans, sampleRate: Double(AmbientEpisodeSpool.sampleRate))
@@ -163,6 +251,7 @@ final class AmbientEpisodeSpool {
     }
 
     let sessionDir: URL
+    let privateUnlinked: Bool
     private let mic: ChannelWriter
     private var sys: ChannelWriter?
     /// 20 Hz RMS values over the mic channel (silence padding included).
@@ -176,9 +265,32 @@ final class AmbientEpisodeSpool {
     var hasSystemChannel: Bool { sys != nil }
     var durationSeconds: Double { Double(totalFrames) / Double(Self.sampleRate) }
 
-    init(sessionDir: URL) {
+    init(sessionDir: URL, privateUnlinked: Bool = false) {
         self.sessionDir = sessionDir
-        self.mic = ChannelWriter(directory: sessionDir.appendingPathComponent("mic", isDirectory: true))
+        self.privateUnlinked = privateUnlinked
+        self.mic = ChannelWriter(directory: sessionDir.appendingPathComponent("mic", isDirectory: true), privateUnlinked: privateUnlinked)
+    }
+
+    /// Writes compact AAC-LC `destinationURL` directly from this spool (supporting both on-disk WAV
+    /// chunks and private unlinked scratch descriptors for Ambient Vault episodes).
+    @discardableResult
+    func writeCompactAAC(to destinationURL: URL, gain: Float = 1.0) -> Bool {
+        if privateUnlinked {
+            guard let primary = mic.audioTrack() ?? (sys != nil ? MeetingAudioTrack(samples: []) : nil) else {
+                return false
+            }
+            let secondary = sys?.audioTrack()
+            return MeetingStorageTier.writeCompactAAC(
+                primary: primary,
+                mixingWith: secondary,
+                to: destinationURL,
+                gain: gain)
+        }
+        return MeetingStorageTier.writeCompactAAC(
+            streamingFromWAVChunksIn: micDirectory,
+            mixingWith: hasSystemChannel ? sysDirectory : nil,
+            to: destinationURL,
+            gain: gain)
     }
 
     /// Places one slice on the episode clock. `startSample` is the slice's episode-relative first
@@ -192,7 +304,7 @@ final class AmbientEpisodeSpool {
         let target = max(0, startSample) + max(0, overlapPrefixSamples)
         try place(primary, target: target, overlap: overlapPrefixSamples, into: mic, trackEnvelope: true)
         if let secondary, !secondary.isEmpty {
-            if sys == nil { sys = ChannelWriter(directory: sysDirectory) }
+            if sys == nil { sys = ChannelWriter(directory: sysDirectory, privateUnlinked: privateUnlinked) }
             try place(secondary, target: target, overlap: overlapPrefixSamples, into: sys!, trackEnvelope: false)
         }
     }

@@ -244,6 +244,7 @@ struct YapSpaceView: View {
         spaces.setHere(id, true)
         spaces.remember(space: id)
         openFirst()
+        spaces.refineSpaceOnMacIfNeeded(spaceID: id)
         // Opening a Space launches straight into the live camera unless instant place check shows we're away.
         if !didAutoOpenCamera, let opened = spaces.opened {
             didAutoOpenCamera = true
@@ -311,6 +312,18 @@ struct YapSpaceView: View {
         .safeAreaInset(edge: .top, spacing: 0) { if !room.dimensions.isEmpty { chooser(room) } }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 10) {
+                if spaces.refiningSpaces.contains(room.id) {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Refining 3D on \(spaces.refiningMacNames[room.id] ?? "Mac")…")
+                            .font(.yap(12, .medium, relativeTo: .caption1, limit: 1.5))
+                            .foregroundStyle(YapEditorialPalette.ink2)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(YapEditorialPalette.card.opacity(0.92), in: Capsule())
+                    .overlay { Capsule().strokeBorder(YapEditorialPalette.hairline) }
+                    .accessibilityIdentifier("space_refining_badge")
+                }
                 if isAwayFromSpace {
                     Label("Away from \(room.space.name) · Viewing 3D", systemImage: "location.slash")
                         .font(.yap(12, .medium, relativeTo: .caption1, limit: 1.5))
@@ -486,6 +499,12 @@ struct YapSpaceView: View {
                         .accessibilityIdentifier("space_export_splat")
                     }
                     if let bundle = spaces.scanBundle(for: room.id) {
+                        if let mac = spaces.selectedComputeMac(), !spaces.refiningSpaces.contains(room.id) {
+                            Button("Refine 3D on \(mac.macName)", systemImage: "sparkles") {
+                                spaces.refineSpaceOnMacIfNeeded(spaceID: room.id, force: true)
+                            }
+                            .accessibilityIdentifier("space_refine_on_mac")
+                        }
                         Button("Export Scan Data (.yapscan)…", systemImage: "shippingbox") {
                             exportAsset(bundle, name: "\(room.space.name)-raw")
                         }

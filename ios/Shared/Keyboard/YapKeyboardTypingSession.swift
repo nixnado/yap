@@ -113,6 +113,24 @@ public final class YapKeyboardTypingSession: ObservableObject {
     @Published public private(set) var selectedText: String?
     @Published public private(set) var policy: YapKeyboardPrivacyPolicy
     @Published public private(set) var field: YapKeyboardFieldContext
+    /// Private Mode: what is typed teaches the keyboard nothing, and what is dictated is in no history.
+    /// Only the user's tap on the key and `begin` change it.
+    @Published public private(set) var isPrivateMode: Bool
+    private let privateMode: YapKeyboardPrivateModeStore?
+    /// The user turned Private Mode on or off.
+    public var onPrivateModeChange: ((Bool) -> Void)?
+    /// What the space bar says while it is on.
+    public static let privateLegend = "Private"
+    /// Something to say on the bar for a moment.
+    public var onSay: ((String) -> Void)?
+
+    /// What may be done with what is typed right now.
+    public var privacyState: YapKeyboardPrivacyState {
+        YapKeyboardPrivacyState.resolve(
+            isPrivacyLocked: isPrivacyLocked,
+            isSensitiveField: field.traits.policy.isRestricted || field.sensitivity == .restricted, isPrivateMode: isPrivateMode
+        )
+    }
     /// The letter keys are showing: Native Keyboard, not the voice-only one. Follows
     /// Settings → Keyboard; nothing on the keyboard itself changes it.
     @Published public var isDeckActive: Bool {
@@ -178,7 +196,11 @@ public final class YapKeyboardTypingSession: ObservableObject {
     public var voicePhase: YapKeyboardVoicePhase = .needsWake {
         didSet {
             guard voicePhase != oldValue else { return }
-            if voicePhase == .connecting { studio.dictationBegan() }
+            if voicePhase == .connecting {
+                studio.dictationBegan()
+                // Needed when it lands, and not made on the main thread then.
+                if privacyState == .normal { sentenceQueue.async { YapInYourOwnHandFormatter.warm() } }
+            }
             // What is said goes into the text, and so do the keys again.
             if voicePhase.isCapturing { endTypingElsewhere() }
             syncSoundConditions()
@@ -280,19 +302,22 @@ public final class YapKeyboardTypingSession: ObservableObject {
     /// The glide decoder, with the user's own names and terms beside the language's
     /// words. Made the first time a finger glides, and again when the vocabulary changes.
     private var glideDecoder: YapGlideDecoder?
-    /// What the user has typed since the keyboard came up: the words they use, which
-    /// follow which, and which swipes they put right. It tips close calls between swiped
-    /// words, and a word typed twice can be swiped. In memory only: it has no file, and
-    /// `end()` empties it with everything else that was typed.
-    let recentWriting = YapPersonalKeyboardModel(
-        storageURL: nil,
-        limits: YapPersonalKeyboardModel.Limits(
-            unigrams: 1_000, bigrams: 2_000, trigrams: 500, swipeCorrections: 64, refusals: 64, emoji: 16
-        )
-    )
-    /// What finishes sentences: the ones written here before, Ambient's and Yap's own. Unlike
-    /// `recentWriting` it is kept, with `keepsakes`, and `end()` saves it. Nothing is read as it
-    /// is made: `loadSentences` does that, off the main thread, when the keyboard comes up.
+    /// How this user writes: their words and their style. Kept on this iPhone, with `keepsakes`, and
+    /// `end()` saves it. Nothing is read as it is made: `loadLearning` does that, off the main thread.
+    public let learning: YapTypingIntelligence
+    /// Where words may be from a time without Full Access.
+    private let leftBehind: URL?
+    /// The words the user types, which follow which, and which swipes they put right. It tips close
+    /// calls between swiped words, and a word typed twice can be swiped.
+    var recentWriting: YapPersonalKeyboardModel { learning.model }
+    /// Some of the message in the field was not typed by hand: dictated, or picked whole off the bar.
+    /// It says nothing about how the user writes.
+    private var holdsOtherWords = false
+    /// The field a message was last sent from.
+    private var chatDocumentID: String?
+    /// What finishes sentences: the ones written here before, Ambient's and Yap's own. It is kept too,
+    /// with `keepsakes`, and `end()` saves it. Nothing is read as it is made: `loadSentences` does
+    /// that, off the main thread, when the keyboard comes up.
     let sentenceEngine: YapSentencePredictionEngine
     private let sentenceStore: YapSharedStore?
     private let sentenceQueue = DispatchQueue(label: "app.yap.keyboard.sentences.load", qos: .userInitiated)
@@ -342,7 +367,9 @@ public final class YapKeyboardTypingSession: ObservableObject {
             // On, the bar is back to words at once. Off, what was saved is read again.
             refreshSentences(always: true)
             if !newValue, isDeckActive || !wasAwaited { loadSentences(force: !hasSentences) }
+            if !newValue { loadLearning() }
             if newValue {
+                learning.wipeMemory()
                 studio.forgetPrivateContent()
                 reed.forgetWhatWasSaid()
             }
@@ -395,7 +422,7 @@ public final class YapKeyboardTypingSession: ObservableObject {
         guard !recentWriting.isPrivacyLocked else { return }
         leaveInk()
         dropLexicons()
-        recentWriting.isPrivacyLocked = true
+        recentWriting.suspendUntilLockIsKnown()
         coordinator.isPrivacyLocked = true
         if selectedText != nil { selectedText = nil }
         if wordState != .unknown || predictedNextLetters != nil {
@@ -426,6 +453,8 @@ public final class YapKeyboardTypingSession: ObservableObject {
     ///     remembered of kinds of field are kept. Left out, they last as long as the session.
     ///   - followUpWorker: runs what follow-ups do on the disk. An extension with `keepsakes` needs
     ///     one that iOS lets finish.
+    ///   - keepsLearningLocally: `keepsakes` cannot be written, as without Full Access. The words are kept
+    ///     with the keyboard itself, and go to `keepsakes` once they can.
     ///   - sandboxStore: for the keyboard drawn in Yap, which keeps none of those: where Silent &
     ///     Fast Typing finds out about Privacy Lock, and has the Pocket and the user's stubs from.
     public init(
@@ -439,8 +468,17 @@ public final class YapKeyboardTypingSession: ObservableObject {
         incoming: YapIncomingChipModel? = nil,
         keepsakes: YapSharedStore? = nil,
         followUpWorker: YapFollowUpModel.Worker? = nil,
+        keepsLearningLocally: Bool = false,
         sandboxStore: YapSharedStore? = nil
     ) {
+        let local = keepsakes.map(YapTypingIntelligence.localContainer(for:))
+        leftBehind = keepsLearningLocally ? nil : local
+        learning = YapTypingIntelligence(container: keepsLearningLocally ? local : keepsakes?.containerURL) {
+            keepsakes?.isKeyboardLearningUnlocked ?? true
+        }
+        // The one drawn in Yap has the key too, for as long as it is there.
+        privateMode = keepsakes.map { YapKeyboardPrivateModeStore(store: $0) }
+        isPrivateMode = privateMode?.isEnabled ?? false
         self.drawers = drawers ?? YapKeyboardDrawerModel(store: nil)
         self.macDraft = macDraft ?? YapContinueFromMacModel(store: nil)
         self.incoming = incoming ?? YapIncomingChipModel(store: nil)
@@ -496,12 +534,15 @@ public final class YapKeyboardTypingSession: ObservableObject {
         self.lastDocumentID = deferInitialSessionSync ? nil : bridge.documentIdentifier
         coordinator.quickTypeMode = .deferred
         coordinator.personalModel = recentWriting
+        learning.follow(sentenceEngine)
+        learning.follow(followUps)
         // It is handed `recentWriting` too, for sentences put together from the user's own words.
         coordinator.sentenceEngine = sentenceEngine
         coordinator.isDoubleSpacePeriodEnabled = settings.doubleSpacePeriod
         syncFaultLines()
         coordinator.onInkLeft = { [weak self] words in
             guard let self else { return }
+            self.holdsOtherWords = true
             self.studio.noteDictation(words)
             self.onInkLeft?(words)
         }
@@ -511,6 +552,7 @@ public final class YapKeyboardTypingSession: ObservableObject {
             // Of the field itself, whatever the keys type into just now.
             self.followUps.looked(self.followUpBridge.look)
         }
+        followUps.onSent = { [weak self] in self?.messageWasSent($0) }
         followUps.shape = { [weak self] chip in
             // The user's own is as they wrote it.
             chip.source.isPersonal ? chip.text : self?.coordinator.shapedOpening(chip.text) ?? chip.text
@@ -531,6 +573,7 @@ public final class YapKeyboardTypingSession: ObservableObject {
         jottingEnd = self.drawers.notes.$draft.filter { $0 == nil }
             .sink { [weak self] _ in self?.jottingEnded() }
         self.drawers.setField(field.sensitivity)
+        self.drawers.setPrivateMode(isPrivateMode)
         // One thing in the keys' place at a time.
         self.drawers.$open.filter { $0 != nil }.sink { [weak self] _ in self?.silent.show(nil) }.store(in: &stickerPurges)
         // However it closes, and at once when Privacy Lock goes on or storage is revoked. Keep
@@ -773,12 +816,123 @@ public final class YapKeyboardTypingSession: ObservableObject {
         finish(coordinator.handleHoldSpaceEdit(plan, now: now), now: now)
     }
 
+    // MARK: Private Mode
+
+    /// The key on the bar. It does nothing where something stricter holds.
+    public func togglePrivateMode() {
+        guard !privacyState.isKeyLocked else { return feedback.refused() }
+        feedback.tap()
+        isPrivateMode.toggle()
+        privateMode?.setEnabled(isPrivateMode)
+        privateModeDidChange()
+        onPrivateModeChange?(isPrivateMode)
+    }
+
+    /// Nothing typed on one side of it is learned on the other: whatever waits to be is dropped.
+    private func privateModeDidChange() {
+        drawers.setPrivateMode(isPrivateMode)
+        reed.privateModeDidChange()
+        studio.privateModeDidChange()
+        followUps.forget()
+        holdsOtherWords = true
+        resolveFieldProfile()
+        silent.gateMayHaveChanged()
+        refreshSentences(always: true)
+        requestedGeneration = nil
+        refreshQuickType()
+        onFieldChange?(false)
+    }
+
+    // MARK: What Is Known of How the User Writes
+
+    /// Takes in what was learned before, off the main thread.
+    private func loadLearning() {
+        guard learning.isPersistent, !isPrivacyLocked else { return }
+        let learning = learning, leftBehind = leftBehind
+        sentenceQueue.async { [weak self] in
+            guard learning.load() else { return }
+            if let leftBehind { learning.takeOver(from: leftBehind) }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.learningDidChange() }
+            }
+        }
+    }
+
+    /// What the bar, the swipes and Reed go by is another now.
+    private func learningDidChange() {
+        reed.learnedWordsDidChange()
+        requestedGeneration = nil
+        refreshQuickType()
+    }
+
+    /// Yap forgot something of it, or added to it, while the keyboard is up.
+    public func learningWasChangedElsewhere() { loadLearning() }
+
+    private func resetLearning() {
+        learning.forgetForReset()
+        let learning = learning, leftBehind = leftBehind
+        sentenceQueue.async {
+            _ = learning.resetAll()
+            if let leftBehind { YapTypingIntelligence.discard(leftBehind) }
+        }
+    }
+
+    /// Whether a word on the bar is one the user taught the keyboard, and can have it forget.
+    public func canForget(_ candidate: YapQuickTypeCandidate) -> Bool {
+        switch candidate.kind {
+        case .completion, .nextWord, .correction, .verbatim, .learnedTerm, .glide:
+            return privacyState == .normal && !isTypingElsewhere && recentWriting.knows(candidate.text)
+        case .undo, .contraction, .textReplacement, .restoreDeleted, .selectionReplacement: return false
+        }
+    }
+
+    /// Held on the bar: the keyboard forgets this word.
+    public func forget(_ candidate: YapQuickTypeCandidate) {
+        guard canForget(candidate) else { return }
+        feedback.sweepDeleted()
+        let learning = learning, word = candidate.text
+        sentenceQueue.async { [weak self] in
+            let isGone = learning.forget(word: word)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.learningDidChange()
+                    self.onSay?(isGone ? "Forgot “\(word)”" : "Couldn’t forget it. Try again.")
+                }
+            }
+        }
+    }
+
+    private func messageWasSent(_ message: YapSentMessage) {
+        let isTheirs = !holdsOtherWords
+        holdsOtherWords = false
+        chatDocumentID = message.documentID
+        guard isTheirs, privacyState == .normal, let text = message.text else { return }
+        learning.messageWasSent(text)
+    }
+
+    /// A dictation, written as the user types in fields like this one.
+    func inTheirOwnHand(_ text: String) -> String {
+        guard field.sensitivity == .ordinary, privacyState == .normal else { return text }
+        var before = coordinator.typingContext.text
+        // The words it takes the place of are no typing of theirs.
+        if isInkLive, before.hasSuffix(coordinator.ink.text) { before.removeLast(coordinator.ink.text.count) }
+        return learning.inTheirOwnHand(
+            text, contextBefore: before,
+            register: fieldPlan.register(
+                returnKeyType: field.returnKeyType, isChat: chatDocumentID != nil && chatDocumentID == lastDocumentID
+            ),
+            properNames: Set(coordinator.corrector.vocabularyTerms), state: privacyState
+        )
+    }
+
     // MARK: Silent & Fast Typing
 
     /// What a lane wrote goes in. `.ignored` when the text is not what it was written for.
     @discardableResult
     func silentEdit(_ edit: YapSilentEdit) -> YapTypingResult {
         leaveInk()
+        holdsOtherWords = true
         let now = Self.now()
         return finish(coordinator.handleSilentEdit(edit, now: now), now: now)
     }
@@ -972,9 +1126,10 @@ public final class YapKeyboardTypingSession: ObservableObject {
         guard allowsGlide, isDeckActive, let geometry = YapGlideKeyboardGeometry(snapshot: snapshot)
         else { return false }
         var decoder = decoder()
-        // Words typed a moment ago that no list has: read afresh, there are never many.
-        let own = recentWriting.frequentWords(limit: Self.maximumRecentWords)
-            .filter { word in !decoder.lexicons.contains { $0.contains(word) } }
+        // The user's own words that no list has: read afresh, the last may be from a moment ago.
+        let own = recentWriting.frequentWords(limit: Self.maximumRecentWords) { word in
+            !decoder.lexicons.contains { $0.contains(word) }
+        }
         if !own.isEmpty { decoder.lexicons.append(YapGlideLexicon(userWords: own)) }
         let candidates = decoder.decode(
             path: points, geometry: geometry, previousWord: coordinator.previousWordHint,
@@ -1134,6 +1289,7 @@ public final class YapKeyboardTypingSession: ObservableObject {
     @discardableResult
     public func landInk(_ text: String) -> Bool {
         guard isInkLive else { return false }
+        holdsOtherWords = true
         let now = Self.now()
         finish(coordinator.handleInkLanded(text, now: now), now: now, isLocalEdit: false)
         checkInk(in: YapLiveInkEngine.settleInterval + 0.02)
@@ -1325,6 +1481,7 @@ public final class YapKeyboardTypingSession: ObservableObject {
         // One worked out for older text belongs somewhere else.
         guard isSentenceMode, let candidate = currentSentence, sentencePlace?.generation == coordinator.editGeneration
         else { return }
+        holdsOtherWords = true
         finish(coordinator.handleSentenceSuggestionTap(candidate, now: now), now: now)
     }
 
@@ -1402,6 +1559,7 @@ public final class YapKeyboardTypingSession: ObservableObject {
         followUps.lookAgain?()
         guard !isTypingElsewhere, let chip = followUps.take(slot: slot) else { return }
         feedback.barTap()
+        holdsOtherWords = true
         let candidate = YapSentenceCandidate(
             text: chip.text, source: chip.source.isPersonal ? .personal : .starter, score: chip.score
         )
@@ -1414,12 +1572,21 @@ public final class YapKeyboardTypingSession: ObservableObject {
 
     /// The keyboard appeared, or the focused field changed. Starts a clean session.
     public func begin(field: YapKeyboardFieldContext) {
+        // First of all: it may have gone off by itself, and what follows goes by it.
+        if let privateMode {
+            let isOn = privateMode.keyboardAppeared()
+            if isPrivateMode != isOn {
+                isPrivateMode = isOn
+                privateModeDidChange()
+            }
+        }
         // An earlier look at the store may have found no telling whether it was locked.
         if !awaitsPrivacyLock {
             sentenceEngine.isPrivacyLocked = isPrivacyLocked
             followUps.setPrivacyLocked(isPrivacyLocked)
         }
         if isDeckActive { loadSentences() }
+        loadLearning()
         update(field: field, forceNewDocument: true)
         macDraft.refresh()
         incoming.refresh()
@@ -1448,6 +1615,7 @@ public final class YapKeyboardTypingSession: ObservableObject {
 
     /// A dictation went in at the cursor.
     public func noteDictation(_ text: String) {
+        holdsOtherWords = true
         studio.noteDictation(text)
         reed.noteDictation(text)
     }
@@ -1465,9 +1633,13 @@ public final class YapKeyboardTypingSession: ObservableObject {
         finish(coordinator.handleIdle(now: now), now: now, isLocalEdit: false)
     }
 
-    /// The keyboard is going away. Everything typed is forgotten, but for the sentences that
-    /// were learned, which are saved.
+    /// The keyboard is going away. The text is forgotten, and what was learned from it is saved.
     public func end() {
+        privateMode?.keyboardDismissed()
+        endSession()
+    }
+
+    private func endSession() {
         // The words that are in the field stay there.
         leaveInk()
         endTypingElsewhere()
@@ -1485,7 +1657,9 @@ public final class YapKeyboardTypingSession: ObservableObject {
         isSentenceMode = false
         // The coordinator has `recentWriting` and `sentenceEngine` save what is new in them.
         let result = coordinator.handleDisappear()
-        _ = recentWriting.resetAllLearnedData()
+        // One with nowhere to keep it.
+        if !learning.isPersistent { _ = recentWriting.resetAllLearnedData() }
+        chatDocumentID = nil
         checker.forget()
         drawers.close()
         macDraft.end()
@@ -1502,7 +1676,7 @@ public final class YapKeyboardTypingSession: ObservableObject {
     /// decoder and its word list go, and the stickers' pictures. The list is parsed again by
     /// the next glide.
     public func handleMemoryWarning() {
-        end()
+        endSession()
         reed.releaseMemory()
         stickerThumbnails.purge()
         checker.releaseChecker()
@@ -1563,12 +1737,14 @@ public final class YapKeyboardTypingSession: ObservableObject {
         drawers.forgetFavourites()
         forgetSentences()
         followUps.forgetLearned()
+        resetLearning()
     }
 
-    /// "Reset Keyboard Dictionary": everything the typing engine picked up while this
-    /// keyboard was open goes, and it starts on the field as if it had just appeared.
+    /// "Reset Keyboard Dictionary": everything the typing engine ever picked up goes, and it starts on
+    /// the field as if it had just appeared.
     public func forgetLearning() {
-        end()
+        endSession()
+        resetLearning()
         reed.forgetLearning()
         studio.forgetLearning()
         drawers.forgetFavourites()
@@ -1648,8 +1824,9 @@ public final class YapKeyboardTypingSession: ObservableObject {
             for: field, config: chosenSettings.customization.fields, documentIdentifier: lastDocumentID,
             systemIsDark: systemIsDark
         )
-        // A field the user asked Yap not to learn from teaches the swipes nothing either.
-        let learns = profile.learning != .paused
+        // A field the user asked Yap not to learn from teaches the swipes nothing either, and in
+        // Private Mode no field does.
+        let learns = profile.learning != .paused && !isPrivateMode
         if recentWriting.isLearningEnabled != learns { recentWriting.isLearningEnabled = learns }
         followUps.isLearningEnabled = learns
         if sentenceEngine.isLearningEnabled != learns {
@@ -1793,7 +1970,10 @@ public final class YapKeyboardTypingSession: ObservableObject {
 
         let traits = traitsInField(newField.traits)
         if traits.policy.isRestricted { dropLexicons() }
-        if documentChanged { followUps.forget() }
+        if documentChanged {
+            followUps.forget()
+            holdsOtherWords = false
+        }
         syncFollowUps()
         if traits.isSecureTextEntry {
             newestGeneration.invalidate()

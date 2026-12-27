@@ -431,6 +431,8 @@ final class YapAppModel: ObservableObject {
         var endedAt: Date?
         /// Started in Yap, which was then left for another app: Yap Keyboard can finish it there.
         var isHandedToKeyboard = false
+        /// Taken in the keyboard's Private Mode: its words go to the keyboard and nowhere else.
+        var isPrivateMode = false
 
         /// `text` as it is typed, copied or sent. History keeps it as it was said.
         func textForDelivery(_ text: String) -> String {
@@ -475,6 +477,10 @@ final class YapAppModel: ObservableObject {
         var visualRevision: Int
     }
 
+    /// The names and terms the user types on Yap Keyboard. In memory only.
+    private var keyboardHints: [String] = []
+    /// Goes up with each time they are asked for, so that an older answer is dropped.
+    private var keyboardHintsRequest = 0
     private var context: DictationContext?
     /// The dictation whose text is still going through the pipeline, and the work doing it.
     private var finishing: FinishingDictation?
@@ -909,6 +915,7 @@ final class YapAppModel: ObservableObject {
         reloadFromStore()
         // Yap may have been suspended while its keyboard wrote in them.
         notes.refresh()
+        exchangeWordsWithKeyboard()
         reviveMicrophoneIfLost()
         ghost.refresh()
         sync.requestAutoSync(after: 0.4)
@@ -1082,9 +1089,39 @@ final class YapAppModel: ObservableObject {
 
     /// Hands Apple's recognizers the words the user taught Yap, as hints.
     private func refreshSpeechVocabulary() {
+        let keepsHintsOut = context?.isPrivateMode == true || isPrivacyLockOnOrUnknown
         YapSpeechVocabulary.shared.set(
-            settings.activeVocabulary.map(\.replacement) + learnedCorrections.map(\.intended)
+            settings.activeVocabulary.map(\.replacement) + learnedCorrections.map(\.intended),
+            typed: keepsHintsOut ? [] : keyboardHints
         )
+    }
+
+    /// What Yap and Yap Keyboard know of the user's names and terms, each to the other: the ones Yap has
+    /// heard can be typed and swiped, and the ones the user types help the recognizers here. All of it
+    /// on this iPhone: the hints are in no sync and are handed to no Mac.
+    ///
+    /// Nothing goes either way under Privacy Lock, and no hints come in the keyboard's Private Mode.
+    private func exchangeWordsWithKeyboard() {
+        guard !isPrivacyLockOnOrUnknown else {
+            keyboardHintsRequest += 1
+            keyboardHints = []
+            return refreshSpeechVocabulary()
+        }
+        keyboardHintsRequest += 1
+        let request = keyboardHintsRequest, store = store
+        // The switch the user has for the keyboard drawing on what Yap has heard.
+        let isOptedIn = keyboardPreferences.useAmbientContextForPredictions
+        let names = people.isLocked ? [] : people.contents.people.map(\.name)
+        Task.detached(priority: .utility) {
+            store.shareVocabularyWithKeyboard(people: names, isOptedIn: isOptedIn)
+            let hints = store.keyboardDictationHints()
+            await MainActor.run { [weak self] in
+                // Privacy Lock may have come on meanwhile.
+                guard let self, self.keyboardHintsRequest == request, !self.isPrivacyLockOnOrUnknown else { return }
+                self.keyboardHints = hints
+                self.refreshSpeechVocabulary()
+            }
+        }
     }
 
     /// Tells the Yap Dictate control whether an Action Button dictation is running, and
@@ -1649,12 +1686,16 @@ final class YapAppModel: ObservableObject {
         autoStops: Bool = true,
         startedAt: Date? = nil,
         touchDownUptime: TimeInterval? = nil,
+        isPrivateMode: Bool = false,
         note: YapNoteDictation? = nil,
         keyboardNote: YapNoteSpeech? = nil,
         onMurmur: (@MainActor (String?) -> Void)? = nil
     ) {
         // Wherever this one was begun, the one before it cannot be had back any more.
         forgetCancelledDictation()
+        // Whoever asked for it may not have said so.
+        let isPrivateMode = source == .keyboard
+            && store.isPrivateKeyboardDictation(requestId: requestId, isMarked: isPrivateMode)
         // What is said into a note is in that note and nowhere else.
         let isForNote = note != nil || keyboardNote != nil
         if isDictating {
@@ -1684,8 +1725,11 @@ final class YapAppModel: ObservableObject {
             isIsland: isIsland,
             note: note,
             keyboardNote: keyboardNote,
-            onMurmur: onMurmur
+            onMurmur: onMurmur,
+            isPrivateMode: isPrivateMode
         )
+        // What the user types is no help to a private dictation.
+        if !keyboardHints.isEmpty { refreshSpeechVocabulary() }
         finishCountdown = nil
         dictationStartWasHeard = false
         isDictating = true
@@ -1705,7 +1749,7 @@ final class YapAppModel: ObservableObject {
         // none of that is waited for when they stop. Not while a paired Mac is taking the
         // dictation as a stream and "Skip Eager iPhone Model Load" is on: the Mac cleans
         // it up, and these are loaded only if it lets go.
-        if isForNote || onMurmur != nil {
+        if isForNote || onMurmur != nil || isPrivateMode {
             // Never on a Mac: this iPhone will be the one to clean it up.
             YapNeuralPipeline.prewarmForDictation(settings: settings)
         } else if sync.skipsEagerLocalModelLoad {
@@ -1756,8 +1800,8 @@ final class YapAppModel: ObservableObject {
             livePartials: !isIsland,
             // What is said into a note stays on this iPhone, whatever Settings → Compute says.
             // Audio that was on its way to a Mac would still get there after Privacy Lock came on.
-            // Nor does a Murmur leave it.
-            usesPairedMac: !isForNote && onMurmur == nil,
+            // Nor does a Murmur leave it, or anything said in the keyboard's Private Mode.
+            usesPairedMac: !isForNote && onMurmur == nil && !isPrivateMode,
             touchDownUptime: touchDownUptime,
             onCaptureStarted: { [weak self] in
                 guard let self else { return }
@@ -2099,7 +2143,12 @@ final class YapAppModel: ObservableObject {
             return
         }
 
-        if !context.isSandbox {
+        // Decided once, right before anything is kept: the keyboard may have gone private since it was
+        // begun.
+        let isPrivate = context.source == .keyboard
+            && store.isPrivateKeyboardDictation(requestId: context.requestId, isMarked: context.isPrivateMode)
+
+        if !context.isSandbox, !isPrivate {
             currentRawText = rawText
             currentFormattedText = formatted
         }
@@ -2112,14 +2161,18 @@ final class YapAppModel: ObservableObject {
             source: context.source,
             processedBy: processedBy ?? YapProcessedBy.onDevice(engine: usedEngine)
         )
-        store.appendDictation(item)
+        if !isPrivate {
+            store.appendDictation(item)
+        }
         // "Tomorrow" is another day by now if midnight came in between. Only where the text
         // goes: what was stored just now is what was said.
         let delivered = context.textForDelivery(formatted)
         var outgoing = item
         outgoing.formattedText = delivered
-        history = store.loadHistory()
-        YapWidgetReloader.shared.note(.dictationsChanged)
+        if !isPrivate {
+            history = store.loadHistory()
+            YapWidgetReloader.shared.note(.dictationsChanged)
+        }
 
         if let requestId = context.requestId, keyboardIsWaiting {
             keyboardSession = YapKeyboardSessionState(
@@ -2132,6 +2185,13 @@ final class YapAppModel: ObservableObject {
             store.saveKeyboardSession(keyboardSession)
             endFinishing()
             extendVoiceBridge()
+        }
+
+        // The keyboard has it. No clipboard, no Mac, and nothing here that shows it.
+        if isPrivate {
+            context.onSandboxResult?(delivered)
+            YapHaptics.success()
+            return
         }
 
         switch context.source {
@@ -2865,8 +2925,20 @@ final class YapAppModel: ObservableObject {
         return .listening(hold: activeTrigger == .hold)
     }
 
-    func sandboxStart(trigger: YapDictationTrigger, onResult: @escaping (String) -> Void) {
-        startDictation(source: .keyboard, trigger: trigger, isSandbox: true, onSandboxResult: onResult)
+    func sandboxStart(trigger: YapDictationTrigger, isPrivateMode: Bool = false, onResult: @escaping (String) -> Void) {
+        startDictation(
+            source: .keyboard, trigger: trigger, isSandbox: true, onSandboxResult: onResult, isPrivateMode: isPrivateMode
+        )
+    }
+
+    /// The keyboard says that the dictation being taken is a private one. It is from here on, and what
+    /// a Mac has of it that Mac drops.
+    private func adoptPrivateMode(of command: YapKeyboardCommand) {
+        guard command.isPrivateMode == true, isDictating, let requestId = command.requestId,
+              context?.requestId == requestId, context?.isPrivateMode == false else { return }
+        context?.isPrivateMode = true
+        speechService.keepDictationOnThisIPhone()
+        yapLog(.app, "dictation.private", ["request": requestId])
     }
 
     // MARK: - Notes
@@ -5832,12 +5904,17 @@ final class YapAppModel: ObservableObject {
     func resetKeyboardLearning() {
         adoptKeyboardPreferences(keyboardPreferences.resettingDictionary())
         yapLog(.app, "keyboard.dictionary_reset", ["generation": keyboardPreferences.dictionaryResetGeneration])
-        // The sentences and the favourite and recent emoji are in files of the keyboard's, which may not come
+        keyboardHintsRequest += 1
+        keyboardHints = []
+        refreshSpeechVocabulary()
+        // The words, the sentences and the favourite and recent emoji are in files of the keyboard's, which may not come
         // up again for days. It may be writing to them just now, so this can wait a moment, and not
         // on the main thread. A keyboard that has not heard of the reset forgets them too when it
         // is next up.
         let store = store
         Task.detached(priority: .userInitiated) {
+            let areWordsComplete = store.resetTypingIntelligence()
+            yapLog(.app, "keyboard.words_reset", ["complete": areWordsComplete])
             let sentences = store.makeUnloadedSentencePredictionEngine(isLearningEnabled: false)
             let isComplete = sentences.resetAllLearnedData()
             yapLog(.app, "keyboard.sentences_reset", ["complete": isComplete])
@@ -5848,6 +5925,18 @@ final class YapAppModel: ObservableObject {
             let isRecentComplete = (try? YapEmojiRecentsStore(store: store).clear()) != nil
             yapLog(.app, "keyboard.emoji_recents_reset", ["complete": isRecentComplete])
         }
+    }
+
+    /// "Forget Last 15 Minutes": what the keyboard learned since then goes, and nothing else. Returns
+    /// whether it is gone.
+    func forgetRecentTyping() async -> Bool {
+        let store = store
+        let isComplete = await Task.detached(priority: .userInitiated) { store.forgetRecentTyping() }.value
+        yapLog(.app, "keyboard.recent_forgotten", ["complete": isComplete])
+        // A keyboard that is up reads its words again.
+        YapDarwinNotifier.shared.post(.keyboardPreferencesChanged)
+        exchangeWordsWithKeyboard()
+        return isComplete
     }
 
     /// "Reset Keyboard Settings": every keyboard setting back to its default.
@@ -6010,6 +6099,7 @@ final class YapAppModel: ObservableObject {
             "request": command.requestId,
             "age_ms": Int(Date().timeIntervalSince(command.timestamp) * 1000)
         ])
+        adoptPrivateMode(of: command)
         switch command.action {
         case .startDictation:
             forgetCancelledDictation()
@@ -6032,6 +6122,7 @@ final class YapAppModel: ObservableObject {
                 requestId: command.requestId ?? UUID(),
                 trigger: command.trigger ?? .tap,
                 touchDownUptime: command.touchDownUptime,
+                isPrivateMode: command.isPrivateMode == true,
                 keyboardNote: speech
             )
         case .stopDictation:

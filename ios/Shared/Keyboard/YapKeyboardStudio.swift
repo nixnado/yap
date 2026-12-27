@@ -57,9 +57,6 @@ public final class YapKeyboardStudio: ObservableObject {
     public var onUndo: (() -> Void)?
     /// The blend slider was moved on the keyboard itself.
     public var onBlendChange: ((Double) -> Void)?
-    /// The learning indicator was hidden from the bar: the host saves that with the user's
-    /// settings, and the change comes back with them.
-    public var onHideLearningIndicator: (() -> Void)?
     /// Catch-Up was opened on the bar: the host reads the transcript now.
     public var onCatchUpOpen: (() -> Void)?
     public var snippets: () -> [YapSnippet] = { [] }
@@ -102,6 +99,7 @@ public final class YapKeyboardStudio: ObservableObject {
     private var hasFullAccess: Bool { session?.drawers.hasStorage ?? false }
     private var isRestricted: Bool { session?.policy.isRestricted ?? true }
     private var isPrivacyLocked: Bool { session?.isPrivacyLocked ?? true }
+    private var isPrivateMode: Bool { session?.isPrivateMode ?? false }
 
     // MARK: - What Is Saved
 
@@ -183,7 +181,8 @@ public final class YapKeyboardStudio: ObservableObject {
         let resolved = YapFieldProfileEngine.resolve(
             field: engineField(field, documentIdentifier: documentIdentifier), config: config, book: book, shortcut: shortcut,
             conditions: YapFieldProfileEngine.Conditions(
-                isPrivacyLocked: isPrivacyLocked, isMeetingRecording: surroundings.isMeetingRecording,
+                isPrivacyLocked: isPrivacyLocked, isLearningEnabled: !isPrivateMode,
+                isMeetingRecording: surroundings.isMeetingRecording,
                 isDark: field.appearance.isDark(fallbackIsDark: systemIsDark)
             )
         )
@@ -252,19 +251,9 @@ public final class YapKeyboardStudio: ObservableObject {
         }
         switch profile?.learning ?? .off {
         case .active: return "Learning On · \(kind)"
-        case .paused: return "Learning Paused · \(kind)"
+        case .paused: return isPrivateMode ? "Learning Paused · Private Mode" : "Learning Paused · \(kind)"
         case .off: return "Learning Off · Private field"
         }
-    }
-
-    /// Takes the learning indicator off the bar, as its switch in Keyboard Studio does.
-    public func hideLearningIndicator() {
-        panel = nil
-        guard let onHideLearningIndicator else {
-            session?.settings.customization.fields.showsLearningLamp = false
-            return
-        }
-        onHideLearningIndicator()
     }
 
     private func changeBook(_ change: @escaping @Sendable (inout YapFieldProfile) -> Void) -> Bool {
@@ -753,8 +742,11 @@ public final class YapKeyboardStudio: ObservableObject {
         recheckProof()
         let fusion = customization.fusion
         if fusion.speakToPick, pick(text) { return .taken }
+        let isPlain = heldVoiceKeys.isEmpty
         var text = fusion.modifiers.apply(heldVoiceKeys, to: text)
         heldVoiceKeys = []
+        // The way the user types here, where they have not said how they want it.
+        if tone == nil, isPlain, let session { text = session.inTheirOwnHand(text) }
         // A web address, code and the name of an account go in as they were said, unless the dial
         // was turned right here.
         let isRewritten = session?.fieldPlan.allowsDictationRewrite ?? true
@@ -906,7 +898,7 @@ public final class YapKeyboardStudio: ObservableObject {
 
     /// A key was typed. Counts only: which came after which is not kept.
     func noteKey(_ key: YapKeySpec) {
-        guard tracksWear, !isRestricted, !isPrivacyLocked else { return }
+        guard tracksWear, !isRestricted, !isPrivacyLocked, !isPrivateMode else { return }
         let name = YapKeycapCraftLayers.wearName(of: key)
         if customization.craft.patinaEnabled {
             wear.patina.recordPress(name, isSensitiveField: false)
@@ -931,6 +923,12 @@ public final class YapKeyboardStudio: ObservableObject {
             unsettledLetter = nil
             deletedLetter = nil
         }
+    }
+
+    /// Private Mode went on or off: a letter from before it says nothing of one after it.
+    func privateModeDidChange() {
+        unsettledLetter = nil
+        deletedLetter = nil
     }
 
     private func note(_ letter: String, missed: Bool) {

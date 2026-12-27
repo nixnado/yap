@@ -513,6 +513,8 @@ final class PhoneSyncComputeJobs: @unchecked Sendable {
         /// A Quick Catch-Up asked for from an iPhone: the recognizer for audio not yet
         /// transcribed, then the LLM.
         case recap
+        /// Local Metal 3DGS reconstruction of a Space from a `.yapscan` capture bundle.
+        case spaceReconstruct
         /// A look at a take that is still being spoken. Nobody waits for it, and it makes way
         /// for every other kind.
         case preview

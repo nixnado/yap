@@ -3689,7 +3689,7 @@ final class YapSpeechService: NSObject, ObservableObject {
             request.requiresOnDeviceRecognition = true
         }
         // The words the user taught Yap, so the recognizer leans toward them.
-        request.contextualStrings = YapSpeechVocabulary.shared.strings
+        request.contextualStrings = YapSpeechVocabulary.shared.strings(isOnDevice: request.requiresOnDeviceRecognition)
         recognitionRequest = request
         let generation = box.begin(
             mode: .apple,

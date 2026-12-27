@@ -63,6 +63,105 @@ public enum YapAmbientJournalBlock: Identifiable, Equatable, Sendable {
     }
 }
 
+/// A consecutive run of Ambient Trace activity rows folded into a single collapsible group
+/// (collapsed by default so short app-switch spans never flood the timeline).
+public struct YapAmbientActivityGroup: Identifiable, Equatable, Sendable {
+    public let id: String
+    /// Trace rows in display order (`.place` headers and `.work` spans). Never empty.
+    public let rows: [YapAmbientTraceRow]
+
+    public init(id: String, rows: [YapAmbientTraceRow]) {
+        self.id = id
+        self.rows = rows
+    }
+
+    /// Number of work/activity spans in this group (falls back to row count if only places).
+    public var spanCount: Int {
+        let works = rows.reduce(0) { count, row in
+            if case .work = row { return count + 1 }
+            return count
+        }
+        return works > 0 ? works : rows.count
+    }
+
+    /// Total elapsed seconds across `.work` spans that have an `end`.
+    public var totalDurationSeconds: TimeInterval {
+        rows.reduce(0) { total, row in
+            guard case .work(let event) = row, event.kind == .work, let end = event.end else { return total }
+            return total + max(0, end - event.start)
+        }
+    }
+
+    /// Distinct place labels present in this group, in order.
+    public var placeLabels: [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        for row in rows {
+            if case .place(let stay, _) = row, !stay.label.isEmpty, seen.insert(stay.label).inserted {
+                result.append(stay.label)
+            }
+        }
+        return result
+    }
+
+    /// Primary label for the collapsed disclosure row.
+    public var title: String {
+        if placeLabels.count == 1, let only = placeLabels.first {
+            return "Activity · \(only)"
+        }
+        return "Activity"
+    }
+
+    /// Compact summary: e.g. `14 spans · 8m` or `1 span`.
+    public var summary: String {
+        let countText = YapEditorialFormat.count(spanCount, "span")
+        if totalDurationSeconds > 0 {
+            return "\(countText) · \(YapTraceCoalescer.duration(totalDurationSeconds))"
+        }
+        return countText
+    }
+}
+
+/// Either a regular journal block or a collapsed-by-default group of consecutive Activity rows.
+public enum YapAmbientJournalEntry: Identifiable, Equatable, Sendable {
+    case block(YapAmbientJournalBlock)
+    case activityGroup(YapAmbientActivityGroup)
+
+    public var id: String {
+        switch self {
+        case .block(let block): return block.id
+        case .activityGroup(let group): return group.id
+        }
+    }
+}
+
+extension YapAmbientJournal {
+    /// Groups consecutive `.trace(...)` blocks into collapsible `YapAmbientActivityGroup` entries
+    /// while preserving all non-trace blocks in exact order.
+    public static func groupedEntries(_ blocks: [YapAmbientJournalBlock]) -> [YapAmbientJournalEntry] {
+        var entries: [YapAmbientJournalEntry] = []
+        entries.reserveCapacity(blocks.count)
+        var pendingTrace: [YapAmbientTraceRow] = []
+
+        func flushTrace() {
+            guard let first = pendingTrace.first else { return }
+            entries.append(.activityGroup(YapAmbientActivityGroup(id: "activity-group-\(first.id)", rows: pendingTrace)))
+            pendingTrace.removeAll(keepingCapacity: true)
+        }
+
+        for block in blocks {
+            if case .trace(let row) = block {
+                pendingTrace.append(row)
+            } else {
+                flushTrace()
+                entries.append(.block(block))
+            }
+        }
+        flushTrace()
+        return entries
+    }
+}
+
 // MARK: - Interludes
 
 /// What there is to say about a stretch between two things that were kept: where this was, why nothing

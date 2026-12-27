@@ -495,6 +495,54 @@ enum Formatter {
     /// "this was this is": the same subject with the verb corrected.
     private static let verbRestart = regex(
         #"\b(i|you|we|they|he|she|it|this|that|there)\s+(?:is|was|are|were|am)\s+(\1\s+(?:is|was|are|were|am))\b"#)
+    /// Immediate same-subject verb self-correction without a filler cue:
+    /// "that we paired we planned" -> "that we planned",
+    /// "that we pairing we planned" -> "that we planned",
+    /// "we can we should" -> "we should".
+    private static let sameSubjectVerbRestart = regex(
+        #"\b(i|we|you|they|he|she)[ \t]+([a-z]{3,16})[ \t]+\1[ \t]+([a-z]{2,16})\b"#)
+    /// Verbs that legitimately take a reduced `that`-less complement clause ("I think I can",
+    /// "I thought I saw", "we knew we should", "I hope I planned") and must never be dropped.
+    private static let clauseTakingVerbs: Set<String> = [
+        "think", "thought", "know", "knew", "say", "said", "hope", "hoped", "feel", "felt",
+        "believe", "believed", "guess", "guessed", "mean", "meant", "wish", "wished",
+        "hear", "heard", "see", "saw", "find", "found", "realize", "realized", "realise", "realised",
+        "notice", "noticed", "figure", "figured", "remember", "remembered", "forget", "forgot",
+        "assume", "assumed", "suppose", "supposed", "doubt", "doubted", "promise", "promised",
+        "swear", "swore", "bet", "imagine", "imagined", "expect", "expected", "suspect", "suspected",
+        "agree", "agreed", "admit", "admitted", "claim", "claimed", "decide", "decided",
+        "confirm", "confirmed", "prove", "proved", "show", "showed", "learn", "learned",
+        "fear", "feared", "trust", "trusted", "pretend", "pretended", "insist", "insisted",
+        "wonder", "wondered", "ensure", "ensured", "understand", "understood", "mention", "mentioned",
+        "argue", "argued", "explain", "explained", "report", "reported", "state", "stated",
+        "suggest", "suggested", "check", "checked", "verify", "verified", "reckon", "reckoned",
+        "swear", "vow", "vowed", "warn", "warned", "tell", "told",
+    ]
+    /// Words that safely precede a restarted `<pronoun> <verb1> <pronoun> <verb2>` clause without
+    /// introducing a conditional/temporal protasis ("If I can I will") or bare-noun relative
+    /// ("The book we read we loved").
+    private static let safeVerbRestartPredecessors: Set<String> = [
+        "that", "which", "who", "and", "but", "or", "so", "just", "actually", "basically",
+        "honestly", "really", "maybe", "probably", "hopefully", "ideally", "also", "still",
+        "well", "okay", "ok", "yeah", "yes", "no", "wait", "like", "how", "why",
+        "think", "thought", "know", "knew", "hope", "said", "believe", "guess", "feel", "sure",
+    ]
+    private static let nonParticipleIngWords: Set<String> = [
+        "bring", "sing", "ring", "thing", "king", "wing", "string", "spring", "swing",
+        "cling", "fling", "sling", "sting", "wring", "ping", "ding", "zing",
+    ]
+    private static let nonVerbEdWords: Set<String> = [
+        "red", "bed", "shed", "sled", "hundred", "naked", "wicked", "sacred", "indeed", "seed", "need", "speed", "feed",
+    ]
+    private static let restartAuxiliaries: Set<String> = [
+        "can", "could", "will", "would", "should", "might", "may", "must",
+        "do", "does", "did", "have", "has", "had", "need", "want",
+    ]
+    private static let restartAuxFollowups: Set<String> = [
+        "can", "could", "will", "would", "should", "might", "may", "must",
+        "do", "does", "did", "have", "has", "had", "am", "is", "are", "was", "were",
+        "need", "want", "plan", "planned",
+    ]
 
     /// 2-word spoken clause openers that frequently restart an abandoned mid-sentence fragment
     /// ending on a dangling determiner/preposition (e.g. "I think we can use the I think it's...").
@@ -611,7 +659,77 @@ enum Formatter {
         }
         text = articleSwitch.stringByReplacingMatches(in: text, range: text.fullRange, withTemplate: "$1")
         text = subjectRestart.stringByReplacingMatches(in: text, range: text.fullRange, withTemplate: "$1$2")
-        return verbRestart.stringByReplacingMatches(in: text, range: text.fullRange, withTemplate: "$2")
+        text = verbRestart.stringByReplacingMatches(in: text, range: text.fullRange, withTemplate: "$2")
+        return repairSameSubjectVerbRestarts(text)
+    }
+
+    /// Collapses immediate same-subject verb self-corrections (`"that we paired we planned"` →
+    /// `"that we planned"`, `"that we pairing we planned"` → `"that we planned"`,
+    /// `"so we can we should"` → `"so we should"`) while preserving complement-taking verbs
+    /// (`"I think I can"`), conditionals (`"If I can I will"`), and bare-noun relatives
+    /// (`"The book we read we loved"`).
+    private static func repairSameSubjectVerbRestarts(_ input: String) -> String {
+        let matches = sameSubjectVerbRestart.matches(in: input, range: input.fullRange)
+        guard !matches.isEmpty else { return input }
+        let quotedRanges = quotedSpan.matches(in: input, range: input.fullRange).map(\.range)
+        var text = input
+        for match in matches.reversed() {
+            if quotedRanges.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) {
+                continue
+            }
+            guard let fullRange = Range(match.range, in: text),
+                  let subjRange = Range(match.range(at: 1), in: text),
+                  let w1Range = Range(match.range(at: 2), in: text),
+                  let w2Range = Range(match.range(at: 3), in: text)
+            else { continue }
+
+            let subjRaw = String(text[subjRange])
+            let w1Raw = String(text[w1Range])
+            let w2Raw = String(text[w2Range])
+            // Require lowercase verbs so capitalized names/acronyms are never touched.
+            guard w1Raw == w1Raw.lowercased(), w2Raw == w2Raw.lowercased() else { continue }
+            let w1 = w1Raw
+            let w2 = w2Raw
+            guard w1 != w2, !clauseTakingVerbs.contains(w1) else { continue }
+
+            // Check what precedes the first subject pronoun.
+            let before = text[..<fullRange.lowerBound].trimmingCharacters(in: .whitespaces)
+            let isClauseBoundary = before.isEmpty || before.last.map({ ".!?,;:\n".contains($0) }) == true
+            let prevWord = before.split(whereSeparator: { !$0.isLetter && $0 != "'" }).last.map { $0.lowercased() } ?? ""
+            guard isClauseBoundary || safeVerbRestartPredecessors.contains(prevWord) else { continue }
+
+            let isBareProgressiveSlip = w1.count >= 5 && w1.hasSuffix("ing")
+                && !nonParticipleIngWords.contains(w1)
+                && !["am", "is", "are", "was", "were"].contains(w2)
+            let isRegularPastPair = w1.count >= 4 && w2.count >= 4
+                && w1.hasSuffix("ed") && w2.hasSuffix("ed")
+                && !nonVerbEdWords.contains(w1) && !nonVerbEdWords.contains(w2)
+            let isAuxSwitch = restartAuxiliaries.contains(w1) && restartAuxFollowups.contains(w2)
+            let isSimilarVerbPair: Bool = {
+                guard w1.count >= 4, w2.count >= 4, w1.first == w2.first else { return false }
+                let similar = w1.prefix(2) == w2.prefix(2)
+                    || Vocabulary.similarity(Array(w1.utf8), Array(w2.utf8)) >= 0.55
+                guard similar else { return false }
+                let subj = subjRaw.lowercased()
+                func isVerbInFrame(_ verb: String) -> Bool {
+                    let probe = "\(subj) \(verb)."
+                    let tagger = NLTagger(tagSchemes: [.lexicalClass])
+                    tagger.string = probe
+                    let start = probe.index(probe.startIndex, offsetBy: subj.count + 1)
+                    let end = probe.index(start, offsetBy: verb.count)
+                    let (tag, _) = tagger.tag(at: start, unit: .word, scheme: .lexicalClass)
+                    return tag == .verb && start < end
+                }
+                return isVerbInFrame(w1) && isVerbInFrame(w2)
+            }()
+
+            guard isBareProgressiveSlip || isRegularPastPair || isAuxSwitch || isSimilarVerbPair else { continue }
+
+            // Replace `<P1> <W1> <P2> <W2>` with `<P2(preserving P1 case)> <W2>`.
+            let replacementSubj = subjRaw.first?.isUppercase == true ? capitalizedFirst(subjRaw.lowercased()) : subjRaw
+            text.replaceSubrange(fullRange, with: "\(replacementSubj) \(w2Raw)")
+        }
+        return text
     }
 
     private static let danglingEndWords: Set<String> = [
@@ -1657,7 +1775,7 @@ enum Formatter {
         }
 
         // Strategy 2b: Shared right anchor (k >= 2 words, e.g. "Let's meet on Tuesday at 5. I mean Wednesday at 5.").
-        if wR.count >= 3 {
+        if wR.count >= 3, w1.count >= wR.count {
             let maxK = wR.count - 1
             for k in stride(from: maxK, through: 2, by: -1) {
                 let suffixR = Array(wR.suffix(k))

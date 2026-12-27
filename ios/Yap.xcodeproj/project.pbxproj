@@ -177,6 +177,7 @@
 		6A11E7B00000000000000004 /* YapMomentInspector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A11E7A00000000000000004 /* YapMomentInspector.swift */; };
 		6A11E7B00000000000000005 /* YapMomentGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A11E7A00000000000000005 /* YapMomentGrid.swift */; };
 		6A11E7B00000000000000006 /* YapMediaViewerModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A11E7A00000000000000006 /* YapMediaViewerModel.swift */; };
+		5A10C2000000000000000001 /* YapSnapCreativeBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A10C1000000000000000001 /* YapSnapCreativeBridge.swift */; };
 		6A11E7B00000000000000007 /* YapClipPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A11E7A00000000000000007 /* YapClipPlayback.swift */; };
 		6A11E7B00000000000000008 /* YapSampleMoments.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A11E7A00000000000000008 /* YapSampleMoments.swift */; };
 		1007A2000000000000000001 /* YapLookRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1007A1000000000000000001 /* YapLookRenderer.swift */; };
@@ -268,6 +269,7 @@
 		7112A00CFEAA01EA7140DA25 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 8BB92A1617049B1429ED52F4 /* Assets.xcassets */; };
 		86F2B0DE78F579BEB34ABF36 /* YapCore in Frameworks */ = {isa = PBXBuildFile; productRef = 70FE0AA812CF05A2FA756D96 /* YapCore */; };
 		236A7CCE6D4FEBF74A474AA7 /* FluidAudio in Frameworks */ = {isa = PBXBuildFile; productRef = 8F23D00137E3F364E4BEBC4C /* FluidAudio */; };
+		5A10C5000000000000000001 /* SnapSDK in Frameworks */ = {isa = PBXBuildFile; productRef = 5A10C4000000000000000001 /* SnapSDK */; };
 		C7A0A4000000000000000001 /* YapVision in Frameworks */ = {isa = PBXBuildFile; productRef = C7A0A3000000000000000001 /* YapVision */; };
 		22F0A2000000000000000010 /* Translation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 22F0A1000000000000000010 /* Translation.framework */; settings = {ATTRIBUTES = (Weak, ); }; };
 		11B0A2000000000000000010 /* ARKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 11B0A1000000000000000010 /* ARKit.framework */; };
@@ -787,6 +789,7 @@
 		6A11E7A00000000000000004 /* YapMomentInspector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapMomentInspector.swift"; path = "Yap/Views/YapMomentInspector.swift"; sourceTree = "<group>"; };
 		6A11E7A00000000000000005 /* YapMomentGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapMomentGrid.swift"; path = "Yap/Views/YapMomentGrid.swift"; sourceTree = "<group>"; };
 		6A11E7A00000000000000006 /* YapMediaViewerModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapMediaViewerModel.swift"; path = "Yap/Services/YapMediaViewerModel.swift"; sourceTree = "<group>"; };
+		5A10C1000000000000000001 /* YapSnapCreativeBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapSnapCreativeBridge.swift"; path = "Yap/Services/YapSnapCreativeBridge.swift"; sourceTree = "<group>"; };
 		6A11E7A00000000000000007 /* YapClipPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapClipPlayback.swift"; path = "Yap/Services/YapClipPlayback.swift"; sourceTree = "<group>"; };
 		6A11E7A00000000000000008 /* YapSampleMoments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapSampleMoments.swift"; path = "Yap/Services/YapSampleMoments.swift"; sourceTree = "<group>"; };
 		1007A1000000000000000001 /* YapLookRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapLookRenderer.swift"; path = "Yap/Services/YapLookRenderer.swift"; sourceTree = "<group>"; };
@@ -1038,6 +1041,7 @@
 				22F0A2000000000000000010 /* Translation.framework in Frameworks */,
 				86F2B0DE78F579BEB34ABF36 /* YapCore in Frameworks */,
 				236A7CCE6D4FEBF74A474AA7 /* FluidAudio in Frameworks */,
+				5A10C5000000000000000001 /* SnapSDK in Frameworks */,
 				C7A0A4000000000000000001 /* YapVision in Frameworks */,
 				DB10A4000000000000000001 /* YapTelemetry in Frameworks */,
 				5E3AA4000000000000000001 /* YapSemantics in Frameworks */,
@@ -1252,6 +1256,7 @@
 				6A11E7A00000000000000004 /* YapMomentInspector.swift */,
 				6A11E7A00000000000000005 /* YapMomentGrid.swift */,
 				6A11E7A00000000000000006 /* YapMediaViewerModel.swift */,
+				5A10C1000000000000000001 /* YapSnapCreativeBridge.swift */,
 				6A11E7A00000000000000007 /* YapClipPlayback.swift */,
 				6A11E7A00000000000000008 /* YapSampleMoments.swift */,
 				1007A1000000000000000001 /* YapLookRenderer.swift */,
@@ -1655,6 +1660,7 @@
 			packageProductDependencies = (
 				70FE0AA812CF05A2FA756D96 /* YapCore */,
 				8F23D00137E3F364E4BEBC4C /* FluidAudio */,
+				5A10C4000000000000000001 /* SnapSDK */,
 				C7A0A3000000000000000001 /* YapVision */,
 				DB10A3000000000000000001 /* YapTelemetry */,
 				5E3AA3000000000000000001 /* YapSemantics */,
@@ -1821,6 +1827,7 @@
 			packageReferences = (
 				2185270D5F04079B87144F3C /* XCLocalSwiftPackageReference "YapCore" */,
 				703907AC3BAD440EF96453C9 /* XCRemoteSwiftPackageReference "FluidAudio" */,
+				5A10C3000000000000000001 /* XCRemoteSwiftPackageReference "snap-kit-spm" */,
 			);
 			productRefGroup = 00C45FD35CB0F9C5F764F070 /* Products */;
 			projectDirPath = "";
@@ -2040,6 +2047,7 @@
 				6A11E7B00000000000000004 /* YapMomentInspector.swift in Sources */,
 				6A11E7B00000000000000005 /* YapMomentGrid.swift in Sources */,
 				6A11E7B00000000000000006 /* YapMediaViewerModel.swift in Sources */,
+				5A10C2000000000000000001 /* YapSnapCreativeBridge.swift in Sources */,
 				6A11E7B00000000000000007 /* YapClipPlayback.swift in Sources */,
 				6A11E7B00000000000000008 /* YapSampleMoments.swift in Sources */,
 				1007A2000000000000000001 /* YapLookRenderer.swift in Sources */,
@@ -2890,6 +2898,14 @@
 				minimumVersion = 0.18.7;
 			};
 		};
+		5A10C3000000000000000001 /* XCRemoteSwiftPackageReference "snap-kit-spm" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/Snapchat/snap-kit-spm.git";
+			requirement = {
+				kind = exactVersion;
+				version = 2.6.0;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -2902,6 +2918,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 703907AC3BAD440EF96453C9 /* XCRemoteSwiftPackageReference "FluidAudio" */;
 			productName = FluidAudio;
+		};
+		5A10C4000000000000000001 /* SnapSDK */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 5A10C3000000000000000001 /* XCRemoteSwiftPackageReference "snap-kit-spm" */;
+			productName = SnapSDK;
 		};
 		C7A0A3000000000000000001 /* YapVision */ = {
 			isa = XCSwiftPackageProductDependency;

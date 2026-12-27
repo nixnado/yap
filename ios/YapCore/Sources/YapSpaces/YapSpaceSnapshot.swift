@@ -247,12 +247,12 @@ public struct YapSplatCloud: Equatable, Sendable {
     }
 
     /// Spatial-hash 6-NN per-splat scale refinement + isolated floater pruning.
-    /// Keeps dense surfaces crisp while expanding sparse distant-wall surfels to bridge scanline gaps.
+    /// Keeps dense surfaces crisp while bridging sparse distant-wall scanline gaps without puffball blur.
     public func refinedAdaptiveLiDAR() -> YapSplatCloud {
         let n = count
         guard n >= YapSplatBuilder.minVoxels else { return self }
         struct CellKey: Hashable { let x: Int32; let y: Int32; let z: Int32 }
-        let cellSize: Float = 0.055
+        let cellSize: Float = 0.048
         let invCell: Float = 1.0 / cellSize
         let neighborLimitSq: Float = cellSize * cellSize
 
@@ -282,7 +282,7 @@ public struct YapSplatCloud: Equatable, Sendable {
             let cy = Int32(floor(p.y * invCell))
             let cz = Int32(floor(p.z * invCell))
             var k0: Float = 1e9, k1: Float = 1e9, k2: Float = 1e9
-            var k3: Float = 1e9, k4: Float = 1e9, k5: Float = 1e9
+            var k3: Float = 1e9, k4: Float = 1e9
             var neighborCount = 0
             for dx: Int32 in -1...1 {
                 for dy: Int32 in -1...1 {
@@ -292,31 +292,30 @@ public struct YapSplatCloud: Equatable, Sendable {
                             let d2 = simd_length_squared(positions[j] - p)
                             if d2 < 1e-7 { continue }
                             if d2 < neighborLimitSq { neighborCount += 1 }
-                            if d2 < k5 {
-                                if d2 < k0 { k5 = k4; k4 = k3; k3 = k2; k2 = k1; k1 = k0; k0 = d2 }
-                                else if d2 < k1 { k5 = k4; k4 = k3; k3 = k2; k2 = k1; k1 = d2 }
-                                else if d2 < k2 { k5 = k4; k4 = k3; k3 = k2; k2 = d2 }
-                                else if d2 < k3 { k5 = k4; k4 = k3; k3 = d2 }
-                                else if d2 < k4 { k5 = k4; k4 = d2 }
-                                else { k5 = d2 }
+                            if d2 < k4 {
+                                if d2 < k0 { k4 = k3; k3 = k2; k2 = k1; k1 = k0; k0 = d2 }
+                                else if d2 < k1 { k4 = k3; k3 = k2; k2 = k1; k1 = d2 }
+                                else if d2 < k2 { k4 = k3; k3 = k2; k2 = d2 }
+                                else if d2 < k3 { k4 = k3; k3 = d2 }
+                                else { k4 = d2 }
                             }
                         }
                     }
                 }
             }
-            if neighborCount < 2 { continue }
+            if neighborCount < 3 { continue }
             let spanDist: Float
-            if k5 < 1e8 {
-                spanDist = (sqrt(k3) + sqrt(k4) + sqrt(k5)) / 3.0
-            } else if k3 < 1e8 {
-                spanDist = sqrt(k3)
+            if k4 < 1e8 {
+                spanDist = (sqrt(k2) + sqrt(k3) + sqrt(k4)) / 3.0
+            } else if k2 < 1e8 {
+                spanDist = sqrt(k2)
             } else if k1 < 1e8 {
                 spanDist = sqrt(k1)
             } else {
                 spanDist = sqrt(k0)
             }
-            let sigmaT = min(max(spanDist * 0.72, 0.007), 0.052)
-            let sigmaN = min(max(sigmaT * 0.20, 0.002), 0.009)
+            let sigmaT = min(max(spanDist * 0.58, 0.006), 0.030)
+            let sigmaN = min(max(sigmaT * 0.18, 0.0015), 0.0055)
             let logT = log(sigmaT)
             outPos.append(p)
             outScales.append(SIMD3<Float>(logT, logT, log(sigmaN)))
@@ -369,12 +368,14 @@ public struct YapSplatBuilder: Sendable {
         var sumColor: SIMD3<Float> = .zero
         var weight: Float = 0
         var colorWeight: Float = 0
+        var bestColorWeight: Float = 0
+        var bestColor: SIMD3<Float> = .zero
         var hits: UInt16 = 0
     }
 
-    public static let defaultVoxelSize: Float = 0.014
-    /// High ceiling with adaptive coarsening instead of silent dropping: covers full multi-room scans without missing walls.
-    public static let maxVoxels = 550_000
+    public static let defaultVoxelSize: Float = 0.018
+    /// Crisp budget that fits full rooms without 4x coarsening blowup while staying 60 fps on iPhone.
+    public static let maxVoxels = 320_000
     public static let minVoxels = 150
 
     public let maxVoxels: Int
@@ -454,7 +455,7 @@ public struct YapSplatBuilder: Sendable {
         var out: [Sample] = []
         let estCols = (depthWidth - 2) / step + 1
         let estRows = (depthHeight - 2) / step + 1
-        out.reserveCapacity(estCols * estRows * 2)
+        out.reserveCapacity(estCols * estRows)
 
         for y in stride(from: 1, to: depthHeight - 1, by: step) {
             let dRow = y * depthRowStride
@@ -465,7 +466,7 @@ public struct YapSplatBuilder: Sendable {
                 let confVal: UInt8 = confidence?[cRow + x] ?? 2
                 if confidence != nil, confVal < minConfidence { continue }
                 let z = depth[dRow + x]
-                guard z.isFinite, z >= 0.25, z <= 5.00 else { continue }
+                guard z.isFinite, z >= 0.25, z <= 4.60 else { continue }
 
                 let zL = depth[dRow + x - 1]
                 let zR = depth[dRow + x + 1]
@@ -473,10 +474,10 @@ public struct YapSplatBuilder: Sendable {
                 let zD = depth[dRowDn + x]
                 guard zL.isFinite, zR.isFinite, zU.isFinite, zD.isFinite else { continue }
 
-                // Reject true depth discontinuities (silhouette steps via 2nd-derivative curvature & hard jumps)
-                // while preserving flat walls viewed at oblique angles so walls never turn into black holes.
-                let curvLimit = max(0.035, 0.020 * z)
-                let jumpLimit = max(0.14, 0.075 * z)
+                // Reject depth discontinuities (silhouette steps via 2nd-derivative curvature & hard jumps)
+                // while preserving flat walls viewed at oblique angles.
+                let curvLimit = max(0.030, 0.018 * z)
+                let jumpLimit = max(0.11, 0.065 * z)
                 let lapX = abs(0.5 * (zL + zR) - z)
                 let lapY = abs(0.5 * (zU + zD) - z)
                 if lapX > curvLimit || lapY > curvLimit || abs(zR - z) > jumpLimit || abs(zL - z) > jumpLimit || abs(zU - z) > jumpLimit || abs(zD - z) > jumpLimit {
@@ -504,33 +505,16 @@ public struct YapSplatBuilder: Sendable {
                     nWorld = -nWorld
                     cosIncidence = -cosIncidence
                 }
-                // Drop extreme grazing angles where depth noise stretches across the wall.
-                guard cosIncidence >= 0.18 else { continue }
+                // Drop grazing angles where depth noise stretches across the wall.
+                guard cosIncidence >= 0.22 else { continue }
 
-                let confScale: Float = confVal >= 2 ? 1.0 : 0.45
-                let baseWeight = (1.0 / max(0.25, z * z)) * max(0.25, cosIncidence) * confScale
+                let confScale: Float = confVal >= 2 ? 1.0 : 0.40
+                let baseWeight = (1.0 / max(0.25, z * z)) * cosIncidence * confScale
                 // Strongly prefer close, head-on views for crisp color without far/grazing washout.
                 let viewQuality = cosIncidence / max(0.35, z)
-                let q2 = viewQuality * viewQuality
-                let colorWeight = q2 * q2 * confScale
-                let smoothCurv = max(0.015, 0.010 * z)
-                if lapX < smoothCurv && lapY < smoothCurv && z <= 4.0 {
-                    // Smooth surface patch: 2x2 sub-pixel RGB supersampling anchored to local tangent plane.
-                    let gradX = (zR - zL) * 0.5
-                    let gradY = (zD - zU) * 0.5
-                    let subOffsets: [(Float, Float)] = [(-0.26, -0.26), (0.26, -0.26), (-0.26, 0.26), (0.26, 0.26)]
-                    for (ox, oy) in subOffsets {
-                        let sz = z + gradX * ox + gradY * oy
-                        let sx = fxPos + ox
-                        let sy = fyPos + oy
-                        let spWorld = camPos + rotMat * unprojectCam(sx, sy, sz)
-                        let rgb = sampleRGB(depthX: sx, depthY: sy)
-                        out.append(Sample(position: spWorld, normal: nWorld, rgb: rgb, weight: baseWeight, colorWeight: colorWeight))
-                    }
-                } else {
-                    let rgb = sampleRGB(depthX: fxPos, depthY: fyPos)
-                    out.append(Sample(position: pWorld, normal: nWorld, rgb: rgb, weight: baseWeight, colorWeight: colorWeight))
-                }
+                let colorWeight = viewQuality * viewQuality * viewQuality * confScale
+                let rgb = sampleRGB(depthX: fxPos, depthY: fyPos)
+                out.append(Sample(position: pWorld, normal: nWorld, rgb: rgb, weight: baseWeight, colorWeight: colorWeight))
             }
         }
         return out
@@ -562,6 +546,14 @@ public struct YapSplatBuilder: Sendable {
                 )
             }
             var voxel = voxels[key] ?? Voxel()
+            if voxel.weight > 0 {
+                let existingLen = simd_length(voxel.sumNormal)
+                if existingLen > 1e-5 {
+                    let existingN = voxel.sumNormal / existingLen
+                    // Prevent back/front wall bleed when thin partitions share a voxel.
+                    if simd_dot(existingN, s.normal) < 0.15 { continue }
+                }
+            }
             let w = s.weight
             let cw = s.colorWeight > 0 && s.colorWeight.isFinite ? s.colorWeight : w
             voxel.sumPos += s.position * w
@@ -569,6 +561,10 @@ public struct YapSplatBuilder: Sendable {
             voxel.sumColor += s.rgb * cw
             voxel.weight += w
             voxel.colorWeight += cw
+            if cw > voxel.bestColorWeight {
+                voxel.bestColorWeight = cw
+                voxel.bestColor = s.rgb
+            }
             if voxel.hits < UInt16.max { voxel.hits &+= 1 }
             voxels[key] = voxel
         }
@@ -576,7 +572,7 @@ public struct YapSplatBuilder: Sendable {
 
     /// Adaptively coarsens the voxel grid when full so long scans never silently drop newly walked rooms or walls.
     private mutating func coarsen() {
-        let nextSize = min(voxelSize * 1.22, 0.12)
+        let nextSize = min(voxelSize * 1.18, 0.12)
         guard nextSize > voxelSize else { return }
         voxelSize = nextSize
         let inv = 1.0 / nextSize
@@ -590,11 +586,28 @@ public struct YapSplatBuilder: Sendable {
                 z: Int32(floor(p.z * inv))
             )
             var dst = merged[k] ?? Voxel()
+            if dst.weight > 0 {
+                let dstLen = simd_length(dst.sumNormal)
+                let vLen = simd_length(v.sumNormal)
+                if dstLen > 1e-5, vLen > 1e-5 {
+                    let dstN = dst.sumNormal / dstLen
+                    let vN = v.sumNormal / vLen
+                    // Prevent opposing sides of thin partitions from blending during coarsening.
+                    if simd_dot(dstN, vN) < 0.15 {
+                        if v.weight > dst.weight { merged[k] = v }
+                        continue
+                    }
+                }
+            }
             dst.sumPos += v.sumPos
             dst.sumNormal += v.sumNormal
             dst.sumColor += v.sumColor
             dst.weight += v.weight
             dst.colorWeight += v.colorWeight
+            if v.bestColorWeight > dst.bestColorWeight {
+                dst.bestColorWeight = v.bestColorWeight
+                dst.bestColor = v.bestColor
+            }
             let sumHits = Int(dst.hits) + Int(v.hits)
             dst.hits = UInt16(min(sumHits, Int(UInt16.max)))
             merged[k] = dst
@@ -618,7 +631,7 @@ public struct YapSplatBuilder: Sendable {
         opacities.reserveCapacity(n)
         colors.reserveCapacity(n)
 
-        let logTangent = log(voxelSize * 1.15)
+        let logTangent = log(voxelSize * 0.95)
         let logNormal = log(voxelSize * 0.18)
         let invC0 = 1.0 / YapSplatCloud.shC0
         let scaleVec = SIMD3<Float>(logTangent, logTangent, logNormal)
@@ -628,7 +641,10 @@ public struct YapSplatBuilder: Sendable {
             let invW = 1.0 / voxel.weight
             let pArk = voxel.sumPos * invW
             let invCW = voxel.colorWeight > 0 ? (1.0 / voxel.colorWeight) : invW
-            let rgb = simd_clamp(voxel.sumColor * invCW, SIMD3<Float>(repeating: 0), SIMD3<Float>(repeating: 1))
+            let avgRGB = voxel.sumColor * invCW
+            // Blend 60% sharpest head-on view + 40% weighted average to stay crisp without seam artifacts.
+            let blended = voxel.bestColorWeight > 0 ? (0.60 * voxel.bestColor + 0.40 * avgRGB) : avgRGB
+            let rgb = simd_clamp(blended, SIMD3<Float>(repeating: 0), SIMD3<Float>(repeating: 1))
             let rawN = voxel.sumNormal
             let nLen = simd_length(rawN)
             let nArk = nLen > 1e-5 ? (rawN / nLen) : SIMD3<Float>(0, 1, 0)
@@ -672,6 +688,8 @@ public enum YapScanCapture {
     public static let magic = Data("YSCN".utf8)
     public static let formatVersion: UInt32 = 1
     public static let maxFrames = 240
+    /// A frame takes about 700 bytes of it and a wall 150, so this is several times what `maxFrames` and a large flat need.
+    public static let maxManifestBytes = 1 << 20
 
     public struct FrameMeta: Codable, Equatable, Sendable {
         public let index: Int
@@ -861,7 +879,7 @@ public enum YapScanCapture {
             )
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
-            guard let manifestData = try? encoder.encode(manifest) else { return nil }
+            guard let manifestData = try? encoder.encode(manifest), manifestData.count <= YapScanCapture.maxManifestBytes else { return nil }
             var out = Data()
             out.reserveCapacity(12 + manifestData.count + offset)
             out.append(YapScanCapture.magic)
@@ -992,14 +1010,33 @@ public enum YapScanCapture {
         return (out as Data, outW, outH)
     }
 
+    /// Looks at how many frames there are without reading any of them.
+    private struct Header: Decodable {
+        let frameCount: Int
+        let frames: Int
+
+        private enum CodingKeys: String, CodingKey { case frameCount, frames }
+
+        init(from decoder: Decoder) throws {
+            let all = try decoder.container(keyedBy: CodingKeys.self)
+            frameCount = try all.decode(Int.self, forKey: .frameCount)
+            guard let count = try all.nestedUnkeyedContainer(forKey: .frames).count else { throw YapSpaces.Failure.malformed }
+            frames = count
+        }
+    }
+
     /// Decodes the JSON manifest and payload byte offset from a `.yapscan` binary bundle.
+    /// It may come from another device: a manifest longer than `maxManifestBytes` is not parsed, and one with more than
+    /// `maxFrames` frames, or with another number of them than it says, is turned away before its frames are read.
     public static func decode(_ data: Data) throws -> (manifest: Manifest, payloadOffset: Int) {
         guard data.count >= 12, data.prefix(4) == magic else { throw YapSpaces.Failure.malformed }
         let version: UInt32 = data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self).littleEndian }
         let manifestLen: UInt32 = data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 8, as: UInt32.self).littleEndian }
         let payloadOffset = 12 + Int(manifestLen)
-        guard version == formatVersion, payloadOffset <= data.count else { throw YapSpaces.Failure.malformed }
-        let manifest = try JSONDecoder().decode(Manifest.self, from: data[12..<payloadOffset])
+        guard version == formatVersion, manifestLen <= UInt32(maxManifestBytes), payloadOffset <= data.count else { throw YapSpaces.Failure.malformed }
+        let json = data[12..<payloadOffset], header = try JSONDecoder().decode(Header.self, from: json)
+        guard header.frames <= maxFrames, header.frameCount == header.frames else { throw YapSpaces.Failure.malformed }
+        let manifest = try JSONDecoder().decode(Manifest.self, from: json)
         return (manifest, payloadOffset)
     }
 }

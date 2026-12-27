@@ -22,27 +22,76 @@ enum JournalCLI {
         """
 
     /// Fail-closed Privacy Lock check for CLI reads: re-reads persisted config from disk.
-    /// Treats unreadable/corrupt config or explicit lock flags as locked.
+    /// Treats unreadable/corrupt/ambiguous config, or a lock flag that is anything but `false`, as locked.
+    /// What answers another device asks `isPersistedPrivacyLocked`, which does not take silence for an answer.
     static func isPrivacyLocked(
         configURL: URL = Paths.config,
         env: [String: String] = ProcessInfo.processInfo.environment
     ) -> Bool {
-        if let raw = env["YAP_PRIVACY_LOCK"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-           ["1", "true", "yes", "on"].contains(raw)
-        {
-            return true
+        if isLocked(by: env) { return true }
+        // A Mac on which no setting was ever changed has no file, and one written by hand may leave a switch out.
+        guard FileManager.default.fileExists(atPath: configURL.path) else { return false }
+        guard let saved = SavedLock.read(configURL) else { return true }
+        return saved.lock == .on || saved.vault == .on
+    }
+
+    /// For what answers a paired iPhone: open only when the file says so in as many words. The file is read anew each time.
+    ///
+    /// | saved in `config.json`                       | has to be                                          |
+    /// |----------------------------------------------|----------------------------------------------------|
+    /// | `ambientEncryptWithSecureEnclave`            | there, and `false`                                 |
+    /// | `privacyLockEnabled`, `privacyLocked`        | `false`, or not there: no Mac app has written them |
+    /// | `privacyMuted`                               | `false`, or not there: the running app has it      |
+    /// | `privacyMuteUntil`, `ambientPrivacyMuteUntil` | `null`, or not there                              |
+    ///
+    /// Everything else is a lock: no file, one that cannot be read, that has the same key twice, or that has something other
+    /// than `true` or `false` for a switch. Nobody is locked out by a missing file: iPhone Sync is off until it is switched on,
+    /// and that saves every setting this Mac has, the vault among them.
+    static func isPersistedPrivacyLocked(
+        configURL: URL = Paths.config,
+        env: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        guard !isLocked(by: env), let saved = SavedLock.read(configURL) else { return true }
+        return saved.vault != .off || saved.lock == .on || saved.mute == .on
+    }
+
+    private static func isLocked(by env: [String: String]) -> Bool {
+        let raw = env["YAP_PRIVACY_LOCK"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return raw.map(["1", "true", "yes", "on"].contains) ?? false
+    }
+
+    /// What `config.json` says about the locks.
+    private struct SavedLock: Decodable {
+        /// `on` for whatever is there and is not plainly off.
+        enum Word { case off, on, missing }
+        let vault, lock, mute: Word
+
+        private enum CodingKeys: String, CodingKey {
+            case ambientEncryptWithSecureEnclave, privacyLockEnabled, privacyLocked
+            case privacyMuted, privacyMuteUntil, ambientPrivacyMuteUntil
         }
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: configURL.path) else { return false }
-        guard let data = try? Data(contentsOf: configURL),
-              let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else {
-            // Fail closed when persisted settings cannot be read.
-            return true
+
+        /// Nil when it cannot be read, or can be read in more than one way.
+        static func read(_ url: URL) -> SavedLock? {
+            guard let data = try? Data(contentsOf: url), StrictJSON.hasOneReading(data) else { return nil }
+            return try? JSONDecoder().decode(SavedLock.self, from: data)
         }
-        if (raw["privacyLockEnabled"] as? Bool) == true { return true }
-        if (raw["ambientEncryptWithSecureEnclave"] as? Bool) == true { return true }
-        return false
+
+        init(from decoder: Decoder) throws {
+            let saved = try decoder.container(keyedBy: CodingKeys.self)
+            func word(_ keys: CodingKeys...) -> Word {
+                let there = keys.filter(saved.contains)
+                if there.isEmpty { return .missing }
+                return there.allSatisfy { (try? saved.decode(Bool.self, forKey: $0)) == false } ? .off : .on
+            }
+            vault = word(.ambientEncryptWithSecureEnclave)
+            lock = word(.privacyLockEnabled, .privacyLocked)
+            // Any end counts, past or not: nothing here says what it is written in.
+            let hasEnd = [CodingKeys.privacyMuteUntil, .ambientPrivacyMuteUntil].contains {
+                saved.contains($0) && (try? saved.decodeNil(forKey: $0)) != true
+            }
+            mute = hasEnd ? .on : word(.privacyMuted)
+        }
     }
 
     static func resolvedClock(env: [String: String] = ProcessInfo.processInfo.environment) -> (now: Date, calendar: Calendar) {

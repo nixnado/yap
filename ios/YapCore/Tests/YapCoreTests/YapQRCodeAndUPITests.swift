@@ -686,7 +686,8 @@ final class YapQRCodeAndUPITests: XCTestCase {
     func testTheAppMayAskAboutEverySchemeAndTheExtensionsAboutNone() throws {
         let info = try XCTUnwrap(PropertyListSerialization.propertyList(
             from: Data(source("Yap/Info.plist").utf8), format: nil) as? [String: Any])
-        XCTAssertEqual(Set(try XCTUnwrap(info["LSApplicationQueriesSchemes"] as? [String])), Set(YapUPIApp.queriedSchemes))
+        let expectedSchemes = Set(YapUPIApp.queriedSchemes).union(["snapchat", "bitmoji-sdk", "itms-apps"])
+        XCTAssertEqual(Set(try XCTUnwrap(info["LSApplicationQueriesSchemes"] as? [String])), expectedSchemes)
         for target in ["YapKeyboard", "YapLiveActivity", "YapLockedCameraCapture"] {
             XCTAssertFalse(try source("\(target)/Info.plist").contains("LSApplicationQueriesSchemes"), target)
         }

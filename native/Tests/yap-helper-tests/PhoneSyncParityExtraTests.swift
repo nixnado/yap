@@ -1,10 +1,11 @@
 import AVFoundation
 import Foundation
+import Metal
 import XCTest
 
 @testable import yap_helper
 
-/// The eight parity endpoints an iPhone asks of this Mac, with models of the test's own, and the
+/// The nine parity endpoints an iPhone asks of this Mac, with models of the test's own, and the
 /// parts of the live wiring that need no model.
 final class PhoneSyncParityExtraTests: XCTestCase {
     private var root: URL!
@@ -83,6 +84,11 @@ final class PhoneSyncParityExtraTests: XCTestCase {
             + Data(bytes(width) + bytes(height)) + Data([8, 6, 0, 0, 0]) + Data(count: 32)
     }
 
+    /// The least that is a `.yapscan`: its magic, version 1, and a manifest of two bytes. The iPhone's
+    /// tests hold the same bytes, and the same `ply`.
+    private static let yapscan = Data("YSCN".utf8) + little(1, 4) + little(2, 4) + Data("{}".utf8)
+    private static let ply = Data("ply\nformat binary_little_endian 1.0\nelement vertex 0\nend_header\n".utf8)
+
     private static let turns: [[String: Any]] = [
         ["id": "t1", "speaker": "Asha", "start": 0.0, "end": 4.0, "text": "we ship the pay wall friday"],
         ["id": "t2", "speaker": "Ben", "start": 4.0, "end": 9.0, "text": "I will write the notes"],
@@ -102,7 +108,18 @@ final class PhoneSyncParityExtraTests: XCTestCase {
         case .fireHook:
             return ["eventID": "e1", "event": "meetingEnded", "metadata": ["timestamp": now.timeIntervalSince1970]]
         case .agentPanels: return ["action": "list"]
+        // The one that is not JSON: see `validPayload`.
+        case .reconstructSpace: return [:]
         }
+    }
+
+    /// The same as the bytes that are sent: JSON, and a scan as it is.
+    private func validPayload(_ route: PhoneSyncParityExtraRoute) -> Data {
+        route == .reconstructSpace ? Self.yapscan : Self.json(validBody(route))
+    }
+
+    private static func json(_ body: [String: Any]) -> Data {
+        (try? JSONSerialization.data(withJSONObject: body)) ?? Data()
     }
 
     /// Everything works, everything is allowed.
@@ -139,6 +156,7 @@ final class PhoneSyncParityExtraTests: XCTestCase {
             ambient: { _ in [] }, meetings: { _ in [] }, saved: { _ in [] }, web: { _ in nil })
         host.updateVoiceprints = { _, merge in merge([]) }
         host.renderCover = { _ in Self.png() }
+        host.reconstructSpace = { _ in Self.ply }
         host.allowedHookEvents = { Set(PhoneSyncHookEvent.allCases) }
         host.fireHook = { _ in PhoneSyncHookCounts(triggered: 1, skipped: 0) }
         host.panels = PhoneSyncAgentPanelSource(
@@ -159,15 +177,21 @@ final class PhoneSyncParityExtraTests: XCTestCase {
         return host
     }
 
-    private func request(_ route: PhoneSyncParityExtraRoute, _ body: [String: Any]) -> PhoneSyncHTTPRequest {
-        PhoneSyncHTTPRequest(
-            method: "POST", path: route.rawValue, body: (try? JSONSerialization.data(withJSONObject: body)) ?? Data())
+    private func request(_ route: PhoneSyncParityExtraRoute, _ body: [String: Any]? = nil) -> PhoneSyncHTTPRequest {
+        PhoneSyncHTTPRequest(method: "POST", path: route.rawValue, body: body.map(Self.json) ?? validPayload(route))
     }
 
     private func send(
         _ route: PhoneSyncParityExtraRoute, _ body: [String: Any]? = nil, to handler: PhoneSyncParityHandler
     ) async -> PhoneSyncHTTPResponse {
-        await handler.respond(to: request(route, body ?? validBody(route)), device: device)
+        await handler.respond(to: request(route, body), device: device)
+    }
+
+    /// Sends `scan` as it is, and not as JSON.
+    private func reconstruct(_ scan: Data = yapscan, with handler: PhoneSyncParityHandler) async -> PhoneSyncHTTPResponse {
+        await handler.respond(
+            to: PhoneSyncHTTPRequest(method: "POST", path: PhoneSyncParityExtraRoute.reconstructSpace.rawValue, body: scan),
+            device: device)
     }
 
     private func code(_ response: PhoneSyncHTTPResponse) -> String? {
@@ -209,7 +233,7 @@ final class PhoneSyncParityExtraTests: XCTestCase {
     func testEveryEndpointRefusesTheUnpairedWebPagesAndOtherMethods() async {
         let handler = PhoneSyncParityHandler(host: openHost())
         for route in PhoneSyncParityExtraRoute.allCases {
-            var request = request(route, validBody(route))
+            var request = request(route)
             let unpaired = await handler.respond(to: request, device: nil)
             XCTAssertEqual(unpaired.status, 401)
             XCTAssertEqual(unpaired.headers["WWW-Authenticate"], "Bearer")
@@ -231,6 +255,10 @@ final class PhoneSyncParityExtraTests: XCTestCase {
         XCTAssertEqual(
             PhoneSyncParityExtraRoute.allCases.filter { !$0.worksOnlyOnWhatWasSent },
             [.search, .voiceprints, .fireHook, .agentPanels])
+        // The inside of a home, although the iPhone sent it.
+        XCTAssertEqual(
+            PhoneSyncParityExtraRoute.allCases.filter(\.stopsForPrivacyLock),
+            [.search, .voiceprints, .reconstructSpace, .fireHook, .agentPanels])
         for route in PhoneSyncParityExtraRoute.allCases {
             let touched = Box(false)
             var host = openHost()
@@ -238,13 +266,14 @@ final class PhoneSyncParityExtraTests: XCTestCase {
             host.fireHook = { _ in touched.value = true; return PhoneSyncHookCounts() }
             host.search.meetings = { _ in touched.value = true; return [] }
             host.panels.list = { _ in touched.value = true; return [] }
+            host.reconstructSpace = { _ in touched.value = true; return Self.ply }
             for (gate, expected) in [
                 (PhoneSyncParityGate(computeEnabled: true, vaultLocked: true, privacyLocked: false, hooksPaused: false), "vault_locked"),
                 (PhoneSyncParityGate(computeEnabled: true, vaultLocked: false, privacyLocked: true, hooksPaused: false), "privacy_locked"),
             ] {
                 host.gate = { gate }
                 let response = await send(route, to: PhoneSyncParityHandler(host: host))
-                if route.worksOnlyOnWhatWasSent {
+                if !route.stopsForPrivacyLock {
                     XCTAssertEqual(response.status, 200, "\(route.rawValue) \(expected)")
                 } else {
                     XCTAssertEqual(response.status, 403, route.rawValue)
@@ -280,7 +309,7 @@ final class PhoneSyncParityExtraTests: XCTestCase {
         let handler = PhoneSyncParityHandler(host: host)
         for route in PhoneSyncParityExtraRoute.allCases {
             let response = await send(route, to: handler)
-            XCTAssertEqual(code(response), route.worksOnlyOnWhatWasSent ? "disabled" : "vault_locked", route.rawValue)
+            XCTAssertEqual(code(response), route.stopsForPrivacyLock ? "vault_locked" : "disabled", route.rawValue)
         }
     }
 
@@ -344,7 +373,13 @@ final class PhoneSyncParityExtraTests: XCTestCase {
             .fireHook: ["eventID": "XSECRET", "event": "XSECRET", "command": "XSECRET"],
             .agentPanels: ["action": "run", "meetingID": "XSECRET", "panelID": "yap-brief", "turns": [turn]],
         ]
-        for route in PhoneSyncParityExtraRoute.allCases { _ = await send(route, bodies[route], to: handler) }
+        for route in PhoneSyncParityExtraRoute.allCases {
+            if route == .reconstructSpace {
+                _ = await reconstruct(Self.yapscan + Data("XSECRET".utf8), with: handler)
+            } else {
+                _ = await send(route, bodies[route], to: handler)
+            }
+        }
         XCTAssertEqual(lines.value.count, PhoneSyncParityExtraRoute.allCases.count)
         XCTAssertFalse(lines.value.joined().contains("XSECRET"))
         let shape = #"^phone sync: [a-z/-]+ \d{3} in \d+ms$"#
@@ -353,7 +388,8 @@ final class PhoneSyncParityExtraTests: XCTestCase {
 
     // MARK: The wire
 
-    /// What goes over the wire, request and answer, for every endpoint. The same text is in the
+    /// What goes over the wire, request and answer, for every endpoint that speaks JSON, which is all
+    /// but `/v1/compute/reconstruct-space` (`yapscan` in, `ply` out). The same text is in the
     /// tests of the other side: change one and the other has to change with it.
     private static let contract: [(path: String, request: String, answer: String)] = [
         ("/v1/compute/isolate-voice",
@@ -408,7 +444,10 @@ final class PhoneSyncParityExtraTests: XCTestCase {
         }
         host.search.web = { _ in .init(title: "Moon", passage: "A moon.", url: "https://en.wikipedia.org/wiki/Moon") }
         let handler = PhoneSyncParityHandler(host: host)
-        XCTAssertEqual(Set(Self.contract.map(\.path)), Set(PhoneSyncParityExtraRoute.allCases.map(\.rawValue)))
+        let binary = PhoneSyncParityExtraRoute.reconstructSpace.rawValue
+        XCTAssertEqual(binary, "/v1/compute/reconstruct-space")
+        XCTAssertEqual(
+            Set(Self.contract.map(\.path) + [binary]), Set(PhoneSyncParityExtraRoute.allCases.map(\.rawValue)))
         for known in Self.contract {
             let response = await handler.respond(
                 to: PhoneSyncHTTPRequest(method: "POST", path: known.path, body: Self.filled(known.request)), device: device)
@@ -417,13 +456,263 @@ final class PhoneSyncParityExtraTests: XCTestCase {
         }
     }
 
+    // MARK: A Space from a scan
+
+    func testAScanGoesInAndASplatComesOutAsTheyAre() async {
+        let asked = Box<[Data]>([])
+        var host = openHost()
+        host.reconstructSpace = { scan in
+            asked.change { $0.append(scan) }
+            return Self.ply
+        }
+        let response = await reconstruct(with: PhoneSyncParityHandler(host: host))
+        XCTAssertEqual(response.status, 200)
+        XCTAssertEqual(asked.value, [Self.yapscan], "every byte of it, and once")
+        XCTAssertEqual(response.body, Self.ply)
+        XCTAssertNil(try? JSONSerialization.jsonObject(with: response.body), "not JSON, and not base64 in JSON")
+        XCTAssertEqual(response.contentType, "application/octet-stream")
+        let head = String(decoding: response.serialized().dropLast(Self.ply.count), as: UTF8.self)
+        XCTAssertEqual(head.components(separatedBy: "Content-Type:").count, 2, "said once: \(head)")
+    }
+
+    func testOnlyAScanIsReconstructed() async {
+        let asked = Box(0)
+        var host = openHost()
+        host.reconstructSpace = { _ in
+            asked.change { $0 += 1 }
+            return Self.ply
+        }
+        let handler = PhoneSyncParityHandler(host: host)
+        let bad: [(String, Data)] = [
+            ("nothing", Data()), ("only the magic", Data("YSCN".utf8)), ("a byte short of a header", Self.yapscan.prefix(11)),
+            ("another magic", Data("YSCM".utf8) + Self.yapscan.dropFirst(4)), ("lower case", Data("yscn".utf8) + Self.yapscan.dropFirst(4)),
+            ("not at the start", Data(count: 1) + Self.yapscan), ("a splat", Self.ply),
+            ("a scan as JSON", Self.json(["yapscanBase64": Self.yapscan.base64EncodedString()])),
+            ("a scan as base64", Self.yapscan.base64EncodedData()),
+        ]
+        for (name, scan) in bad {
+            let response = await reconstruct(scan, with: handler)
+            XCTAssertEqual(response.status, 400, name)
+            XCTAssertEqual(code(response), "invalid", name)
+        }
+        XCTAssertEqual(asked.value, 0, "none of it reaches the GPU")
+        XCTAssertTrue(handler.jobs.isIdle)
+        let least = await reconstruct(Self.yapscan.prefix(12), with: handler)
+        XCTAssertEqual(least.status, 200, "a header is enough to be looked at")
+    }
+
+    func testWhatIsNotASplatIsNotSent() async {
+        let tooLarge = Data("ply\n".utf8) + Data(count: SpaceSplatTrainer.maxOutputPLYBytes - 3)
+        for (name, output) in [("nothing", Data()), ("a stub", Data("ply\n".utf8)), ("JSON", Data(#"{"plyBase64":"cGx5Cg=="}"#.utf8)), ("too large", tooLarge)] {
+            var host = openHost()
+            host.reconstructSpace = { _ in output }
+            let response = await reconstruct(with: PhoneSyncParityHandler(host: host))
+            XCTAssertEqual(response.status, 503, name)
+            XCTAssertEqual(code(response), "unavailable", name)
+        }
+    }
+
+    func testWhyAScanWasNotReconstructed() async {
+        let said: [(SpaceSplatTrainer.Failure, Int, String)] = [
+            (.invalidBundle, 400, "invalid"), (.tooFewFrames, 400, "invalid"), (.metalUnavailable, 503, "unavailable"),
+            (.cancelled, 503, "busy"), (.outputTooLarge, 413, "too_large"), (.timedOut, 503, "busy"),
+            (.notEnoughMemory, 503, "unavailable"), (.poorQuality, 503, "unavailable"), (.invalidConfig, 503, "unavailable"),
+        ]
+        for (failure, status, expected) in said {
+            var host = openHost()
+            host.reconstructSpace = { _ in throw failure }
+            let handler = PhoneSyncParityHandler(host: host)
+            let response = await reconstruct(with: handler)
+            XCTAssertEqual(response.status, status, "\(failure)")
+            XCTAssertEqual(code(response), expected, "\(failure)")
+            XCTAssertTrue(handler.jobs.isIdle, "\(failure)")
+        }
+    }
+
+    /// The real trainer, as far as it gets with a scan that has nothing in it.
+    func testTheTrainerRefusesAScanWithoutFrames() async throws {
+        try XCTSkipIf(MTLCreateSystemDefaultDevice() == nil, "no GPU here")
+        var host = openHost()
+        host.reconstructSpace = { try await PhoneSyncParityLive.reconstructSpace($0, isPrivacyLocked: { false }) }
+        let response = await reconstruct(with: PhoneSyncParityHandler(host: host))
+        XCTAssertEqual(response.status, 400)
+        XCTAssertEqual(code(response), "invalid")
+    }
+
+    /// Before, while and after: a lock on this Mac ends it, and the switch closes it too.
+    func testALockThatGoesOnWhileAScanIsWorkedOnEndsIt() async {
+        for (name, code, lock) in [
+            ("Privacy Lock", "privacy_locked", { $0.privacyLocked = true }), ("the vault", "vault_locked", { $0.vaultLocked = true }),
+            ("the switch", "disabled", { $0.computeEnabled = false }),
+        ] as [(String, String, (inout PhoneSyncParityGate) -> Void)] {
+            let gate = Box(PhoneSyncParityGate.open), asked = Box(0), stopped = Box(false), entered = Latch()
+            var host = openHost()
+            host.gate = { gate.value }
+            host.reconstructSpace = { _ in
+                asked.change { $0 += 1 }
+                await entered.open()
+                do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch {
+                    stopped.value = true
+                    throw error
+                }
+                return Self.ply
+            }
+            let handler = PhoneSyncParityHandler(host: host)
+            async let working = reconstruct(with: handler)
+            await entered.wait()
+            gate.change(lock)
+            let since = ContinuousClock.now
+            let response = await working
+            XCTAssertLessThan(since.duration(to: .now), .seconds(3), "\(name): at once")
+            XCTAssertEqual(response.status, 403, name)
+            XCTAssertEqual(self.code(response), code, name)
+            XCTAssertTrue(stopped.value, "\(name): the work is over when the iPhone hears of it")
+            XCTAssertTrue(handler.jobs.isIdle, name)
+            let next = await reconstruct(with: handler)
+            XCTAssertEqual(self.code(next), code, name)
+            XCTAssertEqual(asked.value, 1, "\(name): nothing is worked on")
+        }
+    }
+
+    /// The trainer may be done in the moment the lock goes on, or not listen.
+    func testALockKeepsASpaceThatIsAlreadyMade() async {
+        let gate = Box(PhoneSyncParityGate.open)
+        var host = openHost()
+        host.gate = { gate.value }
+        host.reconstructSpace = { _ in
+            gate.change { $0.privacyLocked = true }
+            return Self.ply
+        }
+        let response = await reconstruct(with: PhoneSyncParityHandler(host: host))
+        XCTAssertEqual(code(response), "privacy_locked")
+        XCTAssertNotEqual(response.body, Self.ply)
+    }
+
+    /// The lock goes on after the request was let in and before anything is worked on: nothing is begun.
+    func testALockThatGoesOnRightBeforeTheWorkKeepsItFromBeginning() async {
+        // While it waits for the slot.
+        let gate = Box(PhoneSyncParityGate.open), begun = Box(0)
+        var host = openHost()
+        host.gate = { gate.value }
+        host.isDictating = { gate.change { $0.privacyLocked = true }; return false }
+        host.reconstructSpace = { _ in begun.change { $0 += 1 }; return Self.ply }
+        let handler = PhoneSyncParityHandler(host: host), late = await reconstruct(with: handler)
+        XCTAssertEqual(late.status, 403)
+        XCTAssertEqual(code(late), "privacy_locked")
+        XCTAssertEqual(begun.value, 0)
+        XCTAssertTrue(handler.jobs.isIdle)
+
+        // At the very first look at the gate inside, and the lock is off again right after: that look still counts.
+        let asked = Box(0)
+        host = openHost()
+        host.gate = {
+            asked.change { $0 += 1 }
+            var now = PhoneSyncParityGate.open
+            now.privacyLocked = asked.value == 2
+            return now
+        }
+        host.reconstructSpace = { _ in begun.change { $0 += 1 }; return Self.ply }
+        let once = await reconstruct(with: PhoneSyncParityHandler(host: host))
+        XCTAssertEqual(code(once), "privacy_locked")
+        XCTAssertEqual(begun.value, 0)
+    }
+
+    /// On its own thread, right before the trainer: a scan that is none would be `invalidBundle` if it were looked at.
+    func testTheTrainerIsNotCalledWhileTheSavedLockIsOn() async {
+        for (isLocked, expected) in [(true, SpaceSplatTrainer.Failure.cancelled), (false, .invalidBundle)] {
+            do {
+                _ = try await PhoneSyncParityLive.reconstructSpace(Self.yapscan, isPrivacyLocked: { isLocked })
+                XCTFail("made of nothing")
+            } catch { XCTAssertEqual(error as? SpaceSplatTrainer.Failure, expected) }
+        }
+    }
+
+    /// What is saved is read each time, and only settings that say it is off are no lock.
+    func testSettingsThatCannotBeReadCloseTheRealGate() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("yap-gate-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let settings = folder.appendingPathComponent("config.json")
+        let hooks = HookEngine(
+            store: HookStore(url: folder.appendingPathComponent("hooks.json"), keyProvider: InMemoryHookKeyProvider()),
+            history: HookRunHistory(url: folder.appendingPathComponent("runs")), watchFilesystem: false)
+        var host = PhoneSyncParityHost.live(
+            gate: { .open }, compute: PhoneSyncComputeHost(), hookEngine: hooks, allowedHookEvents: { [] },
+            isPrivacyLocked: { JournalCLI.isPersistedPrivacyLocked(configURL: settings, env: [:]) })
+        host.isDictating = { false }
+        host.log = { _ in }
+        host.reconstructSpace = { _ in Self.ply }
+        let handler = PhoneSyncParityHandler(host: host)
+        let missing = await reconstruct(with: handler)
+        XCTAssertEqual(code(missing), "privacy_locked", "no file")
+        let off = #""ambientEncryptWithSecureEnclave":false"#
+        for (saved, status) in [
+            ("{\(off)}", 200), (#"{"ambientEncryptWithSecureEnclave":true}"#, 403), ("{}", 403), (#"{"privacyLockEnabled":false}"#, 403),
+            (#"{\#(off),"privacyLockEnabled":false}"#, 200), (#"{\#(off),"privacyLockEnabled":true}"#, 403), (#"{\#(off),\#(off)}"#, 403),
+            (#"{"ambientEncryptWithSecureEnclave":0}"#, 403), ("", 403), (#"{"privacyLockEnabled":"#, 403), ("[]", 403), ("{\(off)}", 200),
+        ] {
+            try Data(saved.utf8).write(to: settings)
+            let response = await reconstruct(with: handler)
+            XCTAssertEqual(response.status, status, saved)
+        }
+        // And that is what the app gets when it says nothing else.
+        let app = PhoneSyncParityHost.live(
+            gate: { .open }, compute: PhoneSyncComputeHost(), hookEngine: hooks, allowedHookEvents: { [] })
+        let now = await app.gate()
+        XCTAssertEqual(now.privacyLocked, JournalCLI.isPersistedPrivacyLocked())
+    }
+
+    func testASecondScanIsToldToComeBackAndThenIsTaken() async {
+        let entered = Latch(), finish = Latch()
+        var host = openHost()
+        host.reconstructSpace = { _ in
+            await entered.open()
+            await finish.wait()
+            return Self.ply
+        }
+        let handler = PhoneSyncParityHandler(host: host)
+        async let first = reconstruct(with: handler)
+        await entered.wait()
+        XCTAssertEqual(handler.jobs.current, .spaceReconstruct)
+        for route in [PhoneSyncParityExtraRoute.reconstructSpace, .isolateVoice] {
+            let second = await send(route, to: handler)
+            XCTAssertEqual(second.status, 503, route.rawValue)
+            XCTAssertEqual(code(second), "busy", route.rawValue)
+        }
+        await finish.open()
+        let done = await first
+        XCTAssertEqual(done.status, 200)
+        XCTAssertTrue(handler.jobs.isIdle)
+        let again = await reconstruct(with: handler)
+        XCTAssertEqual(again.status, 200)
+        XCTAssertEqual(again.body, Self.ply)
+    }
+
+    func testADictationStopsAScanBeingReconstructed() async {
+        let entered = Latch()
+        var host = openHost()
+        host.reconstructSpace = { _ in
+            await entered.open()
+            try await Task.sleep(nanoseconds: 60_000_000_000)
+            return Self.ply
+        }
+        let handler = PhoneSyncParityHandler(host: host)
+        async let working = reconstruct(with: handler)
+        await entered.wait()
+        XCTAssertEqual(handler.jobs.cancelAll(), 1)
+        let stopped = await working
+        XCTAssertEqual(stopped.status, 503)
+        XCTAssertEqual(code(stopped), "busy")
+        XCTAssertTrue(handler.jobs.isIdle)
+    }
+
     // MARK: The slot
 
     func testADictationOnThisMacComesFirst() async {
         var host = openHost()
         host.isDictating = { true }
         let handler = PhoneSyncParityHandler(host: host)
-        for route in [PhoneSyncParityExtraRoute.isolateVoice, .moodRibbon, .meetingIntel, .coverArt] {
+        for route in [PhoneSyncParityExtraRoute.isolateVoice, .moodRibbon, .meetingIntel, .coverArt, .reconstructSpace] {
             let response = await send(route, to: handler)
             XCTAssertEqual(code(response), "busy", route.rawValue)
         }

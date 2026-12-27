@@ -29,6 +29,9 @@ struct KeyboardSettingsView: View {
     @YapSettingsMotionReader private var motion
 
     @State private var isConfirmingDictionaryReset = false
+    @State private var recentForgetting = RecentForgetting.idle
+
+    private enum RecentForgetting { case idle, running, done, failed }
     @State private var isConfirmingSettingsReset = false
     /// The trail's shape and the canvas, in words: they are kept beside the preferences.
     @State private var canvasAndTrail = ""
@@ -570,6 +573,28 @@ struct KeyboardSettingsView: View {
 
     private var resetSection: some View {
         Section {
+            Button {
+                recentForgetting = .running
+                Task {
+                    let isGone = await model.forgetRecentTyping()
+                    recentForgetting = isGone ? .done : .failed
+                    if isGone { YapHaptics.success() }
+                }
+            } label: {
+                HStack {
+                    Text("Forget Last 15 Minutes")
+                    Spacer(minLength: 8)
+                    switch recentForgetting {
+                    case .idle: EmptyView()
+                    case .running: ProgressView()
+                    case .done: Text("Forgotten").foregroundStyle(.secondary)
+                    case .failed: Text("Try Again").foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .disabled(recentForgetting == .running)
+            .yapSettingRow("keyboard_forget_recent")
+
             Button("Reset Keyboard Dictionary", role: .destructive) {
                 isConfirmingDictionaryReset = true
             }
@@ -584,7 +609,7 @@ struct KeyboardSettingsView: View {
                     YapHaptics.success()
                 }
             } message: {
-                Text("Yap Keyboard forgets the words, sentences and follow-ups it has learned, the corrections you turned down, and which emoji you pinned, picked lately and use most, with their skin tones. Your settings, vocabulary and snippets stay.")
+                Text("Yap Keyboard forgets the words, names, sentences and follow-ups it has learned, how you write, the corrections you turned down, and which emoji you pinned, picked lately and use most, with their skin tones. Your settings, vocabulary and snippets stay.")
             }
 
             Button("Reset Keyboard Settings", role: .destructive) {
@@ -607,9 +632,12 @@ struct KeyboardSettingsView: View {
         } header: {
             Text("Reset")
         } footer: {
-            if let resetAt = prefs.dictionaryResetAt, prefs.dictionaryResetGeneration > 0 {
-                Text("Dictionary last reset \(resetAt.formatted(date: .abbreviated, time: .shortened)).")
-                    .accessibilityIdentifier("keyboard_reset_dictionary_status")
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Forget Last 15 Minutes takes back the words, sentences and style learned since then. To forget one word, hold it in the suggestions.")
+                if let resetAt = prefs.dictionaryResetAt, prefs.dictionaryResetGeneration > 0 {
+                    Text("Dictionary last reset \(resetAt.formatted(date: .abbreviated, time: .shortened)).")
+                        .accessibilityIdentifier("keyboard_reset_dictionary_status")
+                }
             }
         }
     }

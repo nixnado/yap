@@ -415,14 +415,14 @@ final class PassE3WiringTests: XCTestCase {
 
     private func ask(
         _ rig: (engine: PhoneSyncEngine, keys: E2EE.Keys, now: Date, token: String),
-        _ route: PhoneSyncParityExtraRoute, _ body: Data
+        _ route: PhoneSyncParityExtraRoute, _ body: Data, contentType: String = "application/json"
     ) async throws -> E2EE.Frame {
         let header = E2EE.Header(
             direction: .toMac, keys: rig.keys, salt: E2EE.randomBytes(16), instance: rig.engine.sealedWindow.instance,
             sequence: 1, timestamp: E2EE.milliseconds(rig.now))
         var context = E2EE.Context(method: "POST", target: route.rawValue)
         let sealed = try E2EE.seal(
-            E2EE.Frame(headers: ["content-type": "application/json"], body: body), header: header, context: context, keys: rig.keys)
+            E2EE.Frame(headers: ["content-type": contentType], body: body), header: header, context: context, keys: rig.keys)
         context.requestSalt = header.salt
         let request = PhoneSyncHTTPRequest(
             method: "POST", path: route.rawValue, headers: ["authorization": E2EE.Header.authorization(sealed.header)],
@@ -466,9 +466,58 @@ final class PassE3WiringTests: XCTestCase {
         XCTAssertEqual(over.status, 413)
     }
 
+    /// A `.yapscan` of exactly `bytes`, as far as anybody looks before it is worked on.
+    private static func yapscan(bytes: Int) -> Data {
+        Data("YSCN".utf8) + little(1, 4) + little(0, 4) + Data(repeating: 0xA5, count: bytes - 12)
+    }
+
+    func testAFullScanGoesThroughSealedBothWaysAsItIs() async throws {
+        let route = PhoneSyncParityExtraRoute.reconstructSpace, limit = route.maxBodyBytes
+        XCTAssertEqual(limit, 25 * 1024 * 1024)
+        XCTAssertEqual(limit, PhoneSyncParityHandler.maxSpaceScanBytes)
+        let scan = Self.yapscan(bytes: limit)
+        // As large on the way back as it can be.
+        let ply = Data("ply\n".utf8) + Data(repeating: 0x5A, count: SpaceSplatTrainer.maxOutputPLYBytes - 4)
+        var parity = PhoneSyncParityHost()
+        parity.gate = { .open }
+        parity.log = { _ in }
+        parity.reconstructSpace = { sent in
+            guard sent == scan else { throw PhoneSyncParityFailure.unavailable }
+            return ply
+        }
+        let rig = try rig(parity: parity)
+        let paired = PhoneSyncHTTPRequest(
+            method: "POST", path: route.rawValue, headers: ["authorization": "Bearer \(rig.token)"])
+        XCTAssertEqual(rig.engine.bodyLimit(for: paired), limit)
+
+        let frame = try await ask(rig, route, scan, contentType: "application/octet-stream")
+        XCTAssertEqual(frame.status, 200)
+        XCTAssertEqual(frame.headers["content-type"], "application/octet-stream")
+        XCTAssertTrue(frame.body == ply, "\(frame.body.count) bytes came back")
+
+        // One byte more is "too large", not an envelope that does not open.
+        let over = try await ask(rig, route, Self.yapscan(bytes: limit + 1), contentType: "application/octet-stream")
+        XCTAssertEqual(over.status, 413)
+        let wrong = try await ask(rig, route, Data("{}".utf8))
+        XCTAssertEqual(wrong.status, 400)
+        XCTAssertTrue(rig.engine.computeJobs.isIdle)
+    }
+
+    func testAScanIsServedOnlyThroughTheGateAndOnlyToAPairedIPhone() async throws {
+        let route = PhoneSyncParityExtraRoute.reconstructSpace
+        XCTAssertTrue(PhoneSyncParityExtraRoute.served.contains(route))
+        let rig = try rig(parity: PhoneSyncParityHost())
+        let closed = try await ask(rig, route, Self.yapscan(bytes: 64), contentType: "application/octet-stream")
+        XCTAssertEqual(closed.status, 403)
+        let stranger = PhoneSyncHTTPRequest(method: "POST", path: route.rawValue)
+        XCTAssertEqual(rig.engine.bodyLimit(for: stranger), PhoneSyncProtocol.maxBodyBytes)
+        XCTAssertEqual(rig.engine.refusalBeforeBody(for: stranger)?.status, 401)
+    }
+
     func testAMeetingsVoicesAreGivenAsLongAsTheIPhoneWaits() {
         func seconds(_ path: String) -> TimeInterval { YapPhoneSyncServer.responseTimeout(for: path) }
         XCTAssertEqual(seconds("/v1/compute/isolate-voice"), 600, "YapMacParityEndpoint.isolateVoice.timeout")
+        XCTAssertEqual(seconds("/v1/compute/reconstruct-space"), 240, "YapMacParityEndpoint.reconstructSpace.timeout")
         for path in [
             PhoneSyncParityExtraRoute.coverArt.rawValue, PhoneSyncComputeRoute.transcribe, PhoneSyncComputeRoute.polish,
             PhoneSyncComputeRoute.meetingTitle, PhoneSyncComputeRoute.streamChunk, PhoneSyncComputeRoute.streamFinish,
@@ -476,7 +525,7 @@ final class PassE3WiringTests: XCTestCase {
         ] {
             XCTAssertEqual(seconds(path), 120, path)
         }
-        for path in ["/v1/sync", "/v1/pair", "/v1/ping", "/v1/media", "/v1/compute/isolate-voice/", "/v1/compute/mood-ribbon"] {
+        for path in ["/v1/sync", "/v1/pair", "/v1/ping", "/v1/media", "/v1/compute/isolate-voice/", "/v1/compute/reconstruct-space/", "/v1/compute/mood-ribbon"] {
             XCTAssertEqual(seconds(path), 30, path)
         }
     }
@@ -496,6 +545,38 @@ final class PassE3WiringTests: XCTestCase {
             }
             throw PhoneSyncParityFailure.unavailable
         }
+        let clip = Self.wav(bytes: PhoneSyncProtocol.maxBodyBytes)
+        let body = Data(#"{"format":"wav","audioBase64":""#.utf8) + clip.base64EncodedData() + Data(#""}"#.utf8)
+        try await hangUp(on: .isolateVoice, sending: body, as: "application/json", parity: parity, began: began, stopped: stopped)
+    }
+
+    /// The work on a scan is told to stop as well. A stand-in does the work here: whether the real trainer
+    /// listens is not tested.
+    func testAnIPhoneThatHangsUpStopsTheWorkOnItsScan() async throws {
+        let began = expectation(description: "the work began")
+        let stopped = expectation(description: "the work was stopped")
+        var parity = PhoneSyncParityHost()
+        parity.gate = { .open }
+        parity.log = { _ in }
+        parity.reconstructSpace = { _ in
+            began.fulfill()
+            do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch {
+                stopped.fulfill()
+                throw error
+            }
+            throw PhoneSyncParityFailure.unavailable
+        }
+        try await hangUp(
+            on: .reconstructSpace, sending: Self.yapscan(bytes: PhoneSyncProtocol.maxBodyBytes + 1), as: "application/octet-stream",
+            parity: parity, began: began, stopped: stopped)
+    }
+
+    /// Sends `body` to a real server, hangs up once the work has begun, and waits until it has stopped
+    /// and there is room for the next one.
+    private func hangUp(
+        on route: PhoneSyncParityExtraRoute, sending body: Data, as contentType: String, parity: PhoneSyncParityHost,
+        began: XCTestExpectation, stopped: XCTestExpectation
+    ) async throws {
         let rig = try rig(parity: parity)
         let server = YapPhoneSyncServer(
             engine: rig.engine, preferredPort: 0, advertise: false, addresses: { PhoneSyncNetwork.Addresses() })
@@ -508,10 +589,8 @@ final class PassE3WiringTests: XCTestCase {
         }
         let port = try XCTUnwrap(bound.flatMap(NWEndpoint.Port.init(rawValue:)), "server did not start: \(server.status)")
 
-        let clip = Self.wav(bytes: PhoneSyncProtocol.maxBodyBytes)
-        let body = Data(#"{"format":"wav","audioBase64":""#.utf8) + clip.base64EncodedData() + Data(#""}"#.utf8)
-        let head = "POST \(PhoneSyncParityExtraRoute.isolateVoice.rawValue) HTTP/1.1\r\nHost: x\r\n"
-            + "Authorization: Bearer \(rig.token)\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\n\r\n"
+        let head = "POST \(route.rawValue) HTTP/1.1\r\nHost: x\r\n"
+            + "Authorization: Bearer \(rig.token)\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\n\r\n"
         // As the iPhone sends it: the whole request, and its side left open.
         let caller = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
         caller.start(queue: DispatchQueue(label: "yap.e3.caller"))

@@ -157,6 +157,7 @@ public final class YapKeyDeckSurfaceView: UIView {
         var returnKey: YapReturnKeyState
         var voicePhase: YapKeyboardVoicePhase
         var isControlOn: Bool
+        var isPrivateMode: Bool
     }
     /// How deep `apply` is nested: a key typed inside it comes back through `absorb`,
     /// which may have effects of its own. The deck is drawn once, when the outermost ends.
@@ -184,7 +185,8 @@ public final class YapKeyDeckSurfaceView: UIView {
             themeAppearance: session.settings.themeAppearance,
             blendsWithDock: session.settings.blendWithBottomDock,
             glideTrailColor: session.settings.glideTrailColor,
-            craft: session.settings.customization.craft
+            craft: session.settings.customization.craft,
+            isPrivateMode: session.isPrivateMode
         )
         super.init(frame: .zero)
 
@@ -320,7 +322,8 @@ public final class YapKeyDeckSurfaceView: UIView {
             layer: snapshot.layer,
             returnKey: snapshot.returnKey,
             voicePhase: session.voicePhase,
-            isControlOn: session.studio.control.state != .off
+            isControlOn: session.studio.control.state != .off,
+            isPrivateMode: session.isPrivateMode
         )
         // Fast path on every keystroke/move: avoid deep-comparing the full 30-key layout
         // snapshot when nothing marked the deck dirty and none of the drawn states changed.
@@ -357,6 +360,8 @@ public final class YapKeyDeckSurfaceView: UIView {
             renderState.spaceLegend = palette.craft.spacebar.legend(language: session.language)
             renderState.isControlOn = state.isControlOn
         }
+        // Whatever the bar has on it by now.
+        if state.isPrivateMode { renderState.spaceLegend = YapKeyboardTypingSession.privateLegend }
 
         if hadFullRender, let prev = previousDrawn, let prevSnap = previousSnapshot {
             if !geometryChanged {
@@ -364,7 +369,7 @@ public final class YapKeyDeckSurfaceView: UIView {
                     || state.isShiftHeld != prev.isShiftHeld
                     || state.isUppercase != prev.isUppercase
                 let voiceChanged = state.voicePhase != prev.voicePhase
-                if state.isControlOn != prev.isControlOn {
+                if state.isControlOn != prev.isControlOn || state.isPrivateMode != prev.isPrivateMode {
                     // Ctrl is on the deck only of someone who put it there: the whole is drawn.
                 } else if shiftChanged && !voiceChanged {
                     // Common 120Hz hot path: one-shot Shift arm/release updates ONLY Shift + letter labels.
@@ -432,7 +437,8 @@ public final class YapKeyDeckSurfaceView: UIView {
             glideTrailColor: trail.color,
             glideTrailStyle: trail.style,
             craft: craft,
-            isSafelit: session.studio.profile?.isSafelit ?? false
+            isSafelit: session.studio.profile?.isSafelit ?? false,
+            isPrivateMode: session.isPrivateMode
         )
         guard resolved != palette else { return }
         palette = resolved
@@ -1406,6 +1412,7 @@ public final class YapKeyDeckSurfaceView: UIView {
                     ? session.voicePhase.micKey.accessibilityLabel
                     : Self.accessibilityLabel(for: key, uppercase: arbiter.isUppercase)
                 element.accessibilityIdentifier = "yap_key_\(key.id.rawValue)"
+                if key.role == .space, session.isPrivateMode { element.accessibilityValue = "Private Mode" }
                 element.accessibilityTraits = key.isEnabled ? .keyboardKey : [.keyboardKey, .notEnabled]
                 return element
             }

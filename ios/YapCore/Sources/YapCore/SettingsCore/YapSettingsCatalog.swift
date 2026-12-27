@@ -253,7 +253,6 @@ public enum YapSettingsCatalog {
 
         studio("fieldProfiles", "Suit the Field", ["field fingerprints", "chat", "search", "send", "relaxed"], \.fields.returnKeyProfiles),
         studio("meetingNotes", "Meeting-Notes Profile", ["bullets", "timestamp", "notes"], \.fields.meetingNotesProfile),
-        studio("learningLamp", "Learning Indicator", ["privacy", "lamp", "light", "green dot", "brain"], \.fields.showsLearningLamp),
         studio("darkroom", "Darkroom Safelight", ["red", "night", "schedule", "dark"], \.fields.darkroom),
         studio("micShutter", "Close the Shutter with Privacy Lock", ["microphone", "mic cap"], \.fields.closesShutterWhenLocked),
 
@@ -532,6 +531,8 @@ public enum YapSettingsCatalog {
         .init(id: "keyboard.resetSettings", title: "Reset Keyboard Settings", keywords: ["defaults", "restore"],
               page: .keyboard, isDestructive: true),
         .init(id: "keyboard.sandbox", title: "Try Keyboard Sandbox", keywords: ["test", "practice"], page: .keyboard),
+        .init(id: "keyboard.forgetRecent", title: "Forget Last 15 Minutes",
+              keywords: ["forget", "words", "typed", "privacy", "undo learning", "recent"], page: .keyboard),
         .init(id: "keyboard.resetDictionary", title: "Reset Keyboard Dictionary",
               keywords: ["forget", "learned words", "clear"], page: .keyboard, isDestructive: true),
         .init(id: "dictation.translation", title: "Translate My Dictations",

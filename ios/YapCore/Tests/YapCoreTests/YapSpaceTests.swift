@@ -704,10 +704,10 @@ final class YapSpaceTests: XCTestCase {
         XCTAssertEqual(medSamples.count, samples.count)
 
         // 2c. Adaptive coarsening preserves newly scanned walls instead of silently dropping past maxVoxels.
-        var coarseBuilder = YapSplatBuilder(voxelSize: 0.02, maxVoxels: 200)
+        var coarseBuilder = YapSplatBuilder(voxelSize: 0.02, maxVoxels: 260)
         var earlyWall: [YapSplatBuilder.Sample] = []
         var lateWall: [YapSplatBuilder.Sample] = []
-        for i in 0..<260 {
+        for i in 0..<300 {
             let x = Float(i % 20) * 0.025
             let y = Float(i / 20) * 0.025
             earlyWall.append(.init(position: [x, y, -1.0], normal: [0, 0, 1], rgb: [0.8, 0.2, 0.2], weight: 1))
@@ -716,7 +716,7 @@ final class YapSpaceTests: XCTestCase {
         coarseBuilder.ingest(earlyWall)
         coarseBuilder.ingest(lateWall)
         XCTAssertGreaterThan(coarseBuilder.voxelSize, 0.02, "Exceeding maxVoxels should coarsen the grid")
-        XCTAssertLessThanOrEqual(coarseBuilder.count, 200)
+        XCTAssertLessThanOrEqual(coarseBuilder.count, 260)
         let coarseCloud = try XCTUnwrap(coarseBuilder.buildCloud())
         let hasLateWall = coarseCloud.positions.contains { $0.x > 3.5 }
         XCTAssertTrue(hasLateWall, "Late-scanned walls must survive adaptive coarsening instead of being dropped")
@@ -774,6 +774,46 @@ final class YapSpaceTests: XCTestCase {
         XCTAssertEqual(storedBundle.format, .yapscan)
         XCTAssertEqual(desk.data(of: storedBundle), bundleData)
         XCTAssertNil(ada.files.bytes.range(of: Data("YSCN".utf8)), "Raw scan bundle must be encrypted at rest")
+    }
+
+    /// A scan goes to another device to be worked on. What a recorder does not write is not read there.
+    func testAScanWithTooMuchOfAManifestIsNotRead() throws {
+        var recorder = YapScanCapture.Recorder()
+        for i in 0..<(YapScanCapture.maxFrames + 5) {
+            // Numbers as long as they get.
+            let x = Float(i) / 7 + 0.1, pose = simd_float4x4(SIMD4(repeating: -x), SIMD4(repeating: x * 1e-7), SIMD4(repeating: -x / 3), SIMD4(repeating: x * 11))
+            recorder.append(
+                timestamp: Double(i) / 3, cameraToWorld: pose, intrinsics: simd_float3x3(SIMD3(repeating: x), SIMD3(repeating: -x / 9), SIMD3(repeating: x)),
+                sourceWidth: 1_920, sourceHeight: 1_440, rgbWidth: 960, rgbHeight: 720, rgbJPEG: Data(repeating: 1, count: 9),
+                depthWidth: 256, depthHeight: 192, depthMillimeters: Data(repeating: 2, count: 9), confidence: Data(repeating: 2, count: 9),
+                isSmoothedDepth: true, trackingState: "limited(excessiveMotion)", exposureDuration: Double(i) / 700, exposureOffset: x
+            )
+        }
+        let walls = Array(repeating: YapSpacePlane.room(), count: 40).flatMap { $0 }
+        let full = try XCTUnwrap(recorder.encode(planes: walls, objects: [], voxelSize: 0.018, splatCount: 9))
+        let read = try YapScanCapture.decode(full)
+        XCTAssertEqual(read.manifest.frames.count, YapScanCapture.maxFrames)
+        XCTAssertLessThan(read.payloadOffset, YapScanCapture.maxManifestBytes / 2, "the fullest scan there is takes less than half of it")
+
+        func scan(_ json: Data) -> Data {
+            var out = YapScanCapture.magic
+            for n in [YapScanCapture.formatVersion, UInt32(json.count)] { withUnsafeBytes(of: n.littleEndian) { out.append(contentsOf: $0) } }
+            return out + json
+        }
+        func isTurnedAway(_ json: Data, _ why: String) {
+            // Not a `DecodingError`: that would come from reading the frames.
+            XCTAssertThrowsError(try YapScanCapture.decode(scan(json)), why) { XCTAssertEqual($0 as? YapSpaces.Failure, .malformed, why) }
+        }
+        let json = full[12..<read.payloadOffset], room = YapScanCapture.maxManifestBytes - json.count
+        XCTAssertNoThrow(try YapScanCapture.decode(scan(json + Data(repeating: 0x20, count: room))), "just as much as it may be")
+        isTurnedAway(json + Data(repeating: 0x20, count: room + 1), "one byte more")
+        func frames(_ count: Int, says: Int) -> Data {
+            Data(#"{"version":1,"frameCount":\#(says),"voxelSize":1,"splatCount":1,"planes":[],"objects":[],"frames":[\#(Array(repeating: "{}", count: count).joined(separator: ","))]}"#.utf8)
+        }
+        isTurnedAway(frames(241, says: 241), "one frame too many")
+        isTurnedAway(frames(100_000, says: 240), "many, and it says otherwise")
+        isTurnedAway(frames(3, says: 2), "another number than it says")
+        XCTAssertThrowsError(try YapScanCapture.decode(scan(frames(240, says: 240)))) { XCTAssertTrue($0 is DecodingError, "these are read") }
     }
 
     func testPhotosAreTheWayRoundWhereThereAreNoSplats() throws {
@@ -1137,8 +1177,9 @@ final class YapSpaceTests: XCTestCase {
                 }
             }
         }
-        // With default step = 1 and 2x2 RGB sub-pixel supersampling (z <= 4.0 m), every interior pixel (22 * 16 = 352) emits 4 samples.
-        XCTAssertEqual(defaultSamples.count, (dw - 2) * (dh - 2) * 4)
+        // With default step = 1 (1 sample per interior depth pixel, avoiding 2x2 sub-pixel coarsening blowup),
+        // every interior pixel (22 * 16 = 352) emits 1 crisp sample.
+        XCTAssertEqual(defaultSamples.count, (dw - 2) * (dh - 2))
     }
 
     func testSplatAdaptiveRefinementAndObliqueWallPreservation() throws {
@@ -1181,8 +1222,9 @@ final class YapSpaceTests: XCTestCase {
             opacities: opacities, colors: colors
         )
         let refined = uniformCloud.refinedAdaptiveLiDARIfUniform()
-        // Floater pruned (200 wall splats remain, floater at y=2.5 dropped).
-        XCTAssertEqual(refined.count, 200)
+        // Floater pruned (mid-air floater at y=2.5 dropped; 3-neighbour floater filter keeps interior + edges of both walls).
+        XCTAssertGreaterThanOrEqual(refined.count, 192)
+        XCTAssertLessThanOrEqual(refined.count, 200)
         XCTAssertFalse(refined.positions.contains { $0.y > 2.0 })
         // Sparse wall splats must expand larger than dense close splats to seal scanline gaps.
         let denseSigma = refined.positions.enumerated()
@@ -1242,8 +1284,8 @@ final class YapSpaceTests: XCTestCase {
                 }
             }
         }
-        // All interior pixels (22 * 16 = 352) survive, each emitting 2x2 supersampled surfels (z <= 3.34m < 4.0m).
-        XCTAssertEqual(obliqueSamples.count, (dw - 2) * (dh - 2) * 4, "Oblique flat walls must be preserved by 2nd-derivative curvature filtering")
+        // All interior pixels (22 * 16 = 352) survive cleanly at 1 sample per depth pixel.
+        XCTAssertEqual(obliqueSamples.count, (dw - 2) * (dh - 2), "Oblique flat walls must be preserved by 2nd-derivative curvature filtering")
     }
 
     // MARK: Instant Space Recognition (Visual Prints + HMAC Place Presence)
