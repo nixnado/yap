@@ -456,6 +456,8 @@ struct Config: Codable, Equatable {
     var ambientWebEngine: AmbientWebEngine = .duckDuckGo
     /// Optional extra comma-separated wake names for Ambient name-call alerts (in addition to your Voice ID name).
     var ambientAlertNames = ""
+    /// How this Mac's recognizer misspells the names above, learned from hearing each said three times.
+    var ambientNameAliases = NamePhoneticAliases()
     /// Automatically extract spoken commitments ("I'll send…", "Remind me to…") into Home → Open Loops.
     var ambientExtractOpenLoops = true
     /// Opt-in rolling 15-minute local transcript at `~/.yap/ambient/recent.md` for coding agents (scrubbed on Privacy Mute / Forget).
@@ -645,6 +647,7 @@ struct Config: Codable, Equatable {
         ambientAlertNames = String(
             decode(String.self, forKey: .ambientAlertNames, default: ambientAlertNames)
                 .trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
+        ambientNameAliases = decode(NamePhoneticAliases.self, forKey: .ambientNameAliases, default: ambientNameAliases)
         ambientExtractOpenLoops = decode(
             Bool.self, forKey: .ambientExtractOpenLoops, default: ambientExtractOpenLoops)
         ambientAgentContext = decode(

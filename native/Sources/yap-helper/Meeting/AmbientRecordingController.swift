@@ -483,6 +483,7 @@ final class AmbientRecordingController: @unchecked Sendable {
         let extractOpenLoops: Bool
         let agentContext: Bool
         let extraAlertNames: [String]
+        let nameAliases: NamePhoneticAliases
         let requestEarlyTitle: Bool
         let encryptWithVault: Bool
         /// This commit is the one that gave the episode its session identifier.
@@ -537,6 +538,24 @@ final class AmbientRecordingController: @unchecked Sendable {
     }
 
     private let roomAwareness = AmbientRoomAwareness()
+
+    /// What is being said in the room, half a second later: every live window that was read, for
+    /// everybody who wants to know. Published on `workQueue`, so whoever hears it must not wait there.
+    let livePerception = LivePerceptionBus()
+    /// workQueue: the last moments of the microphone. See `scanLiveLocked`.
+    private var liveScan = LiveSpeechScan()
+    private let liveReader = AmbientLiveReader()
+    private var liveReadStartedAt: TimeInterval = 0
+    /// Longer than the worker takes to load. One that has not answered by then never will.
+    private static let liveReadLimitSeconds: TimeInterval = 60
+    /// Name calls on the live window.
+    private var liveNameCalls: LivePerceptionBus.Subscription?
+    private var liveNames: (own: [String], others: Set<String>, readAt: Date)?
+    /// Test seam: hears a live window in place of the worker (called on a background queue).
+    var liveTranscriberOverride: (@Sendable (LiveSpeechProbe) -> String?)?
+    /// What is saved, read afresh: a lock set by anybody else counts at once, and one that cannot be
+    /// read is on. A test says for itself, and is not told what this Mac is set to.
+    var isPrivacyLockedNow: () -> Bool
     private var recentIdleSoundCues: [RecentIdleSoundCue] = []
     private var capturingStartedAt: Date?
     private var lastSealedSessionId: String?
@@ -608,7 +627,10 @@ final class AmbientRecordingController: @unchecked Sendable {
         dictationLock.unlock()
         guard changed else { return }
         halCapture?.setDictationYield(active)
+        liveReader.setInterrupted(active)
         if active {
+            // What is in the live window is not read after it either, and nor is what was being read.
+            workQueue.async { [self] in liveScan.setPaused(true, for: .dictation) }
             suspendWorkerForDictation()
         } else {
             resumeWorker(reason: "dictation ended")
@@ -723,6 +745,7 @@ final class AmbientRecordingController: @unchecked Sendable {
         mutedPeerRegistry: AmbientMutedPeerRegistry = AmbientMutedPeerRegistry()
     ) {
         self.hardwareEnabled = hardwareEnabled
+        self.isPrivacyLockedNow = hardwareEnabled ? { JournalCLI.isPrivacyLocked() } : { false }
         self.finalizeQueueOverride = finalizeQueue
         self.storage = Self.testSafeStorage(storage)
         self.mutedPeerRegistry = mutedPeerRegistry
@@ -735,7 +758,10 @@ final class AmbientRecordingController: @unchecked Sendable {
         }
         mutedPeerRegistry.onMutedPeersChanged = { [weak self] names in
             guard let self else { return }
-            self.workQueue.async { self.publishSnapshotLocked() }
+            self.workQueue.async {
+                self.updateLivePausesLocked()
+                self.publishSnapshotLocked()
+            }
             let cb = self.onMutedPeersChanged
             DispatchQueue.main.async { cb?(names) }
         }
@@ -786,6 +812,7 @@ final class AmbientRecordingController: @unchecked Sendable {
             micCapture?.stop()
             micCapture = nil
             stopSystemTapLocked()
+            liveReader.end()
             if hardwareEnabled { router.stopMonitoring() }
             terminateWorkerLocked(reason: "quit")
         }
@@ -814,6 +841,8 @@ final class AmbientRecordingController: @unchecked Sendable {
             if !newConfig.ambientRoomAlerts || !isEnabled {
                 roomAwareness.reset()
             }
+            liveNames = nil
+            updateLiveNameCallsLocked()
             evaluateResourceTierLocked()
             if isEnabled && !wasEnabled {
                 startLocked()
@@ -891,11 +920,11 @@ final class AmbientRecordingController: @unchecked Sendable {
         }
     }
 
-    /// Kills `ambient-finalize` workers orphaned by a crashed daemon (re-parented to launchd),
+    /// Kills `ambient-finalize` and `meeting-preview` workers orphaned by a crashed daemon (re-parented to launchd),
     /// including ones left `SIGSTOP`ped mid-dictation: `SIGCONT` first so `SIGTERM` is delivered.
     static func sweepOrphanedFinalizeWorkers() {
         let ownName = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0]).lastPathComponent
-        guard let out = runCapturing("/usr/bin/pgrep", ["-P", "1", "-f", "ambient-finalize --idle-ttl"]) else { return }
+        guard let out = runCapturing("/usr/bin/pgrep", ["-P", "1", "-f", "ambient-finalize --idle-ttl|meeting-preview"]) else { return }
         let me = getpid()
         for pid in out.split(whereSeparator: \.isNewline).compactMap({ Int32($0.trimmingCharacters(in: .whitespaces)) })
         where pid != me {
@@ -905,7 +934,7 @@ final class AmbientRecordingController: @unchecked Sendable {
             else { continue }
             kill(pid, SIGCONT)
             kill(pid, SIGTERM)
-            Log.info("ambient: terminated orphaned finalizer worker \(pid)")
+            Log.info("ambient: terminated orphaned worker \(pid)")
         }
     }
 
@@ -1260,6 +1289,7 @@ final class AmbientRecordingController: @unchecked Sendable {
             }
             if let ep = activeEpisode, ep.sessionId == id {
                 stateMachine.scrubInMemoryBuffers()
+                liveScan.clear()
                 stateMachine.breakEpisode()
                 capturingStartedAt = nil
                 activeEpisode = nil
@@ -1410,11 +1440,17 @@ final class AmbientRecordingController: @unchecked Sendable {
 
     /// Somebody's beacon is being read. Capture goes on in memory.
     func holdWindow() {
-        workQueue.async { [self] in ghostHolding = true }
+        workQueue.async { [self] in
+            ghostHolding = true
+            updateLivePausesLocked()
+        }
     }
 
     func releaseWindow() {
-        workQueue.async { [self] in ghostHolding = false }
+        workQueue.async { [self] in
+            ghostHolding = false
+            updateLivePausesLocked()
+        }
     }
 
     /// Takes back what this Mac heard from `cutoff` on, whoever said it, and closes the microphone.
@@ -1596,6 +1632,7 @@ final class AmbientRecordingController: @unchecked Sendable {
             onAssistantReset?()
             // 1. Scrub RAM pre-roll & active buffers immediately.
             stateMachine.scrubInMemoryBuffers()
+            liveScan.clear()
             stateMachine.breakEpisode()
             roomAwareness.reset()
             recentIdleSoundCues.removeAll()
@@ -2261,6 +2298,8 @@ final class AmbientRecordingController: @unchecked Sendable {
     /// then always split (`breakEpisode`) so Mute / Sleep / a manual meeting close it cleanly.
     private func teardownCaptureLocked(flushOpenSlice: Bool) {
         onAssistantReset?()
+        liveScan.clear()
+        liveReader.end()
         // What the room sounded like goes with the capture.
         gateMic.voice = PersonalVoiceFloorStore.shared.load()
         drainTimer?.cancel()
@@ -2294,6 +2333,7 @@ final class AmbientRecordingController: @unchecked Sendable {
     /// checks demand-gated system audio tap, resource tier, episode idle close, CED idle unload,
     /// recent.md expiry, and HAL callback health with minimal energy impact (~0.1 wakeups/s).
     private func startHousekeepingTimerLocked() {
+        warmLiveReaderLocked()
         guard housekeepingTimer == nil else { return }
         let timer = DispatchSource.makeTimerSource(queue: workQueue)
         timer.schedule(deadline: .now() + .seconds(10), repeating: .seconds(10), leeway: .seconds(3))
@@ -2310,6 +2350,16 @@ final class AmbientRecordingController: @unchecked Sendable {
         evaluateResourceTierLocked()
         notePresenceLocked()
         roomAwareness.unloadModelIfIdle()
+        liveReader.endIfIdle(onACPower: currentOnACPower)
+        if liveScan.isReading, !isDictationOrTTSActive,
+           ProcessInfo.processInfo.systemUptime - liveReadStartedAt > Self.liveReadLimitSeconds
+        {
+            Log.info("ambient: the live reader did not answer; starting another")
+            liveReader.end()
+        }
+        // The model may have come since, and power as well.
+        if liveNameCalls == nil { updateLiveNameCallsLocked() }
+        if currentOnACPower { warmLiveReaderLocked() }
 
         if stateMachine.state == .idle, activeEpisode != nil,
            let quiet = stateMachine.secondsSinceLastSeal
@@ -2381,6 +2431,7 @@ final class AmbientRecordingController: @unchecked Sendable {
             halGateOpen = open
             if skippedRaw > 0, micSR > 0, stateMachine.state == .idle {
                 stateMachine.advanceIdleSilence(seconds: Double(skippedRaw) / micSR)
+                liveScan.noteGap()
                 recentIdleSoundCues.removeAll()
                 if activeEpisode != nil,
                    let quiet = stateMachine.secondsSinceLastSeal,
@@ -2542,6 +2593,8 @@ final class AmbientRecordingController: @unchecked Sendable {
             capturingStartedAt = Date()
             publishSnapshotLocked()
         }
+        scanLiveLocked(micChunk, isSpeech: micSpeech, isDictating: suppressOnset)
+
         // Stamp live room sound alerts with exact episode-clock timestamps ONLY when this chunk is
         // actually inside an active/sealed slice (never binding an unspooled quiet-gap alert to a
         // previous episode).
@@ -2719,15 +2772,138 @@ final class AmbientRecordingController: @unchecked Sendable {
         return ep
     }
 
+    // MARK: - The Live Window
+
+    /// Why nothing is read live right now.
+    ///
+    /// `ghostHeld`, a mute and the rest close the microphone, and are named all the same: what was being
+    /// read when they came has to go as well.
+    private func livePausesLocked(isDictating: Bool) -> Set<LiveSpeechScan.Pause> {
+        var pauses: Set<LiveSpeechScan.Pause> = []
+        if isDictating || isDictationOrTTSActive { pauses.insert(.dictation) }
+        if ghostHolding || ghostHeld { pauses.insert(.ghost) }
+        if !mutedPeerRegistry.activeMutedPeers().isEmpty { pauses.insert(.mutedPeer) }
+        if tapCaptureStorage != nil || otherAppOutputtingAudio { pauses.insert(.systemAudio) }
+        if currentTier == .deferred { pauses.insert(.power) }
+        if !isEnabled || pausedForManualMeeting || isSleeping || isPrivacyMutedOrAboutToBe || isForgetting {
+            pauses.insert(.closed)
+        }
+        return pauses
+    }
+
+    private func updateLivePausesLocked() {
+        liveScan.setPauses(livePausesLocked(isDictating: false))
+    }
+
+    /// One chunk of the microphone through the live window: read about twice a second while somebody
+    /// talks, and once more when they pause. A slice is only read when it is sealed, 40 seconds to 12
+    /// minutes later, and never if there was less than 1.2 seconds of speech in it.
+    private func scanLiveLocked(_ chunk: [Float], isSpeech: Bool, isDictating: Bool) {
+        guard livePerception.hasSubscribers else {
+            if liveScan.bufferedSampleCount > 0 { liveScan.clear() }
+            return
+        }
+        liveScan.setPauses(livePausesLocked(isDictating: isDictating))
+        liveScan.append(
+            chunk, isSpeech: isSpeech, endingAt: Date(), streamEnd: Double(stateMachine.currentCursorSamples) / 16_000)
+        readLiveLocked()
+    }
+
+    private func readLiveLocked() {
+        guard livePerception.hasSubscribers, let probe = liveScan.nextProbe() else { return }
+        let startedAt = ProcessInfo.processInfo.systemUptime
+        liveReadStartedAt = startedAt
+        let done: @Sendable (String?) -> Void = { [weak self] text in
+            let seconds = ProcessInfo.processInfo.systemUptime - startedAt
+            self?.workQueue.async { [weak self] in self?.finishLiveLocked(probe, text: text, took: seconds) }
+        }
+        if let liveTranscriberOverride {
+            DispatchQueue.global(qos: .userInitiated).async { done(liveTranscriberOverride(probe)) }
+        } else if hardwareEnabled {
+            liveReader.read(probe, completion: done)
+        } else {
+            _ = liveScan.finish(probe, text: nil)
+        }
+    }
+
+    private func finishLiveLocked(_ probe: LiveSpeechProbe, text: String?, took seconds: TimeInterval) {
+        // Looked at again: any of them may have come up while it was being read.
+        updateLivePausesLocked()
+        if let event = liveScan.finish(probe, text: text, took: seconds) { livePerception.publish(event) }
+        // Something may have been said and over meanwhile.
+        readLiveLocked()
+    }
+
+    /// The worker is only there for whoever listens, and only with a model that is on this Mac already.
+    private func warmLiveReaderLocked() {
+        guard hardwareEnabled, livePerception.hasSubscribers, AmbientLiveReader.isAvailable,
+              currentTier != .deferred, halCapture != nil || micCapture != nil else { return }
+        liveReader.prewarm()
+    }
+
+    private func updateLiveNameCallsLocked() {
+        let isWanted = isEnabled && config.ambientRoomAlerts
+            && (!hardwareEnabled || AmbientLiveReader.isAvailable)
+        if isWanted, liveNameCalls == nil {
+            liveNameCalls = livePerception.subscribe { [weak self] event in self?.alertToLiveNameCallLocked(in: event) }
+            warmLiveReaderLocked()
+        } else if !isWanted, let subscription = liveNameCalls {
+            livePerception.unsubscribe(subscription)
+            liveNameCalls = nil
+            if !livePerception.hasSubscribers {
+                liveScan.clear()
+                liveReader.end()
+            }
+        }
+    }
+
+    /// workQueue. The slice these words end up in is looked through as well, and says nothing again of
+    /// a call that was heard here.
+    private func alertToLiveNameCallLocked(in event: LiveSpeechWindowEvent) {
+        let names = liveAlertNamesLocked()
+        guard var alert = roomAwareness.liveNameCall(
+            in: event, targetNames: names.own, otherNames: names.others, learned: config.ambientNameAliases)
+        else { return }
+        // Locked, the alert says that somebody called and no more, and what was said does not stay in memory.
+        if vaultRequired || isPrivacyLockedNow() { liveScan.clear() }
+        // While a beacon could still turn up for what was just said, a slice waits before anything is made
+        // of it. A call cannot wait, so it is told without the words.
+        if ghostSettleSeconds > 0 { alert = alert.withoutSpeech }
+        guard stateMachine.state == .active, let ep = activeEpisode else {
+            emitAlertLocked(alert, sessionId: nil)
+            return
+        }
+        let start = Double(ep.startSample) / 16_000
+        alert.timestampSeconds = max(0, event.streamSpan.lowerBound - start)
+        alert.endSeconds = max(0, event.streamEnd - start)
+        if let cueId = emitAlertLocked(alert, sessionId: ep.sessionId), ep.sessionId == nil {
+            ep.pendingCueIds.append(cueId)
+        }
+    }
+
+    /// The names a finished slice is searched for. The voices are on disk, and looked up once a minute.
+    private func liveAlertNamesLocked(now: Date = Date()) -> (own: [String], others: Set<String>) {
+        if let liveNames, abs(now.timeIntervalSince(liveNames.readAt)) < 60 { return (liveNames.own, liveNames.others) }
+        let enrolled = resolveEnrolledVoiceprints()
+        let own = enrolled.filter { $0.isSelf == true }.map(\.name) + configuredAlertNamesLocked()
+        let others = Set(enrolled.filter { $0.isSelf != true }.map(\.name))
+        liveNames = (own, others, now)
+        return (own, others)
+    }
+
+    private func configuredAlertNamesLocked() -> [String] {
+        [config.resolvedCollabDisplayName, config.ambientAlertNames].filter { !$0.isEmpty }
+    }
+
     /// Fires the live HUD alert and persists a lightweight cue on the Ambient Timeline.
     /// Returns the persisted cue's ID so first-slice cues can backfill `sessionId` on commit.
     @discardableResult
     private func emitAlertLocked(_ alert: AmbientAlertEvent, sessionId: String?) -> String? {
-        // `cues.json` is never sealed: with the vault on it does not say who spoke or what was said.
-        let cues = AmbientTimelineStore.recordCue(
-            vaultRequired ? alert.withoutSpeech : alert, sessionId: sessionId, in: storage.cuesURL)
+        // `cues.json` is never sealed, and the alert is there for anybody to read: locked, neither says
+        // who spoke or what was said.
+        var alert = vaultRequired || (alert.kind == .nameCall && isPrivacyLockedNow()) ? alert.withoutSpeech : alert
+        let cues = AmbientTimelineStore.recordCue(alert, sessionId: sessionId, in: storage.cuesURL)
         let persistedId = cues.first?.id
-        var alert = alert
         if alert.sessionId == nil { alert.sessionId = sessionId }
         let alertCb = onAmbientAlert
         let cuesCb = onCuesUpdated
@@ -3500,10 +3676,6 @@ final class AmbientRecordingController: @unchecked Sendable {
         if requestEarlyTitle { ep.earlyTitleRequested = true }
 
         guard let persist = persistPlanLocked(ep, merges: merges) else { return nil }
-        var names: [String] = []
-        let fallbackName = config.resolvedCollabDisplayName
-        if !fallbackName.isEmpty { names.append(fallbackName) }
-        if !config.ambientAlertNames.isEmpty { names.append(config.ambientAlertNames) }
         let encrypt = vaultRequired
         return CommitPlan(
             episode: ep,
@@ -3518,7 +3690,8 @@ final class AmbientRecordingController: @unchecked Sendable {
             roomAlerts: config.ambientRoomAlerts,
             extractOpenLoops: config.ambientExtractOpenLoops && !encrypt,
             agentContext: config.ambientAgentContext && !encrypt,
-            extraAlertNames: names,
+            extraAlertNames: configuredAlertNamesLocked(),
+            nameAliases: config.ambientNameAliases,
             requestEarlyTitle: requestEarlyTitle && !encrypt,
             encryptWithVault: encrypt,
             isFirstMaterializedCommit: isFirstMaterializedCommit,
@@ -4200,7 +4373,9 @@ final class AmbientRecordingController: @unchecked Sendable {
             let nameAlerts = roomAwareness.nameCalls(
                 in: doc, targetNames: targetNames,
                 otherNames: Set(enrolled.filter { $0.isSelf != true }.map(\.name)),
-                since: job.slice.episodeRelativeStartSeconds)
+                learned: plan.nameAliases,
+                since: job.slice.episodeRelativeStartSeconds,
+                episodeStart: Double(ep.startSample) / 16_000)
             if !nameAlerts.isEmpty {
                 let sid = plan.sessionId
                 workQueue.async { [self] in

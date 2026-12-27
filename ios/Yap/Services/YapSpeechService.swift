@@ -1249,6 +1249,9 @@ final class YapSpeechService: NSObject, ObservableObject {
     private var ambientTask: Task<Void, Never>?
     /// Shut while it is being found out whether somebody in Ghost Mode is near.
     let ambientWindow = YapGhostGate()
+    /// What is being said around this iPhone, half a second later: every live window that was read,
+    /// for everybody who wants to know. Published on the main thread.
+    let livePerception = YapLivePerceptionBus()
     /// Whether anybody is listened for: only then is what was read a moment ago held on to.
     var keepsAmbientAudioForGhost = false {
         didSet { if !keepsAmbientAudioForGhost { recentlyRead.clear() } }
@@ -1753,6 +1756,7 @@ final class YapSpeechService: NSObject, ObservableObject {
         isPrivacyLocked = locked
         if locked { recentlyRead.lock() }
         if locked { pauseRead.purge() }
+        ambientBox.setLivePaused(locked, for: .privacyLock)
         updatePreRoll()
     }
 
@@ -1975,6 +1979,8 @@ final class YapSpeechService: NSObject, ObservableObject {
     func dropAmbientWindow(from cutoff: Date) -> [UUID] {
         ambientBox.dropWindow(from: cutoff)
         ambientWindow.set(false)
+        // From here on it is the capture itself that is paused.
+        setLiveWindowHeld(false)
         let gone = recentlyRead.take(from: cutoff)
         gone.again.forEach(ambientBox.readAgain)
         return gone.turns
@@ -1982,6 +1988,17 @@ final class YapSpeechService: NSObject, ObservableObject {
 
     func endAmbientWindow() {
         ambientBox.endWindow()
+    }
+
+    /// Wipes the last moments of audio that are kept for reading live.
+    func clearLiveWindow() {
+        ambientBox.clearLive()
+    }
+
+    /// While it is being found out whose beacon is near, nothing is read live either. What was said
+    /// meanwhile is not made up for: its utterance waits, and is read when it is known.
+    func setLiveWindowHeld(_ held: Bool) {
+        ambientBox.setLivePaused(held, for: .ghost)
     }
 
     /// Whether what began being said to Ambient Listening or a meeting at `date` is not to be kept.
@@ -2138,6 +2155,9 @@ final class YapSpeechService: NSObject, ObservableObject {
         pairedMacCompute?.refreshReadiness()
         noteAmbientStreamTarget(pairedMacCompute?.streamTargetName())
 
+        ambientBox.onLiveWindow(while: { [livePerception] in livePerception.hasSubscribers }) { [weak self] probe in
+            Task { @MainActor [weak self] in await self?.readLive(probe, preferredEngine: preferredEngine) }
+        }
         // Paused from the first buffer if it is meant to be: a meeting paused while the
         // microphone was coming up, or a dictation that has it.
         let utterances = ambientBox.begin(pausedFor: ambientPauseReasons)
@@ -2153,6 +2173,33 @@ final class YapSpeechService: NSObject, ObservableObject {
                 await self.read(captured, preferredEngine: preferredEngine, onTurn: onTurn, onSound: onSound)
             }
         }
+    }
+
+    /// Reads one live window with Parakeet, on this iPhone, and publishes its words. Beside the queue of
+    /// utterances and not in it: with the manager that live dictation has, which is free whenever
+    /// nobody dictates.
+    ///
+    /// Not with Apple's recognizer, which would be started anew twice a second. Without Parakeet a
+    /// callout is found with its utterance.
+    private func readLive(_ probe: YapLiveSpeechProbe, preferredEngine: @MainActor () -> YapSpeechEngine) async {
+        let startedAt = YapAudioTapQueue.now()
+        var text: String?
+        if canReadLive(preferredEngine()) {
+            // A window that takes longer is of no use any more, and must not keep the next ones waiting.
+            text = await yapWithDeadline(YapTranscriptionPlan.backgroundCanaryDeadline + 0.5) { [weak self] in
+                await self?.partialText(probe.samples)
+            } ?? nil
+        }
+        let event = ambientBox.finishLive(probe, text: text, took: YapAudioTapQueue.now() - startedAt)
+        // Looked at again: a dictation, a beacon or Privacy Lock may have come up meanwhile.
+        guard let event, canReadLive(preferredEngine()) else { return }
+        livePerception.publish(event)
+    }
+
+    private func canReadLive(_ preferred: YapSpeechEngine) -> Bool {
+        isAmbientCapturing && active == nil && !ambientWindow.isHeld && !isPrivacyLocked && canUseParakeet(preferred)
+            // Too hot: finished utterances are still read, once each.
+            && ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
     }
 
     /// Reads one utterance and hands over what was in it.

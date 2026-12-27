@@ -35,10 +35,14 @@ enum AmbientNameCallout {
         var match: Match
         var address: Address
         var score: Double
+        /// Which words of the turn it is, and out of how many.
+        var words: ClosedRange<Int>
+        var wordCount: Int
     }
 
     static let acceptScore = 0.72
     static let doubtfulScore = 0.55
+    private static let learnedScore = 0.85
     static let retrySeconds = 20.0
 
     // MARK: 1. Aliases
@@ -50,28 +54,38 @@ enum AmbientNameCallout {
         var aliases: Set<String>
         var sounds: Set<String>
         var key: [UInt8]
+        /// What the recognizer made of the name when the user said it: words, and phrases of up to three.
+        var learned: Set<String> = []
     }
 
     /// `others`: names of other enrolled people. Somebody else's name is never this one misheard.
-    static func targets(for names: [String], others: Set<String> = []) -> [Target] {
+    static func targets(
+        for names: [String], others: Set<String> = [], learned: NamePhoneticAliases = NamePhoneticAliases()
+    ) -> [Target] {
         names.map { raw in
-            let name = fold(raw)
-            var literals: Set<String> = [name]
-            let parts = name.split(separator: " ").map(String.init)
-            let isPersonName = parts.count > 1 && parts.count <= 3 && parts.allSatisfy { $0.allSatisfy(\.isLetter) }
-            if isPersonName, let given = parts.first, given.count >= 3, !Vocabulary.isEveryday(given) {
-                literals.insert(given)
-            }
-            // Only a single word can be compared by sound.
-            let spoken = isPersonName ? parts[0] : (parts.count == 1 ? name : "")
-            guard spoken.count >= 3, spoken.allSatisfy({ $0.isASCII && $0.isLetter }), !Vocabulary.isEveryday(spoken) else {
-                return Target(name: name, literals: literals, aliases: [], sounds: [], key: [])
-            }
-            let aliases = self.aliases(of: spoken).subtracting(others.map(fold))
-            return Target(
-                name: name, literals: literals, aliases: aliases, sounds: sounds(of: spoken),
-                key: Array(spoken.utf8))
+            var target = target(for: raw, others: others)
+            target.learned = Set(learned.aliases(for: raw)).subtracting(others.map(fold))
+            return target
         }
+    }
+
+    private static func target(for raw: String, others: Set<String>) -> Target {
+        let name = fold(raw)
+        var literals: Set<String> = [name]
+        let parts = name.split(separator: " ").map(String.init)
+        let isPersonName = parts.count > 1 && parts.count <= 3 && parts.allSatisfy { $0.allSatisfy(\.isLetter) }
+        if isPersonName, let given = parts.first, given.count >= 3, !Vocabulary.isEveryday(given) {
+            literals.insert(given)
+        }
+        // Only a single word can be compared by sound.
+        let spoken = isPersonName ? parts[0] : (parts.count == 1 ? name : "")
+        guard spoken.count >= 3, spoken.allSatisfy({ $0.isASCII && $0.isLetter }), !Vocabulary.isEveryday(spoken) else {
+            return Target(name: name, literals: literals, aliases: [], sounds: [], key: [])
+        }
+        let aliases = self.aliases(of: spoken).subtracting(others.map(fold))
+        return Target(
+            name: name, literals: literals, aliases: aliases, sounds: sounds(of: spoken),
+            key: Array(spoken.utf8))
     }
 
     /// Spellings a recognizer writes for a name it does not know. Everyday words are left out:
@@ -168,6 +182,7 @@ enum AmbientNameCallout {
     /// How a word compares with a name. `confidence`: how sure the recognizer was of the word.
     static func match(_ word: String, _ target: Target, confidence: Float? = nil) -> (match: Match, score: Double)? {
         if target.literals.contains(word) { return (.literal, 1) }
+        if target.learned.contains(word) { return (.phonetic, learnedScore) }
         guard !target.key.isEmpty, word.count >= 3, word.allSatisfy({ $0.isASCII && $0.isLetter }) else { return nil }
         let key = Array(word.utf8)
         let likeness = Vocabulary.similarity(key, target.key)
@@ -209,6 +224,8 @@ enum AmbientNameCallout {
     private static let greetings: Set<String> = [
         "hey", "hi", "hello", "yo", "oi", "ok", "okay", "psst", "ay", "ayy", "arre", "hiya", "morning", "listen",
         "please", "sorry", "thanks", "welcome", "bye", "goodbye", "wait", "look",
+        // What the recognizer makes of a short "hey" with nothing before it.
+        "k", "hay",
     ]
     /// Right before a name, with nothing in between, these make it somebody spoken about.
     static let leadWords: Set<String> = AmbientRoomAwareness.thirdPersonLeadWords.union([
@@ -368,11 +385,16 @@ enum AmbientNameCallout {
         for target in targets {
             for index in tokens.indices {
                 var found: (range: ClosedRange<Int>, match: Match, score: Double)?
-                for literal in target.literals where literal.contains(" ") {
-                    let parts = literal.split(separator: " ").map(String.init)
-                    if index + parts.count <= tokens.count, zip(parts, tokens[index...]).allSatisfy({ $0 == $1.word }) {
-                        found = (index...(index + parts.count - 1), .literal, 1)
-                    }
+                func phrase(_ phrase: String) -> ClosedRange<Int>? {
+                    let parts = phrase.split(separator: " ").map(String.init)
+                    guard parts.count > 1, index + parts.count <= tokens.count,
+                          zip(parts, tokens[index...]).allSatisfy({ $0 == $1.word }) else { return nil }
+                    return index...(index + parts.count - 1)
+                }
+                if let range = target.literals.lazy.compactMap(phrase).first {
+                    found = (range, .literal, 1)
+                } else if let range = target.learned.lazy.compactMap(phrase).first {
+                    found = (range, .phonetic, learnedScore)
                 }
                 if found == nil, let single = match(tokens[index].word, target, confidence: confidences[index]) {
                     found = (index...index, single.match, single.score)
@@ -380,7 +402,7 @@ enum AmbientNameCallout {
                 if let found {
                     out.append(Hit(
                         name: target.name, match: found.match, address: address(found.range, in: tokens),
-                        score: found.score))
+                        score: found.score, words: found.range, wordCount: tokens.count))
                 }
             }
         }
