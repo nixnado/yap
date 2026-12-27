@@ -1354,6 +1354,94 @@ enum AmbientOpenLoopStore {
         }
     }
 
+    /// Persists LLM-verified open loops from `OpenLoopExtractor`:
+    /// - Honors dismissed items by exact canonical key AND same-session Jaccard similarity (>= 0.65).
+    /// - Updates an existing uncompleted loop in-place when `(sessionId, sourceTurnId)` matches so
+    ///   ASR refinements never create duplicates.
+    /// - Deduplicates against existing loops in the same session by canonical key OR Jaccard >= 0.65.
+    @discardableResult
+    static func ingestVerified(
+        _ items: [AmbientOpenLoop],
+        in url: URL = defaultURL
+    ) -> [AmbientOpenLoop] {
+        guard !items.isEmpty else { return load(from: url) }
+        return changing(url, creating: true, otherwise: load(from: url)) { files in
+            guard files.areMissingOrReadable else { return files.load() }
+            var existing = files.load()
+            let rawDismissed = files.loadDismissedKeys()
+            let dismissedKeys = Set(rawDismissed.map(canonicalKey(fromStoredKey:)))
+            var dismissedTextsBySession: [String: [String]] = [:]
+            for raw in rawDismissed {
+                if let sep = raw.range(of: "::") {
+                    let sid = String(raw[..<sep.lowerBound])
+                    let text = String(raw[sep.upperBound...])
+                    dismissedTextsBySession[sid, default: []].append(text)
+                }
+            }
+
+            var changed = false
+            for item in items {
+                let key = canonicalKey(sessionId: item.sessionId, text: item.text)
+                if dismissedKeys.contains(key) { continue }
+                if (dismissedTextsBySession[item.sessionId] ?? []).contains(where: {
+                    OpenLoopQualityGate.isDuplicate($0, item.text)
+                }) { continue }
+
+                // In-place update when the same source turn was re-evaluated after ASR refinement.
+                if let turnId = item.sourceTurnId,
+                   let idx = existing.firstIndex(where: { $0.sessionId == item.sessionId && $0.sourceTurnId == turnId })
+                {
+                    if !existing[idx].completed {
+                        var updated = existing[idx]
+                        updated.text = item.text
+                        updated.withSpeaker = item.withSpeaker ?? updated.withSpeaker
+                        updated.due = item.due ?? updated.due
+                        updated.sessionTitle = item.sessionTitle
+                        if let lines = item.contextLines, lines.count >= (updated.contextLines?.count ?? 0) {
+                            updated.contextLines = lines
+                        }
+                        if updated != existing[idx] {
+                            existing[idx] = updated
+                            changed = true
+                        }
+                    }
+                    continue
+                }
+
+                // Semantic & exact dedupe within the same session.
+                if let idx = existing.firstIndex(where: {
+                    $0.sessionId == item.sessionId && (
+                        canonicalKey(sessionId: $0.sessionId, text: $0.text) == key
+                            || canonicalKey(sessionId: $0.sessionId, text: $0.extractedText) == key
+                            || OpenLoopQualityGate.isDuplicate($0.text, item.text)
+                    )
+                }) {
+                    var updated = existing[idx]
+                    updated.sessionTitle = item.sessionTitle
+                    if updated.due == nil { updated.due = item.due }
+                    if updated.withSpeaker == nil { updated.withSpeaker = item.withSpeaker }
+                    if let lines = item.contextLines, lines.count >= (updated.contextLines?.count ?? 0) {
+                        updated.contextLines = lines
+                    }
+                    if updated != existing[idx] {
+                        existing[idx] = updated
+                        changed = true
+                    }
+                    continue
+                }
+
+                existing.insert(item, at: 0)
+                changed = true
+            }
+            if existing.count > 120 {
+                existing = Array(existing.prefix(120))
+                changed = true
+            }
+            if changed { files.save(existing) }
+            return existing
+        }
+    }
+
     @discardableResult
     static func setCompleted(
         id: String,
@@ -1996,6 +2084,9 @@ enum OpenLoopPillText {
         var parts: [String] = []
         if let speaker = loop.withSpeaker?.trimmingCharacters(in: .whitespacesAndNewlines), !speaker.isEmpty {
             parts.append("with \(speaker)")
+        }
+        if let due = loop.due?.trimmingCharacters(in: .whitespacesAndNewlines), !due.isEmpty {
+            parts.append(clipped(due, to: topicLimit))
         }
         if includeSessionTitle {
             if let topic = loop.topicLabel {

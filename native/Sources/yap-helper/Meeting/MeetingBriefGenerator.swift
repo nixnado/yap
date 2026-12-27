@@ -42,12 +42,29 @@ enum MeetingBriefGenerator {
 
     /// Below this a meeting has nothing worth briefing (a title is enough).
     static let minimumWords = 60
-    /// Sized for the local server's 4K-token context: prompt + excerpt + answer.
+    /// Sized for the legacy 4K `llama-server` context: prompt + excerpt + answer.
     static let maxExcerptChars = 4_800
-    static var dynamicExcerptChars: Int {
-        if SpeechRewriter.isEngineAvailable { return 16_000 }
-        if AppleIntelligenceActionEngine.isAvailable(.cloud) || AppleIntelligenceActionEngine.deviceContextSize >= 8_000 { return 12_000 }
+    static let mlxExcerptChars = 16_000
+    static let apple8KExcerptChars = 12_000
+
+    static func excerptLimit(
+        usesMLX: Bool,
+        appleCloudAvailable: Bool,
+        appleDeviceContextSize: Int
+    ) -> Int {
+        if usesMLX { return mlxExcerptChars }
+        if appleCloudAvailable || appleDeviceContextSize >= 8_000 { return apple8KExcerptChars }
         return maxExcerptChars
+    }
+
+    static var dynamicExcerptChars: Int {
+        let usesMLX = SpeechRewriter.isEngineAvailable
+            && Config.load().localLLMModel.resolved().engine == .mlx
+        return excerptLimit(
+            usesMLX: usesMLX,
+            appleCloudAvailable: AppleIntelligenceActionEngine.isAvailable(.cloud),
+            appleDeviceContextSize: AppleIntelligenceActionEngine.deviceContextSize
+        )
     }
     static let maxSummaryChars = 420
     static let maxItemChars = 200
@@ -83,7 +100,8 @@ enum MeetingBriefGenerator {
         + "- DECISIONS are things the group agreed, chose or scheduled.\n"
         + "- OPEN QUESTIONS are real questions nobody answered yet, written as a question ending in ?. "
         + "Never rhetorical checks such as \"does that sound good?\", and never tasks.\n"
-        + "- ACTION ITEMS are things someone will do or must make sure of, including checks and sign-offs. "
+        + "- ACTION ITEMS are concrete, self-contained future tasks someone will actually do after the meeting (including checks and sign-offs). "
+        + "Resolve pronouns using context so each item stands alone; omit stutters, filler words, vague references, and immediate in-the-moment actions (like sharing a screen or muting). "
         + "Use the exact speaker label as owner for a first-person commitment, or an explicitly assigned name. Otherwise use -. Due is a date or day said in the meeting, otherwise -.\n"
         + "- A meeting, call, review, sync or demo that has a day belongs in EVENTS only, never in DECISIONS or ACTION ITEMS. "
         + "EVENTS are things people will attend, on a day said in the meeting. "
@@ -360,9 +378,10 @@ enum MeetingBriefGenerator {
 
     // MARK: Generation + write
 
-    /// Asks the shared local model for a brief. Nil when the engine is unavailable, the meeting is
-    /// too short, or the answer fails validation. Shares the title generator's server lease so a
-    /// concurrent title never has the server shut down underneath it.
+    /// Asks the best available local / Apple Intelligence model for a brief. Nil when no engine is
+    /// available, Privacy Lock blocks access, the meeting is too short, or the answer fails
+    /// validation. Shares the title generator's server lease so a concurrent title never has the
+    /// server shut down underneath it.
     ///
     /// - Parameter mayAskServer: a paired Linux server may be asked first. Only for a meeting of this
     ///   Mac's own: what an iPhone sent here to be summed up is not passed on.
@@ -370,18 +389,81 @@ enum MeetingBriefGenerator {
         for doc: MeetingTranscriptDocument, notes: String, keepServerWarm: Bool, timeoutSeconds: Double = 30,
         mayAskServer: Bool = false
     ) async -> MeetingBrief? {
-        guard isAvailable,
-            let excerpt = MeetingTitleGenerator.buildContextExcerpt(
-                doc: doc.namingEveryoneInOverlaps(), notes: notes, maxChars: dynamicExcerptChars)
-        else { return nil }
-        if mayAskServer, let raw = await fromServer(messages(excerpt: excerpt), for: doc), let brief = parse(raw) { return brief }
-        guard SpeechRewriter.isEngineAvailable,
-              await MeetingTitleServerLease.shared.acquire(keepServerWarm: keepServerWarm) else { return nil }
-        let raw = await SpeechRewriter.shared.complete(
-            messages: messages(excerpt: excerpt), maxTokens: 420, temperature: 0.1,
-            timeoutSeconds: timeoutSeconds, priority: "background", requestGroup: "meeting-brief")
-        await MeetingTitleServerLease.shared.release()
-        return raw.flatMap(parse)
+        guard isAvailable else { return nil }
+        let dir = MeetingStore.sessionDirectory(id: doc.id)
+        let mayProceed: @Sendable () -> Bool = {
+            guard !JournalCLI.isPrivacyLocked() else { return false }
+            let cfg = Config.load()
+            return cfg.meetingBrief && !cfg.ambientEncryptWithSecureEnclave && !MeetingStore.isSessionLocked(dir)
+        }
+        guard mayProceed() else { return nil }
+
+        let namedDoc = doc.namingEveryoneInOverlaps()
+        if mayAskServer,
+           let serverExcerpt = MeetingTitleGenerator.buildContextExcerpt(
+               doc: namedDoc, notes: notes, maxChars: mlxExcerptChars),
+           let raw = await fromServer(messages(excerpt: serverExcerpt), for: doc),
+           mayProceed(),
+           let brief = parse(raw)
+        {
+            return brief
+        }
+
+        // Tier 1: Apple Private Cloud Compute (macOS 27+ when entitled & summaries enabled).
+        if AppleIntelligenceActionEngine.isAvailable(.cloud),
+           let cloudExcerpt = MeetingTitleGenerator.buildContextExcerpt(
+               doc: namedDoc, notes: notes, maxChars: apple8KExcerptChars),
+           let raw = await fromApple(.cloud, excerpt: cloudExcerpt, timeoutSeconds: max(timeoutSeconds, 35), mayProceed: mayProceed),
+           let brief = parse(raw)
+        {
+            return brief
+        }
+
+        // Tier 2: Local MLX (`yap-mlx`, 16K excerpt) or legacy `llama-server` (4.8K excerpt).
+        if SpeechRewriter.isEngineAvailable {
+            let usesMLX = Config.load().localLLMModel.resolved().engine == .mlx
+            if let localExcerpt = MeetingTitleGenerator.buildContextExcerpt(
+                doc: namedDoc, notes: notes, maxChars: usesMLX ? mlxExcerptChars : maxExcerptChars),
+               await MeetingTitleServerLease.shared.acquire(keepServerWarm: keepServerWarm)
+            {
+                let raw = await SpeechRewriter.shared.complete(
+                    messages: messages(excerpt: localExcerpt), maxTokens: 480, temperature: 0.1,
+                    timeoutSeconds: timeoutSeconds, priority: "background", requestGroup: "meeting-brief")
+                await MeetingTitleServerLease.shared.release()
+                if mayProceed(), let brief = raw.flatMap(parse) { return brief }
+            }
+        }
+
+        // Tier 3: Apple Intelligence On-Device fallback (12K excerpt on macOS 27 8K context, 4.8K on 4K).
+        if AppleIntelligenceActionEngine.isAvailable(.device) {
+            let limit = AppleIntelligenceActionEngine.deviceContextSize >= 8_000 ? apple8KExcerptChars : maxExcerptChars
+            if let appleExcerpt = MeetingTitleGenerator.buildContextExcerpt(
+                doc: namedDoc, notes: notes, maxChars: limit),
+               let raw = await fromApple(.device, excerpt: appleExcerpt, timeoutSeconds: max(timeoutSeconds, 35), mayProceed: mayProceed),
+               let brief = parse(raw)
+            {
+                return brief
+            }
+        }
+        return nil
+    }
+
+    private static func fromApple(
+        _ tier: AppleIntelligenceActionEngine.Tier,
+        excerpt: String,
+        timeoutSeconds: Double,
+        mayProceed: @escaping @Sendable () -> Bool
+    ) async -> String? {
+        let prompt = languageName(of: excerpt).map { "Language: \($0).\n" + excerpt } ?? excerpt
+        return await AppleIntelligenceActionEngine.completeBrief(
+            tier: tier,
+            instructions: systemPrompt,
+            prompt: prompt,
+            sample: excerpt,
+            maxTokens: 550,
+            timeoutSeconds: timeoutSeconds,
+            mayProceed: mayProceed
+        )
     }
 
     /// From a paired Linux server, when there is one and Privacy Lock lets it be asked. Never for what

@@ -725,6 +725,33 @@ actor SpeechRewriter {
         return line.prefix(1).uppercased() + line.dropFirst()
     }
 
+    /// Extracts structured open-loop JSON (`{"items":[...]}`) from a bounded conversation window
+    /// using the local MLX / GGUF model. Starts the local engine when `allowStartingEngine` is true
+    /// and a model is already cached on disk; fails closed (`nil`) otherwise.
+    func extractOpenLoops(
+        instructions: String,
+        windowPrompt: String,
+        allowStartingEngine: Bool = true,
+        timeoutSeconds: Double = 30.0
+    ) async -> String? {
+        let prompt = windowPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty else { return nil }
+        if !isRunning {
+            guard allowStartingEngine, Self.isModelCachedOnDisk, await ensureReady(maxWaitSeconds: 20) else { return nil }
+        }
+        return await complete(
+            messages: [
+                ["role": "system", "content": instructions],
+                ["role": "user", "content": prompt],
+            ],
+            maxTokens: 320,
+            temperature: 0.0,
+            timeoutSeconds: timeoutSeconds,
+            priority: "background",
+            requestGroup: "open-loops"
+        )
+    }
+
     /// Result of Stage 2 local LLM verification for whether a later conversation resolved an open loop.
     struct OpenLoopCompletionVerdict: Equatable, Sendable {
         let done: Bool

@@ -4457,12 +4457,27 @@ final class AmbientRecordingController: @unchecked Sendable {
         }
         onEventTurns?(doc, job.slice.episodeRelativeStartSeconds, vaulted) { [weak self] in self?.isForgotten(token) == false }
         if plan.extractOpenLoops, !vaulted {
-            let updatedLoops = AmbientOpenLoopStore.ingestCommitments(
-                from: doc, youAliases: selfAliases, in: storage.loopsURL)
             let loopsCb = onOpenLoopsUpdated
             let docCb = onOpenLoopsDocumentIngested
+            let sessionDir = MeetingStore.sessionDirectory(id: plan.sessionId, root: storage.meetingsRoot)
+            let loopsURL = storage.loopsURL
+            OpenLoopExtractor.shared.enqueue(
+                document: doc,
+                youAliases: selfAliases,
+                isFinal: false,
+                url: loopsURL,
+                mayProceed: { [weak self] in
+                    guard let self, !self.isForgotten(token), !JournalCLI.isPrivacyLocked() else { return false }
+                    let cfg = Config.load()
+                    return cfg.ambientExtractOpenLoops
+                        && !cfg.ambientEncryptWithSecureEnclave
+                        && !MeetingStore.isSessionLocked(sessionDir)
+                },
+                onUpdate: { updatedLoops in
+                    loopsCb?(updatedLoops)
+                }
+            )
             DispatchQueue.main.async {
-                loopsCb?(updatedLoops)
                 docCb?(doc)
             }
         }

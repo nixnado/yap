@@ -7667,6 +7667,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     ) {
         if config.ambientExtractOpenLoops {
             let docCopy = doc
+            let sessionDir = MeetingStore.sessionDirectory(id: doc.id)
             notesIOQueue.async { [weak self] in
                 let selfAliases = Set(
                     SpeakerVoiceprintStore.load()
@@ -7674,9 +7675,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                         .map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
                         .filter { !$0.isEmpty }
                 )
-                let updated = AmbientOpenLoopStore.ingestCommitments(from: docCopy, youAliases: selfAliases)
+                OpenLoopExtractor.shared.enqueue(
+                    document: docCopy,
+                    youAliases: selfAliases,
+                    isFinal: true,
+                    mayProceed: {
+                        guard !JournalCLI.isPrivacyLocked() else { return false }
+                        let cfg = Config.load()
+                        return cfg.ambientExtractOpenLoops
+                            && !cfg.ambientEncryptWithSecureEnclave
+                            && !MeetingStore.isSessionLocked(sessionDir)
+                    },
+                    onUpdate: { updated in
+                        self?.openLoopsDidUpdate(updated)
+                    }
+                )
                 DispatchQueue.main.async {
-                    self?.openLoopsDidUpdate(updated)
                     self?.checkOpenLoopCompletions(in: docCopy)
                 }
             }
