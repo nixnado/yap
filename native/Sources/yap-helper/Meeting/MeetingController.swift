@@ -383,6 +383,40 @@ final class MeetingPreviewWorkerClient: @unchecked Sendable {
     var launchOverrideForTesting: (executable: String, arguments: [String])?
     private var sessionCaptureMode: MeetingCaptureMode = .dualChannel
     private var sessionLocalDisplayName: String = "You"
+    /// Apart from `lock`, which is held for as long as the worker takes to answer.
+    private let signalLock = NSLock()
+    private var signalled: Process?
+    private var isInterrupted = false
+
+    /// Starts the worker ahead of the first request: loading its model takes seconds. Waits for a
+    /// request that is under way.
+    func prewarm() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !isClosed, process?.isRunning != true else { return }
+        _ = launchLocked()
+    }
+
+    /// Stops the worker there and then, also in the middle of an answer, which `setSuspended` waits
+    /// for. Never waits itself. Whoever asked is answered once it is let go on.
+    func setInterrupted(_ interrupted: Bool) {
+        signalLock.withLock {
+            guard isInterrupted != interrupted else { return }
+            isInterrupted = interrupted
+            guard let signalled, signalled.isRunning else { return }
+            kill(signalled.processIdentifier, interrupted ? SIGSTOP : SIGCONT)
+        }
+    }
+
+    /// Ends the worker there and then, answer or not. The next request starts another.
+    func endNow() {
+        signalLock.withLock {
+            guard let signalled, signalled.isRunning else { return }
+            // One that is stopped does not hear that it is to end.
+            if isInterrupted { kill(signalled.processIdentifier, SIGCONT) }
+            signalled.terminate()
+        }
+    }
 
     func configureSession(captureMode: MeetingCaptureMode, localDisplayName: String) {
         lock.lock()
@@ -499,22 +533,47 @@ final class MeetingPreviewWorkerClient: @unchecked Sendable {
         } catch {
             return nil
         }
+        return ask(PreviewReq(wavPath: tmpWav.path))
+    }
 
+    /// The same without a file: for audio that is only ever kept in memory.
+    func transcribeInMemory(samples16k: [Float]) -> String? {
+        guard !samples16k.isEmpty else { return nil }
+        return ask(PreviewReq(pcm16: PreviewReq.pcm16(samples16k)))?.text
+    }
+
+    struct PreviewReq: Codable {
+        var wavPath: String?
+        var pcm16: Data?
+
+        static func pcm16(_ samples: [Float]) -> Data {
+            samples.map { Int16(max(-1, min(1, $0)) * 32_767).littleEndian }.withUnsafeBytes { Data($0) }
+        }
+
+        static func samples(_ pcm16: Data) -> [Float] {
+            pcm16.withUnsafeBytes { bytes in
+                (0..<bytes.count / 2).map {
+                    Float(Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: $0 * 2, as: Int16.self))) / 32_767
+                }
+            }
+        }
+    }
+
+    private func ask(_ request: PreviewReq) -> QuickRecapLiveASRResult? {
         lock.lock()
         defer { lock.unlock() }
-        guard !isClosed, !isSuspended else { return nil }
+        guard !isClosed, !isSuspended, !signalLock.withLock({ isInterrupted }) else { return nil }
 
         if process == nil || process?.isRunning == false {
             guard launchLocked() else { return nil }
             sessionInitialized = false
         }
 
-        struct PreviewReq: Encodable { let wavPath: String }
         struct PreviewResp: Decodable {
             let text: String?
             let words: [QuickRecapLiveASRWord]?
         }
-        guard let lineData = sendJSONLocked(PreviewReq(wavPath: tmpWav.path)),
+        guard let lineData = sendJSONLocked(request),
               let resp = try? JSONDecoder().decode(PreviewResp.self, from: lineData)
         else { return nil }
         guard let text = resp.text?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
@@ -619,6 +678,10 @@ final class MeetingPreviewWorkerClient: @unchecked Sendable {
             self.stdoutHandle = outPipe.fileHandleForReading
             self.stderrHandle = errPipe.fileHandleForReading
             self.isSuspended = false
+            signalLock.withLock {
+                signalled = proc
+                if isInterrupted { kill(proc.processIdentifier, SIGSTOP) }
+            }
             return true
         } catch {
             PipeDrain.detach(errPipe.fileHandleForReading)
@@ -635,7 +698,11 @@ final class MeetingPreviewWorkerClient: @unchecked Sendable {
         PipeDrain.detach(stderrHandle)
         stderrHandle = nil
         if let proc = process {
-            if isSuspended && proc.isRunning {
+            let isStopped = signalLock.withLock {
+                signalled = nil
+                return isInterrupted
+            }
+            if (isSuspended || isStopped) && proc.isRunning {
                 _ = kill(proc.processIdentifier, SIGCONT)
             }
             if proc.isRunning { proc.terminate() }

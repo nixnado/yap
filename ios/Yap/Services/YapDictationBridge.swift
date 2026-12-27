@@ -406,6 +406,9 @@ final class YapAppModel: ObservableObject {
     private let moodAnalyzer = YapMoodAnalyzer()
     /// Remembers when each Ambient Alert rule last fired.
     private var alertEngine = YapAmbientAlertEngine()
+    /// Mention Alerts on the live window, and what switches them on and off.
+    private var liveMentions: YapLivePerceptionBus.Subscription?
+    private var liveMentionObservation: AnyCancellable?
 
     /// The dictation, or the meeting, being recorded began with a sound, so it ends with one.
     private var dictationStartWasHeard = false
@@ -699,6 +702,14 @@ final class YapAppModel: ObservableObject {
             .removeDuplicates()
             .sink { [weak self] mode in
                 self?.meetingStem.setMode(mode)
+            }
+        // The microphone is only read live while there is a word to listen for and a notification to show.
+        liveMentionObservation = $settings.map(\.ambientAlerts.watchesMentions)
+            .combineLatest(notifier.$permission.map { $0 == .allowed })
+            .map { $0 && $1 }
+            .removeDuplicates()
+            .sink { [weak self] isWanted in
+                self?.setLiveMentions(isWanted)
             }
         notes.onForgotten = { [weak self] in self?.chats.makima.forget(item: $0) }
         notes.onDictationLost = { [weak self] in
@@ -4346,7 +4357,7 @@ final class YapAppModel: ObservableObject {
             onSound: { [weak self] sounds, heardAt in
                 // Heard with nobody talking: nothing for the timeline, but maybe an alert.
                 guard let self, !self.speechService.isQuarantined(heardAt) else { return }
-                self.fireAmbientAlerts(text: "", soundTags: sounds.map(\.tag))
+                self.fireAmbientAlerts(text: "", soundTags: sounds.map(\.tag), saidAt: heardAt)
             }
         )
         if failure == nil, !isAmbientListening, activeMeeting == nil {
@@ -4515,19 +4526,47 @@ final class YapAppModel: ObservableObject {
             "mood": mood?.mood.rawValue,
             "mood_conf": mood.map { Int(($0.confidence * 100).rounded()) }
         ])
-        fireAmbientAlerts(text: formatted, soundTags: heard)
+        fireAmbientAlerts(text: formatted, soundTags: heard, saidAt: saidAt)
         return turn
     }
 
     /// Posts a notification for each alert rule the turn (or a sound on its own) sets off.
-    private func fireAmbientAlerts(text: String, soundTags: [YapSoundTag]) {
+    private func fireAmbientAlerts(text: String, soundTags: [YapSoundTag], saidAt: Date) {
         guard settings.ambientAlerts.needsNotifications else { return }
+        // What is saved, read again for this one notification: it stays on the Lock Screen for
+        // anybody to read, and `settings` may not know of the lock yet.
         let alerts = alertEngine.alerts(
             text: text,
             soundTags: soundTags,
             settings: settings.ambientAlerts,
-            privacyLockEnabled: settings.privacyLockEnabled
+            privacyLockEnabled: isPrivacyLockOnOrUnknown,
+            saidAt: saidAt
         )
+        for alert in alerts {
+            notifier.post(alert)
+        }
+    }
+
+    private func setLiveMentions(_ isWanted: Bool) {
+        if let liveMentions { speechService.livePerception.unsubscribe(liveMentions) }
+        liveMentions = nil
+        guard isWanted else { return }
+        // Published on the main thread, by the speech service.
+        liveMentions = speechService.livePerception.subscribe { [weak self] event in
+            MainActor.assumeIsolated { self?.fireLiveMentions(in: event) }
+        }
+    }
+
+    /// A watched word that is being said right now. Its turn comes later, and is not told of again.
+    private func fireLiveMentions(in event: YapLiveSpeechWindowEvent) {
+        guard isAmbientListening || activeMeeting != nil, !isGhostPaused, !isDictating,
+              !speechService.isQuarantined(event.timestamp),
+              !settings.ambientAlerts.mentionedWords(in: event.settledText).isEmpty else { return }
+        // As above. Locked, it says that a word was heard, and not which.
+        let isLocked = isPrivacyLockOnOrUnknown
+        // By what is saved, and not known here yet: what is in memory goes at once.
+        if isLocked { speechService.clearLiveWindow() }
+        let alerts = alertEngine.liveAlerts(for: event, settings: settings.ambientAlerts, privacyLockEnabled: isLocked)
         for alert in alerts {
             notifier.post(alert)
         }
@@ -6133,10 +6172,12 @@ extension YapAppModel: YapGhostCapture {
     /// Whatever is about to be read, sent or settled waits (`YapGhostGate`).
     func holdWindow() {
         speechService.ambientWindow.set(true)
+        speechService.setLiveWindowHeld(true)
     }
 
     func releaseWindow() {
         speechService.ambientWindow.set(false)
+        speechService.setLiveWindowHeld(false)
     }
 
     /// Takes back what this iPhone recorded from `cutoff` on, whoever said it, and stops. By time

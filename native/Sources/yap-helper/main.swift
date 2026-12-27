@@ -528,6 +528,8 @@ case "meeting-preview":
         struct PreviewReq: Decodable {
             let op: String?
             let wavPath: String?
+            /// The audio itself, for Ambient's live window: 16 kHz mono, never in a file.
+            let pcm16: Data?
             let bleedWavPath: String?
             let channel: String?
             let startSeconds: Double?
@@ -645,8 +647,8 @@ case "meeting-preview":
             // Legacy single-shot ASR path (`{"wavPath":"..."}`).
             var outText = ""
             var outWords: [QuickRecapLiveASRWord] = []
-            if let wavPath = req.wavPath,
-               let samples = try? PCM16WAVFile.readFloats(from: URL(fileURLWithPath: wavPath)),
+            if let samples = req.pcm16.map(MeetingPreviewWorkerClient.PreviewReq.samples)
+                ?? req.wavPath.flatMap({ try? PCM16WAVFile.readFloats(from: URL(fileURLWithPath: $0)) }),
                !samples.isEmpty
             {
                 var padded = samples

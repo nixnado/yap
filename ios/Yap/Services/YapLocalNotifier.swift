@@ -72,6 +72,9 @@ final class YapLocalNotifier: NSObject, ObservableObject {
         content.body = alert.body
         content.sound = .default
         content.threadIdentifier = Self.threadIdentifier
+        // Gets through a Focus once Yap has the Time Sensitive Notifications capability. Without it iOS
+        // shows this like any other notification, and says nothing of it.
+        content.interruptionLevel = alert.isTimeSensitive ? .timeSensitive : .active
         let request = UNNotificationRequest(
             identifier: "yap.ambient.\(UUID().uuidString)",
             content: content,

@@ -171,6 +171,11 @@ public struct YapUtteranceSegmenter: Sendable {
         return Double(max(0, currentStartSample)) / config.sampleRate
     }
 
+    /// Whether any of the last `duration` seconds was speech.
+    public func heardSpeech(within duration: TimeInterval) -> Bool {
+        isInSpeech && Double(trailingSilentFrames) * config.frameDuration < duration
+    }
+
     /// The level a frame has to exceed right now.
     public var currentThreshold: Float {
         max(config.speechThreshold, noiseFloor * config.noiseFloorMultiplier)

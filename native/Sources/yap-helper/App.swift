@@ -1919,6 +1919,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             || previous.ambientDeferOnBatteryThermal != normalized.ambientDeferOnBatteryThermal
             || previous.ambientRoomAlerts != normalized.ambientRoomAlerts
             || previous.ambientAlertNames != normalized.ambientAlertNames
+            || previous.ambientNameAliases != normalized.ambientNameAliases
             || previous.ambientExtractOpenLoops != normalized.ambientExtractOpenLoops
             || previous.ambientAgentContext != normalized.ambientAgentContext
             || previous.ambientExcludedApps != normalized.ambientExcludedApps

@@ -332,6 +332,9 @@ final class YapAmbientCaptureBox: @unchecked Sendable {
     private var holds = YapAmbientHolds()
     /// What was heard and is not to be kept because of the last. Under `lock` as well.
     private var quarantine = YapGhostQuarantine()
+    /// Whoever reads the live window, and whether anybody wants it read. Under `lock` as well.
+    private var readLive: (@Sendable (YapLiveSpeechProbe) -> Void)?
+    private var wantsLive: @Sendable () -> Bool = { false }
 
     /// The box that is capturing. Mark asks it what was just being said.
     private final class Live: @unchecked Sendable {
@@ -371,6 +374,8 @@ final class YapAmbientCaptureBox: @unchecked Sendable {
 
     init(config: YapUtteranceSegmenterConfig = YapUtteranceSegmenterConfig()) {
         self.core = YapAmbientCaptureCore(config: config)
+        // Until it is known that Privacy Lock is off.
+        core.setLivePaused(true, for: .privacyLock)
         feed.start { [weak self] in
             guard let self else { return }
             self.lock.lock()
@@ -411,6 +416,39 @@ final class YapAmbientCaptureBox: @unchecked Sendable {
         Self.live.box = self
         previous?.finish()
         return stream
+    }
+
+    // MARK: The Live Window
+
+    /// Has the last moments of audio read while they are being said, past the queue of finished
+    /// utterances. `read` is called under the lock, on the feed's queue, with one window at a time.
+    ///
+    /// - Parameter isWanted: asked whenever audio comes in. While it says no, none is kept for this.
+    func onLiveWindow(
+        while isWanted: @escaping @Sendable () -> Bool, read: @escaping @Sendable (YapLiveSpeechProbe) -> Void
+    ) {
+        lock.withLock {
+            wantsLive = isWanted
+            readLive = read
+        }
+    }
+
+    /// Empties the live window there and then, and keeps it empty until every reason is gone.
+    func setLivePaused(_ isPaused: Bool, for reason: YapLiveSpeechScan.Pause) {
+        lock.withLock { core.setLivePaused(isPaused, for: reason) }
+    }
+
+    func clearLive() {
+        lock.withLock { core.clearLive() }
+    }
+
+    /// To be told of every window that was handed out, also when no words came of it.
+    func finishLive(_ probe: YapLiveSpeechProbe, text: String?, took seconds: TimeInterval) -> YapLiveSpeechWindowEvent? {
+        lock.withLock {
+            guard let event = core.finishLive(probe, text: text, took: seconds), !quarantine.contains(event.timestamp),
+                  !quarantine.contains(event.endedAt) else { return nil }
+            return event
+        }
     }
 
     /// Stops segmenting and hands over whatever was being said.
@@ -560,6 +598,7 @@ final class YapAmbientCaptureBox: @unchecked Sendable {
         // Handed over once everything is in: what comes after an utterance can tell more
         // about when it was said.
         var finished: [YapAmbientCaptureCore.Captured] = []
+        core.setLivePaused(readLive == nil || !wantsLive(), for: .unheard)
         feed.drain { audio in
             guard core.admitsAudio, !audio.samples.isEmpty else { return }
             var sum: Double = 0
@@ -570,7 +609,9 @@ final class YapAmbientCaptureBox: @unchecked Sendable {
             timeline.note(
                 at: core.nextSampleTime, saidAt: audio.startUptime, noLaterThan: audio.latestStartUptime
             )
-            finished += core.append(audio.samples, level: level)
+            finished += core.append(
+                audio.samples, level: level,
+                endingAt: Date().addingTimeInterval(min(0, audio.arrivedAt - YapAudioTapQueue.now())))
             // What the capture took in for a meeting is that meeting's audio, when its audio
             // is being kept (`YapMeetingAudioRecorder`). Only copied here, never written.
             if let meeting = core.meetingId {
@@ -580,6 +621,7 @@ final class YapAmbientCaptureBox: @unchecked Sendable {
         for captured in finished {
             deliver(captured, to: continuation)
         }
+        if let readLive, let probe = core.nextLiveProbe() { readLive(probe) }
     }
 
     /// Hands one utterance to whoever transcribes them, and counts it as on its way. Under the
