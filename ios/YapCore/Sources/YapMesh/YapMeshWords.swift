@@ -10,13 +10,25 @@ public enum YapMeshWords {
     /// For the list, a quote, a notification.
     public static func line(_ body: YapMeshMessage.Body, isMine: Bool, name: String) -> (symbol: String?, text: String) {
         switch body {
-        case .text(let text): return (nil, text.split(whereSeparator: \.isNewline).joined(separator: " "))
+        case .text(let text): return (nil, YapMeshRichText.plainSnippet(text))
         case .media(let media):
             let what = kind(media.attachment)
             return (symbol(media.attachment.kind), media.caption.isEmpty ? what : "\(what) · \(media.caption)")
         case .removed(let why, let kind): return (nil, stub(why, kind, isMine: isMine, name: name))
         case .event(let event): return (nil, line(event, isMine: isMine, name: name))
         case .unsupported: return (nil, "Update alo to see this.")
+        }
+    }
+
+    public static func fileSymbol(_ attachment: YapMeshAttachment) -> String {
+        guard attachment.kind == .file else { return symbol(attachment.kind) }
+        switch (attachment.name as NSString).pathExtension.lowercased() {
+        case "zip", "tar", "gz", "7z": return "doc.zipper"
+        case "pdf", "txt", "doc", "docx", "md": return "doc.text"
+        case "csv", "xlsx", "numbers": return "tablecells"
+        case "swift", "js", "json", "py", "html": return "chevron.left.forwardslash.chevron.right"
+        case "mp3", "m4a", "wav", "flac": return "waveform"
+        default: return "doc"
         }
     }
 
