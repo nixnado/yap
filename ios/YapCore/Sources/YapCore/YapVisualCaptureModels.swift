@@ -102,6 +102,8 @@ public struct YapVisualMoment: Identifiable, Codable, Equatable, Sendable {
     public var page: YapVisualPage?
     /// The blocks painted over the photo. `imageFilename` has them in its pixels already.
     public var redaction: YapRedactionRecipe?
+    /// The covers over what moves in a clip. `video` and `imageFilename` have them in their pixels already.
+    public var videoRedaction: YapVideoRedactionRecipe?
     /// What of this moment is in the vault: all of it when it is locked, the photo from
     /// before the blocks when it is redacted.
     public var protection: YapVisualProtection?
@@ -135,6 +137,7 @@ public struct YapVisualMoment: Identifiable, Codable, Equatable, Sendable {
         video: YapVisualVideo? = nil,
         page: YapVisualPage? = nil,
         redaction: YapRedactionRecipe? = nil,
+        videoRedaction: YapVideoRedactionRecipe? = nil,
         protection: YapVisualProtection? = nil,
         look: YapLookRecipe? = nil,
         subject: YapVisualSubject? = nil,
@@ -163,6 +166,7 @@ public struct YapVisualMoment: Identifiable, Codable, Equatable, Sendable {
         self.video = video
         self.page = page
         self.redaction = redaction
+        self.videoRedaction = videoRedaction
         self.protection = protection
         self.look = look
         self.subject = subject
@@ -175,7 +179,7 @@ public struct YapVisualMoment: Identifiable, Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id, capturedAt, kind, imageFilename, dateKey, meetingId, caption, ocrText, useAsDayCover
         case dominantPalette, uploadId, syncedToMacAt, macReceipt, video
-        case page, redaction, protection
+        case page, redaction, videoRedaction, protection
         case look, subject, glimpse, context, capturedWhileLocked, sharedBy
     }
 
@@ -209,6 +213,11 @@ public struct YapVisualMoment: Identifiable, Codable, Equatable, Sendable {
         let found = try? c.decodeIfPresent(YapVisualPage.self, forKey: .page)
         page = found.flatMap { Self.isValidImageFilename($0.otherFilename) ? $0 : nil }
         redaction = try? c.decodeIfPresent(YapRedactionRecipe.self, forKey: .redaction)
+        if c.contains(.videoRedaction) {
+            // Covers that cannot be read are covers: the clip from before them is not simply there.
+            videoRedaction = (try? c.decodeIfPresent(YapVideoRedactionRecipe.self, forKey: .videoRedaction))
+                ?? YapVideoRedactionRecipe()
+        }
         if c.contains(.protection) {
             // A lock that cannot be read is a lock: nothing of the moment is shown.
             protection = (try? c.decodeIfPresent(YapVisualProtection.self, forKey: .protection))
@@ -246,6 +255,7 @@ public struct YapVisualMoment: Identifiable, Codable, Equatable, Sendable {
         try c.encodeIfPresent(video, forKey: .video)
         try c.encodeIfPresent(page, forKey: .page)
         try c.encodeIfPresent(redaction, forKey: .redaction)
+        try c.encodeIfPresent(videoRedaction, forKey: .videoRedaction)
         try c.encodeIfPresent(protection, forKey: .protection)
         try c.encodeIfPresent(look, forKey: .look)
         try c.encodeIfPresent(subject, forKey: .subject)
@@ -267,9 +277,9 @@ public struct YapVisualMoment: Identifiable, Codable, Equatable, Sendable {
         protection?.isLocked ?? false
     }
 
-    /// Blocks were painted over it.
+    /// Blocks were painted over it, or covers over what moves in it.
     public var isRedacted: Bool {
-        redaction?.isEmpty == false
+        redaction?.isEmpty == false || videoRedaction != nil
     }
 
     /// Whether this moment goes to the paired Mac. A photo does, unless it is locked. A clip
@@ -1344,10 +1354,15 @@ public extension YapSharedStore {
         for moment in ranked {
             // A photo, or a clip's poster, counts against the room photos have. The clip
             // itself has room of its own: one clip is larger than every photo together.
-            let clipFiles = Set([moment.video?.filename, moment.protection?.clip].compactMap { $0 })
+            let original = moment.protection?.originalClip
+            let clipFiles = Set([moment.video?.filename, moment.protection?.clip, original].compactMap { $0 })
             let size = moment.filenames.filter { !clipFiles.contains($0) }.reduce(0) { $0 + (sizes[$1] ?? 0) }
             var fits = survivors.count < max(0, maxCount) && bytes + size <= max(0, maxBytes)
-            let clipSize = moment.video.map { video in clipFiles.compactMap { sizes[$0] }.max() ?? video.byteCount } ?? 0
+            // One that was covered is there twice: as it is shown, and in the vault as it was filmed.
+            let clipSize = moment.video.map { video in
+                (clipFiles.filter { $0 != original }.compactMap { sizes[$0] }.max() ?? video.byteCount)
+                    + (original.flatMap { sizes[$0] } ?? 0)
+            } ?? 0
             if moment.isVideo {
                 fits = fits && clips < max(0, maxVideoCount) && clipBytes + clipSize <= max(0, maxVideoBytes)
             }

@@ -161,9 +161,14 @@ public enum YapRedactionText {
     ///
     /// - Parameter lines: every line of the photo as it was before the blocks, with where it is.
     public static func visible(_ lines: [YapRedactionTarget], under recipe: YapRedactionRecipe) -> String? {
+        visible(lines, under: recipe.rects)
+    }
+
+    /// The same for the covers of a clip, however many they are.
+    public static func visible(_ lines: [YapRedactionTarget], under covers: [YapRedactionRect]) -> String? {
         let kept = lines.filter { line in
             guard line.kind == .text, line.text != nil, line.rect.area > 0 else { return false }
-            return !recipe.rects.contains { $0.intersects(line.rect) }
+            return !covers.contains { $0.intersects(line.rect) }
         }
         return YapVisualOCRText.assemble(kept.map {
             YapRecognizedTextLine(
