@@ -130,7 +130,7 @@ final class MacSettingsCatalogTests: XCTestCase {
             (.privacyLock, .general, ["privacy-lock"]),
             (.app, .general, ["general-app"]),
         ]
-        XCTAssertEqual(MacSettingsCatalog.entries.count, 92)
+        XCTAssertEqual(MacSettingsCatalog.entries.count, 94)
         XCTAssertEqual(expected.flatMap(\.2), MacSettingsCatalog.entries.map(\.id))
         XCTAssertEqual(expected.map(\.0), MacSettingsSection.allCases)
         for (section, page, ids) in expected {
