@@ -21,6 +21,7 @@ struct ChatComposerView: View {
     /// What the chat was last told from here. When it says the same, that is no news for the field.
     @State private var told: String?
     @State private var settling: Task<Void, Never>?
+    @State private var place = ChatFieldPlace()
     @State private var isDown = false
     /// Makima is on an answer, which can be stopped.
     @State private var isAnswering = false
@@ -79,6 +80,8 @@ struct ChatComposerView: View {
         }
         .padding(.horizontal, 12).padding(.vertical, 10)
         .background {
+            // Only while the field is typed in: in the search field they are nobody's.
+            ChatFieldAnchor(place: place, mark: isWriting && recorder.phase == .idle ? { mark($0) } : nil).allowsHitTesting(false).accessibilityHidden(true)
             Button("Record a Voice Note") { recorder.isRecording ? recorder.stopForPreview() : start(isHeld: false) }
                 .keyboardShortcut("r", modifiers: [.command, .shift]).opacity(0).accessibilityHidden(true)
             // Also while a note is recorded, when the button is not there.
@@ -131,6 +134,11 @@ struct ChatComposerView: View {
         thread.keepDraftNow()
     }
 
+    private func mark(_ markup: ChatMarkup) {
+        guard !thread.isLockedNow, isWriting, let editor = place.editor else { return }
+        markup.press(in: editor)
+    }
+
     private func sendText() {
         // The lock as it is now: what the chat was last handed is not sent under it either, and the field is empty.
         guard !thread.isLockedNow else { return (text, told) = ("", nil) }
@@ -151,7 +159,9 @@ struct ChatComposerView: View {
             TextField(thread.makima == nil ? "Message" : "Ask Makima", text: $text, axis: .vertical).lineLimit(1...6).textFieldStyle(.plain).font(.system(size: 13))
                 .focused($isWriting).padding(.vertical, 7)
                 .onKeyPress(keys: [.return], phases: .down) { press in
-                    guard !press.modifiers.contains(.shift), !press.modifiers.contains(.option) else { return .ignored }
+                    guard press.modifiers.isDisjoint(with: [.shift, .option]) else { return .ignored }
+                    // Return ends the word that an input method is still making. It does not send half of it.
+                    if place.editor?.hasMarkedText() == true { return .ignored }
                     sendText()
                     return .handled
                 }
@@ -169,7 +179,7 @@ struct ChatComposerView: View {
     private var send: some View {
         Button(action: sendText) {
             Image(systemName: thread.editing == nil ? "arrow.up" : "checkmark").font(.system(size: 13, weight: .bold))
-                .foregroundStyle(Palette.paper(scheme)).frame(width: 30, height: 30).background(Circle().fill(Palette.ink(scheme)))
+                .foregroundStyle(ChatInk.mineText(scheme)).frame(width: 30, height: 30).background(Circle().fill(ChatInk.mine(scheme)))
         }
         .buttonStyle(.plain).accessibilityLabel(thread.editing == nil ? "Send" : "Save Changes")
     }
@@ -250,8 +260,8 @@ struct ChatComposerView: View {
                         .accessibilityLabel("Stop and Preview")
                 }
                 Button { recorder.finish() } label: {
-                    Image(systemName: "arrow.up").font(.system(size: 12, weight: .bold)).foregroundStyle(Palette.paper(scheme))
-                        .frame(width: 26, height: 26).background(Circle().fill(Palette.ink(scheme)))
+                    Image(systemName: "arrow.up").font(.system(size: 12, weight: .bold)).foregroundStyle(ChatInk.mineText(scheme))
+                        .frame(width: 26, height: 26).background(Circle().fill(ChatInk.mine(scheme)))
                 }
                 .keyboardShortcut(.return, modifiers: []).accessibilityLabel("Send")
             }
@@ -278,6 +288,36 @@ struct ChatComposerView: View {
         .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 6)
     }
 
+}
+
+/// The window that the field is in, for what a field of SwiftUI does not tell: what is selected in it.
+@MainActor private final class ChatFieldPlace {
+    weak var view: NSView?
+    var editor: NSTextView? { view?.window?.firstResponder as? NSTextView }
+}
+
+private struct ChatFieldAnchor: NSViewRepresentable {
+    let place: ChatFieldPlace
+    let mark: ((ChatMarkup) -> Void)?
+
+    /// ⌘B, ⌘I, ⌘E and ⇧⌘X, and those alone: a shortcut of SwiftUI for ⇧⌘X takes ⌘X as well, and nothing could be cut.
+    final class Keys: NSView {
+        var mark: ((ChatMarkup) -> Void)?
+
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            guard event.type == .keyDown, let mark, let markup = ChatMarkup(event) else { return super.performKeyEquivalent(with: event) }
+            mark(markup)
+            return true
+        }
+    }
+
+    func makeNSView(context: Context) -> Keys {
+        let view = Keys()
+        (place.view, view.mark) = (view, mark)
+        return view
+    }
+
+    func updateNSView(_ view: Keys, context: Context) { (place.view, view.mark) = (view, mark) }
 }
 
 /// The one look at something before it goes.

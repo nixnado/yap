@@ -1132,6 +1132,159 @@ final class MeshChatsTests: XCTestCase {
         }
     }
 
+    /// The window of a chat with somebody, and the app around it.
+    private func store(_ mac: Mac) -> AppStore {
+        var state = DaemonState()
+        (state.accessibility, state.microphone, state.modelReady) = (true, "granted", true)
+        let store = AppStore(config: Config(), state: state)
+        store.showOnboarding = false
+        store.mesh = mac.desk
+        store.chats = mac.chats
+        store.selectedTab = .chats
+        return store
+    }
+
+    /// Bold, lists, code, addresses and emoji in both blues and on paper, and what a bubble of them measures.
+    /// With `YAP_MESH_PNGS` the pictures are kept.
+    func testRichMessagesStandInTheirBubbles() async throws {
+        let directory = ProcessInfo.processInfo.environment["YAP_MESH_PNGS"].map { URL(fileURLWithPath: $0) } ?? folder()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let mac = try await mac(), engine = mac.desk.engine, maya = mac.maya.card
+        mac.desk.setNearby(true)
+        mac.chats.setShown(true)
+        await eventually("linked") { !mac.desk.status.linked.isEmpty }
+        let code = "func greet(_ name: String) -> String {\n    return \"Hello, \\(name). This line is longer than any bubble can be wide, so it goes on below.\"\n}"
+        let list = """
+        ### Names, ranked
+        - **`alo — Private Life Journal`** (26/30) — *Opus #1*
+          - short, and it says `what_it_is`
+        - ***"A journal for people who never keep one."*** *(Opus #1)*
+        1. ~~Yap~~
+
+        **App Store Name (`alo — …`):** see https://alo.raj.how/a_b_c.
+        """
+        let texts = [list, "```swift\n\(code)\n```", "- ok", "❤️", "> one\n> two\n\nYes to both", "```\nls\n```", "Use `swift build` first"]
+        for text in texts {
+            try await mac.phone.send(text, to: mac.me)
+            await eventually("here") { mac.desk.conversation(maya.yapperID)?.lastMessage?.body == .text(text) }
+        }
+        for text in texts { try await engine.send(text, to: maya) }
+        mac.chats.open(maya.yapperID)
+        let thread = try XCTUnwrap(mac.chats.thread)
+        await eventually("all of it") { thread.messages.count == texts.count * 2 }
+        func size(_ text: String) throws -> CGSize {
+            let message = try XCTUnwrap(thread.messages.last { $0.body == .text(text) })
+            let bubble = ChatBubble(
+                message: message, name: "Maya Rao", isFirst: true, isLast: true, maxWidth: 420, tint: .orange,
+                doing: ChatBubbleDoing(thread: thread, model: mac.chats, player: mac.chats.player))
+            return NSHostingView(rootView: bubble).fittingSize
+        }
+        XCTAssertLessThan(try size("- ok").width, 130, "as wide as its time, and not as wide as it may be")
+        XCTAssertLessThan(try size("❤️").width, 130)
+        XCTAssertLessThan(try size("```\nls\n```").width, 200)
+        XCTAssertLessThan(try size("Use `swift build` first").height, 36, "one line, with the time on it")
+        for text in texts { XCTAssertLessThanOrEqual(try size(text).width, 420.5) }
+        #if DEBUG
+        ChatHover.isShownForPictures = ProcessInfo.processInfo.environment["YAP_MESH_HOVER"] != nil
+        defer { ChatHover.isShownForPictures = false }
+        #endif
+        let store = store(mac)
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            for width in [900, 620] {
+                try await save(MainWindowView(store: store), CGSize(width: width, height: 1_700), appearance, directory.appendingPathComponent("mac-rich-\(width)-\(name).png"))
+            }
+        }
+    }
+
+    /// ⌘B, ⌘I, ⌘E and ⇧⌘X in the real field: the words of the field and of the chat follow, and nothing under the lock.
+    func testTheKeysForBoldAndTheOthersMarkWhatIsSelected() async throws {
+        let mac = try await mac(), maya = mac.maya.card
+        mac.desk.setNearby(true)
+        mac.chats.setShown(true)
+        await eventually("linked") { !mac.desk.status.linked.isEmpty }
+        mac.chats.open(maya.yapperID)
+        let thread = try XCTUnwrap(mac.chats.thread)
+        let window = KeyWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: MainWindowView(store: store(mac)))
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        await eventually("the field is typed in") { window.firstResponder is NSTextView }
+        let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+        // As the keyboard sends it: Shift is told by the second of the two alone.
+        func key(_ letter: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = .command) async throws {
+            let event = try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: letter.lowercased(), charactersIgnoringModifiers: letter, isARepeat: false, keyCode: code))
+            XCTAssertTrue(window.performKeyEquivalent(with: event), letter)
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        editor.insertText("one two", replacementRange: NSRange(location: 0, length: 0))
+        try await Task.sleep(nanoseconds: 300_000_000)
+        editor.setSelectedRange(NSRange(location: 4, length: 3))
+        for (letter, code, flags, text) in [
+            ("b", UInt16(11), NSEvent.ModifierFlags.command, "one **two**"), ("i", 34, .command, "one ***two***"), ("b", 11, .command, "one *two*"),
+            ("i", 34, .command, "one two"), ("e", 14, .command, "one `two`"), ("e", 14, .command, "one two"), ("X", 7, [.command, .shift], "one ~~two~~"),
+        ] {
+            try await key(letter, code, flags)
+            XCTAssertEqual(editor.string, text)
+            XCTAssertTrue(window.firstResponder === editor, "it is still typed in")
+        }
+        await eventually("the chat has it") { thread.draft == "one ~~two~~" }
+        let cut = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: "x", charactersIgnoringModifiers: "x", isARepeat: false, keyCode: 7))
+        XCTAssertFalse(window.performKeyEquivalent(with: cut), "⌘X is left to Cut")
+        XCTAssertEqual(editor.string, "one ~~two~~")
+        XCTAssertFalse(mac.chats.showsInfo, "⌘I is for italics here")
+        try await key("i", 34, [.command, .option])
+        XCTAssertTrue(mac.chats.showsInfo)
+        XCTAssertEqual(editor.string, "one ~~two~~")
+        mac.chats.showsInfo = false
+        try await Task.sleep(nanoseconds: 300_000_000)
+        window.makeFirstResponder(editor)
+        try await mac.desk.engine.send("```\nls\n```", to: maya)
+        await eventually("sent") { !thread.messages.isEmpty }
+        mac.mute.set(true)
+        XCTAssertTrue(thread.isLockedNow)
+        try await key("b", 11)
+        XCTAssertFalse(editor.string.contains("**"))
+        let board = NSPasteboard.general.changeCount
+        XCTAssertFalse(thread.copy(thread.messages[0], code: "ls"), "and the button does not say that it did")
+        XCTAssertEqual(NSPasteboard.general.changeCount, board)
+    }
+
+    /// The button beside code: one click, the code as it was written, and nothing under the lock.
+    func testOneClickCopiesTheCodeAndNothingUnderTheLock() async throws {
+        for isLocked in [false, true] {
+            var copied: [String] = []
+            let view = YapMeshMessageText("```swift\nlet a = **1**\n```", mine: true, isLocked: { isLocked }, copy: { copied.append($0); return true }) { EmptyView() }
+            let window = KeyWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let host = NSHostingView(rootView: YapMeshColumn(fills: true) { view }.frame(width: 300, height: 100, alignment: .top))
+            window.contentView = host
+            window.makeKeyAndOrderFront(nil)
+            defer { window.close() }
+            try await Task.sleep(nanoseconds: 300_000_000)
+            for x in stride(from: CGFloat(30), to: 300, by: 20) where copied.isEmpty {
+                for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    NSApp.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(
+                        with: kind, location: NSPoint(x: x, y: 83), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                        windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)))
+                }
+                try await Task.sleep(nanoseconds: 60_000_000)
+            }
+            XCTAssertEqual(copied, isLocked ? [] : ["let a = **1**"])
+        }
+    }
+
+    /// In a test no window is the key one by itself.
+    private final class KeyWindow: NSWindow {
+        override var canBecomeKey: Bool { true }
+        override var isKeyWindow: Bool { true }
+        override var isMainWindow: Bool { true }
+    }
+
     /// Her chat, with an answer a model wrote, the lines alone when none did, and something that wants a yes.
     private func makimaPictures(_ mac: Mac, _ store: AppStore, _ directory: URL) async throws {
         let day = Calendar.current.startOfDay(for: Date()).addingTimeInterval(-86_400)

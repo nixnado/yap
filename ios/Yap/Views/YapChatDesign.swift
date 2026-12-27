@@ -3,6 +3,9 @@ import UIKit
 import YapCore
 import YapMesh
 
+// How Chats looks: yours is the blue of alo with white words, theirs is paper. Glass is what floats over the page.
+// Before iOS 26 that is the thin material, and with Reduce Transparency a card.
+
 enum YapChatPalette {
     static let mine = dynamic(0x1561FE, 0x1561FE, contrast: (0x0F4ED8, 0x0F4ED8))
     static let mineText = Color.white

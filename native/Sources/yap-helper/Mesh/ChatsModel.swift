@@ -29,8 +29,9 @@ final class ChatsModel: ObservableObject {
     @MainActor var keeper: MeshKeeper { MeshKeeper(desk: desk, meetings: meetings, downloads: downloads, takePhoto: takePhoto) }
     /// Keepable files already saved to Downloads during this unlocked session.
     private var savedFiles: [Data: URL] = [:]
-    /// Keepable files the user clicked the download icon on; saved straight to Downloads when transfer completes.
+    /// On their way to Downloads: a second click makes no second copy.
     private var saving: Set<Data> = []
+    /// Keepable files the user clicked the download icon on; saved straight to Downloads when transfer completes.
     private var saveOnArrival: Set<Data> = []
     /// Photos of chats, decoded.
     private let pictures = NSCache<NSData, NSImage>()
@@ -477,11 +478,14 @@ final class ChatThreadModel: YapMeshThread, @unchecked Sendable {
         show(YapMeshWords.detail(state, name: name))
     }
 
-    func copy(_ message: YapMeshMessage, code: String? = nil) {
-        guard case .text(let text) = message.body, !isLockedNow else { return }
+    /// All of a message, or the code in it. Whether it was: the button beside code says so itself.
+    @discardableResult
+    func copy(_ message: YapMeshMessage, code: String? = nil) -> Bool {
+        guard case .text(let text) = message.body, !isLockedNow else { return false }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(code ?? text, forType: .string)
-        show("Copied")
+        if code == nil { show("Copied") }
+        return true
     }
 }
 

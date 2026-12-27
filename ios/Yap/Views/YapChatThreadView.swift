@@ -197,7 +197,7 @@ struct YapChatThreadView: View {
                         .padding(.trailing, YapChatMetrics.margin)
                         .padding(.bottom, 10)
                         .transition(.scale(scale: 0.85).combined(with: .opacity))
-                        .accessibilityLabel(cameMeanwhile > 0 ? "\(cameMeanwhile) new messages" : "To the latest message")
+                        .accessibilityLabel(cameMeanwhile > 0 ? "\(cameMeanwhile) new message\(cameMeanwhile == 1 ? "" : "s")" : "To the latest message")
                         .accessibilityIdentifier("chat_scroll_to_bottom")
                     }
                 }

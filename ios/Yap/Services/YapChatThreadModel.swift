@@ -254,10 +254,12 @@ final class YapChatThreadModel: YapMeshThread, @unchecked Sendable {
         react(message, emoji)
     }
 
-    func copy(_ message: YapMeshMessage, code: String? = nil) {
-        guard case .text(let text) = message.body, !app.yapperLock.isLocked else { return }
+    /// All of a message, or the code in it. Whether it was: the button beside code says so itself.
+    @discardableResult
+    func copy(_ message: YapMeshMessage, code: String? = nil) -> Bool {
+        guard case .text(let text) = message.body, !isLockedNow else { return false }
         app.copyToClipboard(code ?? text)
-        YapHaptics.light()
-        show("Copied")
+        if code == nil { show("Copied") }
+        return true
     }
 }

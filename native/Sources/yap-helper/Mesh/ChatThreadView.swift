@@ -157,7 +157,7 @@ struct ChatThreadView: View {
             if let makima = thread.makima {
                 ChatMakimaMenu(makima: makima, isClearing: $isClearing)
             } else { Button { model.showsInfo.toggle() } label: { Image(systemName: "info.circle").frame(width: 28, height: 26) }
-                .buttonStyle(.plain).keyboardShortcut("i", modifiers: [.command, .shift]).help("Chat Info").accessibilityLabel("Chat Info") }
+                .buttonStyle(.plain).keyboardShortcut("i", modifiers: [.command, .option]).help("Chat Info (⌥⌘I)").accessibilityLabel("Chat Info") }
         }
         .padding(.horizontal, 12).frame(height: 46)
     }
@@ -247,13 +247,13 @@ struct ChatThreadView: View {
                                 Image(systemName: "chevron.down")
                                 if newWhileAway > 0 { Text("\(newWhileAway)").monospacedDigit() }
                             }
-                            .font(.system(size: 12, weight: .semibold)).padding(.horizontal, 10)
+                            .font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.ink(scheme)).padding(.horizontal, 10)
                             .frame(minHeight: 32).chatGlass(in: Capsule())
                         }
                         .buttonStyle(.plain).padding(12)
                         .transition(.scale(scale: 0.9).combined(with: .opacity))
                         .help("Jump to latest")
-                        .accessibilityLabel(newWhileAway > 0 ? "\(newWhileAway) new messages. Jump to latest" : "Jump to latest")
+                        .accessibilityLabel(newWhileAway > 0 ? "\(newWhileAway) new message\(newWhileAway == 1 ? "" : "s"). Jump to latest" : "Jump to latest")
                     }
                 }
                 .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: isAtEnd)
@@ -518,18 +518,27 @@ private struct ChatMessageList: View, Equatable {
             if case .media(let media) = message.body, media.standing == .here, media.attachment.kind != .meeting,
                media.attachment.kind.isFile || media.attachment.kind == .photo {
                 Button("Quick Look") { does.open(message) }
-                if MeshKeeper.mayKeep(message) != nil {
-                    if model.savedFile(for: message.id) != nil {
-                        Button("Show in Finder") { model.revealInFinder(message) }
-                    } else { Button("Save to Downloads") { model.saveToDownloads(message) } }
-                    Button("Save As…") { model.download(message) }
-                }
+                if MeshKeeper.mayKeep(message) != nil { ChatKeepItems(message: message, model: model) }
             }
             if thread.makima == nil { Button("Info") { does.info(message) } }
             if thread.makima == nil, message.isMine, isText(message) { Button("Edit") { if !thread.isLockedNow { thread.edit(message) } } }
             Divider()
         }
         if thread.makima == nil, message.isMine, case .media = message.body { Button("Take Back…") { does.remove(message) } } else { Button("Delete…") { does.remove(message) } }
+    }
+}
+
+/// The items for a file that may be kept. They listen for what was saved: the line they belong to is drawn again for
+/// nothing but its message, and would go on offering to save what is in Downloads already.
+private struct ChatKeepItems: View {
+    let message: YapMeshMessage
+    @ObservedObject var model: ChatsModel
+
+    var body: some View {
+        if model.savedFile(for: message.id) != nil {
+            Button("Show in Finder") { model.revealInFinder(message) }
+        } else { Button("Save to Downloads") { model.saveToDownloads(message) } }
+        Button("Save As…") { model.download(message) }
     }
 }
 

@@ -122,7 +122,12 @@ struct YapChatBubble: View, Equatable {
 
     @ViewBuilder private var content: some View {
         switch message.body {
-        case .text(let text): padded { withFooter(text) }
+        case .text(let text):
+            YapMeshColumn(spacing: 6) {
+                if let quote = message.quote { quoted(quote) }
+                YapMeshMessageText(text, mine: isMine, isLocked: { thread.isLockedNow }, copy: { thread.copy(message, code: $0) }) { footer }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
         case .media(let media):
             switch media.attachment.kind {
             case .photo: photo(media)
@@ -151,10 +156,6 @@ struct YapChatBubble: View, Equatable {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-    }
-
-    private func withFooter(_ text: String) -> some View {
-        YapMeshMessageText(text, mine: isMine, isLocked: { thread.isLockedNow }, copy: { thread.copy(message, code: $0) }) { footer }
     }
 
     private func stub(_ text: String) -> some View {
@@ -498,13 +499,23 @@ struct YapChatSpoken: ViewModifier {
     let thread: YapChatThreadModel
     @ObservedObject var player: YapChatPlayer
     let onOpen: (YapMeshMessage) -> Void
+    @Environment(\.openURL) private var openURL
 
     private var attachment: YapMeshAttachment? { if case .media(let media) = message.body { return media.attachment } else { return nil } }
 
     func body(content: Content) -> some View {
         let one = content.accessibilityElement(children: .ignore).accessibilityLabel(YapMeshWords.spoken(message, name: name))
-        if case .text = message.body {
-            content.accessibilityElement(children: .contain).accessibilityLabel(YapMeshWords.spoken(message, name: name))
+        if case .text(let text) = message.body {
+            // What is pressed inside of it is among the things that can be done to it.
+            let rich = YapMeshRichText(text), links = rich.links, code = rich.code
+            one.accessibilityActions {
+                ForEach(links.indices, id: \.self) { index in
+                    Button("Open \(links[index].host ?? "Link")") {
+                        if YapMeshRichText.canOpen(links[index], isLocked: { thread.isLockedNow }) { openURL(links[index]) }
+                    }
+                }
+                ForEach(code.indices, id: \.self) { index in Button("Copy Code") { thread.copy(message, code: code[index]) } }
+            }
         } else if let attachment, attachment.kind == .photo || attachment.kind.isFile {
             one.accessibilityAddTraits(.isButton).accessibilityAction { onOpen(message) }
         } else if let attachment, attachment.bytes > 0 {
@@ -742,16 +753,50 @@ private struct YapChatZoom: UIViewRepresentable {
     func updateUIView(_ view: Zoom, context: Context) { if view.picture.image !== image { view.picture.image = image } }
 }
 
-/// The receipt is measured with its actual glyphs. Only a single line can share its baseline.
+/// Lines under each other, as wide as the widest of them and no wider: what ends with a `Spacer` is given that width
+/// and does not ask for more. The time stands at the edge of the bubble, and short words stay at the other one.
+struct YapMeshColumn: Layout {
+    var spacing: CGFloat = 0
+    /// Takes all of the width that it is offered.
+    var fills = false
+
+    private func width(_ proposal: ProposedViewSize, _ subviews: Subviews) -> CGFloat {
+        let limit = proposal.width ?? .infinity
+        if fills, limit.isFinite { return limit }
+        return subviews.map { one in
+            // The half point is for what a padding in between rounds off.
+            let wanted = one.sizeThatFits(.unspecified).width + 0.5
+            return wanted <= limit ? wanted : min(limit, one.sizeThatFits(ProposedViewSize(width: limit, height: nil)).width)
+        }.max() ?? 0
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = width(proposal, subviews), offer = ProposedViewSize(width: width, height: nil)
+        return CGSize(width: width, height: subviews.map { $0.sizeThatFits(offer).height }.reduce(0, +) + spacing * CGFloat(max(0, subviews.count - 1)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let offer = ProposedViewSize(width: bounds.width, height: nil)
+        var y = bounds.minY
+        for one in subviews {
+            one.place(at: CGPoint(x: bounds.minX, y: y), proposal: offer)
+            y += one.sizeThatFits(offer).height + spacing
+        }
+    }
+}
+
+/// The words of a message, inside of a `YapMeshColumn`. A single line has the time beside it, and everything else has
+/// it on a line of its own, where nothing can run into it.
 struct YapMeshMessageText<Footer: View>: View {
     private let rich: YapMeshRichText
     private let mine: Bool
     private let isLocked: () -> Bool
-    private let copy: (String) -> Void
+    /// Whether it was copied: not under the lock.
+    private let copy: (String) -> Bool
     private let footer: Footer
     @Environment(\.colorScheme) private var scheme
 
-    init(_ source: String, mine: Bool, isLocked: @escaping () -> Bool, copy: @escaping (String) -> Void, @ViewBuilder footer: () -> Footer) {
+    init(_ source: String, mine: Bool, isLocked: @escaping () -> Bool, copy: @escaping (String) -> Bool, @ViewBuilder footer: () -> Footer) {
         rich = YapMeshRichText(source)
         self.mine = mine
         self.isLocked = isLocked
@@ -769,8 +814,9 @@ struct YapMeshMessageText<Footer: View>: View {
             if rich.blocks.count == 1, let block = rich.blocks.first, block.kind == .paragraph,
                !rich.isJumboEmoji, !block.text.contains(where: \.isNewline) {
                 ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .lastTextBaseline, spacing: 10) {
+                    HStack(alignment: .lastTextBaseline, spacing: 0) {
                         inline(block).fixedSize()
+                        Spacer(minLength: 10)
                         footer
                     }
                     stacked
@@ -779,6 +825,7 @@ struct YapMeshMessageText<Footer: View>: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .tint(linkColor)
+        .modifier(YapMeshSelectable(isOn: rich.links.isEmpty))
         .environment(\.openURL, OpenURLAction { url in
             guard YapMeshRichText.canOpen(url, isLocked: isLocked) else { return .discarded }
             return .systemAction
@@ -786,19 +833,24 @@ struct YapMeshMessageText<Footer: View>: View {
     }
 
     private var stacked: some View {
-        VStack(alignment: .trailing, spacing: 4) {
+        YapMeshColumn(spacing: 3) {
             if rich.isJumboEmoji {
                 Text(verbatim: rich.plainText.trimmingCharacters(in: .whitespacesAndNewlines)).font(.system(size: 40))
             } else {
-                VStack(alignment: .leading, spacing: 6) {
+                YapMeshColumn {
                     ForEach(rich.blocks.indices, id: \.self) { i in
-                        blockView(rich.blocks[i])
+                        blockView(rich.blocks[i]).padding(.top, i == 0 ? 0 : isItem(i) && isItem(i - 1) ? 3 : 7)
                     }
                 }
             }
-            footer
+            HStack(spacing: 0) {
+                Spacer(minLength: 0)
+                footer
+            }
         }
     }
+
+    private func isItem(_ index: Int) -> Bool { if case .item = rich.blocks[index].kind { return true } else { return false } }
 
     @ViewBuilder private func blockView(_ block: YapMeshRichText.Block) -> some View {
         switch block.kind {
@@ -809,27 +861,40 @@ struct YapMeshMessageText<Footer: View>: View {
         case .quote:
             inline(block).padding(.leading, 10)
                 .overlay(alignment: .leading) { Capsule().fill(linkColor.opacity(0.75)).frame(width: 3) }
-        case .item(let marker):
+        case .item(let marker, let depth):
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(verbatim: marker).monospacedDigit().fixedSize().frame(minWidth: 14, alignment: .trailing)
                 inline(block)
             }
+            .padding(.leading, CGFloat(depth) * 14)
         case .code(let language):
-            code(block.text, language: language)
+            YapMeshCodeBlock(text: block.text, language: language, fill: codeFill, edge: linkColor.opacity(0.18), copy: { !isLocked() && copy($0) })
         }
     }
+
+    /// Under code. Darker than the blue of one's own bubble, where anything lighter takes white words under 4.5 to 1.
+    private var codeFill: Color { mine ? .black.opacity(0.2) : linkColor.opacity(scheme == .dark ? 0.12 : 0.08) }
 
     private func inline(_ block: YapMeshRichText.Block, font: Font = .body) -> Text {
         var value = AttributedString()
         for run in block.runs {
             let code = run.style.contains(.code)
-            var part = AttributedString(code ? "\u{2009}\(run.text)\u{2009}" : run.text)
+            var part = AttributedString(run.text)
             var face = code ? Font.system(.callout, design: .monospaced) : font
             if run.style.contains(.bold) { face = face.bold() }
             if run.style.contains(.italic) { face = face.italic() }
             part.font = face
             if run.style.contains(.strike) { part.strikethroughStyle = .single }
-            if code { part.backgroundColor = linkColor.opacity(mine ? 0.12 : 0.14) }
+            #if os(iOS)
+            if code {
+                // A little room at the ends, in the face of the words: in that of the code it is as wide as a letter.
+                // No line ends at it. Not on the Mac, where a part can be selected and copied, and is then what was written.
+                var room = AttributedString("\u{202F}")
+                room.font = font
+                part = room + part + room
+            }
+            #endif
+            if code { part.backgroundColor = codeFill }
             if let url = run.link {
                 part.link = url
                 part.foregroundColor = linkColor
@@ -839,33 +904,76 @@ struct YapMeshMessageText<Footer: View>: View {
         }
         return Text(value)
     }
+}
 
-    private func code(_ text: String, language: String?) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack {
+/// On the Mac a part of a message can be selected. Not where there is an address in it: selected text is AppKit's, and
+/// nothing shows that a click on an address in it asks about the lock first.
+private struct YapMeshSelectable: ViewModifier {
+    let isOn: Bool
+
+    @ViewBuilder func body(content: Content) -> some View {
+        #if os(macOS)
+        if isOn { content.textSelection(.enabled) } else { content }
+        #else
+        content
+        #endif
+    }
+}
+
+/// Code as it was written, on a surface of its own. Long lines go on below: nothing is cut off, and nothing has to be
+/// scrolled sideways inside of a page that scrolls.
+private struct YapMeshCodeBlock: View {
+    let text: String
+    let language: String?
+    let fill: Color
+    let edge: Color
+    let copy: (String) -> Bool
+    /// One more with each time it was copied. The button says so for a moment.
+    @State private var copies = 0
+    @State private var isCopied = false
+
+    var body: some View {
+        YapMeshColumn(spacing: 4, fills: true) {
+            HStack(spacing: 0) {
                 if let language {
-                    Text(verbatim: language).font(.caption.monospaced().weight(.medium)).lineLimit(1)
-                        .padding(.horizontal, 6).padding(.vertical, 3).background(linkColor.opacity(0.10), in: Capsule())
+                    Text(verbatim: language).font(.caption.monospaced().weight(.medium)).lineLimit(1).opacity(0.85)
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: 16)
                 Button {
-                    if !isLocked() { copy(text) }
+                    guard copy(text) else { return }
+                    isCopied = true
+                    copies += 1
                 } label: {
-                    Label("Copy", systemImage: "doc.on.doc").font(.caption.weight(.semibold))
-                        #if os(iOS)
-                        .frame(minWidth: 44, minHeight: 44)
-                        #else
-                        .frame(minHeight: 24)
-                        #endif
-                        .contentShape(Rectangle())
+                    // As wide with either word.
+                    ZStack(alignment: .trailing) {
+                        Label("Copied", systemImage: "checkmark").opacity(isCopied ? 1 : 0)
+                        Label("Copy", systemImage: "doc.on.doc").opacity(isCopied ? 0 : 1)
+                    }
+                    .font(.caption.weight(.semibold))
+                    #if os(iOS)
+                    .frame(minWidth: 44, minHeight: 44)
+                    #else
+                    .frame(minHeight: 22)
+                    #endif
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).fixedSize().accessibilityLabel("Copy code")
+                .buttonStyle(.plain).fixedSize()
+                #if os(iOS)
+                // As much as a thumb needs, without the room for it.
+                .padding(.vertical, -10)
+                #endif
+                .accessibilityElement(children: .ignore).accessibilityAddTraits(.isButton).accessibilityLabel(isCopied ? "Copied" : "Copy code")
             }
-            Text(verbatim: text).font(.system(.callout, design: .monospaced))
-                .fixedSize(horizontal: false, vertical: true)
+            Text(verbatim: text).font(.system(.callout, design: .monospaced)).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, 10).padding(.vertical, 7)
-        .background(linkColor.opacity(mine ? 0.09 : 0.07), in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(linkColor.opacity(0.18), lineWidth: 0.5))
+        .padding(.horizontal, 10).padding(.top, 6).padding(.bottom, 9)
+        .background(fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(edge, lineWidth: 0.5))
+        .animation(.easeOut(duration: 0.15), value: isCopied)
+        .task(id: copies) {
+            guard isCopied else { return }
+            try? await Task.sleep(for: .seconds(1.6))
+            if !Task.isCancelled { isCopied = false }
+        }
     }
 }

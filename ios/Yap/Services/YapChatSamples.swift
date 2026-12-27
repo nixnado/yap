@@ -164,6 +164,20 @@ enum YapChatSamples {
         try await until { await MainActor.run { chats.conversations.contains { $0.group != nil } } }
     }
 
+    /// With `-YapSampleRich 1`, from either of them: marks inside of marks, a list, code, a quote, an address and an emoji.
+    private static let rich = [
+        """
+        ### Names, ranked
+        - **`alo — Private Life Journal`** (26/30) — *Opus #1*
+          - short, and it says `what_it_is`
+        - ***"A journal for people who never keep one."*** *(Opus #1)*
+
+        **App Store Name (`alo — …`):** see https://alo.raj.how/a_b_c.
+        """,
+        "```swift\nfunc greet(_ name: String) -> String {\n    \"Hello, \\(name). This line is longer than a bubble.\"\n}\n```",
+        "> Saturday?\n\nYes", "- ok", "❤️👍🏽"
+    ]
+
     /// Short ones, an answer to one of hers, and how each stands. `-YapSampleTyping 1` has her go on typing.
     private static func addShort(_ mine: YapMeshEngine, _ engine: YapMeshEngine, maya: YapperCard, me: YapperCard, after asked: Data) async throws {
         try await until { try await mine.messages(with: maya).contains { $0.id == asked } }
@@ -184,6 +198,12 @@ enum YapChatSamples {
                     engine.tell(.typing, to: me)
                     try? await Task.sleep(for: .seconds(2))
                 }
+            }
+        }
+        if UserDefaults.standard.bool(forKey: "YapSampleRich") {
+            for text in rich {
+                try await engine.send(text, to: me)
+                try await mine.send(text, to: maya)
             }
         }
         guard showsTicks else { return }

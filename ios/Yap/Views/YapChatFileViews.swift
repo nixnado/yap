@@ -63,7 +63,7 @@ struct YapChatFileCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if attachment.kind == .video { poster } else { head }
-            if let progress = YapMeshWords.progress(media, name: name, isNear: isNear) {
+            if let progress = YapMeshWords.progress(media, name: name, isNear: isNear), progress != detail {
                 Text(progress).font(.yap(12, relativeTo: .caption1, limit: 2)).foregroundStyle(quiet).fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("chat_file_progress")
             }
