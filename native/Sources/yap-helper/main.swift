@@ -1065,6 +1065,9 @@ case "journal":
 case "hook", "hooks":
     HookCLI.run(Array(arguments.dropFirst()))
 
+case "event", "events":
+    MacAmbientEventCLI.run(Array(arguments.dropFirst()))
+
 case "loops", "loop":
     LoopsCLI.run(Array(arguments.dropFirst()))
 

@@ -11,6 +11,7 @@ struct AmbientSettingsView: View {
     @ObservedObject private var translation = YapOfflineTranslationService.shared
     @ObservedObject private var trace = YapTraceService.shared
     @ObservedObject private var headMotion = YapHeadphoneMotionService.shared
+    @ObservedObject private var events = YapAmbientEventService.shared
 
     var body: some View {
         Form {
@@ -139,10 +140,24 @@ struct AmbientSettingsView: View {
                 }
             }
             .accessibilityIdentifier("settings_ambient_alerts")
+            NavigationLink {
+                AmbientEventsView()
+            } label: {
+                LabeledContent {
+                    if !events.content.waiting.isEmpty {
+                        Text("Review").foregroundStyle(YapTheme.accent)
+                    } else if !events.content.active.isEmpty, !model.settings.privacyLockEnabled {
+                        Text("\(events.content.active.count)")
+                    }
+                } label: {
+                    YapRowLabel("Ambient Events", systemImage: "ear")
+                }
+            }
+            .accessibilityIdentifier("settings_ambient_events")
         } header: {
             Text("Alerts & Mentions")
         } footer: {
-            Text("A notification when your name or a sound like the doorbell is heard while Yap is listening.")
+            Text("A notification when your name or a sound like the doorbell is heard while Yap is listening. Ambient Events listen for whatever you write, like “When Pooja talks about chocolates”.")
         }
     }
 

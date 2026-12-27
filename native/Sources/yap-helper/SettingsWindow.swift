@@ -1003,6 +1003,8 @@ final class AppStore: ObservableObject {
     /// My Yapper ID, contacts and teams, behind it too.
     lazy var yapper = YapperDesk(gate: peopleVoices.gate)
     /// Chats with devices nearby. Shut until Privacy Mute can be asked (`MeshDesk.follow(mute:)`).
+    /// Ambient Events (`yap event`). Reads nothing until the app starts it.
+    let ambientEvents = MacAmbientEventDesk()
     lazy var mesh = MeshDesk(gate: peopleVoices.gate, yapper: yapper.model)
     /// Spaces, their Dimensions and the table, behind the same lock as Chats.
     lazy var spaces = SpacesDesk(mesh: mesh)
@@ -7012,6 +7014,8 @@ private struct SettingsView: View {
             }
 
             AmbientSearchSettings(store: store)
+
+            MacAmbientEventSettingsRow(desk: store.ambientEvents)
         } header: {
             Text("Alerts & Suggestions")
         }

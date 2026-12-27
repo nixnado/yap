@@ -197,6 +197,7 @@ enum MacSettingsCatalog {
         Entry("ambient-names", .ambientNotices, "Call names", "name call nickname someone calling my name alert"),
         Entry("ambient-loops", .ambientNotices, "Capture open loops & promises", "open loops promises commitments todo follow up remind tasks"),
         Entry("ambient-search", .ambientNotices, "Ambient live search", "live search answers questions topics chip beta"),
+        Entry("ambient-events", .ambientNotices, "Ambient Events", "event rule listen for when somebody talks about topic word sound chime doorbell buzzer record example agent notify approve"),
         Entry("ambient-defer", .ambientPower, "Defer processing on low battery or high heat", "battery thermal heat low power defer postpone transcription energy advanced"),
         // Read Aloud & MAKIMA
         Entry("models-tts", .tts, "Read Aloud Voice", "model makima narration caramel voice automatic tone and pauses phonon tts engine emotion language"),

@@ -129,6 +129,8 @@ Usage: yap <command>
   makima <subcommand>        Manage hands-free commands and dry-run a spoken sentence (yap makima help)
   hook <subcommand>        Run local commands when meetings and dictations happen (approved in Yap)
                            (list | add | remove | enable | disable | on | off | test | logs)
+  event <subcommand>       Be told, or wait, when something is said or heard in Ambient (yap event help)
+                           (add "when Pooja talks about chocolates" | list | approve | reject | remove | wait <id>)
   loops [list|complete|reopen|dismiss <id>]
                            List the open loops Yap heard you commit to, or check one off
   speakers <subcommand>    Sort out who is who in saved transcripts (yap speakers help)
@@ -897,7 +899,7 @@ const USAGE_HOOK = `Usage: yap hook <subcommand>
 
 Events: meeting.started, meeting.stopped, meeting.finalized, meeting.moment_added,
         meeting.notes_updated, ambient.episode_finalized, dictation.completed, meeting.todo_toggled,
-        open_loop.changed, ambient.alert, voice.command, dictation.analyzed, privacy.forgotten
+        open_loop.changed, ambient.alert, ambient.event, voice.command, dictation.analyzed, privacy.forgotten
 
 Hooks with --action may answer with one stdout line {"yap": 1, "notify": {…}, "hud": {…}, "speak": "…",
 "annotate": {"contextSummary": "…"}, "open": "https://…"}; Yap applies only the approved actions.
@@ -1247,6 +1249,13 @@ switch (command) {
   case 'hooks':
     await hook(args)
     break
+  case 'event':
+  case 'events': {
+    requireHelper()
+    const result = spawnSync(helper, ['event', ...args], { stdio: 'inherit' })
+    process.exit(result.status ?? 1)
+    break
+  }
   case 'loops':
   case 'loop':
     await loops(args)

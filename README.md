@@ -208,7 +208,8 @@ Yap records Zoom, Google Meet, Microsoft Teams, or any call straight from your M
   <img src="docs/images/voice-vibes-card.png" width="760" alt="Yap Editorial Print Voice Vibes share card with Voice DNA metrics and circle WPM">
 </p>
 
-- **Agent panels & Hooks v2:** coding agents (Claude Code, Codex, custom scripts) read local transcripts, render interactive panels inside Yap, and subscribe to 13 HMAC-approved lifecycle events (`open_loop.changed`, `ambient.alert`, `voice.command`, `dictation.analyzed`, `privacy.forgotten`, and more) with sealed response actions (`notify`, `hud`, `speak`, `annotate`, `open`).
+- **Agent panels & Hooks v2:** coding agents (Claude Code, Codex, custom scripts) read local transcripts, render interactive panels inside Yap, and subscribe to 14 HMAC-approved lifecycle events (`open_loop.changed`, `ambient.alert`, `ambient.event`, `voice.command`, `dictation.analyzed`, `privacy.forgotten`, and more) with sealed response actions (`notify`, `hud`, `speak`, `annotate`, `open`).
+- **Ambient Events:** write one line, like “When Pooja talks about chocolates”, “When someone calls my name” or “When you hear the doorbell”, and be notified while Ambient is on. Who is speaking is told by voice, a topic is checked by a model on your device, and a chime of your own is learned from three recordings. Agents can ask too (`yap event add "…"`, then `yap event wait <id>`): their rules do nothing until you approve them.
 
 ## Formatting
 

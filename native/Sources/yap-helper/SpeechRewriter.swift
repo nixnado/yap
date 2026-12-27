@@ -414,6 +414,58 @@ actor SpeechRewriter {
         }
     }
 
+    /// The `yap-mlx` process that was found to hear, or not to, by its port.
+    private var hearing: (port: UInt16, canHear: Bool)?
+
+    /// An answer about 16 kHz audio, from Gemma 4 E2B. The audio goes along in the request and is never
+    /// written to a file. Nil while the engine is not running, is another model, or cannot hear.
+    func completeHearing(
+        _ samples: [Float], instructions: String, prompt: String, maxTokens: Int, timeoutSeconds: Double = 12
+    ) async -> String? {
+        guard isRunning, serverPort != 0, case .mlx(.gemma4_e2b, _)? = runningBackend, !samples.isEmpty else { return nil }
+        let port = serverPort
+        if hearing?.port != port {
+            // A `yap-mlx` from before it could hear leaves out what it does not know and answers all the
+            // same. This part is broken on purpose: one that can hear complains about it, and only it.
+            guard let probe = await post(Self.hearingBody(instructions: "", prompt: "Hi", wav: nil, maxTokens: 1), port: port, seconds: timeoutSeconds)
+            else { return nil }
+            hearing = (port, probe.status == 400)
+        }
+        guard hearing?.canHear == true else { return nil }
+        let wav = WAVFile.data(samples: samples, sampleRate: 16_000)
+        let body = Self.hearingBody(instructions: instructions, prompt: prompt, wav: wav, maxTokens: maxTokens)
+        // 423 is Privacy Lock, 400 a model without ears: no answer, either way.
+        guard let answer = await post(body, port: port, seconds: timeoutSeconds), answer.status == 200,
+              let json = try? JSONSerialization.jsonObject(with: answer.data) as? [String: Any],
+              let message = (json["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any] else { return nil }
+        return message["content"] as? String
+    }
+
+    /// - Parameter wav: nil for a part without its data, which no `yap-mlx` that knows the part accepts.
+    static func hearingBody(instructions: String, prompt: String, wav: Data?, maxTokens: Int) -> [String: Any] {
+        var body = requestBody(
+            messages: [], maxTokens: maxTokens, temperature: 0, stream: false, backend: .mlx(model: .gemma4_e2b, binary: URL(fileURLWithPath: "/")),
+            priority: "low")
+        var audio = ["format": "wav"]
+        audio["data"] = wav?.base64EncodedString()
+        let heard: [[String: Any]] = [["type": "input_audio", "input_audio": audio], ["type": "text", "text": prompt]]
+        body["messages"] = [["role": "system", "content": instructions], ["role": "user", "content": heard]] as [[String: Any]]
+        return body
+    }
+
+    private func post(_ body: [String: Any], port: UInt16, seconds: Double) async -> (status: Int, data: Data)? {
+        guard let url = URL(string: "http://127.0.0.1:\(port)/v1/chat/completions"), let data = try? JSONSerialization.data(withJSONObject: body)
+        else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = seconds
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = data
+        guard let (answer, response) = try? await Self.cancellableData(for: request, session: Self.loopbackSession),
+              let status = (response as? HTTPURLResponse)?.statusCode else { return nil }
+        return (status, answer)
+    }
+
     /// `complete`, told what is written so far while it is being written. Hangs up on the engine, which then stops,
     /// when the caller is cancelled. Nil when the engine is not ready or breaks off.
     func completeStreaming(

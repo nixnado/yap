@@ -103,7 +103,7 @@ final class MacSettingsCatalogTests: XCTestCase {
             (.subtitles, .ambient, ["ambient-subtitles"]),
             (.trace, .ambient, ["ambient-trace", "ambient-trace-places", "ambient-trace-keep"]),
             (.ambientPrivacy, .ambient, ["ambient-privacy", "ambient-vault"]),
-            (.ambientNotices, .ambient, ["ambient-alerts", "ambient-names", "ambient-loops", "ambient-search"]),
+            (.ambientNotices, .ambient, ["ambient-alerts", "ambient-names", "ambient-loops", "ambient-search", "ambient-events"]),
             (.ambientPower, .ambient, ["ambient-defer"]),
             (.tts, .voice, ["models-tts", "models-music", "models-personal-voice"]),
             (.makima, .voice, ["makima"]),

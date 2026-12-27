@@ -636,7 +636,7 @@ final class HookEngine: @unchecked Sendable {
             event = .meetingTodoToggled(
                 meetingId: fixture.id, panelId: "test-panel", blockId: "test-block", item: item, checked: true,
                 previousChecked: false)
-        case .openLoopChanged, .ambientAlert, .voiceCommand, .dictationAnalyzed, .privacyForgotten:
+        case .openLoopChanged, .ambientAlert, .voiceCommand, .dictationAnalyzed, .privacyForgotten, .ambientEvent:
             preconditionFailure("handled by HookEvent.testFixture")
         }
         event.depth = depth

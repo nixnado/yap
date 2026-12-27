@@ -98,6 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             self.systemPacks.privacyClosed()
             self.catchUpPrivacyClosed()
             self.store?.mesh.privacyChanged()
+            MainActor.assumeIsolated { self.store?.ambientEvents.runtime?.privacyClosed() }
             self.fileTranscriber.cancel()
             self.hud.privacyClosed()
             self.store?.yapper.model.photoPrivacyChanged()
@@ -187,6 +188,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     /// Who a microphone sample is being recorded for.
     private enum VoiceSampleTarget {
         case profile(String)
+        /// A sound for Ambient Events.
+        case ambientSound((Result<[Float], AmbientEventStoreError>) -> Void)
         /// "Your Voice ID": the 10-second enrollment on Speaker Profiles.
         case selfVoiceID
     }
@@ -626,6 +629,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
         setupStoreAndWindow()
         setupGhostMode()
+        setupAmbientEvents()
         setupTrace()
         setupHooksAndPanels()
         setupUpdater()
@@ -786,6 +790,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         ResourceUsageMonitor.shared.stop()
         store?.spaces.stop()
         store?.mesh.stop()
+        MainActor.assumeIsolated { store?.ambientEvents.stop() }
         systemPacks.shutdown()
         fileTranscriber.cancel()
         BilingualSubtitles.engine.setTarget(nil)
@@ -8075,6 +8080,77 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         store?.selfVoiceEnrollment = .recording(startedAt: Date())
     }
 
+    // MARK: - Ambient Events
+
+    /// Before Ambient is switched on.
+    private func setupAmbientEvents() {
+        guard let store else { return }
+        let ambient = ambientController, ghostFile = Paths.support.appendingPathComponent("ghost.json")
+        var doing = MacAmbientEventDesk.Doing()
+        doing.banner = { [weak self] firing in
+            guard let self, self.phase.isIdle, !self.speaker.isSpeaking else { return }
+            self.hud.flash(symbol: "ear", firing.title, detail: firing.body, for: 5)
+        }
+        doing.whisper = { [weak self] firing in self?.whisperAmbientEvent(firing) }
+        doing.bookmark = { [weak self] firing in self?.bookmarkAmbientEvent(firing) }
+        doing.hook = { [weak self] firing in
+            guard let self, self.hookEngine.hasActiveSubscriber(for: .ambientEvent) else { return }
+            self.hookEngine.emit(.ambientEvent(firing))
+        }
+        doing.record = { [weak self] done in
+            guard let self else { return done(.failure(.init("Yap is closing."))) }
+            if self.state.microphone != "granted" { return done(.failure(.init("Yap needs access to the microphone for this."))) }
+            guard self.voiceSampleBlocker() == nil, self.voiceSampleRecorder == nil else {
+                return done(.failure(.init("Yap is recording something else. Finish that first.")))
+            }
+            _ = self.startVoiceSampleRecorder(for: .ambientSound(done), duration: 3.5)
+        }
+        doing.stopRecording = { [weak self] in
+            if case .ambientSound? = self?.voiceSampleTarget { self?.cancelVoiceSampleRecording(message: nil) }
+        }
+        MainActor.assumeIsolated {
+            let runtime = store.ambientEvents.start(
+                judge: MacAmbientEventModel.judge(isDictating: { [weak ambient] in ambient?.isDictationOrTTSActive ?? true }),
+                privacy: { [weak ambient] in
+                    // Read from the disk each time. What cannot be read is on.
+                    guard let ambient else { return .closed }
+                    return AmbientEventPrivacy(
+                        isLocked: JournalCLI.isPrivacyLocked(),
+                        isPaused: ambient.isPrivacyMutedOrAboutToBe || ambient.isForgetting || !ambient.activeMutedPeers.isEmpty
+                            || ambient.snapshot.phase == .pausedGhostNearby || MeshDesk.savedGhostMode(ghostFile) != false)
+                }, doing: doing)
+            ambientController.onEventTurns = { [weak runtime] doc, since, isSealed, isWanted in
+                runtime?.hear(doc, since: since, isSealed: isSealed, isWanted: isWanted)
+            }
+            ambientController.onEventMicrophone = { [weak runtime] in runtime?.hearMicrophone($0) }
+        }
+    }
+
+    /// Only for the one who wears them.
+    private func whisperAmbientEvent(_ firing: AmbientEventFiring) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let isPrivate = MacAmbientEventHeadphones.areOn() == true
+            DispatchQueue.main.async {
+                guard let self, isPrivate, self.phase.isIdle, !self.speaker.isSpeaking, !self.meetingController.isRecording,
+                      !self.ambientController.isPrivacyMutedOrAboutToBe else { return }
+                self.speaker.speak(firing.source ?? firing.body, mode: .verbatim, voice: SpeakOptions.fromConfig(self.config))
+            }
+        }
+    }
+
+    /// The same as the bookmark on a turn of the transcript. One that is there stays.
+    private func bookmarkAmbientEvent(_ firing: AmbientEventFiring) {
+        guard let session = firing.sessionID, let segment = firing.segmentID else { return }
+        notesIOQueue.async { [weak self] in
+            let dir = MeetingStore.sessionDirectory(id: session)
+            guard let doc = MeetingStore.loadTranscript(in: dir), let turn = doc.segments.first(where: { $0.id == segment }),
+                  !MeetingStore.loadMoments(in: dir).contains(where: { $0.segmentId == segment }) else { return }
+            self?.ambientController.toggleTurnBookmark(
+                sessionId: session, segmentId: segment, start: turn.start, end: turn.end, quote: turn.text,
+                speakerNames: [doc.resolvedLabel(for: turn.speakerId)])
+        }
+    }
+
     /// Why a voice sample cannot be recorded right now, if it can't.
     private func voiceSampleBlocker() -> String? {
         if state.microphone != "granted" { return "Microphone access is required to record a voice sample." }
@@ -8093,6 +8169,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             let message = "Could not start microphone: \(error.localizedDescription)"
             switch target {
             case .profile: store?.voiceSampleStatusMessage = message
+            case .ambientSound(let done): done(.failure(.init(message)))
             case .selfVoiceID: store?.selfVoiceEnrollment = .failed(message)
             }
             return false
@@ -8122,6 +8199,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         case .profile?:
             store?.isRecordingVoiceSample = false
             store?.voiceSampleStatusMessage = message
+        case .ambientSound(let done)?:
+            done(.failure(.init(message ?? "Stopped.")))
         case .selfVoiceID?:
             store?.selfVoiceEnrollment = message.map { .failed($0) } ?? .idle
         case nil:
@@ -8143,6 +8222,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let executable = Bundle.main.executablePath ?? CommandLine.arguments[0]
 
         switch target {
+        case .ambientSound(let done)?:
+            done(.success(samples16k))
+
         case .selfVoiceID?:
             if let issue = SelfVoiceEnrollment.evaluate(samples16k: samples16k) {
                 store?.selfVoiceEnrollment = .failed(issue.errorDescription ?? "Try again.")

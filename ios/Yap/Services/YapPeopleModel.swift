@@ -170,6 +170,11 @@ final class YapPeopleModel: ObservableObject {
     /// Who sounds like this, when Remember Voices is on and it is clear. Nobody under Privacy Lock.
     func recognize(_ vector: [Float]) -> String? { isLocked ? nil : library.recognize(vector) }
 
+    /// Everybody Yap knows by voice, for Ambient Events. Nobody under Privacy Lock, or with Remember Voices off.
+    var knownVoices: [YapVoiceprintProfile] {
+        isLocked || !contents.remembersVoices ? [] : library.voiceprints.profiles(privacyLockEnabled: false)
+    }
+
     func forget(meeting: UUID) {
         do {
             try library.forget(meeting: meeting)
