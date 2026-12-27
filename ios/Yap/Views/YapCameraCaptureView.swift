@@ -493,13 +493,13 @@ final class YapCameraController: NSObject, ObservableObject, AVCapturePhotoCaptu
         if let problem = connect(device) {
             return problem
         }
+        settlePhotoPipeline(for: device)
         // The session has settled on a format by now, and with it on how far the camera
         // zooms. The back camera opens on 1×, its main lens: on a device with an
         // ultra-wide the zoom would otherwise start at the ultra-wide, 0.5×.
         let setup = Self.zoomSetup(for: device, position: position)
         let zoom = CGFloat(setup.defaultRawFactor)
         setZoom(zoom, on: device)
-        settlePhotoSize(for: device)
         prepareForPhotos()
         observeZoom(of: device)
         observePressure(of: device)
@@ -572,13 +572,23 @@ final class YapCameraController: NSObject, ObservableObject, AVCapturePhotoCaptu
         if #available(iOS 18.0, *) {
             configureCameraControl(for: device)
         }
-        configurePhotoPipeline(device: device)
         return nil
     }
 
-    /// Recheck capabilities after every lens or format change. Responsive capture depends on
+    /// How photos are taken, for the format the camera has now. In a configuration after the one that
+    /// connected it: what a preset picks, and with it what the output supports, is only known once that
+    /// one is committed. Before the zoom, which a commit can put back.
+    private func settlePhotoPipeline(for device: AVCaptureDevice) {
+        session.beginConfiguration()
+        defer { session.commitConfiguration() }
+        configurePhotoPipeline(device: device)
+        settlePhotoSize(for: device)
+    }
+
+    /// Recheck capabilities after every camera or format change. Responsive capture depends on
     /// zero shutter lag, and fast capture depends on responsive capture. Deferred delivery stays
-    /// off because the delegate needs a finished file, not a Photos library proxy.
+    /// off because the delegate needs a finished file, not a Photos library proxy. So does smooth
+    /// autofocus: it is slower, for movies, and a photo would be taken before the lens is there.
     private func configurePhotoPipeline(device: AVCaptureDevice) {
         output.maxPhotoQualityPrioritization = .quality
         if output.isZeroShutterLagSupported { output.isZeroShutterLagEnabled = true }
@@ -590,7 +600,6 @@ final class YapCameraController: NSObject, ObservableObject, AVCapturePhotoCaptu
         defer { device.unlockForConfiguration() }
         if device.isGeometricDistortionCorrectionSupported { device.isGeometricDistortionCorrectionEnabled = true }
         if device.isLowLightBoostSupported { device.automaticallyEnablesLowLightBoostWhenAvailable = true }
-        if device.isSmoothAutoFocusSupported { device.isSmoothAutoFocusEnabled = true }
         if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
         if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
     }
@@ -637,7 +646,8 @@ final class YapCameraController: NSObject, ObservableObject, AVCapturePhotoCaptu
         return .hd720
     }
 
-    /// The session settles on its final supported dimensions when configuration commits.
+    /// Photos larger than the frames of a clip: about twelve megapixels, which is more than Yap
+    /// keeps and enough to lay a page flat from. One of the format's own sizes: iOS ends Yap for another.
     private func settlePhotoSize(for device: AVCaptureDevice) {
         if let best = YapViewfinderFormatPolicy.photoSize(from: device.activeFormat.supportedMaxPhotoDimensions.map(YapViewfinderFormat.Size.init)) {
             output.maxPhotoDimensions = CMVideoDimensions(width: Int32(best.width), height: Int32(best.height))
@@ -965,7 +975,7 @@ final class YapCameraController: NSObject, ObservableObject, AVCapturePhotoCaptu
                 self.clips.releaseMicrophone(from: self.session)
                 self.sessionTrack = .pictureOnly(.chosen)
             }
-            let started = self.session.isRunning && self.clips.start(
+            let started = !self.isRefusedByPrivacyLock() && self.session.isRunning && self.clips.start(
                 rotationAngle: angle,
                 onStart: { [weak self] in
                     DispatchQueue.main.async {

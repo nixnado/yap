@@ -73,10 +73,16 @@ public struct YapViewfinderFormat: Equatable, Sendable {
 public enum YapViewfinderFormatPolicy {
     public static let smoothRate = 60.0
     public static let darkRate = 30.0
+    /// About twelve megapixels, which is more than Yap keeps (`YapPhotoNegative.maxLongEdge`). A 48 MP
+    /// photo is slower, gets less light for each pixel, and rules out what the sensor saw for Natural.
+    /// iOS only gives 24 MP as a deferred proxy.
+    public static let longestPhotoEdge = YapNaturalOpticsPlan.maximumLongEdge
+    /// The largest a clip is filmed in: 4K.
+    static let longestClipEdge = 3_840
 
-    /// A ceiling, not a guarantee. For example, 24 MP delivery requires a deferred proxy.
+    /// The photo to ask for: the largest that Yap has a use for, or else the smallest there is.
     public static func photoSize(from sizes: [YapViewfinderFormat.Size]) -> YapViewfinderFormat.Size? {
-        sizes.max { $0.pixels < $1.pixels }
+        sizes.filter { $0.longEdge <= longestPhotoEdge }.max { $0.pixels < $1.pixels } ?? sizes.min { $0.pixels < $1.pixels }
     }
 
     /// The same format drives photos, clips and page detection. Only high-photo-quality formats
@@ -95,12 +101,18 @@ public enum YapViewfinderFormatPolicy {
     }
 
     private static func isBetter(_ one: YapViewfinderFormat, than other: YapViewfinderFormat) -> Bool? {
-        if one.supportsP3 != other.supportsP3 { return one.supportsP3 }
         let pixels = one.photo?.pixels ?? 0, otherPixels = other.photo?.pixels ?? 0
         if pixels != otherPixels { return pixels > otherPixels }
+        if one.supportsP3 != other.supportsP3 { return one.supportsP3 }
         // Keep 60 when it costs no still detail and can slow to 30 in low light.
         if one.runs(at: smoothRate) != other.runs(at: smoothRate) { return one.runs(at: smoothRate) }
-        if one.frame.pixels != other.frame.pixels { return one.frame.pixels < other.frame.pixels }
+        if one.frame.pixels != other.frame.pixels {
+            // At 60, more pixels than the screen has are only heat. At 30 there is room for clips in 4K.
+            let isLarger = one.frame.pixels > other.frame.pixels
+            let larger = isLarger ? one : other
+            let prefersLarger = !one.runs(at: smoothRate) && larger.frame.longEdge <= longestClipEdge
+            return isLarger == prefersLarger
+        }
         if one.nativeZooms != other.nativeZooms { return one.nativeZooms > other.nativeZooms }
         if one.isBinned != other.isBinned { return one.isBinned }
         if one.colour != other.colour { return one.colour.rawValue > other.colour.rawValue }

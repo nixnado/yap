@@ -1734,6 +1734,8 @@ public enum YapVisualImageProcessor {
                 if data.count <= maxBytes {
                     return Prepared(jpegData: data, pixelWidth: image.width, pixelHeight: image.height)
                 }
+                // The lowest quality here saves less than half: only fewer pixels can help.
+                if data.count > 2 * maxBytes { break }
             }
             guard edge > 800 else { break }
             edge = max(800, edge * 4 / 5)
@@ -1766,26 +1768,34 @@ public enum YapVisualImageProcessor {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
+    /// At most `longEdge`, in colors an 8-bit JPEG can carry: the image's own, or Display P3 for one
+    /// that goes beyond them (HDR, or a print drawn in extended range).
     private static func scaled(_ image: CGImage, longEdge: Int) -> CGImage? {
         let long = max(image.width, image.height)
-        guard long > longEdge, long > 0 else { return image }
-        let scale = Double(longEdge) / Double(long)
+        let isRGB = image.colorSpace?.model == .rgb
+        let isExtended = image.colorSpace.map { CGColorSpaceUsesExtendedRange($0) || CGColorSpaceUsesITUR_2100TF($0) } ?? false
+        guard long > 0, long > longEdge || isExtended else { return image }
+        let scale = min(1, Double(longEdge) / Double(long))
         let width = max(1, Int((Double(image.width) * scale).rounded()))
         let height = max(1, Int((Double(image.height) * scale).rounded()))
         let space: CGColorSpace
-        if let own = image.colorSpace, own.model == .rgb, !CGColorSpaceUsesExtendedRange(own),
-           !CGColorSpaceUsesITUR_2100TF(own) {
+        if isRGB, !isExtended, let own = image.colorSpace {
             space = own
         } else {
-            guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
-            space = sRGB
+            guard let named = CGColorSpace(name: isRGB ? CGColorSpace.displayP3 : CGColorSpace.sRGB) else { return nil }
+            space = named
         }
         guard let context = CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
             space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
         ) else { return nil }
+        let frame = CGRect(x: 0, y: 0, width: width, height: height)
+        // A JPEG has no clear pixels. White, as ImageIO has it: black would swallow the ink of a
+        // drawing that was brought in.
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(frame)
         context.interpolationQuality = .high
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        context.draw(image, in: frame)
         return context.makeImage()
     }
 

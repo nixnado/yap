@@ -663,7 +663,15 @@ final class YapCameraOpticsTests: XCTestCase {
         for file in ["Yap/Views/YapCameraCaptureView.swift", "YapLockedCameraCapture/YapLockedCameraCaptureExtension.swift"] {
             let camera = try code(file)
             let connect = try block("private func connect(_ device:", in: camera)
-            assertInOrder(["session.addOutput(output)", "configurePhotoPipeline(device: device)"], in: connect)
+            // What a preset picks is only known once it is committed.
+            XCTAssertFalse(connect.contains("configurePhotoPipeline("), file)
+            assertInOrder(["connect(device)", "settlePhotoPipeline(for: device)", "setZoom(zoom, on: device)"],
+                          in: try block("private func configure(", in: camera))
+            assertInOrder(["session.beginConfiguration()", "defer { session.commitConfiguration() }", "configurePhotoPipeline(device: device)",
+                           "settlePhotoSize(for: device)"], in: try block("private func settlePhotoPipeline(", in: camera))
+            assertInOrder(["device.activeFormat.supportedMaxPhotoDimensions", "output.maxPhotoDimensions = "],
+                          in: try block("private func settlePhotoSize(", in: camera))
+            XCTAssertTrue(camera.contains("YapViewfinderFormatPolicy.photoSize(from:"), file)
             let pipeline = try block("private func configurePhotoPipeline(", in: camera)
             assertInOrder([
                 "output.maxPhotoQualityPrioritization = .quality",
@@ -673,9 +681,9 @@ final class YapCameraOpticsTests: XCTestCase {
                 "if output.isContentAwareDistortionCorrectionSupported { output.isContentAwareDistortionCorrectionEnabled = true }",
                 "device.lockForConfiguration()", "defer { device.unlockForConfiguration() }",
                 "if device.isGeometricDistortionCorrectionSupported { device.isGeometricDistortionCorrectionEnabled = true }",
-                "if device.isLowLightBoostSupported { device.automaticallyEnablesLowLightBoostWhenAvailable = true }",
-                "if device.isSmoothAutoFocusSupported { device.isSmoothAutoFocusEnabled = true }"
+                "if device.isLowLightBoostSupported { device.automaticallyEnablesLowLightBoostWhenAvailable = true }"
             ], in: pipeline)
+            XCTAssertFalse(camera.contains("isSmoothAutoFocusEnabled = true"), "slower: a photo is taken before the lens is there")
             XCTAssertFalse(camera.contains("isAutoDeferredPhotoDeliveryEnabled = true"))
             XCTAssertTrue(camera.contains("settings.photoQualityPrioritization = .quality"))
             assertInOrder([
@@ -683,6 +691,14 @@ final class YapCameraOpticsTests: XCTestCase {
                 "settings.isAutoContentAwareDistortionCorrectionEnabled = true", "self.output.capturePhoto("
             ], in: camera)
         }
+    }
+
+    /// The lock can have come on between the press and the session's turn.
+    func testAClipAsksForTheLockAgainAsItBegins() throws {
+        let main = try block("func startRecording(", in: code("Yap/Views/YapCameraCaptureView.swift"))
+        assertInOrder(["queue.async {", "!self.isRefusedByPrivacyLock() && self.session.isRunning && self.clips.start("], in: main)
+        let locked = try block("func startClip(", in: code("YapLockedCameraCapture/YapLockedCameraCaptureExtension.swift"))
+        assertInOrder(["queue.async {", "guard !self.isHeld, self.session.isRunning", "self.movie.startRecording("], in: locked)
     }
 
     func testTheRenderedPictureIsThereOnlyWhileItIsNeeded() throws {

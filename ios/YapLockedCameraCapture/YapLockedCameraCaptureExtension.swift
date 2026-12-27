@@ -338,12 +338,12 @@ final class YapLockedCamera: NSObject, ObservableObject, @unchecked Sendable {
     private func configure() -> Bool {
         guard let device = Self.camera(at: position), connect(device) else { return false }
         self.device = device
+        settlePhotoPipeline(for: device)
         // The session has settled on a format by now. The camera opens on 1×, its main
         // lens: with an ultra-wide the zoom would otherwise start there, at 0.5×.
         let setup = Self.zoomSetup(for: device)
         let zoom = CGFloat(setup.defaultRawFactor)
         setZoom(zoom, on: device)
-        settlePhotoSize(for: device)
         let hasFlash = output.supportedFlashModes.contains(.on)
         zoomObservation?.invalidate()
         zoomObservation = device.observe(\.videoZoomFactor, options: [.new]) { [weak self] device, _ in
@@ -383,12 +383,14 @@ final class YapLockedCamera: NSObject, ObservableObject, @unchecked Sendable {
         }
     }
 
-    /// Photos larger than the frames of a clip, once the format is settled.
+    /// Photos larger than the frames of a clip, once the format is settled. As large as Yap's own
+    /// camera takes them, and no larger: this extension has little memory to draw them in.
     private func settlePhotoSize(for device: AVCaptureDevice) {
-        let sizes = device.activeFormat.supportedMaxPhotoDimensions
-        func pixels(_ size: CMVideoDimensions) -> Int { Int(size.width) * Int(size.height) }
-        if let best = sizes.max(by: { pixels($0) < pixels($1) }) {
-            output.maxPhotoDimensions = best
+        let sizes = device.activeFormat.supportedMaxPhotoDimensions.map {
+            YapViewfinderFormat.Size(width: Int($0.width), height: Int($0.height))
+        }
+        if let best = YapViewfinderFormatPolicy.photoSize(from: sizes) {
+            output.maxPhotoDimensions = CMVideoDimensions(width: Int32(best.width), height: Int32(best.height))
         }
     }
 
@@ -425,7 +427,6 @@ final class YapLockedCamera: NSObject, ObservableObject, @unchecked Sendable {
         if let connection = movie.connection(with: .video), connection.isVideoStabilizationSupported {
             connection.preferredVideoStabilizationMode = .auto
         }
-        configurePhotoPipeline(device: device)
         // The hardware button's own zoom and exposure sliders, where the phone has them.
         if session.supportsControls {
             for control in session.controls { session.removeControl(control) }
@@ -441,9 +442,20 @@ final class YapLockedCamera: NSObject, ObservableObject, @unchecked Sendable {
         return true
     }
 
-    /// Recheck capabilities after every lens or format change. Responsive capture depends on
+    /// How photos are taken, for the format the camera has now. In a configuration after the one that
+    /// connected it: what a preset picks, and with it what the output supports, is only known once that
+    /// one is committed. Before the zoom, which a commit can put back.
+    private func settlePhotoPipeline(for device: AVCaptureDevice) {
+        session.beginConfiguration()
+        defer { session.commitConfiguration() }
+        configurePhotoPipeline(device: device)
+        settlePhotoSize(for: device)
+    }
+
+    /// Recheck capabilities after every camera or format change. Responsive capture depends on
     /// zero shutter lag, and fast capture depends on responsive capture. Deferred delivery stays
-    /// off because the delegate needs a finished file, not a Photos library proxy.
+    /// off because the delegate needs a finished file, not a Photos library proxy. So does smooth
+    /// autofocus: it is slower, for movies, and a photo would be taken before the lens is there.
     private func configurePhotoPipeline(device: AVCaptureDevice) {
         output.maxPhotoQualityPrioritization = .quality
         if output.isZeroShutterLagSupported { output.isZeroShutterLagEnabled = true }
@@ -455,7 +467,6 @@ final class YapLockedCamera: NSObject, ObservableObject, @unchecked Sendable {
         defer { device.unlockForConfiguration() }
         if device.isGeometricDistortionCorrectionSupported { device.isGeometricDistortionCorrectionEnabled = true }
         if device.isLowLightBoostSupported { device.automaticallyEnablesLowLightBoostWhenAvailable = true }
-        if device.isSmoothAutoFocusSupported { device.isSmoothAutoFocusEnabled = true }
         if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
         if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
     }
@@ -598,7 +609,7 @@ final class YapLockedCamera: NSObject, ObservableObject, @unchecked Sendable {
         let angle = captureRotationAngle()
         queue.async { [weak self] in
             guard let self else { return }
-            guard self.session.isRunning, !self.movie.isRecording, let connection = self.movie.connection(with: .video) else {
+            guard !self.isHeld, self.session.isRunning, !self.movie.isRecording, let connection = self.movie.connection(with: .video) else {
                 self.clipFailed()
                 return
             }

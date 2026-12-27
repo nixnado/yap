@@ -47,9 +47,18 @@ final class YapCameraViewfinderFormatTests: XCTestCase {
         let large = Size(width: 8_064, height: 6_048)
         XCTAssertEqual(chosen(format(high: false, p3: true), format(upTo: 30)), 1)
         XCTAssertEqual(chosen(format(), format(upTo: 30, p3: true)), 1)
-        XCTAssertEqual(chosen(format(p3: true), format(upTo: 30, photos: [Self.full, large], p3: true)), 1)
-        XCTAssertEqual(chosen(format(upTo: 30), format(3_840, 2_160, upTo: 30)), 0)
+        XCTAssertEqual(chosen(format(p3: true), format(upTo: 30, photos: [Self.full, large], p3: true)), 0, "48 MP is not asked for")
+        XCTAssertEqual(chosen(format(photos: [Size(width: 1_920, height: 1_080)], p3: true), format(upTo: 30)), 1, "detail before colour")
         XCTAssertEqual(chosen(format(upTo: 30), format(from: 60, photos: [large], p3: true)), 0)
+    }
+
+    /// What the session's 4K preset filmed before there was a format for 30.
+    func testClipsStayIn4KOnACameraThatOnlyDoes30() {
+        let hd = format(upTo: 30, p3: true), uhd = format(3_840, 2_160, upTo: 30, p3: true), larger = format(5_120, 2_880, upTo: 30, p3: true)
+        XCTAssertEqual(chosen(hd, uhd), 1)
+        XCTAssertEqual(chosen(uhd, hd), 0)
+        XCTAssertEqual(chosen(larger, hd, uhd), 2, "and no larger")
+        XCTAssertEqual(chosen(format(3_840, 2_160, p3: true), format(p3: true)), 1, "at 60 it is only heat")
     }
 
     func testTheLensSeesAsMuchAsBefore() {
@@ -77,9 +86,15 @@ final class YapCameraViewfinderFormatTests: XCTestCase {
 
     // MARK: - Photos and Pace
 
-    func testPhotoSizeUsesTheLargestSupportedPixelCount() {
-        let huge = Size(width: 8_064, height: 6_048), small = Size(width: 1_920, height: 1_080)
-        XCTAssertEqual(YapViewfinderFormatPolicy.photoSize(from: [small, Self.full, huge]), huge)
+    func testThePhotoIsTheLargestYapHasAUseFor() {
+        let huge = Size(width: 8_064, height: 6_048), deferred = Size(width: 5_712, height: 4_284), small = Size(width: 1_920, height: 1_080)
+        XCTAssertEqual(YapViewfinderFormatPolicy.photoSize(from: [small, Self.full, deferred, huge]), Self.full)
+        XCTAssertGreaterThanOrEqual(Self.full.longEdge, YapPhotoNegative.maxLongEdge)
+        // What the sensor saw stays on offer for Natural on an iPhone with 48 megapixels.
+        let edge = YapViewfinderFormatPolicy.photoSize(from: [Self.full, deferred, huge])?.longEdge ?? 0
+        let plan = YapNaturalOpticsPlan.plan(isOn: true, YapNaturalOpticsConditions(
+            bayerFormats: [1], rawZoom: 1, scaleAndCrop: 1, freeBytes: .max, photoLongEdge: edge))
+        XCTAssertEqual(plan, .sensor(format: 1))
         XCTAssertEqual(YapViewfinderFormatPolicy.photoSize(from: [huge]), huge)
         XCTAssertNil(YapViewfinderFormatPolicy.photoSize(from: []))
     }
@@ -164,7 +179,7 @@ final class YapCameraViewfinderFormatTests: XCTestCase {
         XCTAssertTrue(camera.contains("if !self.isConfigured || self.needsRebuild || self.hasLostFormat {"))
         XCTAssertTrue(camera.contains("if needsRebuild || !isConfigured || hasLostFormat {"))
         // Zoom, and with it every lens stop, is set for the format that was chosen.
-        assertInOrder(["connect(device)", "Self.zoomSetup(for: device", "setZoom(zoom, on: device)", "settlePhotoSize(for: device)"],
+        assertInOrder(["connect(device)", "settlePhotoPipeline(for: device)", "Self.zoomSetup(for: device", "setZoom(zoom, on: device)", "prepareForPhotos()"],
                       in: try block("private func configure(position: AVCaptureDevice.Position) -> State? {", in: camera))
         // Nothing about the format gets past the lock: the session is asked for in two places, as before.
         assertInOrder(["self.configure(position:", "guard !self.isRefusedByPrivacyLock(ticket) else { return }", "self.session.startRunning()"],
