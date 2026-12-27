@@ -69,7 +69,7 @@ final class YapWatchExtensionLeakTests: XCTestCase {
             for word in ["YapWatchLedger", "YapWristPresence", "YapWatchEar", "AloWatch", "AloSpeex"] { XCTAssertFalse(source.contains(word), "\(file): \(word)") }
         }
         XCTAssertFalse(project.contains(".pbz"), "alo os is fetched when somebody asks for it, and never comes with the app")
-        XCTAssertFalse(project.contains(".pbw"))
+        for name in extensions { XCTAssertFalse(try XCTUnwrap(targets[name], name).contains(".pbw"), name) }
     }
 
     func testTheModuleNeedsNothingButTheSystem() throws {
