@@ -765,7 +765,7 @@ struct AISettingsSection: View {
                 .font(.system(size: 12, weight: .medium))
             Text(
                 store.hooksSnapshot.document.hooks.isEmpty
-                    ? "No hooks configured. Register local hooks with yap hook add."
+                    ? "No hooks configured. Register local hooks with alo hook add."
                     : "\(store.hooksSnapshot.document.hooks.count) configured in ~/.config/yap/hooks.json."
             )
             .font(.system(size: 11.5))

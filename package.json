@@ -26,6 +26,7 @@
   "author": "Raj Sharma (https://github.com/xrehpicx)",
   "type": "module",
   "bin": {
+    "alo": "bin/yap.js",
     "yap": "bin/yap.js"
   },
   "files": [

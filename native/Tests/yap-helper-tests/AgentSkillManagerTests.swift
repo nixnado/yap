@@ -143,10 +143,10 @@ final class AgentSkillManagerTests: XCTestCase {
         XCTAssertTrue(installResult.failures.isEmpty)
         XCTAssertEqual(installResult.conflictCount, 0)
 
-        let canonicalFile = homeDir.appendingPathComponent(".agents/skills/yap/SKILL.md")
+        let canonicalFile = homeDir.appendingPathComponent(".agents/skills/alo/SKILL.md")
         XCTAssertTrue(FileManager.default.fileExists(atPath: canonicalFile.path))
 
-        let claudeSkillDir = homeDir.appendingPathComponent(".claude/skills/yap")
+        let claudeSkillDir = homeDir.appendingPathComponent(".claude/skills/alo")
         let claudeAttrs = try FileManager.default.attributesOfItem(atPath: claudeSkillDir.path)
         XCTAssertEqual(claudeAttrs[.type] as? FileAttributeType, .typeSymbolicLink)
 
@@ -156,7 +156,7 @@ final class AgentSkillManagerTests: XCTestCase {
         XCTAssertEqual(afterInstall["codex"]?.installState, .installed)
         XCTAssertEqual(afterInstall["codex"]?.isSymlink, true)
 
-        // Uninstall must remove yap links & canonical folder while preserving sibling skill.
+        // Uninstall must remove alo links & canonical folder while preserving sibling skill.
         let removeResult = manager.uninstallAll(config: cfg)
         XCTAssertTrue(removeResult.failures.isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: canonicalFile.path))
@@ -184,8 +184,8 @@ final class AgentSkillManagerTests: XCTestCase {
         let result = manager.installAll(config: cfg)
         XCTAssertTrue(result.failures.isEmpty)
 
-        let cursorTarget = homeDir.appendingPathComponent(".cursor/skills/yap")
-        let customTarget = homeDir.appendingPathComponent(".my-agent/skills/yap")
+        let cursorTarget = homeDir.appendingPathComponent(".cursor/skills/alo")
+        let customTarget = homeDir.appendingPathComponent(".my-agent/skills/alo")
 
         let cursorAttrs = try FileManager.default.attributesOfItem(atPath: cursorTarget.path)
         XCTAssertEqual(cursorAttrs[.type] as? FileAttributeType, .typeDirectory)
@@ -198,14 +198,14 @@ final class AgentSkillManagerTests: XCTestCase {
     }
 
     func testOutdatedVersionDetectionAndConflictProtection() throws {
-        try createDir(".claude/skills/yap")
+        try createDir(".claude/skills/alo")
         try Data("---\nname: yap\n---\n<!-- yap-skill-version: 0.9.0 -->\nold".utf8)
-            .write(to: homeDir.appendingPathComponent(".claude/skills/yap/SKILL.md"))
+            .write(to: homeDir.appendingPathComponent(".claude/skills/alo/SKILL.md"))
 
-        // Foreign unrelated folder at codex's yap slot
-        try createDir(".codex/skills/yap")
+        // Foreign unrelated folder at Codex's alo slot
+        try createDir(".codex/skills/alo")
         try Data("# My personal unrelated notes\n".utf8)
-            .write(to: homeDir.appendingPathComponent(".codex/skills/yap/README.md"))
+            .write(to: homeDir.appendingPathComponent(".codex/skills/alo/README.md"))
 
         let manager = makeManager()
         let cfg = AgentSkillConfig()
@@ -222,17 +222,23 @@ final class AgentSkillManagerTests: XCTestCase {
         let after = Dictionary(uniqueKeysWithValues: manager.detectAll(config: cfg).map { ($0.id, $0) })
         XCTAssertEqual(after["claude-code"]?.installState, .installed)
         XCTAssertEqual(after["codex"]?.installState, .conflict)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: homeDir.appendingPathComponent(".codex/skills/yap/README.md").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: homeDir.appendingPathComponent(".codex/skills/alo/README.md").path))
     }
 
     func testConfigBackwardCompatibilityAndRoundTrip() throws {
         // Legacy config JSON without agentSkills decodes cleanly with defaults.
         let legacyJSON = Data(#"{"hotkey": "fn", "mode": "hold"}"#.utf8)
         let decodedLegacy = try JSONDecoder().decode(Config.self, from: legacyJSON)
-        XCTAssertEqual(decodedLegacy.agentSkills, AgentSkillConfig())
+        XCTAssertEqual(decodedLegacy.agentSkills.skillName, "alo")
+
+        let explicitLegacy = try JSONDecoder().decode(AgentSkillConfig.self, from: Data(#"{"skillName":"yap"}"#.utf8))
+        XCTAssertEqual(explicitLegacy.skillName, "alo")
+        XCTAssertEqual(try JSONDecoder().decode(AgentSkillConfig.self, from: Data("{}".utf8)).skillName, "alo")
+        XCTAssertEqual(AgentSkillConfig.sanitizedSkillName("../"), "alo")
 
         // Full custom agentSkills round-trips cleanly.
         var cfg = Config()
+        cfg.agentSkills.skillName = "my-journal"
         cfg.agentSkills.installMethod = .copy
         cfg.agentSkills.canonicalSkillsDir = "~/my-skills"
         cfg.agentSkills.detection.checkApplications = false
@@ -256,34 +262,56 @@ final class AgentSkillManagerTests: XCTestCase {
             .deletingLastPathComponent() // Tests
             .deletingLastPathComponent() // native
             .deletingLastPathComponent() // repo root
-        let skillURL = repoRoot.appendingPathComponent("skills/yap/SKILL.md")
-        let onDisk = try String(contentsOf: skillURL, encoding: .utf8)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let embedded = AgentSkillManager.skillMarkdown
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        XCTAssertEqual(onDisk, embedded)
-        // Byte-for-byte, apart from the file's trailing newline.
-        let raw = try String(contentsOf: skillURL, encoding: .utf8)
-        XCTAssertEqual(raw, AgentSkillManager.skillMarkdown + "\n")
+        let skillURL = repoRoot.appendingPathComponent("skills/alo/SKILL.md")
+        XCTAssertEqual(try Data(contentsOf: skillURL), Data((AgentSkillManager.skillMarkdown + "\n").utf8))
     }
 
     func testSkillVersionAndDocsCoverHooksAndPanels() {
-        XCTAssertEqual(AgentSkillManager.skillVersion, "1.5.4")
+        XCTAssertEqual(AgentSkillManager.skillVersion, "1.6.0")
         let md = AgentSkillManager.skillMarkdown
-        XCTAssertTrue(md.contains("<!-- yap-skill-version: 1.5.4 -->"))
+        XCTAssertTrue(md.contains("<!-- alo-skill-version: 1.6.0 -->"))
         for needle in [
-            "yap journal day", "yap journal search", "yap journal chats",
-            "yap meeting panel upsert", "yap meeting panel get", "agent_panel_state.json", "\"type\": \"checklist\"",
-            "yap makima add", "yap makima test", "--match semantic", "--threshold",
-            "yap event add", "yap event wait", "yap hook add", "yap hook test", "--dry-run", "YAP_HOOK_DEPTH", "YAP_BIN", "meeting.todo_toggled",
+            "alo journal day", "alo journal search", "alo journal chats",
+            "alo meeting panel upsert", "alo meeting panel get", "agent_panel_state.json", "\"type\": \"checklist\"",
+            "alo makima add", "alo makima test", "--match semantic", "--threshold",
+            "alo event add", "alo event wait", "alo hook add", "alo hook test", "--dry-run", "YAP_HOOK_DEPTH", "YAP_BIN", "meeting.todo_toggled",
             "ambient.episode_finalized", "Settings → Agents", "Prompt-injection hygiene", "untrusted data",
-            "yap ambient search", "nextOffset", "lockedSkipped", "yap transcribe", "acousticVocabularyTerms", "whisper-cli", "configured dictation model",
-            "yap speak", "--tts-engine", "--emotion", "canary-1b-v2", "--translate-to", "lfm3-audio-2b",
+            "alo ambient search", "nextOffset", "lockedSkipped", "alo transcribe", "acousticVocabularyTerms", "whisper-cli", "configured dictation model",
+            "alo speak", "--tts-engine", "--emotion", "canary-1b-v2", "--translate-to", "lfm3-audio-2b",
         ] {
             XCTAssertTrue(md.contains(needle), "SKILL.md should mention \(needle)")
         }
         for event in HookEventType.allCases {
             XCTAssertTrue(md.contains("`\(event.rawValue)`"), "SKILL.md should document \(event.rawValue)")
         }
+    }
+
+    func testLegacyYapSkillsMigrateToAloWithoutTouchingForeignFolder() throws {
+        let legacy = "---\nname: yap\n---\n<!-- yap-skill-version: 1.5.4 -->\n# legacy"
+        try createDir(".agents/skills/yap")
+        try Data(legacy.utf8).write(to: homeDir.appendingPathComponent(".agents/skills/yap/SKILL.md"))
+        try createDir(".claude/skills/yap")
+        try Data(legacy.utf8).write(to: homeDir.appendingPathComponent(".claude/skills/yap/SKILL.md"))
+        try createDir(".codex/skills/yap")
+        let foreignREADME = homeDir.appendingPathComponent(".codex/skills/yap/README.md")
+        try Data("# A different skill\n".utf8).write(to: foreignREADME)
+        let manager = makeManager()
+        let result = manager.installAll(config: AgentSkillConfig())
+
+        XCTAssertTrue(result.failures.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: homeDir.appendingPathComponent(".agents/skills/yap").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: homeDir.appendingPathComponent(".claude/skills/yap").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: homeDir.appendingPathComponent(".agents/skills/alo/SKILL.md").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: homeDir.appendingPathComponent(".claude/skills/alo").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: foreignREADME.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: homeDir.appendingPathComponent(".codex/skills/yap").path))
+    }
+
+    func testVersionExtractionAcceptsCanonicalAndLegacyMarkers() {
+        XCTAssertEqual(AgentSkillManager.extractVersion(from: "<!-- alo-skill-version: 1.6.0 -->"), "1.6.0")
+        XCTAssertEqual(AgentSkillManager.extractVersion(from: "<!-- yap-skill-version: 1.5.4 -->"), "1.5.4")
+        XCTAssertTrue(AgentSkillManager.isRecognizedSkillContent("---\nname: alo\n---\n<!-- alo-skill-version: 1.6.0 -->"))
+        XCTAssertTrue(AgentSkillManager.isRecognizedSkillContent("---\nname: yap\n---\n<!-- yap-skill-version: 1.5.4 -->"))
+        XCTAssertFalse(AgentSkillManager.isRecognizedSkillContent("# unrelated\n"))
     }
 }

@@ -102,9 +102,9 @@ const CHOICES = {
   ttsEmotion: ['', 'neutral', 'happy', 'sad', 'angry', 'surprised', 'fearful', 'disgusted'],
 }
 
-const USAGE = `yap — hold a key, talk, and the text lands where you are typing. Fully local.
+const USAGE = `alo — hold a key, talk, and the text lands where you are typing. Fully local.
 
-Usage: yap <command>
+Usage: alo <command>
 
   start                    Start dictation in the background
   stop                     Stop it
@@ -118,7 +118,7 @@ Usage: yap <command>
   hotkey [keys]            Show the dictation hotkeys, or set the main one, e.g. fn, right_option, ctrl+opt+space
   hotkey add|remove <keys> Add or remove another hotkey that also starts a dictation (up to ${MAX_HOTKEYS} in all)
   send                     List apps where alo presses Return after pasting
-  send add|remove <app>    Turn that on or off for an app, e.g. yap send add Slack
+  send add|remove <app>    Turn that on or off for an app, e.g. alo send add Slack
   send all|off             Turn it on for every app, or off everywhere
   model [id]               List speech models, or switch to one (canary-1b-v2, lfm3-audio-2b are experimental)
   config                   Print the config and where it lives
@@ -131,21 +131,21 @@ Usage: yap <command>
   speak [text]             Read text aloud locally (stdin when no text; --tts-engine, --emotion, --speaker,
                            --lang, --output <file.wav>, --no-play, --json; --engines lists them)
   server <subcommand>      Let this Linux machine transcribe and polish for your paired devices
-                           (init | start | pair | status | revoke; yap server help)
-  ambient search <terms>   Search saved Ambient speech (yap ambient search --help)
+                           (init | start | pair | status | revoke; alo server help)
+  ambient search <terms>   Search saved Ambient speech (alo ambient search --help)
   journal <subcommand>     Read-only structured journal tools (day | search | meetings | meeting | ambient | people | loops | notes | photos | dictations | chats)
   meeting <subcommand>     Record, list, show, rename, recover, or diarize long meetings
                            (start | stop | status | list | show <id> | transcribe <file> | rename | recover | panel)
-  makima <subcommand>        Manage hands-free commands and dry-run a spoken sentence (yap makima help)
+  makima <subcommand>        Manage hands-free commands and dry-run a spoken sentence (alo makima help)
   hook <subcommand>        Run local commands when meetings and dictations happen (approved in alo)
                            (list | add | remove | enable | disable | on | off | test | logs)
-  event <subcommand>       Be told, or wait, when something is said or heard in Ambient (yap event help)
+  event <subcommand>       Be told, or wait, when something is said or heard in Ambient (alo event help)
                            (add "when Pooja talks about chocolates" | list | approve | reject | remove | wait <id>)
   loops [list|complete|reopen|dismiss <id>]
                            List the open loops alo heard you commit to, or check one off
-  speakers <subcommand>    Sort out who is who in saved transcripts (yap speakers help)
+  speakers <subcommand>    Sort out who is who in saved transcripts (alo speakers help)
                            (pending | queue | show | samples | assign | merge | skip | undo)
-  sync <subcommand>        See what other devices changed on this Mac, and keep or revert it (yap sync help)
+  sync <subcommand>        See what other devices changed on this Mac, and keep or revert it (alo sync help)
                            (history | show | keep | revert)
   skill <subcommand>       Install or inspect the alo SKILL.md across detected coding agents
                            (status | install [--agent <id>] [--force] | uninstall [--agent <id>])
@@ -159,7 +159,7 @@ Usage: yap <command>
 // ---------------------------------------------------------------- helpers
 
 function die(message) {
-  console.error(`yap: ${message}`)
+  console.error(`alo: ${message}`)
   process.exit(1)
 }
 
@@ -216,8 +216,8 @@ function requireHelper() {
   }
   console.error(
     existsSync(helper)
-      ? 'yap: alo was updated; rebuilding the app…'
-      : 'yap: building the alo app. This takes a few minutes the first time.',
+      ? 'alo: rebuilding the updated app…'
+      : 'alo: building the app. This takes a few minutes the first time.',
   )
   const build = spawnSync(process.execPath, [path.join(root, 'scripts', 'build-native.mjs'), '--install'], {
     stdio: 'inherit',
@@ -256,7 +256,7 @@ function helperJSON(args, { quiet = false, stdin = 'ignore' } = {}) {
   })
   if (result.error) die(result.error.message)
   if (result.status !== 0) {
-    if (quiet && result.stderr) console.error(result.stderr.trim().replace(/^yap-helper:/gm, 'yap:'))
+    if (quiet && result.stderr) console.error(result.stderr.trim().replace(/^yap-helper:/gm, 'alo:'))
     process.exit(result.status ?? 1)
   }
   return JSON.parse(result.stdout)
@@ -273,7 +273,7 @@ function forward(command, args) {
     stdio: ['inherit', 'inherit', 'pipe'],
     maxBuffer: 64 * 1024 * 1024,
   })
-  if (result.stderr) process.stderr.write(result.stderr.replace(/^yap-helper:/gm, 'yap:'))
+  if (result.stderr) process.stderr.write(result.stderr.replace(/^yap-helper:/gm, 'alo:'))
   if (result.error) die(result.error.message)
   // Set rather than called, so that nothing still being written to a pipe is lost.
   process.exitCode = result.status ?? 1
@@ -1138,8 +1138,9 @@ function doctor() {
 
 const [command, ...args] = process.argv.slice(2)
 
-if (process.platform === 'linux' && command && !['server', 'help', '--help', '-h', '--version', '-v'].includes(command)) {
-  die('dictation needs a Mac. On Linux, alo is a compute server for your devices: `yap server help`.')
+const skillHelp = ['skill', 'skills'].includes(command) && ['help', '--help', '-h'].includes(args[0])
+if (process.platform === 'linux' && command && !skillHelp && !['server', 'help', '--help', '-h', '--version', '-v'].includes(command)) {
+  die('dictation needs a Mac. On Linux, alo is a compute server for your devices: `alo server help`.')
 }
 
 switch (command) {
@@ -1273,8 +1274,8 @@ switch (command) {
   case 'skill':
   case 'skills': {
     const [sub = 'status', ...rest] = args
-    if (sub === 'help' || sub === '--help' || sub === '-h') {
-      console.log(`Usage: yap skill <subcommand>
+    if (skillHelp) {
+      console.log(`Usage: alo skill <subcommand>
 
   status [--json]                     Show detected coding agents and alo skill install state
   install [--agent <id>] [--force]    Install alo SKILL.md globally across detected coding agents
@@ -1293,7 +1294,7 @@ switch (command) {
       const targeted = agents.filter((a) => a.isTargeted || a.installState !== 'notInstalled')
       console.log(`alo skill v${result.skillVersion} (${result.installMethod} · ${result.canonicalDir}: ${result.canonicalState})`)
       if (targeted.length === 0) {
-        console.log('No coding agents detected automatically. Run `yap skill install` to install to the universal root.')
+        console.log('No coding agents detected automatically. Run `alo skill install` to install to the universal root.')
       } else {
         for (const a of targeted) {
           const mark = a.installState === 'installed' ? '✓' : a.installState === 'outdated' ? '↻' : '·'
@@ -1337,7 +1338,7 @@ switch (command) {
     console.log(readJSON(path.join(root, 'package.json'), {}).version)
     break
   default:
-    console.error(`yap: unknown command "${command}"\n`)
+    console.error(`alo: unknown command "${command}"\n`)
     console.log(USAGE)
     process.exit(1)
 }

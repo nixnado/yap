@@ -700,7 +700,7 @@ case "meeting":
             hookDepth: hookDepth
         )
         guard let resp = MeetingIPC.send(req) else {
-            fail("alo is not running. Launch alo first (`yap start`) before starting a meeting.")
+            fail("alo is not running. Launch alo first (`alo start`) before starting a meeting.")
         }
         guard resp.ok else {
             fail(resp.error ?? "alo refused to start meeting recording.")
@@ -741,7 +741,7 @@ case "meeting":
         let sessions = MeetingStore.listSessions()
         let match = resolveUniqueSession(prefix, in: sessions)
         guard let doc = MeetingStore.loadTranscript(in: URL(fileURLWithPath: match.directoryPath)) else {
-            fail("meeting \"\(match.id)\" has not been finalized yet (run `yap meeting recover`)")
+            fail("meeting \"\(match.id)\" has not been finalized yet (run `alo meeting recover`)")
         }
         if format == "json" {
             let encoder = JSONEncoder()
@@ -827,7 +827,7 @@ case "ambient":
         let mins = rest.first.flatMap(Int.init)
         let req = MeetingIPCRequest(command: "ambient-pause", minutes: mins)
         guard let resp = MeetingIPC.send(req) else {
-            fail("alo daemon is not running. Start it with `yap start` first.")
+            fail("alo daemon is not running. Start it with `alo start` first.")
         }
         if resp.ok { printJSON(["ok": true, "message": resp.message ?? "Ambient privacy-muted."]) }
         else { fail(resp.error ?? "failed to pause ambient") }
