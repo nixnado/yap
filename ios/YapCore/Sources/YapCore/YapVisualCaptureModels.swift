@@ -9,8 +9,8 @@ import ImageIO
 // Visual Moments: a photo of a whiteboard, a slide or a moment, taken in Yap.
 //
 //   Record      `YapVisualMoment`, kept by `YapSharedStore` next to turns and bookmarks
-//   Photo       `visual-moments/<id>.jpg` in the App Group: at most 1600 pixels on the long
-//               edge, JPEG quality 0.80, never over 1 MB, with no location or camera metadata
+//   Photo       `visual-moments/<id>.jpg` in the App Group: at most 2048 pixels on the long
+//               edge, adaptive JPEG quality up to 0.88, never over 1 MB, with no location or camera metadata
 //   Text        read off the photo on this iPhone (Apple Vision, in the `YapVision` target)
 //   Catch-Up    a photo's text and voice caption join Quick Catch-Up (`YapVisualCatchUp`)
 //   Vibes       a photo chosen as the day's cover becomes that day's album art
@@ -1701,10 +1701,10 @@ public extension YapLocalVibesBuilder {
 /// Turns what the camera took into the photo Yap keeps, and reads its colors.
 public enum YapVisualImageProcessor {
     /// The long edge of a stored photo, in pixels.
-    public static let maxLongEdge = 1_600
-    public static let jpegQuality = 0.80
-    /// No stored photo is larger. Its Base64 then fits the Mac's 2 MB request limit with
-    /// room for the text.
+    public static let maxLongEdge = 2_048
+    public static let jpegQuality = 0.88
+    /// Includes the color profile. Leave room for Base64, captions and OCR in the phone's
+    /// 2 MiB request body (YapMediaUploadRequest.maxBodyBytes).
     public static let maxBytes = 1_000_000
 
     public struct Prepared: Equatable, Sendable {
@@ -1713,47 +1713,31 @@ public enum YapVisualImageProcessor {
         public var pixelHeight: Int
     }
 
-    private static let fallbackEdges = [1_600, 1_280, 1_024, 800]
-    private static let fallbackQualities = [0.80, 0.70, 0.60, 0.50, 0.40]
-
-    /// From the camera's own file (HEIC or JPEG): turned upright, scaled down to
-    /// `maxLongEdge`, and encoded again as JPEG at `jpegQuality`. Encoding from pixels
-    /// leaves the location and camera metadata behind. A photo that is still over
-    /// `maxBytes` is compressed harder, then made smaller, until it fits.
+    /// Decode upright once, bounding the intermediate even for 48 MP files. Give the final
+    /// high-quality resample up to two source pixels per axis for fine lettering and foliage.
+    /// Always encode from pixels so location, camera metadata and embedded previews stay out.
     public static func prepare(imageData: Data) -> Prepared? {
-        guard !imageData.isEmpty,
-              let source = CGImageSourceCreateWithData(
-                  imageData as CFData, [kCGImageSourceShouldCache: false] as CFDictionary
-              ),
-              CGImageSourceGetCount(source) > 0 else { return nil }
-        return fit { edge in
-            let options: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceShouldCacheImmediately: true,
-                kCGImageSourceThumbnailMaxPixelSize: edge,
-            ]
-            return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-        }
+        guard let image = decode(imageData, maxPixel: 2 * maxLongEdge) else { return nil }
+        return prepare(cgImage: image)
     }
 
-    /// As above, for an image that is already decoded and upright.
+    /// The same downsampling for a film print, a flattened page or an ordinary camera photo.
+    /// Reduce dimensions before resorting to heavy JPEG compression. Always resize the source,
+    /// never a previous JPEG, and never retry the same dimensions for a small input.
     public static func prepare(cgImage: CGImage) -> Prepared? {
-        fit { edge in scaled(cgImage, longEdge: edge) }
-    }
-
-    private static func fit(_ image: (Int) -> CGImage?) -> Prepared? {
-        for edge in fallbackEdges {
-            guard let scaled = image(edge) else { return nil }
-            for quality in fallbackQualities {
-                guard let data = jpegData(scaled, quality: quality) else { continue }
+        let longest = max(cgImage.width, cgImage.height)
+        var edge = min(maxLongEdge, longest)
+        while edge > 0 {
+            guard let image = scaled(cgImage, longEdge: edge) else { return nil }
+            for quality in [jpegQuality, 0.82, 0.74] {
+                guard let data = jpegData(image, quality: quality) else { continue }
                 if data.count <= maxBytes {
-                    return Prepared(jpegData: data, pixelWidth: scaled.width, pixelHeight: scaled.height)
+                    return Prepared(jpegData: data, pixelWidth: image.width, pixelHeight: image.height)
                 }
             }
+            guard edge > 800 else { break }
+            edge = max(800, edge * 4 / 5)
         }
-        // Nothing fit. Not something a photo does at 800 pixels; refuse it instead of
-        // storing more than the limit.
         return nil
     }
 
@@ -1788,11 +1772,18 @@ public enum YapVisualImageProcessor {
         let scale = Double(longEdge) / Double(long)
         let width = max(1, Int((Double(image.width) * scale).rounded()))
         let height = max(1, Int((Double(image.height) * scale).rounded()))
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(
-                  data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                  space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-              ) else { return nil }
+        let space: CGColorSpace
+        if let own = image.colorSpace, own.model == .rgb, !CGColorSpaceUsesExtendedRange(own),
+           !CGColorSpaceUsesITUR_2100TF(own) {
+            space = own
+        } else {
+            guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+            space = sRGB
+        }
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ) else { return nil }
         context.interpolationQuality = .high
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         return context.makeImage()

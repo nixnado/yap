@@ -10,7 +10,7 @@ import YapVision
 ///
 /// One shutter press does all of this without another tap:
 ///
-///   1. The camera's file is turned upright, scaled to 1600 pixels and stored as a JPEG of at
+///   1. The camera's file is turned upright, scaled to at most 2048 pixels and stored as a JPEG of at
 ///      most 1 MB in the App Group (`visual-moments/<id>.jpg`), with its colors read off it.
 ///      The moment is in the timeline from here on.
 ///   2. Apple Vision reads the text in it, on this iPhone, off the main thread.

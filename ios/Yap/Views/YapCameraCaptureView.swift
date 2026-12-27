@@ -549,12 +549,13 @@ final class YapCameraController: NSObject, ObservableObject, AVCapturePhotoCaptu
                 return .failed
             }
             session.addOutput(output)
-            output.maxPhotoQualityPrioritization = .balanced
         }
         // One set-up for photos and clips: a format that films, whose photos are taken at the
         // sensor's size all the same (`settlePhotoSize`). The photo preset does not record.
         smoothFormat = nil
         let quality = applySmoothFormat(to: device) ?? applyVideoPreset()
+        // Stabilize movies in YapClipRecorder. Video stabilization on the preview or analysis
+        // stream can crop the shot and delay the framing guides. Still OIS follows .quality.
         if let sounds = clips.attach(to: session, track: sessionTrack) {
             sessionTrack = sounds
         }
@@ -571,15 +572,33 @@ final class YapCameraController: NSObject, ObservableObject, AVCapturePhotoCaptu
         if #available(iOS 18.0, *) {
             configureCameraControl(for: device)
         }
+        configurePhotoPipeline(device: device)
         return nil
+    }
+
+    /// Recheck capabilities after every lens or format change. Responsive capture depends on
+    /// zero shutter lag, and fast capture depends on responsive capture. Deferred delivery stays
+    /// off because the delegate needs a finished file, not a Photos library proxy.
+    private func configurePhotoPipeline(device: AVCaptureDevice) {
+        output.maxPhotoQualityPrioritization = .quality
+        if output.isZeroShutterLagSupported { output.isZeroShutterLagEnabled = true }
+        if output.isResponsiveCaptureSupported { output.isResponsiveCaptureEnabled = true }
+        if output.isFastCapturePrioritizationSupported { output.isFastCapturePrioritizationEnabled = true }
+        if output.isContentAwareDistortionCorrectionSupported { output.isContentAwareDistortionCorrectionEnabled = true }
+
+        guard (try? device.lockForConfiguration()) != nil else { return }
+        defer { device.unlockForConfiguration() }
+        if device.isGeometricDistortionCorrectionSupported { device.isGeometricDistortionCorrectionEnabled = true }
+        if device.isLowLightBoostSupported { device.automaticallyEnablesLowLightBoostWhenAvailable = true }
+        if device.isSmoothAutoFocusSupported { device.isSmoothAutoFocusEnabled = true }
+        if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
+        if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
     }
 
     // MARK: One Set-Up for Both
 
-    /// 60 frames a second at 1080p, for the viewfinder and for clips, on a camera that has them
-    /// without its photos being any smaller or plainer (`YapViewfinderFormatPolicy`). No session preset
-    /// is that. Inside a configuration, on the session queue. `nil` without such a format, and nothing
-    /// is changed then.
+    /// Select the best still-capable video format. The frame rate is clamped to its supported
+    /// range below, including on formats that top out at 30 fps.
     private func applySmoothFormat(to device: AVCaptureDevice) -> YapCameraReadout.VideoQuality? {
         let formats = device.formats
         let described = formats.map(YapViewfinderFormat.init)
@@ -618,9 +637,7 @@ final class YapCameraController: NSObject, ObservableObject, AVCapturePhotoCaptu
         return .hd720
     }
 
-    /// Photos larger than the frames of a clip: about twelve megapixels, which is more than Yap
-    /// keeps and enough to lay a page flat from. Once the configuration is committed, since the
-    /// camera's format is only settled then.
+    /// The session settles on its final supported dimensions when configuration commits.
     private func settlePhotoSize(for device: AVCaptureDevice) {
         if let best = YapViewfinderFormatPolicy.photoSize(from: device.activeFormat.supportedMaxPhotoDimensions.map(YapViewfinderFormat.Size.init)) {
             output.maxPhotoDimensions = CMVideoDimensions(width: Int32(best.width), height: Int32(best.height))
@@ -630,8 +647,9 @@ final class YapCameraController: NSObject, ObservableObject, AVCapturePhotoCaptu
     /// What the first photo needs is made ready before the shutter, and not under it.
     private func prepareForPhotos() {
         let settings = AVCapturePhotoSettings()
-        settings.photoQualityPrioritization = .balanced
+        settings.photoQualityPrioritization = .quality
         settings.maxPhotoDimensions = output.maxPhotoDimensions
+        if output.isContentAwareDistortionCorrectionEnabled { settings.isAutoContentAwareDistortionCorrectionEnabled = true }
         output.setPreparedPhotoSettingsArray([settings], completionHandler: nil)
     }
 
@@ -1606,7 +1624,7 @@ final class YapCameraController: NSObject, ObservableObject, AVCapturePhotoCaptu
         let angle = captureRotationAngle()
         queue.async { [weak self] in
             guard let self else { return }
-            guard self.session.isRunning, let connection = self.output.connection(with: .video) else {
+            guard !self.isRefusedByPrivacyLock(), self.session.isRunning, let connection = self.output.connection(with: .video) else {
                 DispatchQueue.main.async {
                     self.isCapturing = false
                     completion(nil)
@@ -1623,6 +1641,9 @@ final class YapCameraController: NSObject, ObservableObject, AVCapturePhotoCaptu
             self.light = self.input.map { Self.light(on: $0.device) } ?? (nil, nil)
             let settings = self.photoSettings(isNatural: craft?.isNatural == true, through: connection)
             settings.maxPhotoDimensions = self.output.maxPhotoDimensions
+            if self.output.isContentAwareDistortionCorrectionEnabled, settings.rawPhotoPixelFormatType == 0 {
+                settings.isAutoContentAwareDistortionCorrectionEnabled = true
+            }
             settings.flashMode = .off
             self.takenID = settings.uniqueID
             self.output.capturePhoto(with: settings, delegate: self)
@@ -1737,14 +1758,12 @@ final class YapCameraController: NSObject, ObservableObject, AVCapturePhotoCaptu
         ))
         let settings: AVCapturePhotoSettings
         switch plan {
-        case .standard:
+        case .standard, .processed:
             settings = AVCapturePhotoSettings()
-            settings.photoQualityPrioritization = .balanced
-        case .processed:
-            settings = AVCapturePhotoSettings()
-            settings.photoQualityPrioritization = .speed
+            settings.photoQualityPrioritization = .quality
         case .sensor(let format):
             settings = AVCapturePhotoSettings(rawPixelFormatType: format, processedFormat: [AVVideoCodecKey: AVVideoCodecType.jpeg])
+            // AVFoundation rejects any other priority for Bayer RAW, even with a JPEG companion.
             settings.photoQualityPrioritization = .speed
         }
         return settings
@@ -1850,7 +1869,9 @@ private extension YapViewfinderFormat {
             frame: Size(CMVideoFormatDescriptionGetDimensions(format.formatDescription)),
             frameRates: format.videoSupportedFrameRateRanges.map { $0.minFrameRate...$0.maxFrameRate },
             photos: format.supportedMaxPhotoDimensions.map(Size.init),
-            hasHighPhotoQuality: format.isHighPhotoQualitySupported, isBinned: format.isVideoBinned,
+            hasHighPhotoQuality: format.isHighPhotoQualitySupported,
+            supportsP3: format.supportedColorSpaces.contains(.P3_D65),
+            isBinned: format.isVideoBinned,
             fieldOfView: Double(format.videoFieldOfView), nativeZooms: format.secondaryNativeResolutionZoomFactors.count,
             colour: colour
         )
@@ -1863,7 +1884,7 @@ private extension YapViewfinderFormat {
 /// has held still (`YapPageStability`).
 ///
 /// Frames come on one queue and are looked at on another. The first has nothing to do but pass them
-/// on, so the drawn viewfinder has all 60 of them, and the second is behind everything else there is
+/// on, so the drawn viewfinder gets every frame, and the second is behind everything else there is
 /// to do. A frame that comes while the last is still being looked at is not looked at.
 final class YapPageWatcher: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
     /// The settled page, in the frame's own terms, or `nil` once there is none. On a queue of

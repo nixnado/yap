@@ -654,9 +654,35 @@ final class YapCameraOpticsTests: XCTestCase {
             XCTAssertFalse(try code(file).contains("YapFilm"), file)
         }
         XCTAssertTrue(try block("func atShutter(", in: code("Yap/Services/YapCameraCraft.swift")).contains("YapFilmRecipe.isBypassed("))
-        // The settings of a photo that is taken as ever are what they were.
+        // Processed Natural gets the same quality as a standard photo. Bayer RAW requires speed.
         let settings = try block("private func photoSettings(", in: camera)
-        assertInOrder(["YapNaturalOpticsPlan.plan(", "case .standard:", ".balanced", "case .processed:", ".speed", "case .sensor(let format):", ".speed"], in: settings)
+        assertInOrder(["YapNaturalOpticsPlan.plan(", "case .standard, .processed:", ".quality", "case .sensor(let format):", ".speed"], in: settings)
+    }
+
+    func testBothCamerasConfigureQualityAndCheckDependentCapabilitiesInOrder() throws {
+        for file in ["Yap/Views/YapCameraCaptureView.swift", "YapLockedCameraCapture/YapLockedCameraCaptureExtension.swift"] {
+            let camera = try code(file)
+            let connect = try block("private func connect(_ device:", in: camera)
+            assertInOrder(["session.addOutput(output)", "configurePhotoPipeline(device: device)"], in: connect)
+            let pipeline = try block("private func configurePhotoPipeline(", in: camera)
+            assertInOrder([
+                "output.maxPhotoQualityPrioritization = .quality",
+                "if output.isZeroShutterLagSupported { output.isZeroShutterLagEnabled = true }",
+                "if output.isResponsiveCaptureSupported { output.isResponsiveCaptureEnabled = true }",
+                "if output.isFastCapturePrioritizationSupported { output.isFastCapturePrioritizationEnabled = true }",
+                "if output.isContentAwareDistortionCorrectionSupported { output.isContentAwareDistortionCorrectionEnabled = true }",
+                "device.lockForConfiguration()", "defer { device.unlockForConfiguration() }",
+                "if device.isGeometricDistortionCorrectionSupported { device.isGeometricDistortionCorrectionEnabled = true }",
+                "if device.isLowLightBoostSupported { device.automaticallyEnablesLowLightBoostWhenAvailable = true }",
+                "if device.isSmoothAutoFocusSupported { device.isSmoothAutoFocusEnabled = true }"
+            ], in: pipeline)
+            XCTAssertFalse(camera.contains("isAutoDeferredPhotoDeliveryEnabled = true"))
+            XCTAssertTrue(camera.contains("settings.photoQualityPrioritization = .quality"))
+            assertInOrder([
+                "settings.maxPhotoDimensions = self.output.maxPhotoDimensions", "if self.output.isContentAwareDistortionCorrectionEnabled",
+                "settings.isAutoContentAwareDistortionCorrectionEnabled = true", "self.output.capturePhoto("
+            ], in: camera)
+        }
     }
 
     func testTheRenderedPictureIsThereOnlyWhileItIsNeeded() throws {

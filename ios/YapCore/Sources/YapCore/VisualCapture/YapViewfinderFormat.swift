@@ -33,6 +33,7 @@ public struct YapViewfinderFormat: Equatable, Sendable {
     public var photos: [Size]
     /// Photos are worked on as in Camera, and not only cut out of the video.
     public var hasHighPhotoQuality: Bool
+    public var supportsP3: Bool
     /// Pixels are combined on the sensor: less heat, and more light for each.
     public var isBinned: Bool
     /// How wide the lens sees, in degrees. 0 when it is not known.
@@ -42,13 +43,14 @@ public struct YapViewfinderFormat: Equatable, Sendable {
     public var colour: Colour
 
     public init(
-        frame: Size, frameRates: [ClosedRange<Double>], photos: [Size], hasHighPhotoQuality: Bool,
+        frame: Size, frameRates: [ClosedRange<Double>], photos: [Size], hasHighPhotoQuality: Bool, supportsP3: Bool = false,
         isBinned: Bool = false, fieldOfView: Double = 0, nativeZooms: Int = 0, colour: Colour = .fullRange
     ) {
         self.frame = frame
         self.frameRates = frameRates
         self.photos = photos
         self.hasHighPhotoQuality = hasHighPhotoQuality
+        self.supportsP3 = supportsP3
         self.isBinned = isBinned
         self.fieldOfView = fieldOfView
         self.nativeZooms = nativeZooms
@@ -69,46 +71,36 @@ public struct YapViewfinderFormat: Equatable, Sendable {
 }
 
 public enum YapViewfinderFormatPolicy {
-    /// What a viewfinder needs to look like glass and not like a video.
     public static let smoothRate = 60.0
-    /// In the dark each frame may take this long, so that the picture is as bright as it was at a
-    /// steady 30.
     public static let darkRate = 30.0
-    /// Photos larger than this are more than Yap keeps.
-    public static let longestPhotoEdge = 4_300
 
-    /// The photo to ask for: the largest that Yap has a use for, or else the smallest there is.
+    /// A ceiling, not a guarantee. For example, 24 MP delivery requires a deferred proxy.
     public static func photoSize(from sizes: [YapViewfinderFormat.Size]) -> YapViewfinderFormat.Size? {
-        sizes.filter { $0.longEdge <= longestPhotoEdge }.max { $0.pixels < $1.pixels } ?? sizes.min { $0.pixels < $1.pixels }
+        sizes.max { $0.pixels < $1.pixels }
     }
 
-    /// The format for a viewfinder at 60 frames a second, by its place in `formats`: 1080p, or the
-    /// next larger one. `nil` when 60 would cost something else, and the camera stays with what the
-    /// session picks for it, at 30: smaller or plainer photos, or a narrower lens.
+    /// The same format drives photos, clips and page detection. Only high-photo-quality formats
+    /// let .quality engage still stabilization. Prefer these even when they only run at 30 fps.
+    /// The session automatically selects wide color when the chosen format offers it.
     public static func smoothFormat(in formats: [YapViewfinderFormat]) -> Int? {
-        let usable = formats.enumerated().filter {
-            $0.element.isWidescreen && $0.element.frame.shortEdge >= 1_080 && $0.element.colour != .other
+        let usable = formats.enumerated().filter { _, format in
+            format.isWidescreen && format.frame.shortEdge >= 1_080 && format.colour != .other
+                && format.runs(at: darkRate) && format.photo != nil
         }
-        // What the camera can do when nobody asks for 60.
-        let steady = usable.map(\.element).filter { $0.runs(at: darkRate) }
-        let isPhotoBetter = steady.contains { $0.hasHighPhotoQuality }
-        let photoPixels = steady.filter { $0.hasHighPhotoQuality == isPhotoBetter }.compactMap { $0.photo?.pixels }.max() ?? 0
-        let widest = steady.map(\.fieldOfView).max() ?? 0
-
-        return usable.filter { _, format in
-            format.runs(at: smoothRate) && format.runs(at: darkRate)
-                && (format.hasHighPhotoQuality || !isPhotoBetter)
-                && (format.photo?.pixels ?? 0) >= photoPixels
-                && format.fieldOfView >= widest * 0.98
-        }
-        .min { isBetter($0.element, than: $1.element) ?? ($0.offset < $1.offset) }?
-        .offset
+        let highQuality = usable.filter { $0.element.hasHighPhotoQuality }
+        let candidates = highQuality.isEmpty ? usable : highQuality
+        let widest = candidates.map { $0.element.fieldOfView }.max() ?? 0
+        return candidates.filter { $0.element.fieldOfView >= widest * 0.98 }
+            .min { isBetter($0.element, than: $1.element) ?? ($0.offset < $1.offset) }?.offset
     }
 
     private static func isBetter(_ one: YapViewfinderFormat, than other: YapViewfinderFormat) -> Bool? {
-        // More pixels than the screen has are only heat.
+        if one.supportsP3 != other.supportsP3 { return one.supportsP3 }
+        let pixels = one.photo?.pixels ?? 0, otherPixels = other.photo?.pixels ?? 0
+        if pixels != otherPixels { return pixels > otherPixels }
+        // Keep 60 when it costs no still detail and can slow to 30 in low light.
+        if one.runs(at: smoothRate) != other.runs(at: smoothRate) { return one.runs(at: smoothRate) }
         if one.frame.pixels != other.frame.pixels { return one.frame.pixels < other.frame.pixels }
-        if one.hasHighPhotoQuality != other.hasHighPhotoQuality { return one.hasHighPhotoQuality }
         if one.nativeZooms != other.nativeZooms { return one.nativeZooms > other.nativeZooms }
         if one.isBinned != other.isBinned { return one.isBinned }
         if one.colour != other.colour { return one.colour.rawValue > other.colour.rawValue }

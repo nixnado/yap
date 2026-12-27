@@ -387,8 +387,7 @@ final class YapLockedCamera: NSObject, ObservableObject, @unchecked Sendable {
     private func settlePhotoSize(for device: AVCaptureDevice) {
         let sizes = device.activeFormat.supportedMaxPhotoDimensions
         func pixels(_ size: CMVideoDimensions) -> Int { Int(size.width) * Int(size.height) }
-        let fitting = sizes.filter { max($0.width, $0.height) <= 4_300 }
-        if let best = fitting.max(by: { pixels($0) < pixels($1) }) ?? sizes.min(by: { pixels($0) < pixels($1) }) {
+        if let best = sizes.max(by: { pixels($0) < pixels($1) }) {
             output.maxPhotoDimensions = best
         }
     }
@@ -423,7 +422,10 @@ final class YapLockedCamera: NSObject, ObservableObject, @unchecked Sendable {
         if !session.outputs.contains(movie), session.canAddOutput(movie) {
             session.addOutput(movie)
         }
-        output.maxPhotoQualityPrioritization = .balanced
+        if let connection = movie.connection(with: .video), connection.isVideoStabilizationSupported {
+            connection.preferredVideoStabilizationMode = .auto
+        }
+        configurePhotoPipeline(device: device)
         // The hardware button's own zoom and exposure sliders, where the phone has them.
         if session.supportsControls {
             for control in session.controls { session.removeControl(control) }
@@ -437,6 +439,25 @@ final class YapLockedCamera: NSObject, ObservableObject, @unchecked Sendable {
             session.setControlsDelegate(self, queue: queue)
         }
         return true
+    }
+
+    /// Recheck capabilities after every lens or format change. Responsive capture depends on
+    /// zero shutter lag, and fast capture depends on responsive capture. Deferred delivery stays
+    /// off because the delegate needs a finished file, not a Photos library proxy.
+    private func configurePhotoPipeline(device: AVCaptureDevice) {
+        output.maxPhotoQualityPrioritization = .quality
+        if output.isZeroShutterLagSupported { output.isZeroShutterLagEnabled = true }
+        if output.isResponsiveCaptureSupported { output.isResponsiveCaptureEnabled = true }
+        if output.isFastCapturePrioritizationSupported { output.isFastCapturePrioritizationEnabled = true }
+        if output.isContentAwareDistortionCorrectionSupported { output.isContentAwareDistortionCorrectionEnabled = true }
+
+        guard (try? device.lockForConfiguration()) != nil else { return }
+        defer { device.unlockForConfiguration() }
+        if device.isGeometricDistortionCorrectionSupported { device.isGeometricDistortionCorrectionEnabled = true }
+        if device.isLowLightBoostSupported { device.automaticallyEnablesLowLightBoostWhenAvailable = true }
+        if device.isSmoothAutoFocusSupported { device.isSmoothAutoFocusEnabled = true }
+        if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
+        if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
     }
 
     private func publish(_ status: Status) {
@@ -529,7 +550,7 @@ final class YapLockedCamera: NSObject, ObservableObject, @unchecked Sendable {
         let flash = flash
         queue.async { [weak self] in
             guard let self else { return }
-            guard self.session.isRunning, let connection = self.output.connection(with: .video) else {
+            guard !self.isHeld, self.session.isRunning, let connection = self.output.connection(with: .video) else {
                 self.photoFailed()
                 return
             }
@@ -537,9 +558,11 @@ final class YapLockedCamera: NSObject, ObservableObject, @unchecked Sendable {
                 connection.videoRotationAngle = angle
             }
             let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
-            // Natural: iOS does not merge several exposures into one. The rest of it is Yap's to do.
-            settings.photoQualityPrioritization = setup.isNatural ? .speed : .balanced
+            settings.photoQualityPrioritization = .quality
             settings.maxPhotoDimensions = self.output.maxPhotoDimensions
+            if self.output.isContentAwareDistortionCorrectionEnabled {
+                settings.isAutoContentAwareDistortionCorrectionEnabled = true
+            }
             if self.output.supportedFlashModes.contains(flash.mode) {
                 settings.flashMode = flash.mode
             }

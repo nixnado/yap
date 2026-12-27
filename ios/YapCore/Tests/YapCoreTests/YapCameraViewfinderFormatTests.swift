@@ -11,10 +11,10 @@ final class YapCameraViewfinderFormatTests: XCTestCase {
 
     private func format(
         _ width: Int = 1_920, _ height: Int = 1_080, upTo rate: Double = 60, from slowest: Double = 1, photos: [Size] = [full],
-        high: Bool = true, binned: Bool = false, view: Double = 106, zooms: Int = 0, colour: Format.Colour = .fullRange
+        high: Bool = true, p3: Bool = false, binned: Bool = false, view: Double = 106, zooms: Int = 0, colour: Format.Colour = .fullRange
     ) -> Format {
         Format(
-            frame: Size(width: width, height: height), frameRates: [slowest...rate], photos: photos, hasHighPhotoQuality: high,
+            frame: Size(width: width, height: height), frameRates: [slowest...rate], photos: photos, hasHighPhotoQuality: high, supportsP3: p3,
             isBinned: binned, fieldOfView: view, nativeZooms: zooms, colour: colour)
     }
 
@@ -36,15 +36,24 @@ final class YapCameraViewfinderFormatTests: XCTestCase {
 
     func testPhotosAreNeverWorseForIt() {
         let small = [Size(width: 1_920, height: 1_080)]
-        XCTAssertNil(chosen(format(photos: small), format(3_840, 2_160, upTo: 30)), "smaller")
-        XCTAssertNil(chosen(format(high: false), format(3_840, 2_160, upTo: 30)), "plainer")
+        XCTAssertEqual(chosen(format(photos: small), format(3_840, 2_160, upTo: 30)), 1)
+        XCTAssertEqual(chosen(format(high: false), format(3_840, 2_160, upTo: 30)), 1)
         XCTAssertEqual(chosen(format(photos: small), format(), format(3_840, 2_160, upTo: 30)), 1)
         // An iPhone from before there was a difference.
         XCTAssertEqual(chosen(format(high: false), format(3_840, 2_160, upTo: 30, high: false)), 0)
     }
 
+    func testStabilizationWideColorAndStillResolutionComeBeforeSixtyFPS() {
+        let large = Size(width: 8_064, height: 6_048)
+        XCTAssertEqual(chosen(format(high: false, p3: true), format(upTo: 30)), 1)
+        XCTAssertEqual(chosen(format(), format(upTo: 30, p3: true)), 1)
+        XCTAssertEqual(chosen(format(p3: true), format(upTo: 30, photos: [Self.full, large], p3: true)), 1)
+        XCTAssertEqual(chosen(format(upTo: 30), format(3_840, 2_160, upTo: 30)), 0)
+        XCTAssertEqual(chosen(format(upTo: 30), format(from: 60, photos: [large], p3: true)), 0)
+    }
+
     func testTheLensSeesAsMuchAsBefore() {
-        XCTAssertNil(chosen(format(view: 80), format(3_840, 2_160, upTo: 30, view: 106)))
+        XCTAssertEqual(chosen(format(view: 80), format(3_840, 2_160, upTo: 30, view: 106)), 1)
         XCTAssertEqual(chosen(format(view: 105.5), format(3_840, 2_160, upTo: 30, view: 106)), 0)
     }
 
@@ -62,15 +71,15 @@ final class YapCameraViewfinderFormatTests: XCTestCase {
 
     func testWithoutOneTheCameraStaysAsItWas() {
         XCTAssertNil(chosen())
-        XCTAssertNil(chosen(format(upTo: 30), format(3_840, 2_160, upTo: 30)))
+        XCTAssertNil(chosen(format(photos: [])))
         XCTAssertNil(chosen(format(1_280, 720)))
     }
 
     // MARK: - Photos and Pace
 
-    func testThePhotoIsTheLargestYapHasAUseFor() {
+    func testPhotoSizeUsesTheLargestSupportedPixelCount() {
         let huge = Size(width: 8_064, height: 6_048), small = Size(width: 1_920, height: 1_080)
-        XCTAssertEqual(YapViewfinderFormatPolicy.photoSize(from: [small, Self.full, huge]), Self.full)
+        XCTAssertEqual(YapViewfinderFormatPolicy.photoSize(from: [small, Self.full, huge]), huge)
         XCTAssertEqual(YapViewfinderFormatPolicy.photoSize(from: [huge]), huge)
         XCTAssertNil(YapViewfinderFormatPolicy.photoSize(from: []))
     }
