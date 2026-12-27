@@ -27,9 +27,15 @@ let package = Package(
     targets: [
         // Objective-C, for the one thing Swift cannot do: catch an NSException. Linked into yap-helper.
         .target(name: "YapObjCBridge"),
+        // Turns a watch's Speex into sound. The iPhone's copy, and WatchDeskTests compares the two.
+        .target(
+            name: "CSpeexDecoder",
+            exclude: ["README.md", "COPYING"],
+            cSettings: [.define("EXPORT", to: ""), .headerSearchPath("."), .headerSearchPath("libspeex")]
+        ),
         .executableTarget(
             name: "yap-helper",
-            dependencies: ["YapObjCBridge", .product(name: "FluidAudio", package: "FluidAudio")],
+            dependencies: ["YapObjCBridge", "CSpeexDecoder", .product(name: "FluidAudio", package: "FluidAudio")],
             swiftSettings: appSettings
         ),
         .testTarget(

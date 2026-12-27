@@ -93,6 +93,8 @@ public enum YapPoseWatch: CaseIterable, Sendable {
     case raise
     /// Flip to Pause, while Ambient Listening is on.
     case flip
+    /// Whether the iPhone lies somewhere, while its owner's watch is out of reach.
+    case stillness
 
     /// Seconds between two readings. Raise to Talk has to see a lift that takes a moment; a
     /// flip only has to have settled, and is watched for hours.
@@ -100,6 +102,7 @@ public enum YapPoseWatch: CaseIterable, Sendable {
         switch self {
         case .raise: return 0.06
         case .flip: return 0.2
+        case .stillness: return 0.5
         }
     }
 }
@@ -125,7 +128,7 @@ public extension YapScreenAwakePolicy {
     static func serves(_ watch: YapPoseWatch, isClaimed: Bool, appActivity: YapAppActivity) -> Bool {
         switch watch {
         case .raise: return appActivity == .active && !isClaimed
-        case .flip: return true
+        case .flip, .stillness: return true
         }
     }
 

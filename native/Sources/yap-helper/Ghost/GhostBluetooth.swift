@@ -1,7 +1,7 @@
 import CoreBluetooth
 import Foundation
 
-/// Bluetooth for Ghost Mode, and the only file of Yap's that knows of it. When to do what is decided
+/// Bluetooth for Ghost Mode, and the only file of it that knows Bluetooth. When to do what is decided
 /// by `GhostRadio`, which is unit tested. The iPhone and the Mac have the same file, and a test on
 /// the Mac compares the two.
 ///

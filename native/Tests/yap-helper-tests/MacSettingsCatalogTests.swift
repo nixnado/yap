@@ -108,6 +108,7 @@ final class MacSettingsCatalogTests: XCTestCase {
             (.tts, .voice, ["models-tts", "models-music", "models-personal-voice"]),
             (.makima, .voice, ["makima"]),
             (.iphone, .devices, ["general-iphone", "general-iphone-paste", "general-iphone-compute"]),
+            (.watch, .devices, ["watch"]),
             (.pebble, .devices, ["general-pebble"]),
             (.computeServers, .devices, ["compute-servers"]),
             (.nearby, .devices, ["meetings-nearby"]),

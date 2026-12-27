@@ -167,6 +167,8 @@ struct AmbientRailRow: View {
     var wash: Color?
     /// `While at Office · Xcode · MediaViewer.swift`, when Trace knows. Never under Privacy Lock.
     var context: String?
+    /// What was playing, as the user's watch had it.
+    var song: String?
     let onToggle: () -> Void
     let onOpenPhoto: (YapVisualMoment) -> Void
     let onOpenSaved: (YapShareTimelineCard) -> Void
@@ -201,7 +203,7 @@ struct AmbientRailRow: View {
                 EmptyView()
             } else {
                 AmbientMomentCard(
-                    episode: episode, isExpanded: isExpanded, wash: wash, context: context, onToggle: onToggle, onToast: onToast
+                    episode: episode, isExpanded: isExpanded, wash: wash, context: context, song: song, onToggle: onToggle, onToast: onToast
                 )
                 .padding(.bottom, 10)
             }
@@ -629,6 +631,7 @@ struct AmbientMomentCard: View {
     let isExpanded: Bool
     var wash: Color?
     var context: String?
+    var song: String?
     let onToggle: () -> Void
     let onToast: (String) -> Void
 
@@ -689,7 +692,7 @@ struct AmbientMomentCard: View {
                     .lineLimit(isLarge ? 4 : 2)
                     .padding(.top, 4)
             }
-            Text(episode.journalMeta)
+            Text(meta)
                 .font(YapJournalType.meta)
                 .foregroundStyle(YapEditorialPalette.ink2)
                 .lineLimit(isLarge ? nil : 1)
@@ -700,6 +703,8 @@ struct AmbientMomentCard: View {
         }
         .multilineTextAlignment(.leading)
     }
+
+    private var meta: String { ([episode.journalMeta] + (song.map { ["♪ \($0)"] } ?? [])).joined(separator: " · ") }
 
     private var headline: some View {
         Text(episode.headline)
@@ -778,6 +783,7 @@ struct AmbientMomentCard: View {
         var parts = [episode.start.journalTime, episode.headline]
         if !isExpanded, !episode.preview.isEmpty { parts.append(episode.preview) }
         parts.append(episode.journalMeta)
+        if let song { parts.append("Playing: \(song)") }
         if let loop = episode.openLoops.first { parts.append("Open: \(loop)") }
         return parts.joined(separator: ". ")
     }

@@ -28,6 +28,8 @@ public enum YapMacParityEndpoint: String, CaseIterable, Sendable {
     case agentPanels = "/v1/remote/agent-panels"
     /// Only ever over a transport that seals everything: `YapperHandoffClient`.
     case yapperID = "/v1/sync/yapper-id"
+    /// The same: `YapSealedParcelClient`.
+    case watchKey = "/v1/sync/watch-key"
 
     /// The most bytes the Mac takes. The same as `PhoneSyncParityExtraRoute.maxBodyBytes` there.
     public var maxBodyBytes: Int {
@@ -39,6 +41,7 @@ public enum YapMacParityEndpoint: String, CaseIterable, Sendable {
         case .agentPanels: return 512 * 1024
         case .search, .coverArt, .fireHook: return 16 * 1024
         case .yapperID: return YapperHandoff.maxBodyBytes
+        case .watchKey: return YapSealedParcel.maxBodyBytes
         }
     }
 
@@ -51,7 +54,7 @@ public enum YapMacParityEndpoint: String, CaseIterable, Sendable {
         case .moodRibbon: return 180
         case .meetingIntel, .coverArt: return 120
         case .agentPanels: return 60
-        case .search, .voiceprints: return 10
+        case .search, .voiceprints, .watchKey: return 10
         case .fireHook: return 6
         case .yapperID: return YapperHandoffClient.timeout
         }
@@ -60,7 +63,7 @@ public enum YapMacParityEndpoint: String, CaseIterable, Sendable {
     /// Asked only of a Mac with "Use for Compute" on.
     public var needsCompute: Bool {
         switch self {
-        case .voiceprints, .fireHook, .yapperID: return false
+        case .voiceprints, .fireHook, .yapperID, .watchKey: return false
         default: return true
         }
     }

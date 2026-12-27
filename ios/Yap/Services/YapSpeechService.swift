@@ -1756,6 +1756,7 @@ final class YapSpeechService: NSObject, ObservableObject {
         isPrivacyLocked = locked
         if locked { recentlyRead.lock() }
         if locked { pauseRead.purge() }
+        if locked { ambientBox.forgetWatch() }
         ambientBox.setLivePaused(locked, for: .privacyLock)
         updatePreRoll()
     }
@@ -1968,6 +1969,21 @@ final class YapSpeechService: NSObject, ObservableObject {
         ambientBox.setFlipPaused(paused)
         yapLog(.audio, paused ? "ambient.flip_paused" : "ambient.flip_resumed")
     }
+
+    /// The user's watch has Ambient Listening stop here, or go on. Apart from the two above, as a flip is.
+    ///
+    /// - Parameter watchListens: the watch may listen in place of this iPhone until then.
+    func setAmbientWatchPaused(_ paused: Bool, watchListens: Bool) { ambientBox.setWatchPaused(paused, watchListens: watchListens) }
+
+    /// The user talks into their watch, which is a dictation and nothing for Ambient Listening. Not for a meeting.
+    func setJotting(_ isJotting: Bool) { ambientBox.setJotting(isJotting) }
+    /// What the watch heard and nobody has read yet goes.
+    func forgetWatch() { ambientBox.forgetWatch() }
+
+    /// What the watch hears then, for Ambient Listening.
+    func watchBegan(at date: Date) { ambientBox.watchBegan(at: date) }
+    func watchHeard(_ samples: [Float]) { ambientBox.watchHeard(samples) }
+    func watchEnded(isKept: Bool) { ambientBox.watchEnded(isKept: isKept) }
 
     /// Somebody nearby is in Ghost Mode, or no longer. Only what Ambient Listening and a meeting
     /// take in: a dictation is what the user says to their own iPhone. Not in the log, which a
@@ -3247,6 +3263,15 @@ final class YapSpeechService: NSObject, ObservableObject {
             return words
         }
         return await readNote(samples, preferred: preferred)?.text
+    }
+
+    /// What its owner said into their watch, read on this iPhone. Nil when nothing was made out, or when it was said near
+    /// somebody in Ghost Mode.
+    func readJot(_ samples: [Float], preferred: YapSpeechEngine) async -> String? {
+        await ambientWindow.settled()
+        let text = await readNote(samples, preferred: preferred)?.text
+        await ambientWindow.settled()
+        return text
     }
 
     /// A voice note that somebody sent, read on this iPhone and nowhere else. Nil when nothing was made out.

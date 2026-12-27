@@ -1328,23 +1328,24 @@ enum History {
     /// `raw` is the model's output, recorded only when formatting changed it. `rawBeforePolish` is the
     /// formatted text local AI polish rewrote, recorded only when it is given and differs from `text`.
     /// `audioFile` names the dictation's clip in `DictationAudioStore`; an unsafe name is dropped.
+    /// `date` is when it was said, for one that was not said just now.
     @discardableResult
     static func append(
-        text: String, raw: String?, audioSeconds: Double, transcribeMs: Double, delivery: String,
+        text: String, raw: String?, audioSeconds: Double, transcribeMs: Double?, delivery: String,
         telemetry: HistoryTelemetry? = nil, rawBeforePolish: String? = nil, audioFile: String? = nil,
-        to url: URL = Paths.history
+        at date: Date = Date(), to url: URL = Paths.history
     ) -> String {
         timestampLock.lock()
-        let at = timestampFormatter.string(from: Date())
+        let at = timestampFormatter.string(from: date)
         timestampLock.unlock()
         let round1: (Double) -> Double = { ($0 * 10).rounded() / 10 }
         var entry: [String: Any] = [
             "at": at,
             "text": text,
             "audioSeconds": (audioSeconds * 100).rounded() / 100,
-            "transcribeMs": transcribeMs.rounded(),
             "delivery": delivery,
         ]
+        if let transcribeMs { entry["transcribeMs"] = transcribeMs.rounded() }
         if let raw, raw != text { entry["raw"] = raw }
         if let rawBeforePolish, !rawBeforePolish.isEmpty, rawBeforePolish != text {
             entry["rawBeforePolish"] = rawBeforePolish

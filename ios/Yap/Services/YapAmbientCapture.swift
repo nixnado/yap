@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import Speech
 import YapCore
+import YapWatch
 
 // The audio-thread half of Ambient Listening and meeting recording on a real microphone.
 // Nothing here is tied to the main actor: the microphone calls in on the audio thread, the audio
@@ -303,6 +304,8 @@ struct YapCapturedUtterance: Sendable {
     /// The meeting that was being recorded when it was said; `nil` for Ambient Listening.
     /// Stamped here, as the audio comes in, and never looked up afterwards.
     var meetingId: UUID?
+    /// Heard by the user's watch, and how often Privacy Lock had come on by then. Nil for this iPhone's microphone.
+    var watchTurn: Int?
 }
 
 /// Receives every microphone buffer while Ambient Listening or a meeting recording is on,
@@ -335,6 +338,10 @@ final class YapAmbientCaptureBox: @unchecked Sendable {
     /// Whoever reads the live window, and whether anybody wants it read. Under `lock` as well.
     private var readLive: (@Sendable (YapLiveSpeechProbe) -> Void)?
     private var wantsLive: @Sendable () -> Bool = { false }
+    /// What the user's watch hears while it listens in place of this iPhone. Under `lock` too.
+    private var watchEar: YapWatchEar?
+    private var watchMayListen = false
+    private var watchTurn = 0
 
     /// The box that is capturing. Mark asks it what was just being said.
     private final class Live: @unchecked Sendable {
@@ -458,6 +465,7 @@ final class YapAmbientCaptureBox: @unchecked Sendable {
         let last = core.end()
         updateFeed()
         let continuation = self.continuation
+        endWatchEar(isKept: true)
         self.continuation = nil
         deliver(last, to: continuation)
         lock.unlock()
@@ -512,6 +520,7 @@ final class YapAmbientCaptureBox: @unchecked Sendable {
         quarantine.open(from: cutoff, at: Date())
         // What came in up to now goes the way of the rest: to whoever drops it.
         drain()
+        watchEar?.drop()
         _ = core.setPaused(holds.setGhost(true), reason: .user, discarding: true)
         trail.reset()
         updateFeed()
@@ -526,6 +535,78 @@ final class YapAmbientCaptureBox: @unchecked Sendable {
         lock.unlock()
     }
 
+    /// The wearer of the user's watch walked away from this iPhone, fell asleep or asked for a pause, or no longer.
+    /// What is being said when that begins is not handed over. A meeting goes on.
+    ///
+    /// - Parameter watchListens: the watch may listen meanwhile, in place of this iPhone.
+    func setWatchPaused(_ paused: Bool, watchListens: Bool) {
+        lock.lock()
+        drain()
+        _ = core.setPaused(holds.setWatch(paused), reason: .user, discarding: paused)
+        updateFeed()
+        watchMayListen = paused && watchListens
+        // The wearer is back, and what they were saying goes on here. A pause is another matter.
+        if !watchMayListen { endWatchEar(isKept: !paused) }
+        lock.unlock()
+    }
+
+    /// The user talks into their watch, or is done: a dictation, and not said to anybody around. What was said before it is
+    /// handed over.
+    func setJotting(_ isJotting: Bool) {
+        lock.lock()
+        drain()
+        let last = core.setPaused(holds.setJot(isJotting), reason: .user)
+        updateFeed()
+        deliver(last, to: continuation)
+        lock.unlock()
+    }
+
+    // The watch's microphone. One of the two listens and never both, so nothing is heard twice. What comes of it goes the
+    // way of everything else that is said: the same reader, the same Ghost Mode, the same turns.
+
+    /// Somebody began to speak near the watch.
+    func watchBegan(at date: Date) {
+        lock.lock()
+        defer { lock.unlock() }
+        endWatchEar(isKept: true)
+        if takesWatch { watchEar = YapWatchEar(startedAt: date) }
+    }
+
+    func watchHeard(_ samples: [Float]) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard takesWatch else { return endWatchEar(isKept: false) }
+        watchEar?.append(samples).forEach(handOver)
+    }
+
+    func watchEnded(isKept: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        endWatchEar(isKept: isKept)
+    }
+
+    /// Privacy Lock came on: what the watch heard and nobody has read yet goes, also when the lock is off again by then.
+    func forgetWatch() {
+        lock.lock()
+        defer { lock.unlock() }
+        watchTurn += 1
+        endWatchEar(isKept: false)
+    }
+
+    /// Under the lock, like the three below it.
+    private var takesWatch: Bool { continuation != nil && watchMayListen && holds.isHeldByWatchAlone && core.gate.pauseReasons == [.user] }
+
+    private func endWatchEar(isKept: Bool) {
+        let last = watchEar?.finish()
+        watchEar = nil
+        if isKept, let last { handOver(last) }
+    }
+
+    private func handOver(_ said: (utterance: YapUtterance, startedAt: Date)) {
+        guard let continuation else { return }
+        handOver(YapCapturedUtterance(utterance: said.utterance, startedAt: said.startedAt, meetingId: nil, watchTurn: watchTurn), to: continuation)
+    }
+
     /// Whether what began being said at `date` is not to be kept.
     func isQuarantined(_ date: Date) -> Bool {
         lock.lock()
@@ -537,6 +618,8 @@ final class YapAmbientCaptureBox: @unchecked Sendable {
     func kept(of captured: YapCapturedUtterance) -> YapCapturedUtterance? {
         lock.lock()
         defer { lock.unlock() }
+        // The watch takes nothing down under Privacy Lock, and it is asked anew: one that cannot be read is on.
+        if let turn = captured.watchTurn, turn != watchTurn || YapSharedStore.shared.isPrivacyLockOnOrUnknown { return nil }
         guard let utterance = quarantine.kept(of: captured.utterance, startedAt: captured.startedAt) else { return nil }
         var kept = captured
         kept.utterance = utterance

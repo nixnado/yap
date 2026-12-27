@@ -28,6 +28,7 @@ public enum YapSettingsScreen: String, CaseIterable, Sendable {
     case privacy
     case privacyLock = "privacy-lock"
     case yapperID = "yapper-id"
+    case watch
 
     // The pages without one.
     case alerts
@@ -114,6 +115,7 @@ public extension YapSettingsCatalog {
             "page.vibes": .init(.vibes),
             "page.privacy": .init(.privacy),
             "people.yapperID": .init(.yapperID),
+            "watch.page": .init(.watch),
 
             "look.deck": .init(.hub, "settings_deck_style_picker", section: appearance),
             "look.set": .init(.hub, "settings_hardware_set", section: appearance),

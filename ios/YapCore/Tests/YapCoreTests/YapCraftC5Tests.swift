@@ -537,7 +537,8 @@ final class YapCraftC5Tests: XCTestCase {
         }
         // So everybody else hands over before letting go of it.
         let callers = box.components(separatedBy: "        deliver(last, to: continuation)\n")
-        XCTAssertEqual(callers.count - 1, 4)
+        // The end of it, a flush, a pause, talking into the watch, and a meeting.
+        XCTAssertEqual(callers.count - 1, 5)
         for after in callers.dropFirst() {
             XCTAssertTrue(after.hasPrefix("        lock.unlock()\n"))
         }

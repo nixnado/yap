@@ -685,7 +685,8 @@ public extension YapDictationSource {
     /// Value sent in `YapSyncDictation.source`.
     var syncValue: String {
         switch self {
-        case .app, .simulatorDemo: return "app"
+        // Said to this iPhone, as far as a Mac is concerned: one from before there were watches knows no other word.
+        case .app, .simulatorDemo, .watch: return "app"
         case .keyboard: return "keyboard"
         case .actionButton: return "actionButton"
         case .mac: return "mac"

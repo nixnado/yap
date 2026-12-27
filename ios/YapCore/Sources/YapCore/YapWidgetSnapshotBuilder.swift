@@ -601,6 +601,7 @@ public enum YapWidgetSnapshotBuilder {
         case .keyboard: return "keyboard"
         case .actionButton: return "mic.badge.plus"
         case .mac: return "desktopcomputer"
+        case .watch: return "watch.analog"
         }
     }
 
@@ -610,6 +611,7 @@ public enum YapWidgetSnapshotBuilder {
         case .keyboard: return "Keyboard"
         case .actionButton: return "Quick Dictate"
         case .mac: return "Computer"
+        case .watch: return "Watch"
         }
     }
 

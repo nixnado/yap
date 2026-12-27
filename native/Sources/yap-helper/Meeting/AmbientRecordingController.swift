@@ -125,6 +125,9 @@ final class AmbientRecordingController: @unchecked Sendable {
         var activeMutedPeerNames: [String] = []
         /// Detailed summaries of nearby peers currently self-muted (for the listener's read-only popover).
         var activeMutedPeers: [AmbientMutedPeerSummary] = []
+        /// Ambient is on and nothing speaks against it, and there is no microphone to hear with: the user's watch may
+        /// listen in its place.
+        var isWithoutMicrophone = false
 
         var isCapturing: Bool {
             if case .capturingEpisode = phase { return true }
@@ -243,6 +246,10 @@ final class AmbientRecordingController: @unchecked Sendable {
 
     /// Starts from how the user talks and follows whoever is in the room, so its levels are never saved.
     private let gateMic = TwoStageSpeechGate(voice: PersonalVoiceFloorStore.shared.load())
+    /// For the user's watch, which knows nothing of how loud they are at this Mac.
+    private let gateWatch = TwoStageSpeechGate()
+    private var watchRest: [Float] = []
+    private var watchHeardUntil: Date?
     private let gateSys = TwoStageSpeechGate()
     private var sileroManager: VadManager?
     private var sileroLoading = false
@@ -2333,6 +2340,7 @@ final class AmbientRecordingController: @unchecked Sendable {
         closeActiveEpisodeLocked()
         scratchMic16.removeAll()
         scratchSys16.removeAll()
+        (watchRest, watchHeardUntil) = ([], nil)
     }
 
     /// Single low-frequency (10 s, 3 s leeway) coalesced housekeeping timer for deep-quiet mode:
@@ -2653,6 +2661,58 @@ final class AmbientRecordingController: @unchecked Sendable {
             Log.info("ambient: sealed slice \(sealed.index) (\(sealed.trigger.rawValue), \(String(format: "%.1f", sealed.endSeconds - sealed.startSeconds)) s)")
             handleSealedSliceLocked(sealed)
             publishSnapshotLocked()
+        }
+    }
+
+    // MARK: - The User's Watch
+
+    private var isWithoutMicrophoneLocked: Bool {
+        isEnabled && !privacyMuted && !ghostHeld && !pausedForManualMeeting && !isSleeping && halCapture == nil && micCapture == nil
+    }
+
+    /// What the user's watch hears while this Mac has no microphone. It goes the way of the microphone's audio from there
+    /// on, but no assistant listens to it: it comes seconds late.
+    ///
+    /// Taken back, it goes by `dropWindow`, like everything else that was heard.
+    ///
+    /// - Parameter date: when the first of them was said.
+    func hearWatch(_ samples: [Float], saidAt date: Date) {
+        workQueue.async { [self] in
+            guard isWithoutMicrophoneLocked else {
+                watchRest = []
+                return
+            }
+            // The clock stood still while nobody spoke.
+            if let last = watchHeardUntil { stateMachine.advanceIdleSilence(seconds: date.timeIntervalSince(last)) }
+            watchHeardUntil = date.addingTimeInterval(Double(samples.count) / 16_000)
+            watchRest += samples
+            let count = TwoStageSpeechGate.chunkSamples
+            while watchRest.count >= count {
+                let chunk = Array(watchRest.prefix(count))
+                watchRest.removeFirst(count)
+                let heard = gateWatch.analyzeDSP(chunk)
+                processChunkLocked(
+                    micChunk: chunk, sysChunk: nil, micAwake: heard.stage1Awake, micSpeech: heard.isSpeech, sysSpeech: nil,
+                    suppressOnset: isDictationOrTTSActive, captured: .nan)
+            }
+        }
+    }
+
+    /// Nobody speaks near the watch any more. The conversation is over once that lasts, as with a microphone.
+    func watchIsQuiet() {
+        workQueue.async { [self] in
+            watchRest = []
+            guard isWithoutMicrophoneLocked, let last = watchHeardUntil else { return }
+            if let tail = stateMachine.finish(trigger: .manualFlush) { handleSealedSliceLocked(tail) }
+            capturingStartedAt = nil
+            publishSnapshotLocked()
+            workQueue.asyncAfter(deadline: .now() + stateMachine.config.episodeGapSeconds) { [weak self] in
+                guard let self, self.watchHeardUntil == last, self.isWithoutMicrophoneLocked, self.stateMachine.state == .idle else { return }
+                self.watchHeardUntil = nil
+                self.stateMachine.breakEpisode()
+                self.closeActiveEpisodeLocked()
+                self.publishSnapshotLocked()
+            }
         }
     }
 
@@ -4991,7 +5051,8 @@ final class AmbientRecordingController: @unchecked Sendable {
             lastFinalizeError: lastFinalizeError,
             resourceTier: currentTier,
             activeMutedPeerNames: mutedPeerRegistry.activeMutedPeerNames(),
-            activeMutedPeers: mutedPeerRegistry.activeMutedPeerSummaries()
+            activeMutedPeers: mutedPeerRegistry.activeMutedPeerSummaries(),
+            isWithoutMicrophone: isWithoutMicrophoneLocked
         )
         guard snap != lastPublished else { return }
         lastPublished = snap

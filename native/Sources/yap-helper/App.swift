@@ -2626,6 +2626,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             selectionEnvironment: .live(),
             trace: phoneSyncTraceHost(),
             yapperID: store.yapper.host,
+            watchKey: WatchKeyHost(
+                desk: { [weak store] in store?.watch }, isLocked: { [ambientController] in ambientController.isPrivacyMutedOrAboutToBe }),
             // Settings → Models shows an iPhone's samples as they come in.
             phoneTelemetryReceived: { _ in PhoneResourceTelemetryMonitor.shared.telemetryArrived() },
             versionGate: .strict,
@@ -6034,7 +6036,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private func syncAmbientDictationFlag() {
         if !phase.isIdle { makimaAssistant?.reset() }
         let busy = !phase.isIdle || speaker.isSpeaking || readBackSpanStartUptime != nil || store?.chats.voice.isRecording == true
-            || store?.spaces.voice.isRecording == true
+            || store?.spaces.voice.isRecording == true || isJottingOnWatch
         if busy {
             ambientSearch?.reset()
             if config.meetingQuestionSearch != .off { meetingSearch.reset() }
@@ -6159,6 +6161,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     /// This Mac takes down what its user says at a table.
     private var isAtTable = false
+    /// Its user talks into their watch.
+    private var isJottingOnWatch = false
 
     /// Before Ambient is switched on, so that nothing is recorded that Ghost Mode has no say in.
     @MainActor
@@ -6169,6 +6173,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             tokenHashes: { [pairedPhones] in pairedPhones.devices.map(\.tokenHash) })
         self.ghost = ghost
         store?.ghost = ghost
+        if let store, let radio = WatchDesk.makeRadio() {
+            let notebook = WatchNotebook(
+                isOpen: { [weak self] in self?.config.history ?? false },
+                read: { [weak voice = store.chats.voice] samples in await voice?.transcribe(samples)?.text },
+                changed: { [weak self] in if self?.windowController?.isVisible == true { self?.store?.reloadHistory() } })
+            store.watch = WatchDesk(
+                radio: radio, ambient: ambientController, meeting: meetingController, ghost: ghost, gate: store.peopleVoices.gate, notebook: notebook)
+            store.watch?.onJotting = { [weak self] in
+                self?.isJottingOnWatch = $0
+                self?.syncAmbientDictationFlag()
+            }
+        }
         store?.mesh.follow(ghost)
         ghost.onTable = { [weak self] cutoff in self?.store?.spaces.somebodyNearbyIsOut(cutoff != nil, since: cutoff ?? Date()) }
         store?.spaces.table.onListening = { [weak self] isListening in
@@ -6239,13 +6255,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                     self.editObserver.cancel()
                 }
                 if self.store?.ambientSnapshot != snapshot {
-                    let wasMuted = self.store?.ambientSnapshot.isPrivacyMuted
+                    let wasMuted = self.store?.ambientSnapshot.isPrivacyMuted, wasDeaf = self.store?.ambientSnapshot.isWithoutMicrophone
                     self.store?.ambientSnapshot = snapshot
                     if wasMuted != snapshot.isPrivacyMuted {
                         self.store?.trace.engine?.privacyChanged()
                         self.store?.yapper.model.photoPrivacyChanged()
                         if !snapshot.isPrivacyMuted { self.store?.yapper.ask() }
                         self.store?.mesh.privacyChanged()
+                    }
+                    if wasMuted != snapshot.isPrivacyMuted || wasDeaf != snapshot.isWithoutMicrophone {
+                        MainActor.assumeIsolated { self.store?.watch?.lockChanged() }
                     }
                 }
                 if self.store?.activeAmbientMutedPeers != snapshot.activeMutedPeerNames {

@@ -2163,6 +2163,8 @@ final class PhoneSyncEngine: @unchecked Sendable {
         var trace: PhoneSyncTraceHost? = nil
         /// Who the user of this Mac is, for an iPhone to be too. Nil answers as a Mac from before that.
         var yapperID: YapperHandoffHost? = nil
+        /// The key of the user's watch. Nil answers as a Mac from before there was one.
+        var watchKey: WatchKeyHost? = nil
         /// A paired iPhone's resource samples were just kept, so Settings → Models can
         /// show them.
         var phoneTelemetryReceived: @MainActor (PhoneResourceDeviceInfo) -> Void = { _ in }
@@ -2340,6 +2342,8 @@ final class PhoneSyncEngine: @unchecked Sendable {
             return await trace(request, device: device, connection: connection)
         case YapperHandoff.path:
             return await respondToHandoff(request)
+        case YapSealedParcel.path:
+            return await respondToWatchKey(request)
         case let path where PhoneSyncParityExtraRoute.isServed(path):
             return await parity.respond(to: request, device: authenticate(request))
         case PhoneSyncMeetingAudio.playbackPath, PhoneSyncMeetingAudio.audioPath:
@@ -2838,6 +2842,7 @@ final class PhoneSyncEngine: @unchecked Sendable {
             return min(PhoneSyncTelemetry.maxBodyBytes, PhoneSyncProtocol.maxBodyBytes)
         case AmbientTraceSyncRequest.path: return AmbientTraceSyncRequest.maxBodyBytes
         case YapperHandoff.path: return min(YapperHandoff.maxBodyBytes, PhoneSyncProtocol.maxBodyBytes)
+        case YapSealedParcel.path: return YapSealedParcel.maxBodyBytes
         case PhoneSyncMeetingAudio.playbackPath, PhoneSyncMeetingAudio.audioPath: return PhoneSyncMeetingAudio.maxBodyBytes
         default: return PhoneSyncProtocol.maxBodyBytes
         }
@@ -2873,7 +2878,7 @@ final class PhoneSyncEngine: @unchecked Sendable {
     static func needsPairedDevice(_ path: String) -> Bool {
         switch path {
         case "/v1/sync", "/v1/logs", "/v1/paste", "/v1/vibes", PhoneSyncMedia.path, PhoneSyncTelemetry.path,
-             AmbientTraceSyncRequest.path, YapperHandoff.path,
+             AmbientTraceSyncRequest.path, YapperHandoff.path, YapSealedParcel.path,
              PhoneSyncMeetingAudio.playbackPath, PhoneSyncMeetingAudio.audioPath,
              PhoneSyncComputeRoute.capabilities, PhoneSyncComputeRoute.transcribe, PhoneSyncComputeRoute.polish,
              PhoneSyncComputeRoute.meetingTitle, PhoneSyncComputeRoute.chat, PhoneSyncComputeRoute.chatProgress, PhoneSyncMakimaSearch.path, PhoneSyncParityRoute.makima, PhoneSyncComputeRoute.streamChunk, PhoneSyncComputeRoute.streamFinish, PhoneSyncComputeRoute.streamCancel,

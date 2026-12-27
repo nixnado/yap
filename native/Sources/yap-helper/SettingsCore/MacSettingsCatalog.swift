@@ -21,7 +21,7 @@ enum MacSettingsSection: String, CaseIterable, Identifiable, Sendable {
     // Read Aloud & MAKIMA
     case tts, makima
     // iPhone & Nearby
-    case iphone, pebble, computeServers, nearby, spaces
+    case iphone, watch, pebble, computeServers, nearby, spaces
     // Agents
     case ai, agentContext
     // Appearance & Sound
@@ -41,7 +41,7 @@ enum MacSettingsSection: String, CaseIterable, Identifiable, Sendable {
         case .meetings, .recordedApps, .meetingSpeakers, .meetingNotes, .vibesMood, .meetingStorage, .meetingSurfaces, .meetingAdvanced: return .meetings
         case .ambient, .subtitles, .trace, .ambientPrivacy, .ambientNotices, .ambientPower: return .ambient
         case .tts, .makima: return .voice
-        case .iphone, .pebble, .computeServers, .nearby, .spaces: return .devices
+        case .iphone, .watch, .pebble, .computeServers, .nearby, .spaces: return .devices
         case .ai, .agentContext: return .agents
         case .hardwareDeck, .sounds, .homeHeader, .vibesLayout, .feedback: return .appearance
         case .storage, .model, .localllm, .imggen, .resources: return .models
@@ -57,7 +57,7 @@ enum MacSettingsSection: String, CaseIterable, Identifiable, Sendable {
         case "vibes": return .vibesLayout
         case "usage", "performance", "telemetry": return .resources
         case "phonesync": return .iphone
-        case "watch", "wearables": return .pebble
+        case "wearables": return .pebble
         case "skills": return .ai
         case "home": return .homeHeader
         default:
@@ -208,6 +208,7 @@ enum MacSettingsCatalog {
         Entry("general-iphone", .iphone, "iPhone Sync", "iphone ios phone sync pair pairing code pin tailscale wifi bonjour devices unpair dictations vocabulary snippets sync history revert undo"),
         Entry("general-iphone-paste", .iphone, "Allow iPhone Action Button auto-paste", "iphone action button auto-paste autopaste paste"),
         Entry("general-iphone-compute", .iphone, "Allow iPhone compute offload", "mac compute offload iphone remote ios phone transcription transcribe polish speech models local llm mac studio macbook"),
+        Entry("watch", .watch, "Watch", "pebble alo os watchface wrist bluetooth round time 2 firmware pbw pair"),
         Entry("general-pebble", .pebble, "Pebble", "pebble watch wearable wrist round time alo ink watchface face pair setup code install pbw disconnect unlock"),
         Entry("compute-servers", .computeServers, "Linux compute servers", "linux server gpu nvidia docker self-hosted ollama vllm llama yap server compute offload pair pairing code titles briefs"),
         Entry("meetings-nearby", .nearby, "Nearby Yappers & Voice ID sync", "meetings nearby yappers collab collaborative multi-mic multi mic voice id voiceprint sync trusted mac pairing code local network bonjour other macs auto-sync speakers shared rooms"),
