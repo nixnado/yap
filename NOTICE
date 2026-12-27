@@ -14,6 +14,8 @@ Portions of Yap's LYLA computer-control router, push-based Accessibility live ca
 deterministic safety gate, window manager, macOS bridge, and frame-diff/OCR perception
 modules are adapted from Glide (https://github.com/wrong-nebula/glide),
 Copyright (c) 2026 wrong-nebula, licensed under the MIT License.
+The Gemma 4 audio encoder in native/mlx-llm is adapted from MLX Swift LM
+(https://github.com/ml-explore/mlx-swift-lm), Copyright (c) 2024 ml-explore, licensed under the MIT License.
 
 Speech models are not distributed with this product. They are downloaded at runtime
 from Hugging Face and are licensed by their authors under CC-BY-4.0:

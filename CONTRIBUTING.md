@@ -44,7 +44,7 @@ Before opening an issue or pull request, check how your idea fits these principl
 ## Local Setup
 
 ### macOS app & CLI
-You need **macOS 14+** on Apple Silicon, **Node.js 20.11+**, and **Xcode / Command Line Tools** (note: `native/` targets Swift 5 language mode under Swift 6 toolchains, including Xcode 26.3 / Swift 6.2.4+).
+You need **macOS 14+** on Apple Silicon, **Node.js 20.11+**, and **Xcode / Command Line Tools** (note: `native/` targets Swift 5 language mode under Swift 6 toolchains, including Xcode 26.3 / Swift 6.2.4+; the bundled `yap-mlx` helper in `native/mlx-llm` needs Xcode 26.4+ / Swift 6.3+).
 
 ```sh
 git clone https://github.com/xrehpicx/yap.git
@@ -162,7 +162,7 @@ These are real pitfalls we have hit across iOS and macOS releases. Check every P
    - Once a Mac is paired with E2EE (`e2eeRequired`), cleartext `401` responses must never unpair it; only refusals opened with the pairing's key count.
    - Version compatibility checks happen before syncing user payloads, and re-pairing or switching the primary Mac must invalidate in-flight uploads, watermarks, and version holds.
 
-6. **Keep `native/` compatible with Xcode 26.3+ / Swift 6.2.4+.**
+6. **Keep `native/` compatible with Xcode 26.3+ / Swift 6.2.4+** (except `native/mlx-llm`, which needs Xcode 26.4+ / Swift 6.3+).
    - `native/Package.swift` uses `.swiftLanguageMode(.v5)` while compiling under Swift 6 toolchains. Avoid newer-SDK-only APIs without availability guards or compile-time checks.
 
 7. **Design & copy craft.**

@@ -1,13 +1,17 @@
 import Foundation
 
-/// One OpenAI chat message. `content` may arrive as a string or an array of `{type:"text"}` parts.
+/// One OpenAI chat message. `content` may arrive as a string or an array of parts.
 public struct ChatMessage: Equatable, Hashable, Sendable {
     public var role: String
+    /// The message's text, without any image or clip.
     public var content: String
+    /// Every part in order, only when the message has an image or a clip; empty for plain text.
+    public var parts: [ChatPart]
 
-    public init(role: String, content: String) {
+    public init(role: String, content: String, parts: [ChatPart] = []) {
         self.role = role
         self.content = content
+        self.parts = parts
     }
 }
 
@@ -62,6 +66,9 @@ public struct ChatCompletionRequest: Equatable, Sendable {
         self.messages = messages
     }
 
+    /// True when any message carries an image or a clip.
+    public var hasMedia: Bool { messages.contains { !$0.parts.isEmpty } }
+
     public enum DecodeError: Error, Equatable, CustomStringConvertible {
         case notJSONObject
         case missingMessages
@@ -86,9 +93,9 @@ public struct ChatCompletionRequest: Equatable, Sendable {
         var messages: [ChatMessage] = []
         for (i, raw) in rawMessages.enumerated() {
             guard let dict = raw as? [String: Any], let role = dict["role"] as? String,
-                let content = textContent(dict["content"])
+                let message = try message(role: role, content: dict["content"])
             else { throw DecodeError.invalidMessage(i) }
-            messages.append(ChatMessage(role: role, content: content))
+            messages.append(message)
         }
         var request = ChatCompletionRequest(messages: messages)
         request.stream = (object["stream"] as? Bool) ?? false
@@ -121,19 +128,43 @@ public struct ChatCompletionRequest: Equatable, Sendable {
         if let seq = number(object["request_seq"]) {
             request.requestSeq = Int(seq)
         }
+        if request.hasMedia { try request.checkMedia() }
         return request
     }
 
-    private static func textContent(_ value: Any?) -> String? {
-        if let s = value as? String { return s }
-        if let parts = value as? [[String: Any]] {
-            let texts = parts.compactMap { part -> String? in
-                guard (part["type"] as? String ?? "text") == "text" else { return nil }
-                return part["text"] as? String
-            }
-            return texts.joined(separator: "\n")
+    private static func message(role: String, content: Any?) throws -> ChatMessage? {
+        if let text = content as? String { return ChatMessage(role: role, content: text) }
+        guard let raw = content as? [[String: Any]] else { return nil }
+        let parts = try raw.compactMap(MediaParser.part)
+        let texts = parts.compactMap { part -> String? in
+            if case .text(let text) = part { return text }
+            return nil
         }
-        return nil
+        return ChatMessage(
+            role: role, content: texts.joined(separator: "\n"), parts: parts.contains(where: \.isMedia) ? parts : [])
+    }
+
+    private mutating func checkMedia() throws {
+        // Live dictation sends these two. Its clean-up is text only, whatever the caller attaches.
+        guard requestGroup == nil, draftHint == nil else {
+            throw MediaError.unsupported("live dictation requests are text only")
+        }
+        // An image or a clip never jumps ahead of a finished dictation.
+        priority = min(priority, .normal)
+        let media = messages.flatMap(\.parts).filter(\.isMedia)
+        let images = media.filter { if case .image = $0 { return true } else { return false } }.count
+        guard images <= MediaLimits.maxImages, media.count - images <= MediaLimits.maxClips else {
+            throw MediaError.tooLarge(
+                "at most \(MediaLimits.maxImages) images and \(MediaLimits.maxClips) clips per request")
+        }
+        for message in messages {
+            guard message.parts.isEmpty || message.role == "user" else {
+                throw MediaError.malformed("only user messages can carry an image or a clip")
+            }
+            if MediaParser.reservedMarkers.contains(where: message.content.contains) {
+                throw MediaError.malformed("text contains a reserved media marker")
+            }
+        }
     }
 
     private static func number(_ value: Any?) -> Double? {
@@ -202,8 +233,8 @@ public enum ChatAPI {
         return data
     }
 
-    public static func streamError(_ message: String) -> Data {
-        var data = sse(error(message, type: "server_error"))
+    public static func streamError(_ message: String, type: String = "server_error") -> Data {
+        var data = sse(error(message, type: type))
         data.append(Data("data: [DONE]\n\n".utf8))
         return data
     }

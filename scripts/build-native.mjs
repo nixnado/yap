@@ -149,6 +149,9 @@ function buildMLXHelper() {
       '-skipMacroValidation',
       '-skipPackagePluginValidation',
       '-quiet',
+      // mlx 0.33 checks every registered buffer before each GPU op unless NDEBUG is set, and SwiftPM's
+      // Release configuration does not set it.
+      'GCC_PREPROCESSOR_DEFINITIONS=$(inherited) NDEBUG=1',
       'build',
     ],
     { cwd: mlxPackage, stdio: 'inherit' },
