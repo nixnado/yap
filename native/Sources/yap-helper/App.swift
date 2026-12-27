@@ -2647,6 +2647,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             makima: phoneSyncMakimaHost(),
             remote: phoneSyncRemoteHost(),
             meetingAudio: phoneSyncMeetingAudioHost(),
+            meetingUpload: phoneSyncMeetingUploadHost(),
             selectionEnvironment: .live(),
             trace: phoneSyncTraceHost(),
             yapperID: store.yapper.host,
@@ -2774,6 +2775,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             return PhoneSyncMeetingAudioGate(
                 vaultLocked: config.ambientEncryptWithSecureEnclave || ambient.liveRecapInput().isVaultLocked,
                 privacyLocked: ambient.isPrivacyMutedOrAboutToBe || ambient.isForgetting)
+        })
+    }
+
+    private func phoneSyncMeetingUploadHost() -> PhoneSyncMeetingUploadHost {
+        let ambient = ambientController
+        return PhoneSyncMeetingUploadHost(gate: { [weak self] in
+            guard let self else { return PhoneSyncMeetingAudioGate() }
+            let config = await MainActor.run { self.config }
+            return PhoneSyncMeetingAudioGate(
+                vaultLocked: config.ambientEncryptWithSecureEnclave || ambient.liveRecapInput().isVaultLocked,
+                privacyLocked: ambient.isPrivacyMutedOrAboutToBe || ambient.isForgetting)
+        }, onChanged: { [weak self] in
+            self?.store?.reloadMeetings()
         })
     }
 

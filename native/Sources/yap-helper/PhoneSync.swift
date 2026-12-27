@@ -168,6 +168,14 @@ struct YapSyncAmbientTurn: Codable, Equatable, Sendable {
     var source: String
 }
 
+struct YapSyncMeeting: Codable, Equatable, Sendable {
+    struct Turn: Codable, Equatable, Sendable { var id: String; var speaker: String; var text: String; var start: Double; var end: Double }
+    var id: String; var title: String; var createdAt: Double; var endedAt: Double?; var duration: Double
+    var source: String; var deviceId: String; var revision: String; var notes: String
+    var summary: String?; var keyPoints: [String]; var actionItems: [String]; var turns: [Turn]; var marks: [Double]
+    var audioHash: String?; var audioBytes: Int?
+}
+
 /// One learned sound-alike correction ("this speaker says `heard` and means `intended`"), as
 /// `/v1/sync` carries it in `learnedCorrections`. Only corrections a device trusts travel, plus
 /// the removal of ones it stopped trusting.
@@ -2156,6 +2164,7 @@ final class PhoneSyncEngine: @unchecked Sendable {
         var remote = PhoneSyncRemoteHost()
         /// This Mac's saved meetings, to be listened to on an iPhone. Closed until the app says otherwise.
         var meetingAudio = PhoneSyncMeetingAudioHost()
+        var meetingUpload = PhoneSyncMeetingUploadHost()
         /// What is selected on this Mac, for Reach. Until the app supplies the real thing there
         /// is nothing to read.
         var selectionEnvironment: PhoneSyncSelectionEnvironment = .nowhere
@@ -2209,6 +2218,7 @@ final class PhoneSyncEngine: @unchecked Sendable {
     private(set) lazy var parity = PhoneSyncParityHandler(host: host.parity, jobs: computeJobs)
     /// Saved meetings, a piece at a time. See `PhoneSyncMeetingAudio.swift`.
     private(set) lazy var meetingAudio = PhoneSyncMeetingAudioHandler(host: host.meetingAudio)
+    private(set) lazy var meetingUpload = PhoneSyncMeetingUploadHandler(host: host.meetingUpload)
     /// One command at a time, and none of them needs a model.
     private(set) lazy var remoteMakima = PhoneSyncRemoteMakimaHandler(host: host.makima, macName: macName)
     /// Audio paired iPhones are sending a piece at a time. See `PhoneSyncCompute.swift`.
@@ -2348,6 +2358,10 @@ final class PhoneSyncEngine: @unchecked Sendable {
             return await parity.respond(to: request, device: authenticate(request))
         case PhoneSyncMeetingAudio.playbackPath, PhoneSyncMeetingAudio.audioPath:
             return await meetingAudio.respond(to: request, device: authenticate(request))
+        case PhoneSyncMeetingUpload.metadataPath:
+            return await meetingUpload.respondMetadata(to: request, device: authenticate(request))
+        case let path where PhoneSyncMeetingUpload.isAudioPath(path):
+            return await meetingUpload.respondAudio(to: request, device: authenticate(request))
         case PhoneSyncMedia.path:
             return await media.respond(to: request, device: authenticate(request), now: host.now())
         case "/v1/paste":

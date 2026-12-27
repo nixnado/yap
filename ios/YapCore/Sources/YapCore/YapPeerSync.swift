@@ -250,6 +250,22 @@ public struct YapSyncAmbientTurn: Codable, Equatable, Sendable {
     }
 }
 
+public struct YapSyncMeeting: Codable, Equatable, Sendable {
+    public struct Turn: Codable, Equatable, Sendable { public var id: String; public var speaker: String; public var text: String; public var start: Double; public var end: Double }
+    public var id: String; public var title: String; public var createdAt: Double; public var endedAt: Double?; public var duration: Double
+    public var source: String; public var deviceId: String; public var revision: String; public var notes: String
+    public var summary: String?; public var keyPoints: [String]; public var actionItems: [String]; public var turns: [Turn]; public var marks: [Double]
+    public var audioHash: String?; public var audioBytes: Int?
+    public init(id: String, title: String, createdAt: Double, endedAt: Double?, duration: Double, source: String = "iphone", deviceId: String, revision: String, notes: String = "", summary: String? = nil, keyPoints: [String] = [], actionItems: [String] = [], turns: [Turn] = [], marks: [Double] = [], audioHash: String? = nil, audioBytes: Int? = nil) {
+        self.id=id; self.title=title; self.createdAt=createdAt; self.endedAt=endedAt; self.duration=duration; self.source=source; self.deviceId=deviceId; self.revision=revision; self.notes=notes; self.summary=summary; self.keyPoints=keyPoints; self.actionItems=actionItems; self.turns=turns; self.marks=marks; self.audioHash=audioHash; self.audioBytes=audioBytes
+    }
+}
+public enum YapSyncMeetingUpload {
+    public static let metadataPath = "/v1/meetings/upload"
+    public static let audioPrefix = "/v1/meetings/audio-upload/"
+    public static func audioPath(id: String, index: Int) -> String { "\(audioPrefix)\(id)/\(index)" }
+}
+
 /// One learned sound-alike correction as `/v1/sync` carries it in `learnedCorrections`.
 /// A removal has `deleted` set and leaves out the kind, the confidence and the count.
 public struct YapSyncLearnedCorrection: Codable, Equatable, Sendable {
@@ -370,6 +386,7 @@ public struct YapSyncPayload: Codable, Equatable, Sendable {
     /// user forgot here (`deleted`, which mutes it on the Mac). Sent as an empty list when
     /// there is nothing, so the Mac knows this build syncs them; `nil` leaves the key out.
     public var learnedCorrections: [YapSyncLearnedCorrection]?
+    public var meetings: [YapSyncMeeting]?
 
     public init(
         deviceId: String,
@@ -380,7 +397,7 @@ public struct YapSyncPayload: Codable, Equatable, Sendable {
         snippets: [YapSyncSnippet] = [],
         ambientTurns: [YapSyncAmbientTurn] = [],
         diagnosticLogs: [String] = [],
-        learnedCorrections: [YapSyncLearnedCorrection]? = nil
+        learnedCorrections: [YapSyncLearnedCorrection]? = nil, meetings: [YapSyncMeeting]? = nil
     ) {
         self.deviceId = deviceId
         self.deviceName = deviceName
@@ -391,11 +408,12 @@ public struct YapSyncPayload: Codable, Equatable, Sendable {
         self.ambientTurns = ambientTurns
         self.diagnosticLogs = diagnosticLogs
         self.learnedCorrections = learnedCorrections
+        self.meetings = meetings
     }
 
     private enum CodingKeys: String, CodingKey {
         case deviceId, deviceName, since, dictations, vocabulary, snippets, ambientTurns, diagnosticLogs
-        case learnedCorrections
+        case learnedCorrections, meetings
     }
 
     public init(from decoder: Decoder) throws {
@@ -409,6 +427,7 @@ public struct YapSyncPayload: Codable, Equatable, Sendable {
         ambientTurns = try c.decodeIfPresent([YapSyncAmbientTurn].self, forKey: .ambientTurns) ?? []
         diagnosticLogs = try c.decodeIfPresent([String].self, forKey: .diagnosticLogs) ?? []
         learnedCorrections = YapSyncLossy.list(c, .learnedCorrections)
+        meetings = YapSyncLossy.list(c, .meetings)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -424,6 +443,7 @@ public struct YapSyncPayload: Codable, Equatable, Sendable {
             try c.encode(diagnosticLogs, forKey: .diagnosticLogs)
         }
         try c.encodeIfPresent(learnedCorrections, forKey: .learnedCorrections)
+        try c.encodeIfPresent(meetings, forKey: .meetings)
     }
 }
 

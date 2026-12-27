@@ -377,6 +377,11 @@ public enum YapMeetingLibrary {
         }
         for meeting in vibes where used.insert(meeting.id).inserted {
             let isLocal = meeting.id.hasPrefix(localPrefix)
+            // An iPhone meeting that has been copied to the Mac keeps the same UUID there.
+            // The local session is authoritative, so do not add the Mac catalog row a second time.
+            if !isLocal, let uuid = UUID(uuidString: meeting.id), sessions.contains(where: { $0.id == uuid }) {
+                continue
+            }
             let ownTurns = sessionID(fromLocalID: meeting.id).flatMap { bySession[$0] } ?? byFirstTurn[meeting.id] ?? []
             let given = annotations.titles[meeting.id]
             let shown = privacyLockEnabled ? meeting.neutralTitle : meeting.title

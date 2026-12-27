@@ -860,7 +860,7 @@ final class YapSyncManager: ObservableObject {
         // been sent cannot be taken back, so those go with the sync after this one.
         let settledBefore = settleTime > 0 ? builtAt.addingTimeInterval(-settleTime) : .distantFuture
         let leftOver = YapSyncMerger.unsettled(snapshot.turns, settledBefore: settledBefore)
-        let payload = YapSyncMerger.makePayload(
+        var payload = YapSyncMerger.makePayload(
             deviceId: cursor.deviceId,
             deviceName: deviceName,
             since: full ? 0 : cursor.lastServerTime,
