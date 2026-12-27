@@ -1,32 +1,24 @@
 # alo: Yap on a Pebble
 
-See and steer Yap on your Mac from your wrist, and record with the watch's own microphone. For Pebble Round 2 (`gabbro`) and Pebble Time 2 (`emery`), with PebbleOS 4.44.3 or later.
+`pebble/` is **alo**, the watchapp: record with the watch's own microphone, mark moments, and see and steer Yap on your Mac. `pebble-watchface/` is **alo Ink**, a watchface that paints your day as one stroke of ink. Both are for Pebble Round 2 (`gabbro`) and Pebble Time 2 (`emery`) with PebbleOS 4.44.3 or later.
 
 ```
-watch  ──Bluetooth──  Pebble app (src/pkjs)  ──Tailscale──  bridge on the Mac  ──  Yap
+watch  ──Bluetooth──  Pebble app (src/pkjs)  ──Wi-Fi or Tailscale, sealed──  Yap on the Mac
 ```
 
-There is no server in between and nothing is kept on the phone. The bridge listens on this Mac's Tailscale address and on 127.0.0.1, never on Wi-Fi, because it speaks plain HTTP and Tailscale is what encrypts it.
+Yap itself is the other end (`native/Sources/yap-helper/Wearables/`), on the listener of iPhone Sync and sealed the same way. There is no server in between, and nothing is kept on the phone.
 
 ## Set up
 
-1. On the Mac, start the bridge and leave it running: `node pebble/bridge/server.mjs`
-2. Build and install the app. On the phone, open the Pebble app with its developer connection on.
+1. In Yap on the iPhone, open **Settings → Pebble**. Tap **alo** and choose Pebble in the share sheet.
+2. In the Pebble app, allow alo the microphone.
+3. Open alo on the watch, and tap **Connect** in Yap. That is all: no code, no address.
 
-   ```sh
-   cd pebble && pebble build
-   pebble install --phone <phone's address> build/pebble.pbw
-   ```
+The same goes for alo Ink. It pairs by itself, and can read the shape of the day and nothing else.
 
-3. In the Pebble app, allow alo the microphone.
-4. Run `node pebble/bridge/server.mjs pair`. Enter the address and code it shows in the Pebble app → alo → Settings.
-5. For bookmarks on the Mac and the last line said, run `node pebble/bridge/server.mjs connect-yap` and give it the code from Yap → Settings → iPhone Sync → Pair Another…
+Without Yap on an iPhone, open **Settings → iPhone & Nearby → Pebble** in Yap on the Mac. **Pair Watch → Copy Setup** gives one line to paste in the Pebble app → alo → Settings. It works once, for five minutes. The six digits next to it are enough to pair a watch again over Tailscale. They are refused over Wi-Fi, where they could be read.
 
-To feel it when Yap hears your name or a sound in the room, add a hook and approve it in Yap → Settings → Agents → Event Hooks:
-
-```sh
-yap hook add --id alo --event ambient.alert --cmd "$(which node) $PWD/pebble/bridge/server.mjs alert"
-```
+"Connect with Yap" in alo's settings opens `yap://pebble/pair`. The Pebble app for iPhone does not open other apps from there today, so the page then says to start from Yap.
 
 ## Buttons
 
@@ -34,19 +26,24 @@ yap hook add --id alo --event ambient.alert --cmd "$(which node) $PWD/pebble/bri
 |---|---|---|---|
 | **Select** | Record here, or resume | Start or stop on the Mac | Talk, press again to stop |
 | **Hold Select** | Mark this moment | Mark this moment | |
-| **Hold Down** | Pause or resume | Record on the watch | Clear the note |
+| **Hold Down** | More: forget the last minute, let them stop it, record on this watch, pause, Ghost Mode | The same | The same |
 | **Hold Up** | Lock | Lock | Lock |
 
-Up and Down, or a swipe, change the page. While the watch records, Select or Back stops it. Two flicks of the wrist mark a moment while something records. Opened with Quick Launch, alo starts on Voice note.
+Up and Down, or a swipe, change the page. While the watch records, Select or Back stops it. Two flicks of the wrist mark a moment while something records.
 
-Each vibration is its own: started is short-long, stopped long-short, marked two taps, your name three taps and a long one, locked one long one, refused three quick ones.
+**From any watchface.** In the Pebble app's watch settings, under Quick Launch, set *Hold Up* (or any single button) to alo: it marks the moment, buzzes twice and closes. Set *Hold Combo Up+Down* to alo: it locks Yap.
+
+**Let them stop it.** While something records, turn your wrist to whoever is with you. The watch says "Recording. Tap to stop." the right way up for them, and a tap stops it.
 
 ## Privacy
 
-- **Locked.** The bridge reads Yap's settings from disk for every request. If Privacy Lock or the Ambient Vault is on, or the settings are missing or damaged, the watch is told only that it is locked. A recording under way ends and is deleted. The microphone is not opened until the Mac has said it may be.
-- **Locking from the watch** takes effect at once, pauses Ambient, and can only be undone on the Mac: `node pebble/bridge/server.mjs unlock`
-- **Ambient paused** (Yap's Privacy Mute): nothing is recorded on the watch and no words are sent to it.
-- **Ghost Mode** is shown on the watch and switched in Yap. While it is on, or Yap is paused for somebody nearby, the watch records no Ambient or meetings, and one under way loses its last 20 seconds. The watch cannot notice somebody in Ghost Mode itself: only the Mac can, near the Mac.
+- **Locked.** Yap reads its settings from disk for every request. If the Ambient Vault or a Privacy Lock is on, or the settings cannot be read, the watch is told only that it is locked, and a recording under way is deleted. The microphone is not opened until the Mac has said it may be. Nobody can pair.
+- **Locking from the watch** takes effect there at once, also out of reach. The watch stays locked and keeps telling the Mac until the Mac says it has it. Only the Mac undoes it, in Settings → Pebble.
+- **Ambient paused** (Yap's Privacy Mute): nothing is recorded on the watch, and no words are sent to it.
+- **Ghost Mode**, or a pause for somebody nearby: the watch records no Ambient or meetings, and one under way loses its last 30 seconds. The watch cannot notice somebody in Ghost Mode itself: only the Mac can, near the Mac.
+- **Forget the last minute** takes it from Ambient, a running meeting and what the watch records or has just recorded. It says so only once it is done. It cannot reach a meeting that has ended on the Mac, or what others in a shared room recorded.
+- **Marks** made out of reach are kept on the watch with their time and put in the right place later.
+- **alo Ink** is told, for every ten minutes, whether something was recorded: no words, names or counts. Time in Ghost Mode looks like any other quiet. Locked, paused or out of touch for 25 minutes, it shows the time alone.
 - **Recordings** become ordinary Yap sessions, so search, Forget and the vault apply to them.
 
 ## What it cannot do
@@ -57,14 +54,16 @@ Each vibration is its own: started is short-long, stopped long-short, marked two
 
 ## Work on it
 
-`npm test` runs the tests of the bridge and the phone's side, and needs only Node. To try the app on made-up data, in a home of its own:
+`npm test` in `pebble/` tests the phone's side and needs only Node. `WearableTests` tests the Mac's. After a change, `node scripts/build-pebble.mjs` builds both apps into `native/Resources`, where the Mac and iPhone apps take them from. Commit them with it.
+
+`src/pkjs/shared` belongs to both apps. The numbers in `src/pkjs/protocol.js`, `src/c/model.h` and `WearableModels.swift` have to agree, and a test compares them.
+
+To try them on made-up data against the real server, never against your own Yap:
 
 ```sh
-node bridge/test/demo.mjs
-ALO_HOST=127.0.0.1 pebble build && pebble install --emulator gabbro
-pebble emu-app-config --emulator gabbro   # code 123456
+YAP_WEARABLE_DEMO=/tmp/alo swift test --package-path native --filter WearableDemoTests   # runs until {"stop":1} is in /tmp/alo/state.json
+pebble install --emulator gabbro native/Resources/alo-pebble.pbw
+pebble emu-app-config --emulator gabbro   # paste what is in /tmp/alo/setup
 pebble emu-mic --file speech.wav --emulator gabbro
 pebble kill
 ```
-
-A build suggests this Mac's Tailscale address in Settings. It is written to `src/pkjs/defaults.json`, which is not committed.

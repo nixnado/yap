@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
-import { pcmOf } from '../../../bridge/lib/wav.mjs'
 
 const require = createRequire(import.meta.url)
 const { wav } = require('../wav.js')
 const { Recorder } = require('../recorder.js')
-const settings = require('../settings.js')
+
+/** The samples in a WAV, when its header is exactly the one Yap reads. */
+function pcmOf(wav) {
+  const pcm = wav.subarray(44), fields = [wav.readUInt32LE(4) - 36, wav.readUInt32LE(24), wav.readUInt32LE(28), wav.readUInt32LE(40)]
+  assert.deepEqual(fields, [pcm.length, 16_000, 32_000, pcm.length])
+  assert.equal(wav.toString('latin1', 0, 4) + wav.toString('latin1', 8, 16) + wav.toString('latin1', 36, 40), 'RIFFWAVEfmt data')
+  return pcm
+}
 
 const piece = (value) => new Int16Array(1600).fill(value).buffer
 const second = (recorder, value = 1) => { for (let i = 0; i < 10; i++) recorder.audio(piece(value)) }
@@ -37,16 +43,16 @@ test('audio goes a second at a time, in order, one at a time', () => {
   second(recorder)
   second(recorder)
   assert.equal(calls.length, 1)
-  assert.equal(calls[0].path, '/v1/audio/x/chunk?seq=0')
+  assert.equal(calls[0].path, '/v1/wearable/audio/chunk?id=x&seq=0')
   calls.shift().done(200, {})
-  assert.equal(calls[0].path, '/v1/audio/x/chunk?seq=1')
+  assert.equal(calls[0].path, '/v1/wearable/audio/chunk?id=x&seq=1')
   recorder.audio(piece(3))
   let answer
   recorder.finish((why, reply) => (answer = [why, reply]))
   calls.shift().done(200, {})
   assert.equal(pcmOf(Buffer.from(calls[0].body)).length, 3200, 'the rest goes before the end')
   calls.shift().done(200, {})
-  assert.equal(calls[0].path, '/v1/audio/x/finish')
+  assert.equal(calls[0].path, '/v1/wearable/audio/finish?id=x')
   calls.shift().done(200, { text: 'hi' })
   assert.deepEqual(answer, [null, { text: 'hi' }])
 })
@@ -67,7 +73,7 @@ test('a Mac out of reach is sent the same second again, and not waited for forev
   second(recorder)
   calls.shift().done(0, null)
   t.mock.timers.tick(1500)
-  assert.equal(calls[0].path, '/v1/audio/x/chunk?seq=0')
+  assert.equal(calls[0].path, '/v1/wearable/audio/chunk?id=x&seq=0')
   for (let i = 0; i < 31; i++) second(recorder)
   assert.deepEqual(ended, ['unreachable'])
 })
@@ -78,15 +84,5 @@ test('one given up before the Mac answered is cancelled there', () => {
   recorder.start('note', () => assert.fail('it was given up'))
   recorder.cancel()
   calls.shift().done(200, { id: 'y' })
-  assert.equal(calls[0].path, '/v1/audio/y/cancel')
-})
-
-test('settings take a Tailscale address and a code, and nothing else', () => {
-  const good = { host: '100.64.0.1', code: '012345' }
-  assert.deepEqual(settings.parse(encodeURIComponent(JSON.stringify(good))), good)
-  for (const bad of [{ ...good, host: '192.168.0.2' }, { ...good, host: 'example.com' }, { ...good, host: '100.64.0.999' }, { ...good, code: '12' }]) {
-    assert.equal(settings.parse(JSON.stringify(bad)), null)
-  }
-  assert.equal(settings.parse('CANCELLED'), null)
-  assert.ok(!settings.page('"><script>', false).includes(encodeURIComponent('"><script>"')))
+  assert.equal(calls[0].path, '/v1/wearable/audio/cancel?id=y')
 })

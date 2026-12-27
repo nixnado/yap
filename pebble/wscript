@@ -1,25 +1,7 @@
-import json
 import os.path
-import subprocess
 
 top = '.'
 out = 'build'
-
-
-def write_defaults(ctx):
-    """Has the settings page suggest this Mac's Tailscale address, or $ALO_HOST. Never committed.
-
-    $ALO_BRIDGE_PORT is the bridge's own setting: an app built with it asks there."""
-    host = os.environ.get('ALO_HOST')
-    if host is None:
-        host = ''
-        for tailscale in ('tailscale', '/Applications/Tailscale.app/Contents/MacOS/Tailscale'):
-            try:
-                host = subprocess.check_output([tailscale, 'ip', '-4'], text=True, timeout=5).split()[0]
-                break
-            except (OSError, subprocess.SubprocessError, IndexError):
-                continue
-    ctx.path.make_node('src/pkjs/defaults.json').write(json.dumps({'host': host, 'port': int(os.environ.get('ALO_BRIDGE_PORT') or 48397)}) + '\n')
 
 
 def options(ctx):
@@ -38,7 +20,6 @@ def configure(ctx):
 
 def build(ctx):
     ctx.load('pebble_sdk')
-    write_defaults(ctx)
 
     build_worker = os.path.exists('worker_src')
     binaries = []
@@ -62,5 +43,5 @@ def build(ctx):
 
     ctx.set_group('bundle')
     ctx.pbl_bundle(binaries=binaries,
-                   js=ctx.path.ant_glob(['src/pkjs/*.js', 'src/pkjs/*.json']),
+                   js=ctx.path.ant_glob(['src/pkjs/*.js', 'src/pkjs/shared/*.js']),
                    js_entry_file='src/pkjs/index.js')

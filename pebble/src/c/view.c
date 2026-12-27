@@ -36,7 +36,7 @@ static Content prv_recording(const Model *m) {
       c.headline = s_clock;
       c.is_clock = c.is_live = true;
       c.progress = m->recorded_seconds % 60;
-      c.detail = m->recording_kind == PageNote ? "Speak now" : m->marks ? "Marked" : "Hold to mark";
+      c.detail = m->recording_kind == PageNote ? "Speak now" : m->marks ? "Marked" : "Hold to mark. Turn your wrist to ask";
       c.hint = "Press to stop";
       break;
     case RecordingBroken:
@@ -61,7 +61,7 @@ static Content prv_ambient(const Model *m) {
     case StateListening:
       c.headline = "Listening";
       c.is_live = true;
-      if (!m->line[0]) c.detail = "Hold Down to pause";
+      if (!m->line[0]) c.detail = "Hold Down for more";
       if (!m->ghost) c.hint = "Press to record here";
       break;
     case StatePaused:
@@ -103,7 +103,7 @@ static Content prv_meeting(const Model *m) {
       break;
     default:
       c.headline = "Ready";
-      c.detail = m->ghost ? "Ghost Mode is on" : "Hold Down to record on your watch";
+      c.detail = "Hold Down to record on your watch";
       c.hint = "Press to start on Mac";
       break;
   }
@@ -112,7 +112,8 @@ static Content prv_meeting(const Model *m) {
 
 static Content prv_content(const Model *m) {
   if (model_is_locked(m)) {
-    return (Content){.eyebrow = "Privacy Lock", .headline = "Locked", .detail = "Unlock on your Mac", .progress = -1};
+    return (Content){.eyebrow = "Privacy Lock", .headline = "Locked",
+                     .detail = m->owes_lock ? "Your Mac hears of it once it’s in reach" : "Unlock on your Mac", .progress = -1};
   }
   if (m->recording != RecordingNone) return prv_recording(m);
   Content c = {.eyebrow = "alo", .progress = -1};
@@ -123,13 +124,10 @@ static Content prv_content(const Model *m) {
     c.headline = "Connecting";
   } else if (m->link == LinkUnpaired) {
     c.headline = "Not paired";
-    c.detail = "Open alo’s settings in the Pebble app";
+    c.detail = "Open Yap → Settings → Pebble on your phone";
   } else if (m->link == LinkUnreachable) {
     c.headline = "No Mac";
-    c.detail = "Is the bridge running, and Tailscale on?";
-  } else if (m->state == StateYapOff) {
-    c.headline = "Yap is off";
-    c.detail = "Open it on your Mac";
+    c.detail = m->owed_marks ? "Your marks are kept until it’s back" : "Is Yap open, on this Wi-Fi or Tailscale?";
   } else if (m->page == PageAmbient) {
     c = prv_ambient(m);
   } else if (m->page == PageMeeting) {
@@ -162,6 +160,37 @@ static void prv_headline(GContext *ctx, const Content *c, GRect box, GColor ink,
   graphics_context_set_fill_color(ctx, c->is_live ? ACCENT : PBL_IF_COLOR_ELSE(GColorLightGray, ink));
   graphics_fill_rect(ctx, GRect(x + size.w + gap, box.origin.y + (c->is_clock ? 9 : 6), caret_width, c->is_clock ? 32 : 28),
                      0, GCornerNone);
+}
+
+/** Turns all that was drawn upside down. */
+static void prv_flip(GContext *ctx) {
+  GBitmap *screen = graphics_capture_frame_buffer(ctx);
+  if (!screen) return;
+  const int height = gbitmap_get_bounds(screen).size.h;
+  for (int y = 0; y < height / 2; y++) {
+    const GBitmapDataRowInfo above = gbitmap_get_data_row_info(screen, y);
+    const GBitmapDataRowInfo below = gbitmap_get_data_row_info(screen, height - 1 - y);
+    for (int x = above.min_x, other = below.max_x; x <= above.max_x && other >= below.min_x; x++, other--) {
+      const uint8_t pixel = above.data[x];
+      above.data[x] = below.data[other];
+      below.data[other] = pixel;
+    }
+  }
+  graphics_release_frame_buffer(ctx, screen);
+}
+
+/** Said to somebody else, so in nothing but plain words, as large as they go. */
+static void prv_ask(GContext *ctx, const Model *m, GRect bounds) {
+  const bool stopped = m->ask == AskStopped;
+  graphics_context_set_fill_color(ctx, stopped ? GColorWhite : ACCENT);
+  graphics_fill_rect(ctx, bounds, 0, GCornerNone);
+  graphics_context_set_text_color(ctx, GColorBlack);
+  const int y = bounds.size.h / 2 - 44;
+  prv_text(ctx, stopped ? "Stopped." : "Recording.", FONT_KEY_DROID_SERIF_28_BOLD, GRect(0, y, bounds.size.w, 40), GTextAlignmentCenter);
+  const char *what = stopped ? "" : m->ask == AskStopping ? "Stopping…"
+      : touch_service_is_enabled() ? "Tap to stop." : "Press the middle button to stop.";
+  prv_text(ctx, what, FONT_KEY_GOTHIC_28_BOLD, GRect(24, y + 40, bounds.size.w - 48, 64), GTextAlignmentCenter);
+  if (m->ask_is_flipped) prv_flip(ctx);
 }
 
 /** Round, a ring around the edge. Otherwise, the rule under the status bar. */
@@ -203,6 +232,7 @@ static void prv_draw(Layer *layer, GContext *ctx) {
   const GRect bounds = layer_get_bounds(layer);
   // The system's Listening indicator covers the bottom while the microphone is on.
   const GRect free = layer_get_unobstructed_bounds(layer);
+  if (m->ask != AskNone && !locked) return prv_ask(ctx, m, bounds);
   Content c = prv_content(m);
   if (m->toast[0] && !locked) c.detail = m->toast;
 

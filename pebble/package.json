@@ -4,29 +4,63 @@
   "version": "0.1.0",
   "private": true,
   "license": "Apache-2.0",
-  "keywords": ["pebble-app"],
+  "keywords": [
+    "pebble-app"
+  ],
   "dependencies": {},
   "scripts": {
-    "test": "node --test 'bridge/test/*.test.mjs' 'src/pkjs/test/*.test.mjs'",
-    "bridge": "node bridge/server.mjs"
+    "test": "node --test 'src/pkjs/test/*.test.mjs'"
   },
   "pebble": {
     "displayName": "alo",
     "uuid": "2a9bc729-7f28-4bd0-b46e-26d1073b49d7",
     "sdkVersion": "3",
     "enableMultiJS": true,
-    "targetPlatforms": ["gabbro", "emery"],
-    "watchapp": { "watchface": false },
-    "capabilities": ["configurable"],
-    "usesPermissions": ["WatchMicrophone", "LocalNetwork"],
+    "targetPlatforms": [
+      "gabbro",
+      "emery"
+    ],
+    "watchapp": {
+      "watchface": false
+    },
+    "capabilities": [
+      "configurable"
+    ],
+    "usesPermissions": [
+      "WatchMicrophone",
+      "LocalNetwork"
+    ],
     "messageKeys": [
-      "Command", "Kind",
-      "Link", "State", "Ghost", "Meeting", "Elapsed", "Marks", "Line",
-      "Permit", "Heard", "Note", "Toast", "Buzz"
+      "Command",
+      "Kind",
+      "At",
+      "Link",
+      "State",
+      "Ghost",
+      "Meeting",
+      "Elapsed",
+      "Marks",
+      "Line",
+      "Permit",
+      "Heard",
+      "Note",
+      "Toast",
+      "Buzz",
+      "LockDone",
+      "MarkDone"
     ],
     "resources": {
       "media": [
-        { "type": "bitmap", "name": "MENU_ICON", "file": "images/menu.png", "menuIcon": true, "targetPlatforms": ["gabbro", "emery"] }
+        {
+          "type": "bitmap",
+          "name": "MENU_ICON",
+          "file": "images/menu.png",
+          "menuIcon": true,
+          "targetPlatforms": [
+            "gabbro",
+            "emery"
+          ]
+        }
       ]
     }
   }

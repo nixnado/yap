@@ -6,9 +6,12 @@ var wav = require('./wav');
 /** How far the Mac may fall behind, or be out of reach, before the recording is ended. */
 var MAX_WAITING = 30 * wav.BYTES_PER_SECOND;
 var RETRY_MS = 1500;
+var AUDIO = '/v1/wearable/audio/';
+/** The end of a voice note is answered once it is transcribed. */
+var FINISH_MS = 60000;
 
 /**
- * post(path, body, done): done(status, reply), with status 0 when the Mac was not reached.
+ * post(target, body, done, timeout): done(status, reply), with status 0 when the Mac was not reached.
  * on.heard(): the Mac took some audio. on.ended(reason): the recording is over, and not because
  * finish() was called.
  */
@@ -33,10 +36,10 @@ Recorder.prototype.start = function (kind, done) {
   var self = this;
   this.reset();
   var run = this.run;
-  this.post('/v1/audio/start', { kind: kind }, function (status, reply) {
+  this.post(AUDIO + 'start?kind=' + kind, null, function (status, reply) {
     if (run !== self.run) {
       // Given up before the Mac answered.
-      if (status === 200) self.post('/v1/audio/' + reply.id + '/cancel', {}, function () {});
+      if (status === 200) self.post(AUDIO + 'cancel?id=' + reply.id, null, function () {});
       return;
     }
     if (status === 200) self.id = reply.id;
@@ -59,10 +62,18 @@ Recorder.prototype.finish = function (done) {
   this.pump();
 };
 
+/** Drops what has not been sent, for Strike That. Returns how many seconds that was. */
+Recorder.prototype.strike = function () {
+  var seconds = this.bytes / wav.BYTES_PER_SECOND;
+  this.pieces = [];
+  this.bytes = 0;
+  return seconds;
+};
+
 Recorder.prototype.cancel = function () {
   var id = this.id;
   this.reset();
-  if (id !== null) this.post('/v1/audio/' + id + '/cancel', {}, function () {});
+  if (id !== null) this.post(AUDIO + 'cancel?id=' + id, null, function () {});
 };
 
 Recorder.prototype.end = function (why) {
@@ -87,7 +98,7 @@ Recorder.prototype.pump = function () {
 Recorder.prototype.send = function (tries) {
   var self = this;
   var run = this.run;
-  this.post('/v1/audio/' + this.id + '/chunk?seq=' + this.sequence, this.sending, function (status, reply) {
+  this.post(AUDIO + 'chunk?id=' + this.id + '&seq=' + this.sequence, this.sending, function (status, reply) {
     if (run !== self.run) return;
     if (status === 200) {
       self.sending = null;
@@ -107,16 +118,17 @@ Recorder.prototype.send = function (tries) {
 Recorder.prototype.complete = function () {
   var self = this;
   var run = this.run;
-  this.post('/v1/audio/' + this.id + '/finish', {}, function (status, reply) {
+  this.post(AUDIO + 'finish?id=' + this.id, null, function (status, reply) {
     if (run !== self.run) return;
     var finishing = self.finishing;
     self.reset();
     finishing(status === 200 ? null : reason(status, reply), reply);
-  });
+  }, FINISH_MS);
 };
 
 function reason(status, reply) {
   if (status === 0) return 'unreachable';
+  if (status === 401) return 'unpaired';
   if (status === 423) return 'locked';
   return (reply && reply.error) || 'failed';
 }

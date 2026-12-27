@@ -1,27 +1,23 @@
 var P = require('./protocol');
 var Recorder = require('./recorder').Recorder;
 var reason = require('./recorder').reason;
-var settings = require('./settings');
-var defaults = require('./defaults.json');
+var link = require('./shared/mac');
 
 var POLL_MS = 3000;
 /** The watch takes the Mac for gone after 20 seconds without a word. */
 var HEARTBEAT_MS = 9000;
 var MAX_NOTE = 400;
 
-var host = localStorage.getItem('host') || defaults.host;
-var token = localStorage.getItem('token');
+var mac = new link.Mac('alo');
 var lastStatus = '';
 var lastSentAt = 0;
 var lastAlert = null;
 var misses = 0;
-var polling = false;
+var isPolling = false;
 var kind = null;
 var stopTimer = null;
 var silentSince = 0;
-/** Locked on the watch, and the Mac has yet to hear of it. Kept, so closing the app does not undo it. */
-var owesLock = localStorage.getItem('owesLock') === '1';
-/** A status asked for before the lock says nothing about after it. */
+/** A status asked for before a lock says nothing about after it. */
 var locks = 0;
 
 // MARK: The watch
@@ -48,46 +44,17 @@ function flush() {
 }
 
 function toast(why, buzz) {
-  toWatch({ Toast: P.WHY[why] || 'That didn’t work', Buzz: buzz === undefined ? P.BUZZ.refused : buzz });
+  toWatch({ Toast: P.WHY[why] || P.WHY.declined, Buzz: buzz === undefined ? P.BUZZ.refused : buzz });
 }
 
 // MARK: The Mac
 
-function request(method, path, body, done) {
-  if (!token && path !== '/v1/pair') return done(401, { error: 'unpaired' });
-  if (!settings.isAllowedHost(host)) return done(0, null);
-  var xhr = new XMLHttpRequest();
-  var settled = false;
-  function settle(status) {
-    if (settled) return;
-    settled = true;
-    var reply = null;
-    try { reply = JSON.parse(xhr.responseText); } catch (error) { /* Not from the bridge. */ }
-    done(reply === null ? 0 : status, reply);
-  }
-  xhr.open(method, 'http://' + host + ':' + defaults.port + path, true);
-  // The end of a voice note is answered once it is transcribed.
-  xhr.timeout = /finish$/.test(path) ? 120000 : 8000;
-  if (token) xhr.setRequestHeader('Authorization', 'Bearer ' + token);
-  xhr.onload = function () { settle(xhr.status); };
-  xhr.onerror = xhr.ontimeout = xhr.onabort = function () { settle(0); };
-  if (body instanceof ArrayBuffer) {
-    xhr.setRequestHeader('Content-Type', 'audio/wav');
-    xhr.send(body);
-  } else if (body) {
-    xhr.setRequestHeader('Content-Type', 'application/json');
-    xhr.send(JSON.stringify(body));
-  } else {
-    xhr.send();
-  }
-}
-
-function post(path, body, done) { request('POST', path, body, done); }
+function post(target, body, done, timeout) { mac.request('POST', target, body, done, timeout); }
 
 /** What the watch shows. Sent when it changed, and now and then so the watch knows it still holds. */
-function show(link, status) {
+function show(state, status) {
   var message = {
-    Link: link,
+    Link: state,
     State: P.STATE[status.state] || 0,
     Ghost: status.ghost ? 1 : 0,
     Meeting: P.MEETING[status.meeting] || 0,
@@ -95,8 +62,7 @@ function show(link, status) {
     Line: status.line || '',
   };
   var key = JSON.stringify(message);
-  var isDue = Date.now() - lastSentAt >= HEARTBEAT_MS;
-  if (key === lastStatus && !isDue) return;
+  if (key === lastStatus && Date.now() - lastSentAt < HEARTBEAT_MS) return;
   lastStatus = key;
   lastSentAt = Date.now();
   // It counts on by itself, so this alone is no reason to send.
@@ -105,18 +71,17 @@ function show(link, status) {
 }
 
 function poll() {
-  if (polling) return;
-  polling = true;
-  if (owesLock) sendLock();
+  if (isPolling) return;
+  isPolling = true;
   var before = locks;
-  request('GET', '/v1/status', null, function (code, status) {
-    polling = false;
-    if (owesLock) return show(P.LINK.ready, { state: 'locked' });
+  mac.request('GET', '/v1/wearable/status', null, function (code, status) {
+    isPolling = false;
     if (before !== locks) return poll();
     if (code === 200) {
       misses = 0;
+      mac.moved(status.hosts);
       show(P.LINK.ready, status);
-      if (status.state === 'locked') dropRecording('locked');
+      if (status.state === 'locked' && kind !== null) recorder.end('locked');
       if (status.alert && status.alert.id !== lastAlert) {
         lastAlert = status.alert.id;
         var isName = status.alert.kind === 'name';
@@ -136,27 +101,22 @@ function poll() {
 
 var recorder = new Recorder(post, {
   heard: function () { toWatch({ Heard: 1 }); },
-  ended: function (why) {
-    kind = null;
-    toWatch({ Permit: 0 });
-    toast(why, why === 'locked' ? P.BUZZ.locked : P.BUZZ.refused);
-    poll();
-  },
+  ended: function (why) { recordingOver(why); },
 });
 
-function dropRecording(why) {
-  if (kind !== null) recorder.end(why);
+function recordingOver(why) {
+  kind = null;
+  toWatch({ Permit: 0 });
+  toast(why, why === 'locked' ? P.BUZZ.locked : P.BUZZ.refused);
+  poll();
 }
 
 /** The microphone is only opened once the Mac has said that it may be. */
 function startRecording(which) {
   kind = P.KIND[which];
   recorder.start(kind, function (why) {
-    if (why === null) return toWatch({ Permit: 1 });
-    kind = null;
-    toWatch({ Permit: 0 });
-    toast(why, why === 'locked' ? P.BUZZ.locked : P.BUZZ.refused);
-    poll();
+    if (why === null) toWatch({ Permit: 1 });
+    else recordingOver(why);
   });
 }
 
@@ -172,45 +132,23 @@ function finishRecording() {
   stopTimer = null;
   var isNote = kind === 'note';
   recorder.finish(function (why, reply) {
+    if (why) return recordingOver(why);
     kind = null;
-    if (why) {
-      toWatch({ Permit: 0 });
-      toast(why, why === 'locked' ? P.BUZZ.locked : P.BUZZ.refused);
-    } else if (isNote) {
-      toWatch({ Permit: 0, Note: (reply.text || P.WHY.silent).slice(0, MAX_NOTE), Buzz: P.BUZZ.stopped });
-    } else {
-      toWatch({ Permit: 0, Toast: 'Saved to Yap', Buzz: P.BUZZ.stopped });
-    }
+    if (isNote) toWatch({ Permit: 0, Note: (reply.text || P.WHY.silent).slice(0, MAX_NOTE), Buzz: P.BUZZ.stopped });
+    else toWatch({ Permit: 0, Toast: 'Saved to Yap', Buzz: P.BUZZ.stopped });
     poll();
   });
 }
 
 // MARK: Steering
 
-function act(action, onDone) {
-  post('/v1/action', { action: action }, function (status, reply) {
-    if (status === 200 && reply.ok) onDone();
-    else if (status === 423) toast('locked', P.BUZZ.locked);
-    else toast(status === 200 ? reply.error : reason(status, reply));
+function act(body, onDone, onRefused) {
+  post('/v1/wearable/action', body, function (status, reply) {
+    var why = status === 200 && reply && reply.ok ? null : status === 200 && reply ? reply.error : reason(status, reply);
+    if (why === null) onDone();
+    else if (onRefused) onRefused(why);
+    else toast(why, why === 'locked' ? P.BUZZ.locked : P.BUZZ.refused);
     poll();
-  });
-}
-
-/** Holds from this moment, whether or not the Mac can be reached, and is told to it until it has heard. */
-function lock() {
-  kind = null;
-  recorder.cancel();
-  owesLock = true;
-  localStorage.setItem('owesLock', '1');
-  sendLock();
-}
-
-function sendLock() {
-  post('/v1/action', { action: 'lock' }, function (status, reply) {
-    if (status !== 200 || !reply.ok || !owesLock) return;
-    owesLock = false;
-    locks += 1;
-    localStorage.removeItem('owesLock');
   });
 }
 
@@ -218,17 +156,45 @@ function buzz(which, words) {
   return function () { toWatch(words ? { Toast: words, Buzz: which } : { Buzz: which }); };
 }
 
-function onCommand(command, which) {
+/** The watch says it again until it hears that the Mac has it, so nothing of that is kept here. */
+function lock() {
+  kind = null;
+  recorder.cancel();
+  act({ action: 'lock' }, function () {
+    locks += 1;
+    toWatch({ LockDone: 1 });
+  }, function () {});
+}
+
+/** Out of reach, the watch keeps a mark and sends it again. It has buzzed for it already. */
+function mark(at) {
+  act({ action: 'mark', at: at }, function () { toWatch({ MarkDone: at, Toast: 'Marked' }); }, function (why) {
+    if (why !== 'nothing_to_mark') return;
+    toWatch({ MarkDone: at });
+    toast(why);
+  });
+}
+
+function strike() {
+  act({ action: 'strike', seconds: Math.max(0, 60 - recorder.strike()) }, buzz(P.BUZZ.struck, 'Forgotten'));
+}
+
+function onCommand(message) {
   var C = P.COMMAND;
-  if (command === C.recordStart) return startRecording(which);
-  if (command === C.recordStop) return stopRecording();
-  if (command === C.recordCancel) { kind = null; return recorder.cancel(); }
-  if (command === C.mark) return act('mark', buzz(P.BUZZ.marked, 'Marked'));
-  if (command === C.pause) return act('pause', buzz(P.BUZZ.stopped));
-  if (command === C.resume) return act('resume', buzz(P.BUZZ.started));
-  if (command === C.meetingStart) return act('meetingStart', buzz(P.BUZZ.started));
-  if (command === C.meetingStop) return act('meetingStop', buzz(P.BUZZ.stopped));
-  if (command === C.lock) return lock();
+  switch (message.Command) {
+    case C.recordStart: return startRecording(message.Kind);
+    case C.recordStop: return stopRecording();
+    case C.recordCancel: kind = null; return recorder.cancel();
+    case C.mark: return mark(message.At);
+    case C.pause: return act({ action: 'pause' }, buzz(P.BUZZ.stopped));
+    case C.resume: return act({ action: 'resume' }, buzz(P.BUZZ.started));
+    case C.meetingStart: return act({ action: 'meetingStart' }, buzz(P.BUZZ.started));
+    case C.meetingStop: return act({ action: 'meetingStop' }, buzz(P.BUZZ.stopped));
+    case C.lock: return lock();
+    case C.strike: return strike();
+    case C.ghostOn: return act({ action: 'ghostOn' }, buzz(P.BUZZ.started, 'Ghost Mode is on'));
+    case C.ghostOff: return act({ action: 'ghostOff' }, buzz(P.BUZZ.stopped, 'Ghost Mode is off'));
+  }
   lastStatus = '';
   poll();
 }
@@ -240,30 +206,22 @@ Pebble.addEventListener('ready', function () {
   setInterval(poll, POLL_MS);
 });
 
-Pebble.addEventListener('appmessage', function (event) {
-  onCommand(event.payload.Command, event.payload.Kind);
-});
-
+Pebble.addEventListener('appmessage', function (event) { onCommand(event.payload); });
 Pebble.addEventListener('audiostream', function (event) { recorder.audio(event.data); });
 Pebble.addEventListener('audiostreamstop', function () {
   silentSince = Date.now();
   finishRecording();
 });
 
-Pebble.addEventListener('showConfiguration', function () {
-  Pebble.openURL(settings.page(host, Boolean(token)));
-});
+Pebble.addEventListener('showConfiguration', function () { Pebble.openURL(link.page(mac.isPaired())); });
 
+// From the settings page, or straight from Yap on this iPhone while alo is open.
 Pebble.addEventListener('webviewclosed', function (event) {
-  var entered = settings.parse(event && event.response);
-  if (!entered) return;
-  host = entered.host;
-  post('/v1/pair', { code: entered.code }, function (status, reply) {
-    if (status !== 200) return toast(reason(status, reply));
-    token = reply.token;
-    localStorage.setItem('host', host);
-    localStorage.setItem('token', token);
+  if (!event || !event.response || event.response === 'CANCELLED') return;
+  mac.pair(event.response, function (why) {
+    if (why) return toast(why);
     toWatch({ Toast: 'Paired', Buzz: P.BUZZ.started });
+    lastStatus = '';
     poll();
   });
 });

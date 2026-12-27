@@ -5,8 +5,7 @@ var HEADER_BYTES = 44;
 
 function wav(pieces) {
   var length = pieces.reduce(function (sum, piece) { return sum + piece.byteLength; }, 0);
-  var bytes = new Uint8Array(HEADER_BYTES + length);
-  var view = new DataView(bytes.buffer);
+  var bytes = new Uint8Array(HEADER_BYTES + length), view = new DataView(bytes.buffer);
   function ascii(at, text) {
     for (var i = 0; i < text.length; i++) bytes[at + i] = text.charCodeAt(i);
   }
