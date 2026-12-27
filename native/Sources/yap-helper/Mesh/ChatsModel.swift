@@ -23,7 +23,14 @@ final class ChatsModel: ObservableObject {
     var meetingsChanged: () -> Void = {}
     /// Where a meeting that somebody sent is kept.
     var meetings: URL = MeetingStore.rootDirectory
-    @MainActor var keeper: MeshKeeper { MeshKeeper(desk: desk, meetings: meetings, takePhoto: takePhoto) }
+    /// Where a saved chat file lands on one click.
+    var downloads: URL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true)
+    @MainActor var keeper: MeshKeeper { MeshKeeper(desk: desk, meetings: meetings, downloads: downloads, takePhoto: takePhoto) }
+    /// Keepable files already saved to Downloads during this unlocked session.
+    private var savedFiles: [Data: URL] = [:]
+    /// Keepable files the user clicked the download icon on; saved straight to Downloads when transfer completes.
+    private var saveOnArrival: Set<Data> = []
     /// Photos of chats, decoded.
     private let pictures = NSCache<NSData, NSImage>()
     private let notifier = ChatNotifier()
@@ -58,6 +65,8 @@ final class ChatsModel: ObservableObject {
         isStarting = false
         isMakingGroup = false
         // What was opened to be looked at.
+        savedFiles.removeAll()
+        saveOnArrival.removeAll()
         MeshKeeper.removeAll()
         ChatMedia.removeWaiting()
     }
@@ -127,6 +136,38 @@ final class ChatsModel: ObservableObject {
         keep { [weak self] keeper in
             try await keeper.addToAmbient(message, from: name)
             self?.thread?.show("Added to Ambient")
+        }
+    }
+
+    func savedFile(for messageID: Data) -> URL? {
+        guard !desk.isLockedNow, let url = savedFiles[messageID], FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return url
+    }
+
+    func markSaveOnArrival(_ message: YapMeshMessage) {
+        guard !desk.isLockedNow, MeshKeeper.mayKeep(message) != nil else { return }
+        saveOnArrival.insert(message.id)
+    }
+
+    func finishArrivalIfRequested(_ message: YapMeshMessage) {
+        guard saveOnArrival.remove(message.id) != nil, !desk.isLockedNow else { return }
+        saveToDownloads(message)
+    }
+
+    func saveToDownloads(_ message: YapMeshMessage) {
+        keep { [weak self] keeper in
+            let url = try await keeper.saveToDownloads(message)
+            self?.savedFiles[message.id] = url
+            self?.thread?.show("Saved to Downloads")
+        }
+    }
+
+    func revealInFinder(_ message: YapMeshMessage) {
+        guard !desk.isLockedNow else { return }
+        if let url = savedFile(for: message.id) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } else {
+            saveToDownloads(message)
         }
     }
 

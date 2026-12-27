@@ -1768,7 +1768,7 @@ final class YapKeyboardHostedLayoutTests: XCTestCase {
         let trail = try XCTUnwrap(overlay.layer.sublayers?.compactMap { $0 as? YapGlideTrailLayer }.first)
         XCTAssertNotNil(trail.path)
         XCTAssertFalse(trail.isHidden)
-        assertSameColor(UIColor(cgColor: try XCTUnwrap(trail.fillColor)), YapThemeColor(0xFF6B2C, alpha: 0.72), "glass")
+        assertSameColor(UIColor(cgColor: try XCTUnwrap(trail.fillColor)), YapThemeColor(0x1561FE, alpha: 0.72), "glass")
 
         // The theme changes while the finger is down.
         let orange = palette(.bramsOrange, isDark: false)

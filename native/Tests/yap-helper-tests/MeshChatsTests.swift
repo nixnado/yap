@@ -803,6 +803,67 @@ final class MeshChatsTests: XCTestCase {
         XCTAssertEqual(records.map(\.caption), ["From Maya Rao · Our spot"], "twice is once")
     }
 
+    func testSavingAFileLandsDirectlyInDownloadsWithCollisionSafetyAndPrivacyLock() async throws {
+        let mac = try await mac(), downloads = folder(), scratch = folder()
+        mac.chats.downloads = downloads
+        mac.desk.setNearby(true)
+        mac.chats.setShown(true)
+        await eventually("linked") { !mac.desk.status.linked.isEmpty }
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        let payload = Data("alo-logo-assets-zip-bytes".utf8)
+        let source = scratch.appendingPathComponent("ALO-Logo-Assets.zip")
+        try payload.write(to: source)
+        var outgoing = YapMeshOutgoing(kind: .file, file: Data(), mime: "application/zip", source: .library, time: Date())
+        outgoing.url = source
+        outgoing.name = "ALO-Logo-Assets.zip"
+        outgoing.maySave = true
+        let id = try await mac.phone.send(outgoing, to: mac.me)
+        try await eventually("file arrived") {
+            if case .media(let media)? = try await mac.desk.engine.messages(with: mac.maya.card).first(where: { $0.id == id })?.body {
+                return media.standing == .here
+            }
+            return false
+        }
+        let fetchedMessages = try await mac.desk.engine.messages(with: mac.maya.card)
+        let message = try XCTUnwrap(fetchedMessages.first { $0.id == id })
+        // Clicking the download icon marks it for automatic save on arrival; when standing becomes .here, it lands straight in Downloads.
+        let beforeRev = mac.chats.keptRevision
+        mac.chats.markSaveOnArrival(message)
+        mac.chats.finishArrivalIfRequested(message)
+        await eventually("auto-saved to Downloads") { mac.chats.keptRevision > beforeRev }
+        let firstURL = try XCTUnwrap(mac.chats.savedFile(for: message.id))
+        XCTAssertEqual(firstURL.lastPathComponent, "ALO-Logo-Assets.zip")
+        XCTAssertEqual(try Data(contentsOf: firstURL), payload)
+        // A second save never overwrites the first copy.
+        let keeper = MeshKeeper(desk: mac.desk, meetings: folder(), downloads: downloads)
+        let secondURL = try await keeper.saveToDownloads(message)
+        XCTAssertEqual(secondURL.lastPathComponent, "ALO-Logo-Assets 2.zip")
+        XCTAssertEqual(try Data(contentsOf: secondURL), payload)
+        // Fail-closed under Privacy Lock.
+        mac.gate.setScreenLocked(true)
+        XCTAssertNil(mac.chats.savedFile(for: message.id))
+        do {
+            _ = try await keeper.saveToDownloads(message)
+            XCTFail("saved under Privacy Lock")
+        } catch { XCTAssertEqual(error as? YapMesh.Failure, .locked) }
+        mac.gate.setScreenLocked(false)
+        // Never saves a view-only / lent file.
+        var lent = YapMeshOutgoing(kind: .file, file: Data(), mime: "application/zip", source: .library, time: Date())
+        lent.url = source
+        lent.name = "Lent.zip"
+        lent.maySave = false
+        let lentID = try await mac.phone.send(lent, to: mac.me)
+        try await eventually("lent arrived") {
+            try await mac.desk.engine.messages(with: mac.maya.card).contains { $0.id == lentID }
+        }
+        let lentMessages = try await mac.desk.engine.messages(with: mac.maya.card)
+        let lentMsg = try XCTUnwrap(lentMessages.first { $0.id == lentID })
+        do {
+            _ = try await keeper.saveToDownloads(lentMsg)
+            XCTFail("saved a lent file")
+        } catch { XCTAssertTrue(error is MeshKeeper.Problem) }
+    }
+
     func testTheWindowOfAChatIsLeftOutOfScreenshotsUntilTheyAreAllowed() async throws {
         let mac = try await mac()
         mac.desk.setNearby(true)

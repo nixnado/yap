@@ -4,7 +4,7 @@ import SwiftUI
 /// Yours is ink, theirs is paper, and orange is what is live and now, and the two ticks of a message that was read.
 enum ChatInk {
     static func mine(_ scheme: ColorScheme) -> Color { scheme == .dark ? Color(red: 0.227, green: 0.227, blue: 0.239) : Color(white: 0.071) }
-    static func mineText(_ scheme: ColorScheme) -> Color { scheme == .dark ? Color(white: 0.96) : Color(red: 0.969, green: 0.953, blue: 0.918) }
+    static func mineText(_ scheme: ColorScheme) -> Color { scheme == .dark ? Color(white: 0.96) : Color(red: 0.969, green: 0.961, blue: 0.980) }
     static func quiet(_ isMine: Bool, _ scheme: ColorScheme) -> Color {
         isMine ? Color(white: scheme == .dark ? 0.79 : 0.72) : Color(white: scheme == .dark ? 0.67 : 0.38)
     }
@@ -141,7 +141,7 @@ struct ChatStateGlyph: View {
 
     private var read: Color {
         if contrast == .increased { return isInBubble ? ChatInk.mineText(scheme) : Palette.ink(scheme) }
-        return isInBubble || scheme == .dark ? Palette.accent : Color(red: 0.831, green: 0.275, blue: 0.055)
+        return isInBubble || scheme == .dark ? Color(red: 0.271, green: 0.557, blue: 1.0) : Color(red: 0.059, green: 0.306, blue: 0.847)
     }
 
     var body: some View {
@@ -210,6 +210,8 @@ struct ChatBubble: View, Equatable {
     @State private var isLong = false
     /// It has been on the page for a moment: a reaction that comes now is new.
     @State private var isSettled = false
+    /// Tracks `ChatsModel.keptRevision` so photo Save → Show in Finder flips immediately.
+    @State private var kept = 0
 
     static func == (a: ChatBubble, b: ChatBubble) -> Bool {
         a.message == b.message && a.name == b.name && a.isFirst == b.isFirst && a.isLast == b.isLast && a.maxWidth == b.maxWidth
@@ -238,6 +240,7 @@ struct ChatBubble: View, Equatable {
             if !message.reactions.isEmpty { reactions }
         }
         .onAppear { DispatchQueue.main.async { isSettled = true } }
+        .onReceive(model.$keptRevision.dropFirst()) { if $0 != kept { kept = $0 } }
     }
 
     @ViewBuilder private var content: some View {
@@ -391,9 +394,16 @@ struct ChatBubble: View, Equatable {
                 if media.standing == .here, MeshKeeper.mayKeep(message) != nil {
                     HStack(spacing: 6) {
                         Button("Add to My Ambient") { model.addToAmbient(message, from: name) }
-                        Button("Download…") { model.download(message) }
+                        if model.savedFile(for: message.id) != nil {
+                            Button("Show in Finder") { model.revealInFinder(message) }
+                        } else {
+                            Button("Save") { model.saveToDownloads(message) }
+                        }
                     }
                     .buttonStyle(QuietButtonStyle())
+                    .contextMenu {
+                        Button("Save As…") { model.download(message) }
+                    }
                 }
                 strip(media)
             }

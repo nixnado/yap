@@ -14,11 +14,11 @@ public enum YapKeyboardHost {
     }
 }
 
-/// The one accent on the keys: Yap's orange `#FF6B2C`, and only for what is live. A Mic
+/// The one accent on the keys: alo cobalt blue `#1561FE`, and only for what is live. A Mic
 /// key that is listening is filled with it; nothing else on the deck ever is.
 public enum YapKeyboardVoiceAccent {
-    public static let fill = UIColor(red: 1.0, green: 0.420, blue: 0.173, alpha: 1)
-    public static let pressedFill = UIColor(red: 0.90, green: 0.36, blue: 0.13, alpha: 1)
+    public static let fill = UIColor(red: 0.082, green: 0.380, blue: 0.996, alpha: 1)
+    public static let pressedFill = UIColor(red: 0.059, green: 0.306, blue: 0.847, alpha: 1)
     /// The glyph on the accent.
     public static let glyph = UIColor.white
 }

@@ -11,10 +11,13 @@ struct MeshKeeper {
 
     let desk: MeshDesk
     var meetings: URL = MeetingStore.rootDirectory
+    /// Where a saved chat file lands on one click.
+    var downloads: URL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true)
     /// Takes a photo the way one from a paired iPhone is taken, with the Ambient Vault asked. Whether it was kept.
     var takePhoto: ((Data) async -> Bool)?
 
-    static func mayKeep(_ message: YapMeshMessage) -> YapMeshMedia? {
+    nonisolated static func mayKeep(_ message: YapMeshMessage) -> YapMeshMedia? {
         guard !message.isMine, case .media(let media) = message.body, media.attachment.maySave else { return nil }
         return media
     }
@@ -137,13 +140,53 @@ struct MeshKeeper {
         return doc
     }
 
-    /// A copy wherever the person says. The panel is closed by the lock like any other.
+    nonisolated static func defaultFileName(for media: YapMeshMedia) -> String {
+        let cleaned = YapMeshWords.fileName(media.attachment.name)
+        if !cleaned.isEmpty { return cleaned }
+        switch media.attachment.kind {
+        case .photo: return "Photo.jpg"
+        case .video: return "Video.mov"
+        default: return "File"
+        }
+    }
+
+    nonisolated static func uniqueURL(named name: String, in directory: URL) -> URL {
+        let base = directory.appendingPathComponent(name)
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: base.path) else { return base }
+        let ext = base.pathExtension
+        let stem = ext.isEmpty ? name : String(name.dropLast(ext.count + 1))
+        for n in 2...999 {
+            let candidateName = ext.isEmpty ? "\(stem) \(n)" : "\(stem) \(n).\(ext)"
+            let candidate = directory.appendingPathComponent(candidateName)
+            if !fm.fileExists(atPath: candidate.path) { return candidate }
+        }
+        let fallback = ext.isEmpty ? "\(stem) \(UUID().uuidString.prefix(8))" : "\(stem) \(UUID().uuidString.prefix(8)).\(ext)"
+        return directory.appendingPathComponent(fallback)
+    }
+
+    /// Saves a keepable copy straight to Downloads in one click (no Save dialog). Fail-closed under Privacy Lock.
+    @discardableResult
+    func saveToDownloads(_ message: YapMeshMessage) async throws -> URL {
+        guard let media = Self.mayKeep(message) else { throw Problem.notAllowed }
+        guard !desk.isLockedNow else { throw YapMesh.Failure.locked }
+        let name = Self.defaultFileName(for: media)
+        let ready = try Self.place(name)
+        defer { Self.remove(ready) }
+        try await desk.engine.open(message.id, into: ready)
+        guard !desk.isLockedNow else { throw YapMesh.Failure.locked }
+        try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+        let destination = Self.uniqueURL(named: name, in: downloads)
+        try FileManager.default.moveItem(at: ready, to: destination)
+        return destination
+    }
+
+    /// A copy wherever the person says (`Save As…`). The panel is closed by the lock like any other.
     func download(_ message: YapMeshMessage, in window: NSWindow?) async throws {
         guard let media = Self.mayKeep(message) else { throw Problem.notAllowed }
         guard !desk.isLockedNow else { throw YapMesh.Failure.locked }
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = media.attachment.name.isEmpty
-            ? media.attachment.kind == .photo ? "Photo.jpg" : media.attachment.kind == .video ? "Video.mov" : "File" : media.attachment.name
+        panel.nameFieldStringValue = Self.defaultFileName(for: media)
         let watch = desk.$isLocked.dropFirst().sink { if $0 { panel.cancel(nil) } }
         defer { watch.cancel() }
         let answer: NSApplication.ModalResponse

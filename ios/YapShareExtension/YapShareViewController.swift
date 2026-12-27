@@ -32,7 +32,7 @@ final class YapShareViewController: UIViewController {
     private let cancelButton = UIButton(type: .system)
     private let saveButton = UIButton(type: .system)
 
-    private static let accent = UIColor(red: 1, green: 0.42, blue: 0.173, alpha: 1)
+    private static let accent = UIColor(red: 0.082, green: 0.380, blue: 0.996, alpha: 1)
 
     override func viewDidLoad() {
         super.viewDidLoad()

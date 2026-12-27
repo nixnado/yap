@@ -352,7 +352,7 @@ final class YapSpaceScene {
     }
 
     /// Four edges and nothing between them.
-    static func outline(_ size: SIMD2<Float>, rgb: UInt32 = 0xFF5A1F, width: Float = 0.006) -> Entity {
+    static func outline(_ size: SIMD2<Float>, rgb: UInt32 = 0x1561FE, width: Float = 0.006) -> Entity {
         let frame = Entity(), material = UnlitMaterial(color: YapSpaceColor(rgb: rgb))
         for side: Float in [-1, 1] {
             let across = ModelEntity(mesh: .generateBox(size: [size.x + width, width, width]), materials: [material])

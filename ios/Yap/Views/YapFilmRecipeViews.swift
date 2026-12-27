@@ -43,7 +43,7 @@ struct YapFilmRecipePage: View {
             }
         }
         .preferredColorScheme(.dark)
-        .tint(Color(hex: 0xFF5A1F))
+        .tint(Color(hex: 0x1561FE))
         .onChange(of: isPrivacyLocked) { _, locked in
             guard locked else { return }
             isImporting = false
@@ -375,7 +375,7 @@ struct YapCameraHistogramStrip: View {
                 let value = index < bins.count ? CGFloat(bins[index]) : 0
                 let isClip = index == 0 || index == 15
                 RoundedRectangle(cornerRadius: 1, style: .continuous)
-                    .fill(isClip && value > 0.65 ? Color(hex: 0xFF5A1F) : Color.white.opacity(0.78))
+                    .fill(isClip && value > 0.65 ? Color(hex: 0x1561FE) : Color.white.opacity(0.78))
                     .frame(width: 2.5, height: max(2, value * 20))
             }
         }
@@ -400,7 +400,7 @@ struct YapCameraEVOverlay: View {
         VStack(spacing: 8) {
             Text(YapExposureCompensationPolicy.label(for: ev))
                 .font(.caption2.weight(.semibold).monospacedDigit())
-                .foregroundStyle(ev == 0 ? .white.opacity(0.85) : Color(hex: 0xFF5A1F))
+                .foregroundStyle(ev == 0 ? .white.opacity(0.85) : Color(hex: 0x1561FE))
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(Color.black.opacity(0.55), in: Capsule())
@@ -415,7 +415,7 @@ struct YapCameraEVOverlay: View {
                     .frame(width: 10, height: 1.5)
                 let normalized = max(-1, min(1, ev / 2.0))
                 Circle()
-                    .fill(ev == 0 ? Color.white : Color(hex: 0xFF5A1F))
+                    .fill(ev == 0 ? Color.white : Color(hex: 0x1561FE))
                     .frame(width: isDragging ? 11 : 8, height: isDragging ? 11 : 8)
                     .shadow(color: .black.opacity(0.5), radius: 3)
                     .offset(y: CGFloat(-normalized) * 60)
@@ -527,7 +527,7 @@ struct YapCameraFilmStrip: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(isSelected ? Color(hex: 0xFF5A1F) : Color.white.opacity(0.12), lineWidth: isSelected ? 1.5 : 0.75)
+                    .strokeBorder(isSelected ? Color(hex: 0x1561FE) : Color.white.opacity(0.12), lineWidth: isSelected ? 1.5 : 0.75)
             )
         }
         .buttonStyle(.plain)

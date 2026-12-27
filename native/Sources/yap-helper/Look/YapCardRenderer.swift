@@ -329,7 +329,7 @@ public enum YapCardRenderer {
     fileprivate static let ink = color(0x121212)
     fileprivate static let ink2 = color(0x121212, 0.66)
     fileprivate static let hairline = color(0x121212, 0.14)
-    fileprivate static let accent = color(0xFF5A1F)
+    fileprivate static let accent = color(0x1561FE)
 
     fileprivate static func color(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
         CGColor(

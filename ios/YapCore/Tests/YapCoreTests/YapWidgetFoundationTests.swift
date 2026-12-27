@@ -2164,7 +2164,7 @@ final class YapWidgetFoundationTests: XCTestCase {
         XCTAssertEqual(views.components(separatedBy: "widgetAccentedRenderingMode").count - 1, 1)
         XCTAssertEqual(views.components(separatedBy: "#available(").count - 1, 2)
 
-        XCTAssertTrue(views.contains("static let accent = Color(red: 1.0, green: 0.420, blue: 0.173)"))
+        XCTAssertTrue(views.contains("static let accent = Color(red: 0.082, green: 0.380, blue: 0.996)"))
         XCTAssertTrue(views.contains("containerBackground(.fill.tertiary, for: .widget)"))
         XCTAssertTrue(views.contains("containerBackground(for: .widget) { Color.clear }"))
         let locked = block(in: views, from: "struct YapWidgetLockedView: View {")

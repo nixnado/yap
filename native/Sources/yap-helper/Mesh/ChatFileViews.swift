@@ -89,13 +89,32 @@ struct ChatFileCard: View {
                         let isDone = saved.map { $0.isSaved && ($0.hasSound || !hasSound || media.standing != .here) } ?? false
                         Button(saved?.isSaved == true ? isDone ? "In My Meetings" : "Add Its Audio" : "Save to My Meetings") { model.saveMeeting(message, from: name) }
                             .disabled(isDone || saved == nil)
-                    } else if media.standing == .here { Button("Download…") { model.download(message) } }
+                    } else if media.standing == .here {
+                        if model.savedFile(for: message.id) != nil {
+                            Button("Show in Finder") { model.revealInFinder(message) }
+                        } else {
+                            Button("Save") { model.saveToDownloads(message) }
+                        }
+                    }
                     if mayWait { Button("Get It When Nearby") { thread.attempt { try await $0.fetch(message.id) } } }
                 }
                 .buttonStyle(QuietButtonStyle())
             }
         }
+        .contextMenu {
+            if media.standing == .here, MeshKeeper.mayKeep(message) != nil, attachment.kind != .meeting {
+                if model.savedFile(for: message.id) != nil {
+                    Button("Show in Finder") { model.revealInFinder(message) }
+                } else {
+                    Button("Save to Downloads") { model.saveToDownloads(message) }
+                }
+                Button("Save As…") { model.download(message) }
+            }
+        }
         .onReceive(model.$keptRevision.dropFirst()) { if $0 != kept { kept = $0 } }
+        .onChange(of: media.standing == .here, initial: true) { _, isHere in
+            if isHere { model.finishArrivalIfRequested(message) }
+        }
         .task(id: "\(media.standing == .here)-\(kept)") { saved = attachment.kind == .meeting ? await model.keeper.saved(message) : nil }
     }
 
@@ -126,7 +145,11 @@ struct ChatFileCard: View {
         let id = message.id
         switch media.standing {
         case .coming, .waiting: thread.attempt { try await $0.pause(id) }
-        case .paused, .asks, .noRoom: thread.attempt { try await $0.fetch(id) }
+        case .paused, .asks, .noRoom:
+            if attachment.kind == .file, MeshKeeper.mayKeep(message) != nil {
+                model.markSaveOnArrival(message)
+            }
+            thread.attempt { try await $0.fetch(id) }
         case .here: onOpen(message)
         }
     }
@@ -142,12 +165,20 @@ struct ChatFileViewer: View {
     @State private var url: URL?
     @State private var meeting: YapMeshMeeting?
     @State private var problem: String?
+    @State private var kept = 0
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Text(media.attachment.kind == .meeting ? media.attachment.attribution.title : media.attachment.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                 Spacer()
+                if media.attachment.kind != .meeting, MeshKeeper.mayKeep(message) != nil {
+                    if model.savedFile(for: message.id) != nil {
+                        Button("Show in Finder") { model.revealInFinder(message) }.buttonStyle(QuietButtonStyle())
+                    } else {
+                        Button("Save") { model.saveToDownloads(message) }.buttonStyle(QuietButtonStyle())
+                    }
+                }
                 Button("Done", action: close).buttonStyle(QuietButtonStyle())
             }
             .padding(.horizontal, 14).frame(height: 44)
@@ -158,6 +189,7 @@ struct ChatFileViewer: View {
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .task { await open() }
+        .onReceive(model.$keptRevision.dropFirst()) { if $0 != kept { kept = $0 } }
         .onDisappear { if let url { MeshKeeper.remove(url) } }
     }
 

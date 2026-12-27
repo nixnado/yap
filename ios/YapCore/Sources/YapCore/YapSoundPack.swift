@@ -274,7 +274,7 @@ enum SoundSynth {
 
         var accentHex: UInt32 {
             switch self {
-            case .classic: return 0xFF5A1F
+            case .classic: return 0x1561FE
             case .shutter: return 0xD97706
             case .walnut: return 0xA16236
             case .detent: return 0x64748B

@@ -34,7 +34,7 @@ struct YapFocusWheel: View {
         case .heritage: return YapCameraInk.vermilion
         // As the one on its tape: its red is for clips, and its blue for what is on them.
         case .reel: return .white.opacity(0.92)
-        case .classic, .slipstream, .glass, .dataBack: return Color(hex: 0xFF5A1F)
+        case .classic, .slipstream, .glass, .dataBack: return Color(hex: 0x1561FE)
         }
     }
 
@@ -204,7 +204,7 @@ struct YapLongExposureProgress: View {
                     .fill(Color.white.opacity(0.22))
                     .frame(width: 96, height: 4)
                     .overlay(alignment: .leading) {
-                        Capsule().fill(Color(hex: 0xFF5A1F)).frame(width: 96 * past / shot.duration, height: 4)
+                        Capsule().fill(Color(hex: 0x1561FE)).frame(width: 96 * past / shot.duration, height: 4)
                     }
                 Text(String(format: "%.1f", shot.duration - past) + "s")
                     .font(.footnote.weight(.semibold))

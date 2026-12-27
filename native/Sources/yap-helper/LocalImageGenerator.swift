@@ -2081,9 +2081,9 @@ struct CoverColorPalette: Codable, Equatable, Sendable {
         return min(diff, 360.0 - diff)
     }
 
-    /// Yap caret orange hue (`#FF5A1F` ≈ `16°`). Non-You speaker lanes stay strictly outside `±30°` of this
-    /// (also clearing `±28°` around `18°`), spanning the safe `300°` arc `[46°, 346°]`.
-    static let yapOrangeHueDegrees: Double = 16.0
+    /// alo cobalt blue hue (`#1561FE` ≈ `220°`). Non-You speaker lanes stay strictly outside `±30°` of this,
+    /// spanning the safe `300°` arc `[250°, 190°]`.
+    static let yapOrangeHueDegrees: Double = 220.0
     static let yapOrangeExclusionHalfWidthDegrees: Double = 30.0
     /// Hue step inside the safe `300°` arc: guarantees `>= 70°` separation for the first 3 non-You speakers
     /// and `>= 45°` pairwise separation across the first 5 non-You speakers for any cover color.

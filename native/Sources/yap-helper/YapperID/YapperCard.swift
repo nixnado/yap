@@ -46,7 +46,7 @@ public struct YapperCard: Equatable, Sendable {
     static let maxBytes = 400
     /// What `color` stands for, as RGB. The first is the caret's orange.
     public static let palette: [UInt32] = [
-        0xFF5A1F, 0xD9A21B, 0x4F9D5B, 0x2F9C95, 0x3B7DD8, 0x6B5BD2, 0xB4539A, 0x6E6A62
+        0x1561FE, 0xD9A21B, 0x4F9D5B, 0x2F9C95, 0xFF6B70, 0x6B5BD2, 0xB4539A, 0x6E6A62
     ]
     public static let colorCount = palette.count
 

@@ -1752,7 +1752,7 @@ private struct YapSpaceAccentSwatchPicker: View {
                         .accessibilityLabel("Default color")
                     }
                     ForEach(YapSpacePinStyle.swatches) { swatch in
-                        let selected = (accent ?? (allowReset ? nil : 0xFF5A1F)) == swatch.rgb
+                        let selected = (accent ?? (allowReset ? nil : 0x1561FE)) == swatch.rgb
                         Button {
                             YapHaptics.light()
                             accent = swatch.rgb

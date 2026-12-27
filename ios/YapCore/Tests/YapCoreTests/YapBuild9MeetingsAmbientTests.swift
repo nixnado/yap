@@ -321,11 +321,11 @@ final class YapBuild9MeetingsAmbientTests: XCTestCase {
     // MARK: - Speakers
 
     func testYouAreAlwaysTheCaretOrangeAndNobodyElseIsNearIt() {
-        XCTAssertEqual(YapSpeakerPalette.youFill.hex, "#FF5A1F")
+        XCTAssertEqual(YapSpeakerPalette.youFill.hex, "#1561FE")
         for name in ["You", "you", " YOU ", "Me"] {
             XCTAssertEqual(YapSpeakerPalette.tint(for: name), YapSpeakerPalette.you, name)
         }
-        XCTAssertEqual(YapSpeakerPalette.others.map(\.name), ["Cobalt", "Emerald", "Violet", "Amber", "Rose", "Teal"])
+        XCTAssertEqual(YapSpeakerPalette.others.map(\.name), ["Coral", "Emerald", "Violet", "Amber", "Rose", "Teal"])
         for tint in YapSpeakerPalette.others {
             XCTAssertGreaterThan(
                 YapSpeakerPalette.hueDistance(tint.fill, YapSpeakerPalette.youFill),

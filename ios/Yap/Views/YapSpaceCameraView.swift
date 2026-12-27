@@ -1557,7 +1557,7 @@ final class YapSpaceCamera: YapSpaceEye, @preconcurrency ARSessionDelegate {
         default:
             break
         }
-        holder.addChild(YapSpaceScene.outline(size + 0.03, rgb: 0xFF5A1F, width: 0.008))
+        holder.addChild(YapSpaceScene.outline(size + 0.03, rgb: 0x1561FE, width: 0.008))
         scene.root.addChild(holder)
         ghost = holder
     }

@@ -123,12 +123,12 @@ final class YapFunctionKeyCustomizationTests: XCTestCase {
 
     // MARK: - The Microphone
 
-    /// A key filled with Yap's orange says that Yap is listening. Nothing at rest may.
+    /// A key filled with alo's cobalt blue says that alo is listening. Nothing at rest may.
     func testTheMicrophoneAtRestNeverLooksLive() throws {
         for variant in everyVariant {
             for finish in YapFunctionKeyFinish.allCases {
                 let colors = cube.map { YapFunctionKeyColor.custom(hex: $0) } + YapKeycapSwatch.allCases.map { .swatch($0) }
-                    + YapKeyboardThemeID.allCases.map { .borrowed($0) } + [.theme, .custom(hex: 0xFF6B2C)]
+                    + YapKeyboardThemeID.allCases.map { .borrowed($0) } + [.theme, .custom(hex: 0x1561FE)]
                 for color in colors {
                     guard let cap = variant.keycap(
                         .mic, style: YapFunctionKeyStyle(color: color, finish: finish), increaseContrast: false
@@ -138,17 +138,17 @@ final class YapFunctionKeyCustomizationTests: XCTestCase {
                     }
                 }
             }
-            let vermilion = YapFunctionKeyStyle(color: .swatch(.vermilion))
-            let mic = try XCTUnwrap(variant.keycap(.mic, style: vermilion, increaseContrast: false))
-            let color = YapKeycapSwatch.vermilion.color(isDark: variant.isDark)
+            let cobalt = YapFunctionKeyStyle(color: .swatch(.cobalt))
+            let mic = try XCTUnwrap(variant.keycap(.mic, style: cobalt, increaseContrast: false))
+            let color = YapKeycapSwatch.cobalt.color(isDark: variant.isDark)
             XCTAssertEqual(mic.fill, variant.trayBackdrop.mixed(with: color, 0.08), "an outline, on the tray's own color")
             XCTAssertNotNil(mic.stroke, variant.themeID.rawValue)
             XCTAssertEqual(mic.strokeWidth, YapKeycapInk.outlineWidth)
             // Only the microphone: on Delete it is a solid cap.
-            let delete = try XCTUnwrap(variant.keycap(.delete, style: vermilion, increaseContrast: false))
+            let delete = try XCTUnwrap(variant.keycap(.delete, style: cobalt, increaseContrast: false))
             XCTAssertEqual(delete.fill, color)
         }
-        XCTAssertTrue(YapKeycapInk.looksLive(YapThemeColor(0xFF6B2C)))
+        XCTAssertTrue(YapKeycapInk.looksLive(YapThemeColor(0x1561FE)))
         XCTAssertFalse(YapKeycapInk.looksLive(YapKeycapSwatch.signalYellow.color(isDark: false)))
     }
 

@@ -813,11 +813,11 @@ public struct YapKeyboardThemeVariant: Hashable, Sendable {
     /// white, whichever is further from the cap, only as far as it takes, so it keeps its
     /// hue. With Increase Contrast on it is opaque and 4.5 to 1.
     ///
-    /// System Glass keeps Yap's own orange, `#FF6B2C`, as it was measured over the
-    /// system's keys: its accent is the system's blue, which is Return's and not Yap's.
+    /// System Glass keeps alo's own cobalt blue, `#1561FE`, as measured over the
+    /// system's keys.
     public func glideTrail(increaseContrast: Bool) -> YapThemeColor {
         guard themeID != .systemGlass else {
-            return YapThemeColor(0xFF6B2C, alpha: Self.glideTrailOpacity)
+            return YapThemeColor(0x1561FE, alpha: Self.glideTrailOpacity)
         }
         let cap = legendBackdrop(.alpha, increaseContrast: increaseContrast).opacity(1)
         let ratio = increaseContrast ? YapKeyboardLegibility.text : YapKeyboardLegibility.symbol
@@ -1061,7 +1061,7 @@ public enum YapKeyboardTheme {
             return make(
                 id, isDark: false, surface: .flatGlass, tray: nil, trayInk: 0x000000,
                 alpha: cap(0xF4F4F6, 0x000000), modifier: cap(0xF4F4F6, 0x000000),
-                action: cap(0x007AFF, 0xFFFFFF), accentsPlainReturn: false, accent: 0xFF6B2C,
+                action: cap(0x007AFF, 0xFFFFFF), accentsPlainReturn: false, accent: 0x1561FE,
                 cornerRadius: 8.5, hidesLetterLegends: true, homingMarkShape: .hairline,
                 homingKeys: ["f", "j"], functionLegendOpacity: 0.82
             )
@@ -1072,7 +1072,7 @@ public enum YapKeyboardTheme {
                 id, isDark: false, surface: .flatGlass, tray: nil, trayInk: 0x000000,
                 alpha: YapKeycapFinish(fill: YapThemeColor(0xE2E3E8), pressedFill: YapThemeColor(0xFBFBFC), legend: .black),
                 modifier: cap(0xF4F4F6, 0x000000), action: cap(0x007AFF, 0xFFFFFF), space: cap(0xF4F4F6, 0x000000),
-                accentsPlainReturn: false, accent: 0xFF6B2C, cornerRadius: 8.5,
+                accentsPlainReturn: false, accent: 0x1561FE, cornerRadius: 8.5,
                 hidesLetterLegends: true, hidesKeycaps: true, homingMarkShape: .dot,
                 homingKeys: ["f", "j"], functionLegendOpacity: 0.82
             )
@@ -1122,9 +1122,9 @@ public enum YapKeyboardTheme {
             )
         case .editorialPaper:
             return make(
-                id, isDark: false, surface: .hairline, tray: 0xF1ECE2, trayInk: 0x2A2622,
-                alpha: cap(0xFBF8F1, 0x2A2622), modifier: cap(0xECE6DA, 0x2A2622),
-                action: cap(0xFF6B2C, 0x2A1608), stroke: line(0x2A2622, 0.24), accent: 0xFF6B2C
+                id, isDark: false, surface: .hairline, tray: 0xF1EEF7, trayInk: 0x1E1F2A,
+                alpha: cap(0xFAF8FD, 0x1E1F2A), modifier: cap(0xE9E6F2, 0x1E1F2A),
+                action: cap(0x1561FE, 0xFFFFFF), stroke: line(0x1E1F2A, 0.22), accent: 0x1561FE
             )
         case .matchaBotanical:
             return make(
@@ -1335,7 +1335,7 @@ public enum YapKeyboardTheme {
             return make(
                 id, isDark: true, surface: .flatGlass, tray: nil, trayInk: 0xFFFFFF,
                 alpha: cap(0x3B3B3B, 0xFFFFFF), modifier: cap(0x3B3B3B, 0xFFFFFF),
-                action: cap(0x0A84FF, 0xFFFFFF), accentsPlainReturn: false, accent: 0xFF6B2C,
+                action: cap(0x0A84FF, 0xFFFFFF), accentsPlainReturn: false, accent: 0x1561FE,
                 cornerRadius: 8.5, hidesLetterLegends: true, homingMarkShape: .hairline,
                 homingKeys: ["f", "j"], functionLegendOpacity: 0.82
             )
@@ -1344,7 +1344,7 @@ public enum YapKeyboardTheme {
                 id, isDark: true, surface: .flatGlass, tray: nil, trayInk: 0xFFFFFF,
                 alpha: YapKeycapFinish(fill: YapThemeColor(0x202020), pressedFill: YapThemeColor(0x595959), legend: .white),
                 modifier: cap(0x3B3B3B, 0xFFFFFF), action: cap(0x0A84FF, 0xFFFFFF), space: cap(0x3B3B3B, 0xFFFFFF),
-                accentsPlainReturn: false, accent: 0xFF6B2C, cornerRadius: 8.5,
+                accentsPlainReturn: false, accent: 0x1561FE, cornerRadius: 8.5,
                 hidesLetterLegends: true, hidesKeycaps: true, homingMarkShape: .dot,
                 homingKeys: ["f", "j"], functionLegendOpacity: 0.82
             )
@@ -1397,9 +1397,9 @@ public enum YapKeyboardTheme {
             )
         case .editorialPaper:
             return make(
-                id, isDark: true, surface: .hairline, tray: 0x161412, trayInk: 0xEFE9DD,
-                alpha: cap(0x27241F, 0xEFE9DD), modifier: cap(0x1D1B18, 0xD9D2C5),
-                action: cap(0xFF6B2C, 0x1F0F04), stroke: line(0xEFE9DD, 0.2), accent: 0xFF6B2C
+                id, isDark: true, surface: .hairline, tray: 0x13131A, trayInk: 0xEFF0F7,
+                alpha: cap(0x21212B, 0xEFF0F7), modifier: cap(0x191922, 0xCFD2E0),
+                action: cap(0x1561FE, 0xFFFFFF), stroke: line(0xEFF0F7, 0.2), accent: 0x1561FE
             )
         case .matchaBotanical:
             return make(

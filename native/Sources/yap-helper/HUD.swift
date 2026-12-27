@@ -559,15 +559,15 @@ final class HUDModel: ObservableObject {
 }
 
 enum Palette {
-    /// The caret orange from the app icon.
-    static let accent = Color(red: 1, green: 0.353, blue: 0.122)
+    /// alo cobalt blue from the app icon (`#1561FE`).
+    static let accent = Color(red: 0.082, green: 0.380, blue: 0.996)
 
     static func ink(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? Color(white: 0.96) : Color(red: 0.071, green: 0.071, blue: 0.071)
     }
 
     static func paper(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(red: 0.075, green: 0.075, blue: 0.082) : Color(red: 0.969, green: 0.953, blue: 0.918)
+        scheme == .dark ? Color(red: 0.071, green: 0.071, blue: 0.094) : Color(red: 0.969, green: 0.961, blue: 0.980)
     }
 }
 

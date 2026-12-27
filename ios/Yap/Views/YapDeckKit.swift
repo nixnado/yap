@@ -156,9 +156,9 @@ struct YapDeck: Equatable {
 
 /// The colours that are the same on every housing: the lamps and the black glass.
 enum YapDeckInk {
-    /// The caret orange of the app icon.
-    static let orange = Color(red: 1, green: 0.353, blue: 0.122)
-    static let orangeDeep = Color(red: 0.80, green: 0.25, blue: 0.05)
+    /// alo cobalt blue from the app icon.
+    static let orange = Color(red: 0.082, green: 0.380, blue: 0.996)
+    static let orangeDeep = Color(red: 0.059, green: 0.306, blue: 0.847)
     static let amber = Color(red: 1, green: 0.66, blue: 0.2)
     static let red = Color(red: 0.95, green: 0.22, blue: 0.2)
     static let oled = Color(red: 0.02, green: 0.02, blue: 0.025)

@@ -25,7 +25,7 @@ public enum YapSpacePreset: String, Codable, CaseIterable, Sendable, Identifiabl
 
     public var rgb: UInt32 {
         switch self {
-        case .caret: return 0xFF5A1F
+        case .caret: return 0x1561FE
         case .star, .bulb: return 0xD9A21B
         case .heart: return 0xC94F6D
         case .flag: return 0x3B7DD8
@@ -265,9 +265,9 @@ public struct YapSpacePinStyle: Codable, Equatable, Hashable, Sendable {
     }
 
     public static let swatches: [Swatch] = [
-        .init(name: "Orange", rgb: 0xFF5A1F),
+        .init(name: "alo Blue", rgb: 0x1561FE),
+        .init(name: "Coral", rgb: 0xFF6B70),
         .init(name: "Amber", rgb: 0xD9A21B),
-        .init(name: "Coral", rgb: 0xE04F5F),
         .init(name: "Rose", rgb: 0xC94F6D),
         .init(name: "Violet", rgb: 0x6B5BD2),
         .init(name: "Cobalt", rgb: 0x3B7DD8),
@@ -350,7 +350,7 @@ public struct YapSpacePinStyle: Codable, Equatable, Hashable, Sendable {
     }
 
     public var isDefault: Bool { self == YapSpacePinStyle() }
-    public var resolvedAccent: UInt32 { accent ?? 0xFF5A1F }
+    public var resolvedAccent: UInt32 { accent ?? 0x1561FE }
     var isValid: Bool { textScale.isFinite && Self.textScaleRange.contains(textScale) }
 }
 

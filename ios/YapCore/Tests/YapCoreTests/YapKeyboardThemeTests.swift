@@ -649,8 +649,8 @@ final class YapKeyboardThemeTests: XCTestCase {
         // Noctilux, Editorial Paper and Swiss Grid keep one accent in both appearances.
         XCTAssertEqual(Theme.variant(.leicaNoctilux, isDark: false).action.fill, YapThemeColor(0xE2001A))
         XCTAssertEqual(Theme.variant(.leicaNoctilux, isDark: true).action.fill, YapThemeColor(0xE2001A))
-        XCTAssertEqual(Theme.variant(.editorialPaper, isDark: false).action.fill, YapThemeColor(0xFF6B2C), "Yap's caret orange")
-        XCTAssertEqual(Theme.variant(.editorialPaper, isDark: true).action.fill, YapThemeColor(0xFF6B2C))
+        XCTAssertEqual(Theme.variant(.editorialPaper, isDark: false).action.fill, YapThemeColor(0x1561FE), "alo cobalt blue")
+        XCTAssertEqual(Theme.variant(.editorialPaper, isDark: true).action.fill, YapThemeColor(0x1561FE))
         XCTAssertEqual(Theme.variant(.swissGrid, isDark: false).action.fill, Theme.variant(.swissGrid, isDark: true).action.fill)
     }
 

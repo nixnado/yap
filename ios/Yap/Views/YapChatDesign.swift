@@ -14,10 +14,10 @@ enum YapChatPalette {
     /// Under what is quiet in a bubble: the time, a strip. 4.5 to 1 on either.
     static let mineQuiet = dynamic(0xB9B5AC, 0xC9C9CC, contrast: (0xFFFFFF, 0x000000))
     static let theirsQuiet = dynamic(0x66635D, 0xA9A9AE, contrast: (0x000000, 0xFFFFFF))
-    /// The ticks of a message that was read, in its bubble: `#FF5A1F`. With Increase Contrast the colour of its words.
-    static let read = dynamic(0xFF5A1F, 0xFF5A1F, contrast: (0xFFFFFF, 0x000000))
-    /// The same in the list, on paper, where the lighter orange is under 3 to 1: `#D4460E` in Light.
-    static let readOnPaper = dynamic(0xD4460E, 0xFF5A1F, contrast: (0x000000, 0xFFFFFF))
+    /// The ticks of a message that was read, in its bubble: `#458EFF` on dark ink bubbles, `#1561FE` in light.
+    static let read = dynamic(0x458EFF, 0x458EFF, contrast: (0xFFFFFF, 0x000000))
+    /// The same in the list, on pearl paper: `#0F4ED8` in Light, `#458EFF` in Dark.
+    static let readOnPaper = dynamic(0x0F4ED8, 0x458EFF, contrast: (0x000000, 0xFFFFFF))
 
     private static func dynamic(_ light: UInt32, _ dark: UInt32, contrast: (UInt32, UInt32)) -> Color {
         func color(_ hex: UInt32) -> UIColor {

@@ -274,7 +274,7 @@ struct YapChatFileViewer: View {
                     ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
                     if let url, media?.attachment.kind == .file, YapChatKeeper.mayKeep(message) != nil {
                         ToolbarItem(placement: .primaryAction) {
-                            Button("Download", systemImage: "arrow.down.to.line") { isExporting = true }.accessibilityIdentifier("chat_file_download")
+                            Button("Save to Files", systemImage: "square.and.arrow.down") { isExporting = true }.accessibilityIdentifier("chat_file_download")
                                 .sheet(isPresented: $isExporting) { YapChatDownload(url: url).ignoresSafeArea() }
                         }
                     }
