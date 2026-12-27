@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.105 · Dec 27, 2026
+
+- **Cobalt-Blue / Pearl Theme & One-Click Chat Downloads (macOS + iOS):** Refreshed **alo** in its cobalt-blue and pearl palette across Mac and iPhone, and made file downloads in Chat one-click.
+- **iPhone → Mac Meeting Sync (macOS + iOS):** Finalized iPhone meetings—transcripts, speaker labels, notes, moments, and chunked SHA-256-verified audio—now sync over sealed PhoneSync to paired Macs with revision/audio-hash delta cursors, Ghost Mode settle-window protection, fail-closed Privacy Lock & Vault gates, and instant search indexing.
+- **Assign Speaker Sheet for iOS Meetings (iOS):** Replaced the bare rename prompt in Meeting Detail with a native Assign Speaker sheet featuring inline search, `You`, in-meeting speaker merging, People & Voices matching, turn counts, and fail-closed Privacy Lock checks.
+- **Rich Mesh Chat Formatting (macOS + iOS):** Rich message rendering across Mac and iPhone with nested markdown marks, links, addresses, code blocks, file symbols, cleaner layout, and shortcuts.
+- **Camera Capture & Stabilization Upgrades + Instant UPI QR (iOS):** Tuned iOS Camera for sharper 12 MP stills, stabilized 4K clips, and truer color; added opt-out auto-open for UPI QR codes with normalized NPCI intent links (`phonepe://pay`, `paytmmp://upi/pay`, RFC-3986 encoding, open-amount handling).
+- **`alo` CLI Alias & Skill (`v1.6.0`, macOS):** Added `alo` alongside `yap` (`npm i -g github:xrehpicx/alo && alo skill install`), renamed the embedded coding-agent skill to `alo`, and safely migrates legacy managed `yap` skill symlinks.
+- **alo for iOS `0.1.88` (Build 40):**
+  - Ships Cobalt-blue/pearl theme, iPhone → Mac sealed Meeting Sync (transcripts, notes, speaker labels, audio), native Assign Speaker sheet, Rich Mesh Chat formatting, 12 MP / 4K Camera stabilization & color tuning, and normalized auto-open UPI QR scanning.
+
 ## 0.1.104 · Dec 27, 2026
 
 - **Yap is now alo (macOS + iOS):** Full rebrand to **alo** across macOS, iOS, Keyboard, Live Activity, Share Extension, and documentation, with refitted app icons (Light, Dark, and Tinted on iOS; 10-size macOS `AppIcon.icns`), a seamless `Yap.app → alo.app` auto-update migration that preserves your existing settings, history, vault, and permissions, and a one-time upgrade notice.

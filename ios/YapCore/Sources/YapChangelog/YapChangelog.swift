@@ -210,6 +210,18 @@ public enum YapChangelog {
     public static let entries: [YapChangelogEntry] = [
         YapChangelogEntry(
             version: "0.1.88",
+            build: 40,
+            date: "2026-12-27",
+            headline: "Cobalt-blue & pearl theme, sealed iPhone → Mac meeting sync with audio, native Assign Speaker sheet, rich Mesh Chat formatting, 12 MP / 4K Camera tuning, and instant UPI QR payments.",
+            highlights: [
+                YapChangelogHighlight("iPhone → Mac Meeting Sync", "Finalized iPhone meetings—transcripts, speaker labels, notes, moments, and chunked SHA-256-verified audio—sync over sealed PhoneSync to your paired Mac, strictly gated by Privacy Lock and Ghost Mode.", category: .mac),
+                YapChangelogHighlight("Assign Speaker Sheet", "Tap any speaker in a meeting transcript to assign You, merge duplicate speakers, pick from People & Voices, or search inline with fail-closed Privacy Lock protection.", category: .ambient),
+                YapChangelogHighlight("Camera Tuning & Instant UPI QR", "Sharper 12 MP stills, stabilized 4K clips, faithful color, plus auto-open UPI QR scanning normalized for PhonePe, Paytm, and GPay (with a toggle to disable).", category: .capture),
+                YapChangelogHighlight("Rich Mesh Chat & Cobalt-Pearl Theme", "Cobalt-blue and pearl refresh across alo with rich markdown, code blocks, addresses, and file symbols in private encrypted chats.", category: .design)
+            ]
+        ),
+        YapChangelogEntry(
+            version: "0.1.88",
             build: 39,
             date: "2026-12-27",
             headline: "Welcome to alo: new brand & refitted icons, Native Watch Manager with Speex voice & signed alo os OTA, Camera V2 & Behind-the-Shot Reels, Cover It video redaction, Lift Anything stickers, Sticky Notes in Spaces, and Ambient Events.",
