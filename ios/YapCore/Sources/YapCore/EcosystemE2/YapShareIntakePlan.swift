@@ -92,7 +92,7 @@ public enum YapShareIntakePlan {
     /// Stands on the card of an item whose file was not kept.
     static func overLimitNote(_ kind: YapShareAttachmentKind) -> String {
         let limit = byteLimit(for: kind) / (1_024 * 1_024)
-        return "\(kind == .pdf ? "PDF" : "Photo") over \(limit) MB, not kept in Yap"
+        return "\(kind == .pdf ? "PDF" : "Photo") over \(limit) MB, not kept in alo"
     }
 
     /// Whether a thumbnail may be made out of the picture itself, and not only taken out of it.
@@ -252,11 +252,11 @@ public enum YapShareIntakePlan {
 
     /// On the button that saves it.
     public static func title(isAmbientActive: Bool) -> String {
-        "Save to \(isAmbientActive ? "Ambient" : "Yap")"
+        "Save to \(isAmbientActive ? "Ambient" : "alo")"
     }
 
     /// And once it has.
     public static func savedTitle(isAmbientActive: Bool) -> String {
-        "Saved to \(isAmbientActive ? "Ambient" : "Yap")"
+        "Saved to \(isAmbientActive ? "Ambient" : "alo")"
     }
 }

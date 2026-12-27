@@ -56,6 +56,8 @@ public struct YapAmbientAlertSettings: Codable, Equatable, Sendable {
     public var mentionAlertsEnabled: Bool
     /// What the user typed: words or short phrases separated by commas ("Raj, urgent").
     public var watchWords: String
+    /// How this iPhone's recognizer misspells them, where the user has said one three times.
+    public var nameAliases: YapNamePhoneticAliases
     /// Notify when one of `soundCategories` is heard.
     public var soundAlertsEnabled: Bool
     public var soundCategories: Set<YapSoundAlertCategory>
@@ -68,12 +70,14 @@ public struct YapAmbientAlertSettings: Codable, Equatable, Sendable {
         mentionAlertsEnabled: Bool = false,
         watchWords: String = "",
         soundAlertsEnabled: Bool = false,
-        soundCategories: Set<YapSoundAlertCategory> = YapAmbientAlertSettings.defaultSoundCategories
+        soundCategories: Set<YapSoundAlertCategory> = YapAmbientAlertSettings.defaultSoundCategories,
+        nameAliases: YapNamePhoneticAliases = YapNamePhoneticAliases()
     ) {
         self.mentionAlertsEnabled = mentionAlertsEnabled
         self.watchWords = watchWords
         self.soundAlertsEnabled = soundAlertsEnabled
         self.soundCategories = soundCategories
+        self.nameAliases = nameAliases
     }
 
     public init(from decoder: Decoder) throws {
@@ -81,6 +85,8 @@ public struct YapAmbientAlertSettings: Codable, Equatable, Sendable {
         mentionAlertsEnabled = try c.decodeIfPresent(Bool.self, forKey: .mentionAlertsEnabled) ?? false
         watchWords = try c.decodeIfPresent(String.self, forKey: .watchWords) ?? ""
         soundAlertsEnabled = try c.decodeIfPresent(Bool.self, forKey: .soundAlertsEnabled) ?? false
+        // Damaged, they cost the user another three takes and not the words they typed.
+        nameAliases = (try? c.decodeIfPresent(YapNamePhoneticAliases.self, forKey: .nameAliases)) ?? YapNamePhoneticAliases()
         // A category from a newer build is dropped, not a reason to lose the others.
         let raw = try c.decodeIfPresent([String].self, forKey: .soundCategories)
         soundCategories = raw.map { Set($0.compactMap(YapSoundAlertCategory.init(rawValue:))) }
@@ -93,10 +99,11 @@ public struct YapAmbientAlertSettings: Codable, Equatable, Sendable {
         try c.encode(watchWords, forKey: .watchWords)
         try c.encode(soundAlertsEnabled, forKey: .soundAlertsEnabled)
         try c.encode(soundCategories.map(\.rawValue).sorted(), forKey: .soundCategories)
+        if !nameAliases.isEmpty { try c.encode(nameAliases, forKey: .nameAliases) }
     }
 
     private enum CodingKeys: String, CodingKey {
-        case mentionAlertsEnabled, watchWords, soundAlertsEnabled, soundCategories
+        case mentionAlertsEnabled, watchWords, soundAlertsEnabled, soundCategories, nameAliases
     }
 
     /// The watch words, trimmed, without blanks or repeats, in the order they were typed.
@@ -115,6 +122,15 @@ public struct YapAmbientAlertSettings: Codable, Equatable, Sendable {
     /// A mention alert can actually fire: it is on and there is something to watch for.
     public var watchesMentions: Bool {
         mentionAlertsEnabled && !parsedWatchWords.isEmpty
+    }
+
+    /// The watch words that `text` has in it, spelled right or as they are misheard here.
+    public func mentionedWords(in text: String) -> [String] {
+        guard watchesMentions, !text.isEmpty else { return [] }
+        return parsedWatchWords.filter { word in
+            YapAmbientAlertEngine.mentions(word, in: text)
+                || nameAliases.aliases(for: word).contains { YapAmbientAlertEngine.mentions($0, in: text) }
+        }
     }
 
     /// A sound alert can actually fire.
@@ -147,6 +163,13 @@ public struct YapAmbientAlert: Equatable, Sendable {
         self.title = title
         self.body = body
     }
+
+    /// Somebody is calling right now: it is of no use once a Focus is over. A sound is not told
+    /// apart from one on television, and waits like any other notification.
+    public var isTimeSensitive: Bool {
+        if case .mention = kind { return true }
+        return false
+    }
 }
 
 /// Decides which alerts a turn sets off. Keeps the time each rule last fired, so a word
@@ -161,9 +184,12 @@ public struct YapAmbientAlertEngine: Equatable, Sendable {
     /// What a locked notification says about a mention. It names neither the word nor the
     /// sentence it was in.
     public static let lockedMentionBody = "Keyword heard in Ambient"
-    public static let alertTitle = "Yap Ambient"
+    public static let alertTitle = "alo Ambient"
 
     private var lastFired: [String: Date] = [:]
+    /// Mentions heard on the live window, by when they were said. The same words come again with their
+    /// finished turn, which is longer after than any cooldown when recognition has fallen behind.
+    private var heardLive = YapLiveCalloutLedger()
 
     public init() {}
 
@@ -172,26 +198,22 @@ public struct YapAmbientAlertEngine: Equatable, Sendable {
     /// - Parameter privacyLockEnabled: with Privacy Lock on, nothing that was said appears
     ///   in a notification: a mention becomes "Keyword heard in Ambient" and a sound keeps
     ///   only its name.
+    /// - Parameter saidAt: when the turn began being said.
     public mutating func alerts(
         text: String,
         soundTags: [YapSoundTag],
         settings: YapAmbientAlertSettings,
         privacyLockEnabled: Bool,
+        saidAt: Date? = nil,
         now: Date = Date()
     ) -> [YapAmbientAlert] {
         var fired: [YapAmbientAlert] = []
 
-        if settings.watchesMentions, !text.isEmpty {
-            for word in settings.parsedWatchWords where Self.mentions(word, in: text) {
-                let key = "mention:\(word.lowercased())"
-                guard claim(key, now: now) else { continue }
-                fired.append(YapAmbientAlert(
-                    kind: .mention(word: word),
-                    ruleKey: key,
-                    title: privacyLockEnabled ? Self.alertTitle : "“\(word)” mentioned",
-                    body: privacyLockEnabled ? Self.lockedMentionBody : Self.quote(text)
-                ))
-            }
+        for word in settings.mentionedWords(in: text) {
+            let key = Self.mentionKey(word)
+            if let saidAt, heardLive.covers(key, heard: Self.moment(saidAt), slack: Self.cooldown) { continue }
+            guard claim(key, now: now) else { continue }
+            fired.append(Self.mention(word, key: key, in: text, privacyLockEnabled: privacyLockEnabled))
         }
 
         if settings.watchesSounds, !soundTags.isEmpty {
@@ -213,9 +235,48 @@ public struct YapAmbientAlertEngine: Equatable, Sendable {
         return fired
     }
 
+    /// The mentions to post for what is being said right now, before its turn is finished. The turn
+    /// is given to `alerts` as well when it comes, and says nothing again of what was heard here.
+    public mutating func liveAlerts(
+        for event: YapLiveSpeechWindowEvent,
+        settings: YapAmbientAlertSettings,
+        privacyLockEnabled: Bool,
+        now: Date = Date()
+    ) -> [YapAmbientAlert] {
+        let text = event.settledText
+        var fired: [YapAmbientAlert] = []
+        for word in settings.mentionedWords(in: text) {
+            let key = Self.mentionKey(word)
+            // Said again within the cooldown it is not told of, neither now nor with its turn.
+            heardLive.note(key, heard: Self.moment(event.timestamp, event.endedAt))
+            guard claim(key, now: now) else { continue }
+            fired.append(Self.mention(word, key: key, in: text, privacyLockEnabled: privacyLockEnabled))
+        }
+        return fired
+    }
+
+    private static func mentionKey(_ word: String) -> String { "mention:\(word.lowercased())" }
+
+    private static func moment(_ start: Date, _ end: Date? = nil) -> ClosedRange<TimeInterval> {
+        let start = start.timeIntervalSinceReferenceDate
+        return start...max(start, end?.timeIntervalSinceReferenceDate ?? start)
+    }
+
+    private static func mention(
+        _ word: String, key: String, in text: String, privacyLockEnabled: Bool
+    ) -> YapAmbientAlert {
+        YapAmbientAlert(
+            kind: .mention(word: word),
+            ruleKey: key,
+            title: privacyLockEnabled ? alertTitle : "“\(word)” mentioned",
+            body: privacyLockEnabled ? lockedMentionBody : quote(text)
+        )
+    }
+
     /// Forgets every cooldown, for when alerts are switched off and on again.
     public mutating func reset() {
         lastFired.removeAll()
+        heardLive = YapLiveCalloutLedger()
     }
 
     /// Whether `ruleKey` could fire at `now`.

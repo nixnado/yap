@@ -33,6 +33,9 @@ public final class YapReedController {
     /// The part of Reed's bar the microphone has. The layout engine leaves none.
     private(set) var micFrame = CGRect.zero
     static let micWidth: CGFloat = 44
+    /// The part the Private Mode key has, beside the lamp. It is the SwiftUI bar's, as the microphone is.
+    private(set) var privateFrame = CGRect.zero
+    static let lampWidth: CGFloat = 44
     /// How tall Reed's bar is on this deck.
     var barHeight: CGFloat { layout?.barFrame.height ?? YapReedMetrics.portrait.barHeight }
 
@@ -125,8 +128,8 @@ public final class YapReedController {
     func deckDidLayOut(_ snapshot: YapKeyLayoutSnapshot) {
         guard snapshot.layer == .letters, !snapshot.isCollapsed, snapshot != source,
               var folded = YapReedLayoutEngine.layout(snapshot) else { return }
-        micFrame = Self.makeRoomForMic(in: &folded)
-        let isSameStrip = folded == layout
+        makeRoomInBar(of: &folded)
+        let isSameStrip = folded == layout, isSameKeys = folded.letterFrames == layout?.letterFrames
         source = snapshot
         layout = folded
         if arbiter == nil {
@@ -138,21 +141,44 @@ public final class YapReedController {
         }
         guard !isSameStrip else { return }
         // The letters are somewhere else: taps on where they were mean nothing here.
-        if isComposing { dropWord() }
-        decoder = nil
+        if !isSameKeys {
+            if isComposing { dropWord() }
+            decoder = nil
+        }
         view?.setNeedsLayout()
     }
 
-    private static func makeRoomForMic(in layout: inout YapReedLayout) -> CGRect {
+    private func makeRoomInBar(of layout: inout YapReedLayout) {
         let bar = layout.barFrame
-        let mic = CGRect(x: layout.deleteFrame.minX - micWidth, y: bar.minY, width: micWidth, height: bar.height)
-        let slot = (mic.minX - layout.lampFrame.maxX) / CGFloat(max(layout.candidateFrames.count, 1))
+        micFrame = CGRect(x: layout.deleteFrame.minX - Self.micWidth, y: bar.minY, width: Self.micWidth, height: bar.height)
+        privateFrame = CGRect(
+            x: layout.lampFrame.maxX, y: bar.minY,
+            width: YapPrivateModeKey.width(for: session?.privacyState ?? .normal), height: bar.height
+        )
+        let slot = (micFrame.minX - privateFrame.maxX) / CGFloat(max(layout.candidateFrames.count, 1))
         for index in layout.candidateFrames.indices {
             layout.candidateFrames[index] = CGRect(
-                x: layout.lampFrame.maxX + CGFloat(index) * slot, y: bar.minY, width: slot, height: bar.height
+                x: privateFrame.maxX + CGFloat(index) * slot, y: bar.minY, width: slot, height: bar.height
             )
         }
-        return mic
+    }
+
+    /// The key is another width than it was: the words make room for it.
+    private func layOutBar() {
+        guard let source, privateFrame.width != YapPrivateModeKey.width(for: session?.privacyState ?? .normal) else { return }
+        self.source = nil
+        deckDidLayOut(source)
+    }
+
+    /// Private Mode went on or off. The last word is not learned from on the other side of it.
+    func privateModeDidChange() {
+        unsettled = nil
+        layOutBar()
+    }
+
+    /// What is read with has other words of the user's now. The word under way keeps what it has.
+    func learnedWordsDidChange() {
+        if !isComposing { decoder = nil }
     }
 
     private func makeArbiter() {
@@ -188,6 +214,7 @@ public final class YapReedController {
 
     func fieldDidChange(isNewDocument: Bool) {
         guard let session else { return }
+        layOutBar()
         let before = posture
         if arbiter != nil {
             run(
@@ -473,7 +500,7 @@ public final class YapReedController {
     private func settleLearning() {
         guard let last = unsettled else { return }
         unsettled = nil
-        guard let session, session.policy.allowsLearning, !session.isPrivacyLocked else { return }
+        guard let session, session.policy.allowsLearning, session.privacyState.allowsLearning else { return }
         let touches = last.decoder.touches(for: last.word)
         guard !touches.isEmpty else { return }
         touchModel.record(touches)

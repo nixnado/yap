@@ -45,14 +45,14 @@ enum YapJournalType {
 // MARK: - Palette
 
 enum YapEditorialPalette {
-    /// `#FF5A1F`, the caret orange.
-    static let accent = Color(red: 1, green: 0.353, blue: 0.122)
-    /// `#121212`: what is written on the orange. White on it is too faint to read small.
-    static let accentInk = Color(red: 0.071, green: 0.071, blue: 0.071)
+    /// `#1561FE`, alo cobalt blue from the app icon.
+    static let accent = Color(red: 0.082, green: 0.380, blue: 0.996)
+    /// `#FFFFFF`: crisp white on alo cobalt blue (5.05:1 contrast).
+    static let accentInk = Color.white
 
-    /// Warm paper `#F7F3EA` in Light, deep charcoal `#131315` in Dark.
-    static let canvas = dynamic(light: UIColor(red: 0.969, green: 0.953, blue: 0.918, alpha: 1),
-                                dark: UIColor(red: 0.075, green: 0.075, blue: 0.082, alpha: 1))
+    /// Soft pearl `#F7F5FA` in Light (from the alo icon), deep indigo-charcoal `#121218` in Dark.
+    static let canvas = dynamic(light: UIColor(red: 0.969, green: 0.961, blue: 0.980, alpha: 1),
+                                dark: UIColor(red: 0.071, green: 0.071, blue: 0.094, alpha: 1))
     /// A card that sits on the canvas: `#FEFEFE` and `#1D1D1F`.
     static let card = dynamic(light: UIColor(white: 0.995, alpha: 1),
                               dark: UIColor(red: 0.114, green: 0.114, blue: 0.122, alpha: 1))

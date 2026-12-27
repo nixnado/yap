@@ -458,7 +458,7 @@ enum CoverArtDirector {
     static func messages(for input: CoverArtInput) -> [[String: String]] {
         let aestheticRoster = SpotifyAesthetic.allCases.map(\.displayName).joined(separator: ", ")
         let system = """
-        You are Yap's visual art director. Given metadata about a meeting, day, or voice persona, return ONLY one compact JSON object describing a dark, full-bleed, strictly non-human tactile 35mm/macro artwork grounded in one of Yap's 10 signature dark aesthetics:
+        You are alo's visual art director. Given metadata about a meeting, day, or voice persona, return ONLY one compact JSON object describing a dark, full-bleed, strictly non-human tactile 35mm/macro artwork grounded in one of alo's 10 signature dark aesthetics:
         [\(aestheticRoster)].
 
         Schema:

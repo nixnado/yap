@@ -517,12 +517,16 @@ public enum YapClipAudio {
         case microphoneDenied = "denied"
         /// The switch on the shutter is on Silent, as it is to begin with.
         case chosen
+        /// Somebody nearby is in Ghost Mode, or this iPhone is. Said as "silent", and never why.
+        case ghostMode = "quiet"
     }
 
     /// - Parameters:
     ///   - isMicrophoneInUse: Yap has the microphone right now, or is about to.
     ///   - isMicrophoneAuthorized: Yap may use the microphone.
-    public static func track(isMicrophoneInUse: Bool, isMicrophoneAuthorized: Bool) -> Track {
+    ///   - isGhostNearby: somebody asks not to be recorded. That comes before everything else.
+    public static func track(isMicrophoneInUse: Bool, isMicrophoneAuthorized: Bool, isGhostNearby: Bool = false) -> Track {
+        if isGhostNearby { return .pictureOnly(.ghostMode) }
         if isMicrophoneInUse { return .pictureOnly(.recorderHasMicrophone) }
         if !isMicrophoneAuthorized { return .pictureOnly(.microphoneDenied) }
         return .sound
@@ -545,7 +549,7 @@ public enum YapClipAudio {
     public static func notice(for track: Track) -> String? {
         switch track {
         case .sound: return nil
-        case .pictureOnly(.recorderHasMicrophone), .pictureOnly(.chosen): return "Silent"
+        case .pictureOnly(.recorderHasMicrophone), .pictureOnly(.chosen), .pictureOnly(.ghostMode): return "Silent"
         case .pictureOnly(.microphoneDenied): return "No mic"
         }
     }
@@ -554,9 +558,10 @@ public enum YapClipAudio {
     public static func explanation(for track: Track) -> String? {
         switch track {
         case .sound: return nil
-        case .pictureOnly(.recorderHasMicrophone): return "Clips have no sound: Yap is already recording it"
+        case .pictureOnly(.recorderHasMicrophone): return "Clips have no sound: alo is already recording it"
         case .pictureOnly(.microphoneDenied): return "Clips have no sound: microphone access is off"
         case .pictureOnly(.chosen): return "Clips have no sound: sound is switched off"
+        case .pictureOnly(.ghostMode): return "Clips are silent"
         }
     }
 }

@@ -29,7 +29,7 @@ public enum YapSettingsCatalog {
 
     /// Saved, but what they switch is not in Yap yet. As above: out of here, with a row in
     /// `VibesSettingsView` and a target, once it is.
-    public static let notBuiltYet: Set<String> = ["vibes.glimpse", "vibes.snapContext", "vibes.snapPaste", "vibes.dayChord"]
+    public static let notBuiltYet: Set<String> = ["vibes.glimpse", "vibes.snapContext", "vibes.snapPaste"]
 
     // MARK: - Look & Feel, Sound
 
@@ -41,14 +41,6 @@ public enum YapSettingsCatalog {
             get: { $0.settings.hardwareDeckStyle },
             set: { $0.selectDeck($1) },
             summary: { $0.settings.hardwareDeckStyle.displayName }
-        ).erased(),
-        // Classic is the deck's own camera, and says nothing the deck's name does not.
-        YapSetting(
-            id: "camera.theme", title: "Camera Theme",
-            keywords: ["viewfinder", "shutter", "themes", "skin", "housing", "camera controls", "camera style"]
-                + YapCameraThemeID.allCases.map(\.displayName),
-            page: .lookAndFeel, keyPath: \State.settings.cameraTheme,
-            summary: { $0.settings.cameraTheme == .classic ? nil : "\($0.settings.cameraTheme.displayName) Camera" }
         ).erased()
     ]
 
@@ -62,7 +54,8 @@ public enum YapSettingsCatalog {
         // Its value is the choice: nil is Match Deck, which is what a reset goes back to.
         YapSetting<State, String?>(
             id: "sound.pack", title: "Sound Pack",
-            keywords: ["tone", "chime", "match deck", "preview", "audition", "waveform"] + YapSoundPack.allCases.map(\.displayName),
+            keywords: ["tone", "chime", "match deck", "preview", "audition", "waveform", "water", "bell", "departure board", "chiptune", "8-bit"]
+                + YapSoundPack.allCases.map(\.displayName),
             page: .sound,
             get: { $0.overrides.soundPackOverride },
             set: { $0.selectSoundPackID($1) },
@@ -252,7 +245,6 @@ public enum YapSettingsCatalog {
 
         studio("fieldProfiles", "Suit the Field", ["field fingerprints", "chat", "search", "send", "relaxed"], \.fields.returnKeyProfiles),
         studio("meetingNotes", "Meeting-Notes Profile", ["bullets", "timestamp", "notes"], \.fields.meetingNotesProfile),
-        studio("learningLamp", "Learning Indicator", ["privacy", "lamp", "light", "green dot", "brain"], \.fields.showsLearningLamp),
         studio("darkroom", "Darkroom Safelight", ["red", "night", "schedule", "dark"], \.fields.darkroom),
         studio("micShutter", "Close the Shutter with Privacy Lock", ["microphone", "mic cap"], \.fields.closesShutterWhenLocked),
 
@@ -455,19 +447,23 @@ public enum YapSettingsCatalog {
                .vibes, .primary, \.settings.lookOffForDocuments),
         toggle("vibes.liveQR", "Live QR Scanner in Camera", ["qr code", "barcode", "scan", "link", "wifi"],
                .vibes, .primary, \.settings.cameraLiveQREnabled),
+        toggle("vibes.sessionReel", YapSessionReelPolicy.settingTitle, ["camera", "video", "record", "session", "documentation", "making of"],
+               .vibes, .primary, \.settings.cameraSessionReelEnabled),
         YapSetting(
             id: "vibes.defaultUPIApp", title: "Default UPI App",
             keywords: ["qr", "pay", "payment", "gpay"] + YapUPIApp.priority.map(\.name),
             page: .vibes, keyPath: \State.settings.defaultUPIApp
         ).erased(),
+        toggle("vibes.autoOpenUPI", "Auto-Open UPI QR", ["auto open", "instant", "payment", "pay", "scan", "upi", "qr"],
+               .vibes, .primary, \.settings.cameraAutoOpenUPIQR),
         toggle("vibes.glimpse", "Glimpse", ["motion", "live photo", "moving"],
                .vibes, .primary, \.settings.glimpseEnabled),
         toggle("vibes.snapContext", "Snap Context", ["people", "who", "meeting"],
                .vibes, .primary, \.settings.snapContextEnabled),
         toggle("vibes.snapPaste", "Snap Paste", ["scan", "clipboard", "keyboard", "text"],
                .vibes, .primary, \.settings.snapPasteEnabled),
-        toggle("vibes.dayChord", "Day Chord", ["sound", "music"],
-               .vibes, .primary, \.settings.dayChordEnabled)
+        toggle("vibes.dayChord", "Day Chord", ["colour", "color", "palette", "rhythm", "day sheet"],
+               .vibes, .primary, \.settings.showsDayChord)
     ]
 
     // MARK: - Mac, Privacy & Storage
@@ -505,6 +501,9 @@ public enum YapSettingsCatalog {
         .init(id: "people.yapperID", title: "My Yapper ID",
               keywords: ["identity", "contact card", "contacts", "qr code", "teams", "recovery kit", "ghost", "nearby", "visibility"],
               page: .privacyAndStorage),
+        .init(id: "watch.page", title: "Watch",
+              keywords: ["pebble", "alo os", "watchface", "wrist", "bluetooth", "round", "time", "pair", "firmware"],
+              page: .privacyAndStorage),
         .init(id: "look.set", title: "Hardware Set",
               keywords: ["match deck", "companion", "curated", "switcher", "sound pack", "keyboard theme"],
               page: .lookAndFeel),
@@ -531,6 +530,8 @@ public enum YapSettingsCatalog {
         .init(id: "keyboard.resetSettings", title: "Reset Keyboard Settings", keywords: ["defaults", "restore"],
               page: .keyboard, isDestructive: true),
         .init(id: "keyboard.sandbox", title: "Try Keyboard Sandbox", keywords: ["test", "practice"], page: .keyboard),
+        .init(id: "keyboard.forgetRecent", title: "Forget Last 15 Minutes",
+              keywords: ["forget", "words", "typed", "privacy", "undo learning", "recent"], page: .keyboard),
         .init(id: "keyboard.resetDictionary", title: "Reset Keyboard Dictionary",
               keywords: ["forget", "learned words", "clear"], page: .keyboard, isDestructive: true),
         .init(id: "dictation.translation", title: "Translate My Dictations",
@@ -548,7 +549,10 @@ public enum YapSettingsCatalog {
         .init(id: "mac.pairing", title: "Paired Computers & Sync", keywords: ["mac", "pair", "pin", "tailscale", "bonjour", "sync history", "revert"], page: .mac),
         .init(id: "mac.unpair", title: "Unpair This Mac", keywords: ["remove", "forget", "disconnect"],
               page: .mac, isDestructive: true),
+        .init(id: "mac.pebble", title: "Pebble", keywords: ["watch", "wearable", "alo", "ink", "watchface", "pair", "install"], page: .mac),
         .init(id: "mac.compute", title: "Compute & Streaming", keywords: ["mac", "offload", "remote", "fallback"], page: .mac),
+        .init(id: "mac.compute.makima", title: "Who Answers in Makima",
+              keywords: ["makima", "lyla", "model", "priority", "private cloud compute", "apple intelligence", "on-device", "assistant", "ai"], page: .mac),
         .init(id: "mac.compute.streaming", title: "Thin-Client Streaming Offload", keywords: ["compute", "live"], page: .mac),
         .init(id: "mac.compute.eagerLoad", title: "Skip Eager iPhone Model Load", keywords: ["compute", "memory"], page: .mac),
         .init(id: "mac.compute.server", title: "Add Linux Server",

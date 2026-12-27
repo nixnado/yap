@@ -422,7 +422,27 @@ enum MeetingStorageTier {
             Log.info("meeting storage: a recording could not be read, so it was not archived")
             return false
         }
-        let total = max(primary.count, secondary.count)
+        return writeCompactAAC(
+            primary: primary,
+            mixingWith: secondDirectory != nil ? secondary : nil,
+            to: destinationURL,
+            gain: gain,
+            bitRate: bitRate)
+    }
+
+    /// Streams `primary` (optionally mixed with `secondary`) into compact AAC-LC `destinationURL`
+    /// with 64k-frame buffers so a 3 h episode never loads into RAM.
+    @discardableResult
+    static func writeCompactAAC(
+        primary: MeetingAudioTrack,
+        mixingWith secondary: MeetingAudioTrack? = nil,
+        to destinationURL: URL,
+        gain: Float = 1.0,
+        bitRate: Int = compactBitRate
+    ) -> Bool {
+        let mixSecondary = secondary != nil
+        let secondaryTrack = secondary ?? MeetingAudioTrack(samples: [])
+        let total = max(primary.count, secondaryTrack.count)
         guard total > 0 else { return false }
         guard let pcmFormat = AVAudioFormat(
             commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)
@@ -452,11 +472,11 @@ enum MeetingStorageTier {
                 for start in stride(from: 0, to: total, by: chunkFrames) {
                     let n = min(chunkFrames, total - start)
                     let a = try primary.read(start..<(start + n))
-                    let b = try secondary.read(start..<(start + n))
+                    let b = mixSecondary ? try secondaryTrack.read(start..<(start + n)) : []
                     for i in 0..<n {
                         let m = i < a.count ? a[i] * gain : 0
                         let v: Float
-                        if secondDirectory != nil {
+                        if mixSecondary {
                             let sv = i < b.count ? b[i] : 0
                             v = (m + sv) * 0.85
                         } else {

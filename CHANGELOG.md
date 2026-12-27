@@ -1,5 +1,106 @@
 # Changelog
 
+## 0.1.105 · Dec 27, 2026
+
+- **Cobalt-Blue / Pearl Theme & One-Click Chat Downloads (macOS + iOS):** Refreshed **alo** in its cobalt-blue and pearl palette across Mac and iPhone, and made file downloads in Chat one-click.
+- **iPhone → Mac Meeting Sync (macOS + iOS):** Finalized iPhone meetings—transcripts, speaker labels, notes, moments, and chunked SHA-256-verified audio—now sync over sealed PhoneSync to paired Macs with revision/audio-hash delta cursors, Ghost Mode settle-window protection, fail-closed Privacy Lock & Vault gates, and instant search indexing.
+- **Assign Speaker Sheet for iOS Meetings (iOS):** Replaced the bare rename prompt in Meeting Detail with a native Assign Speaker sheet featuring inline search, `You`, in-meeting speaker merging, People & Voices matching, turn counts, and fail-closed Privacy Lock checks.
+- **Rich Mesh Chat Formatting (macOS + iOS):** Rich message rendering across Mac and iPhone with nested markdown marks, links, addresses, code blocks, file symbols, cleaner layout, and shortcuts.
+- **Camera Capture & Stabilization Upgrades + Instant UPI QR (iOS):** Tuned iOS Camera for sharper 12 MP stills, stabilized 4K clips, and truer color; added opt-out auto-open for UPI QR codes with normalized NPCI intent links (`phonepe://pay`, `paytmmp://upi/pay`, RFC-3986 encoding, open-amount handling).
+- **`alo` CLI Alias & Skill (`v1.6.0`, macOS):** Added `alo` alongside `yap` (`npm i -g github:xrehpicx/alo && alo skill install`), renamed the embedded coding-agent skill to `alo`, and safely migrates legacy managed `yap` skill symlinks.
+- **alo for iOS `0.1.88` (Build 40):**
+  - Ships Cobalt-blue/pearl theme, iPhone → Mac sealed Meeting Sync (transcripts, notes, speaker labels, audio), native Assign Speaker sheet, Rich Mesh Chat formatting, 12 MP / 4K Camera stabilization & color tuning, and normalized auto-open UPI QR scanning.
+
+## 0.1.104 · Dec 27, 2026
+
+- **Yap is now alo (macOS + iOS):** Full rebrand to **alo** across macOS, iOS, Keyboard, Live Activity, Share Extension, and documentation, with refitted app icons (Light, Dark, and Tinted on iOS; 10-size macOS `AppIcon.icns`), a seamless `Yap.app → alo.app` auto-update migration that preserves your existing settings, history, vault, and permissions, and a one-time upgrade notice.
+- **Native alo Watch Manager & `alo os` OTA (macOS + iOS):** Direct pure-Swift BLE PPoGATT, PutBytes firmware OTA with Ed25519-signed `SHA256SUMS.sig` verification (`xrehpicx/alo-os`), X25519 encrypted protocol v2, built-in BSD Speex watch mic decoder for watch dictations and opt-in "Listen With the Watch" ambient listening — strictly fail-closed under Privacy Lock and Ghost Mode.
+- **alo Camera V2, Cover It & Lift Anything (iOS):** Quiet session grouping with Behind-the-Shot Reels, Develop view, sensitive paper detection, tracked opaque **Cover It** video redaction (with fail-closed blackout when a target is lost), and single-tap **Lift Anything** subject cutout stickers to your vault and keyboard — all Vision work pinned off the Neural Engine.
+- **3-Tier Ambient Events & Sub-Second Live Name Callouts (macOS + iOS + CLI):** Natural-language Ambient Event rules ("When Pooja talks about chocolates", "When you hear the doorbell"), 3-shot Sound-by-Example enrollment, `yap event` agent CLI with explicit owner approval, and sub-second live name callouts during active listening.
+- **Notes That Stick to Things in Spaces (iOS + macOS):** Anchor notes directly onto objects in your Spaces with on-device object sight and automatic relocation when you revisit.
+- **`yap-mlx` Vision & Gemma 4 E2B Raw Audio (macOS):** Upgraded `yap-mlx` to `mlx-swift-lm` 3.33.0 with local image and raw audio multimodal inference guarded by fail-closed `MediaAccess` (local-only on MLX/GPU, keeping ANE reserved for speech).
+- **alo for iOS `0.1.88` (Build 39):**
+  - Ships the full **Yap → alo** rebrand & refitted icons, Native `alo` Watch Manager with Speex mic decoding & Ed25519 `alo os` OTA, `alo` Camera V2 & Behind-the-Shot Reels, tracked Cover It video redaction, single-tap Lift Anything stickers, Notes That Stick to Things in Spaces, 3-Tier Ambient Events, and sub-second Live Name Callouts.
+
+## 0.1.103 · Dec 26, 2026
+
+- **Parakeet Pause-Time Speedup (macOS + iOS):** Speculatively reads completed Parakeet speech segments during natural pauses before you stop dictating, cutting stop-to-paste latency from ~100–150 ms down to < 1 ms on paused utterances with zero dropped endings and strict Privacy Lock re-checks.
+- **Pebble Round 2 & Time 2 Watch Companion (macOS + iOS):** Ships a native Mac Pebble bridge, 3-tap iPhone pairing, the `alo Ink` watchface, offline timestamped marks, `Strike That`, `The Ask`, and bundled `.pbw` apps — zero terminal or Node required and strictly fail-closed under Privacy Lock and Ghost Mode.
+- **Spaces 3DGS Photorealism Trainer (macOS + iOS):** Upgraded Mac Metal 3D Gaussian Splatting refinement with rigid SE(3) ARKit frame re-anchoring, outlier-weighted pose alignment, full-pipeline 60 s wall-clock budgeting, synchronized Privacy Lock command gating, and strict persisted-lock validation.
+- **Keyboard Private Mode & Local Typing Intelligence (iOS):** Added a fail-closed Private Mode for the iOS Keyboard alongside improved local typing intelligence and learning journal controls.
+- **Cleaner Ambient Timeline & Snap Creative Kit (macOS + iOS):** Collapsed Ambient activity blocks by default for a calmer timeline, added Snap Creative Kit sharing from Camera Studio, fixed dictation restart formatting (`"we paired we planned"` + splice-index crash guard), and switched open Ambient Vault episodes to unlinked `0600` scratch descriptors so zero plaintext `.wav` audio ever touches the session folder.
+- **Yap for iOS `0.1.88` (Build 38):**
+  - Ships Parakeet pause-time speedup, Pebble Round 2 / Time 2 3-tap pairing, Keyboard Private Mode & local typing intelligence, Snap Creative Kit sharing, collapsed Ambient activity rows, and Spaces 3DGS photorealism upgrades.
+
+## 0.1.102 · Dec 26, 2026
+
+- **Camera Studio & Personal Film Kits (iOS):** Rebuilt Yap Camera to stay minimal by default (a single compact Studio pill beside Close) and expand smoothly into a full Camera Studio drawer with **9 built-in 3D-LUT film stocks** (`Portra 400`, `Gold 200`, `CineStill 800T`, `Tri-X 400`, `HP5 Soft`, `Velvia 50`, `Kodachrome 64`, `Ektar 100`, `Superia 400`) alongside `.cube` LUT imports, GPU crimson highlight **halation**, filmic **Push/Pull (`−2` to `+3` EV)**, **`3:2`** 35mm framing, archival **35mm / 120 / Quartz Date** rebates, **6 one-tap Camera Kits**, direct vertical-drag viewfinder EV compensation, a throttled 16-bin live histogram, and Zero-SDK **Quick-Snap** sharing from the post-capture pill — strictly fail-closed under Privacy Lock.
+- **iOS Keyboard Ergonomics, Horizontal Emoji Picker, Saved Stickers & Faster Key Taps (iOS, PR #6):** Added in-place selected-word replacement suggestions with a collapsible Edit toggle, a native 4-row horizontal Emoji picker with sticky headers, an inline Stickers tab & host-app iOS Stickers / Memoji / Genmoji importer (`yap://settings/keyboard-stickers`), predictive adaptive hitboxes driven by prefix + completion + thumb-drift feedback, and faster key taps with lift-peel protection, improved two-thumb rollover, and lower XPC/redraw latency.
+- **Five New Distinct Sound Packs (macOS + iOS):** Added **Pencil**, **Droplet**, **Singing Bowl**, **Split-Flap**, and **Pixel** — five time-evolving synthesized sound packs with matched iOS/macOS audio, crisp keyboard key variants, and timed haptic patterns alongside the 12 classic cues.
+- **Instant Space Recognition & Transparent Nearby Ambient Presence (macOS + iOS):** Added Frame-1 Apple Vision visual fingerprints (~12 ms warm) + 0 ms HMAC place presence for instant room recognition in Spaces, and always advertise active Ambient listening to nearby Yappers with zero opt-out ambiguity.
+- **Yap for iOS `0.1.88` (Build 37):**
+  - Ships Camera Studio (9 built-in film stocks, 6 Camera Kits, halation, push/pull, `3:2`, rebates, EV drag, live histogram, Quick-Snap), the PR #6 iOS Keyboard upgrades (selected-word suggestions, horizontal emoji picker, saved iOS stickers, predictive hitboxes, faster key taps), 5 new distinct sound packs, and instant Frame-1 Space recognition.
+
+## 0.1.101 · Dec 26, 2026
+
+- **Meet Makima (formerly Lyla) — Multi-Step Journal Agent (macOS + iOS + CLI):** Renamed Lyla to Makima across iOS, macOS, and CLI (`"Hey Makima"` wake phrase, private `@makima` in any chat or group, and `yap makima`, while keeping legacy `@lyla` / `yap lyla` aliases). Rebuilt Makima on a shared 11-tool `YapJournalEngine` covering days, full-text search, meetings, ambient speech, people (with shared first-name disambiguation), open loops, notes, visual OCR photos, dictations, and encrypted Mesh chats, powered by a multi-step tool-calling loop, Grounding v2 citation validation + repair, active thread context, and `/v1/compute/chat` tool-call pass-through — strictly fail-closed under Privacy Lock with zero sealed-meeting leakage.
+- **`yap journal` CLI (macOS):** Added structured, read-only `yap journal` commands (`day`, `search`, `meetings`, `meeting`, `ambient`, `people`, `loops`, `notes`, `photos`, `dictations`, `chats`) sharing the exact same engine, Privacy Lock fail-closed guard, and sealed-session boundaries as Makima.
+- **Spaces 3D Gaussian Splat Adaptive Refinement & Export (iOS Builds 32–36 + macOS):** Added a pure Metal 3DGS SH0–SH3 renderer, on-device LiDAR splat capture with finer 1.4 cm voxelization, 6-NN per-splat adaptive tangent sizing + floater pruning (automatically eliminating dotted scanline grids on both new and already-saved Spaces without touching externally trained `.ply` files), `.ply` + `.yapscan` export, and fixed a false-positive Privacy Lock prompt when opening Spaces.
+- **Yap for iOS `0.1.88` (Build 36):**
+  - Ships Makima (Lyla → Makima rename, `"Hey Makima"`, multi-step 11-tool journal agent, encrypted Mesh chat recall, and Grounding v2 citations) plus adaptive 6-NN Gaussian splat refinement (auto-cleaning existing saved rooms too).
+
+## 0.1.100 · Dec 25, 2026
+
+- **Spaces AR & Yap Camera Single-Row Polish + Live AR Zoom (iOS):** Spaces AR now runs truly edge-to-edge full screen with a single-row Space & Dimension dropdown header (`Plan` + `X`), non-truncating round Update Map / Save Room and Snapshot controls flanking `+ Add Pin`, and pinch/pill zoom up to 5× in Spaces AR and 3× in Room Scanner (fail-closed under Privacy Lock). Yap Camera drops its second row in favor of one Spaces dropdown button beside `X`.
+- **Private `@lyla` Trigger in Any Chat or Group (macOS + iOS):** Type `@lyla <question>` (with 1-tap `@Lyla` autocomplete) inside any 1-to-1 or group chat to invoke only your own local Lyla privately (`"Only you can see this"`), with live streaming, Stop, Send to Chat, Edit into Draft, and Open Lyla. Nothing leaves your device unless you explicitly send it.
+- **Lyla On-Device Image Search (iOS):** Attach a photo inside Lyla chat to search your Yap journal by on-device OCR text and visual elements (fail-closed under Privacy Lock).
+- **Always-Public `"Everyone"` Nearby Discovery by Default (macOS + iOS):** `Who Can Find You` now defaults to **Everyone** with no 10-minute auto-expiry and zero extra battery/radio cost versus Contacts Only; switch to Contacts Only or Nobody (Ghost) anytime.
+- **macOS Desktop Screenshot Recovery & Agent Voice-Sort Verification (macOS):** Fixed `ChatShield` leaving macOS 26/27 windows un-screenshottable after switching away from the Chats tab by observing active tab visibility directly and swapping sticky windows on tab leave, window focus, and reopen. Rebuilt the People & Voices `"An agent sorted N voices"` approval queue with inline audio clip playback, transcript quotes, Voice ID match/mismatch badges, person filter chips, conversation jump links, and per-item or per-person Approve / Reassign / Not a Person / Undo controls.
+- **Yap for iOS `0.1.88` (Build 31):**
+  - Includes the edge-to-edge Spaces AR & Yap Camera single-row polish, live Spaces AR & Room Scanner zoom, private `@lyla` in any chat or group, on-device Lyla photo search, and always-public Everyone discovery by default.
+
+## 0.1.99 · Dec 25, 2026
+
+- **Spaces AR Relocalization & Compact Finder (iOS):** Fixed ARKit stalling in relocalization on RoomPlan maps by disabling incompatible mesh reconstruction during initial world-map matching, checking tracking state per-frame, and snapshotting the richest `ARWorldMap` during scanning. While locating a room, the camera stays inside a compact rounded finder card with clear guidance, **Open 3D Plan**, and **Use Here** (plus **Update Map** to refresh the anchor) before smoothly expanding to full-screen AR once matched.
+- **Full Pin Studio & Post-Placement Editing (iOS + macOS):** Added a dedicated setup studio with live WYSIWYG previews for every pin type (Notes with 8 papers, 5 fonts, 5 layouts, 4 shapes, alignment, text size, and 10 accents; 3D Stickers with shape, color, and 4 finishes; Photos & Videos with 5 frames including Polaroid captions and video loop; Cut-Out Stickers with white die-cut outlines; and 3D Objects). Every attribute can be edited anytime afterward in the pin inspector with live 3D updates.
+- **Messages Blur & iOS 26 UI Polish (iOS):** Chat messages now glide visibly blurred beneath both the header and bottom composer bar like iOS Messages, destructive swipe-to-delete badges render crisp red instead of white circles in dark mode, and Space/Dimension removal confirmations use centered alerts with explicit Cancel buttons.
+- **Yap for iOS `0.1.88` (Build 30):**
+  - Fixed the chat scroll-to-bottom button hit area, inset jump, and long-thread scroll geometry so it reliably reaches the bottom and hides on arrival.
+  - Made the iOS 26 chat header and bottom composer blur genuinely translucent instead of milky/opaque.
+  - Added easy **Clear Chat History** for Lyla from the `Lyla` header menu, `•••` menu, and swipe-left on Lyla in Chats, with a clean confirmation alert.
+- **Yap for iOS `0.1.88` (Build 29):**
+  - Includes the Spaces relocalization fix & compact finder card, full per-type Pin Studio & post-placement editing, blurred chat header/composer, and iOS 26 swipe/alert fixes.
+
+## 0.1.98 · Dec 25, 2026
+
+- **Spaces Camera-First Flow, Visual Pinning & Hybrid LiDAR Table Scanning (iOS + macOS):** Opening Spaces now jumps straight into your active Space and last Dimension in live AR camera view with a one-tap Space switcher, an inline Dimension strip (`+` without restarting AR), direct visual raycast pin placement and dragging, a Space & Dimension picker bar right inside Yap Camera, and RoomPlan + LiDAR depth/mesh fusion that captures cluttered worktables and counters far more reliably.
+- **Lyla Chat Grounding & Everyday Questions (macOS + iOS):** Improved natural-language journal question understanding, cleaner search query extraction, concise citation-backed answers and lists, and stricter filtering against model thought leaks.
+- **macOS Window Visibility, Screenshot Recovery & Top-Bar Polish:** Restored Cmd+Tab and Dock visibility whenever Yap's window is open, fixed macOS 27 sticky screenshot blocking so screenshots work immediately after leaving protected chats, and widened the top-bar tab pills with a dedicated Ambient divider.
+- **Yap for iOS `0.1.88` (Build 28):**
+  - Includes the camera-first Spaces experience, visual AR pin placement and dragging, Yap Camera Dimension picker bar, RoomPlan + LiDAR table fusion, and Lyla Chat grounding fixes.
+
+## 0.1.97 · Dec 25, 2026
+
+- **Lyla Chat Engine v2 (macOS + iOS):** Lyla now streams answers live with Stop always beside Send (and `⌘.` on Mac), follows up across turns with grounded citations, asks before running Shortcuts, and lets you choose who answers (`Mac → On-Device` on iPhone, `Yap’s Model → Apple Intelligence` on Mac) with fail-closed Privacy Lock cancellation and instant scrubbing when items are deleted mid-answer.
+- **Meetings With Contacts & Circular Table UI (macOS + iOS):** Table Sessions now live inside Meetings as **With Contacts** — pick nearby contacts, see live seats around a true circular table, share a no-audio transcript card at the end with the people you actually chat with, and enforce one microphone at a time with instant Ghost Mode and Privacy Lock chime cancellation.
+- **Native iOS 26 Chats Polish (macOS + iOS):** Refreshed Chats with Apple Messages–style bubbles, crisp vector delivery ticks, clean chat-list separators, and a native `+` attachment menu for photos, camera, moments, and files.
+- **Contacts Hub, Profile Avatars, My Card & Sealed Voice Links (macOS + iOS):** Unified People & Contacts with real EXIF-stripped profile avatars across tabs, redesigned My Card and Yapper ID setup, and tap-to-confirm sealed voice-link sync.
+- **Spaces RoomPlan Furniture Scanner & Camera Fix (macOS + iOS):** Scan rooms and furniture directly into encrypted 3D Spaces, fixed the blank black AR camera view, and ensured clean background teardown.
+- **Yap for iOS `0.1.88` (Build 27):**
+  - **Locked Camera Reliability:** Eliminates the blank black screen on Lock Screen camera launch with clear privacy-lock status states.
+  - Includes Lyla Chat Engine v2, Meetings With Contacts, Native iOS 26 Chats, Contacts Hub & My Card, and Spaces RoomPlan Furniture Scanner.
+
+## 0.1.96 · Dec 24, 2026
+
+- **Yap Spaces, Dimensions & Table Session (macOS + iOS):** Scan rooms into private encrypted 3D Spaces, switch between personal and shared Group Dimensions with pinned photos, audio, notes, and clips, host opt-in Spaces from your Mac, and gather around a live AR Table Session with Ghost Mode instant retraction, speaker highlights, and fail-closed Privacy Lock.
+- **Offline Group Chats, No-Screenshots Protection, Chunked File Sharing & Shared Meetings (macOS + iOS):** Create peer-to-peer encrypted offline groups with signed epoch manifests and forward-only sender keys, protect sensitive threads with No Screenshots notices and shielded viewers, share large files over resumable 1 MB AEAD chunks, send photos straight from the camera, and share full meetings in chat.
+- **Lyla Chat Inside Chats Tab (macOS + iOS):** Replaces Ask the Tape with Lyla pinned at the top of Chats so you can ask grounded questions over your local meetings and Ambient timeline with playable timestamp citations, end-to-end encrypted Mac compute fallback, and strict Privacy Lock isolation.
+- **Visual Suite — Glimpse, Postcard, Day Sheet & Day Chord (macOS + iOS):** Turns your day into editorial cards — quick Glimpses, stamped two-sided Postcards, full Day Sheets, and an interactive Day Chord summary — while respecting Privacy Lock and forgotten moments.
+- **Meeting Audio Streaming & Speaker-Track UI (macOS + iOS):** Stream encrypted meeting audio from your Mac to iPhone with per-speaker waveforms, clean playback arbitration, and zero unencrypted disk leaks.
+- **Yap for iOS `0.1.88` (Build 26):**
+  - **Heritage & Reel Camera Themes:** Two new editorial camera themes with matching viewfinder chrome and tactile shutter styling.
+  - Includes Spaces, Dimensions & Table Session, Offline Groups & No Screenshots, Lyla Chat, Visual Suite (Glimpse, Postcard, Day Sheet, Day Chord), and Meeting Audio Streaming with speaker tracks.
+
 ## 0.1.95 · Dec 24, 2026
 
 - **Offline Chats Tab — Voice Notes, Photos & Moments (macOS + iOS):** Opens the local-first encrypted Chats tab across iPhone and Mac with 1:1 text, AAC voice notes with playback arbitration, EXIF-stripped photos, direct Send-in-Chat from Ambient moments, automatic nearby Bonjour/AWDL delivery, strict fail-closed Privacy Lock & Ghost Mode silence, and zero iOS extension leakage.

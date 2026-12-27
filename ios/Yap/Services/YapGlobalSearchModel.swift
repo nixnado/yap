@@ -213,6 +213,8 @@ final class YapGlobalSearchModel: ObservableObject {
 
     /// Something was deleted. When this returns it is not found any more, and not in the index.
     func forget(_ forgotten: YapSearchForgotten) {
+        // Only from here: a list that is shorter for a moment is no reason to unsay anything.
+        app?.chats.makima.forget(forgotten)
         forget(forgotten, waits: true)
     }
 
@@ -256,7 +258,11 @@ final class YapGlobalSearchModel: ObservableObject {
             Set(entries.lazy.flatMap { [$0.id] + $0.turns.map(\.id.uuidString) })
         }, sources: { YapSearchIndexer.meetings($0) })
 
-        feed(.visuals, visual.$moments, items: { Set($0.lazy.filter { !$0.isLocked }.map(\.id.uuidString)) }, sources: { YapSearchIndexer.visuals($0) })
+        // With what was said while the camera was open, of the sessions that are not locked.
+        let said = visual.$cameraSessions.map { $0.compactMapValues { $0.isLocked ? nil : $0.group.captions.map(\.text) } }.removeDuplicates()
+        feed(.visuals, visual.$moments.combineLatest(said), items: { moments, _ in Set(moments.lazy.filter { !$0.isLocked }.map(\.id.uuidString)) }, sources: {
+            YapSearchIndexer.visuals($0, sessionWords: $1)
+        })
 
         // A mark is filed under the line it was made at, so it is named by its row here.
         feed(.bookmarks, app.$bookmarks.combineLatest(app.$turns, app.$meetings), items: { bookmarks, _, _ in

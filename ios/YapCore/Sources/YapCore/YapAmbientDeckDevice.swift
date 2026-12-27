@@ -175,7 +175,7 @@ public struct YapPairedMacLiveStatus: Equatable, Identifiable, Sendable {
         case .checking: return "Connecting to \(shortName)"
         case .offline:
             switch failure {
-            case .unsupported: return "Update Yap on \(shortName) first"
+            case .unsupported: return "Update alo on \(shortName) first"
             case .unauthorized: return "Pair \(shortName) again"
             default: return "\(shortName) is out of reach"
             }
@@ -397,7 +397,7 @@ public enum YapRemoteMacActionOutcome: Equatable, Sendable {
             let reason = reason?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return reason.isEmpty || reason.count > Self.longestReason ? "\(macName) couldn’t do that" : reason
         case .unsupported:
-            return "Update Yap on \(macName) first"
+            return "Update alo on \(macName) first"
         case .failed(.unauthorized):
             return "Pair \(macName) again"
         case .failed(.busy):

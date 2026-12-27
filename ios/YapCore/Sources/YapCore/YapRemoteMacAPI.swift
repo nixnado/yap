@@ -25,6 +25,8 @@ public enum YapRemoteMacTiming {
     public static let catchUpTimeout: TimeInterval = 30.0
     /// Start, stop, pause and mark.
     public static let actionTimeout: TimeInterval = 6.0
+    /// What a Mac remembers, for an answer somebody waits for: what is here is enough to answer from.
+    public static let makimaSearchTimeout: TimeInterval = 4.0
     /// One piece of audio. A Mac slower than this is not keeping up with speech.
     public static let chunkTimeout: TimeInterval = 4.0
     /// The same for a piece of `audioSeconds`: one that was put together after Stop is larger.
@@ -69,6 +71,7 @@ public struct YapRemoteMacAPI: Sendable {
     public static let statusPath = "/v1/remote/status"
     public static let actionPath = "/v1/remote/action"
     public static let selectionPath = "/v1/remote/selection"
+    public static let makimaSearchPath = "/v1/remote/lyla/search"
     public static let streamChunkPath = "/v1/compute/stream/chunk"
     public static let streamFinishPath = "/v1/compute/stream/finish"
     public static let streamCancelPath = "/v1/compute/stream/cancel"
@@ -208,6 +211,62 @@ public struct YapRemoteMacAPI: Sendable {
         let response = try await exchange(request, with: mac, over: sealed, timeout: YapRemoteMacTiming.actionTimeout)
         guard !isPrivacyLocked() else { return .privacyLocked }
         return try Self.answer(YapReachSelectionResponse.self, in: response).outcome(from: mac, askedAt: askedAt)
+    }
+
+    // MARK: Pebble
+
+    /// `POST /v1/wearables/pair-via-phone`: what lets the watch beside this iPhone pair with `mac`, once and
+    /// within five minutes. Sealed, or not asked.
+    public func pebbleSetup(from mac: YapPairedMac, isPrivacyLocked: @Sendable () -> Bool) async throws -> YapPebbleSetup {
+        let body = try await pebble("POST", "/v1/wearables/pair-via-phone", nil, mac, isPrivacyLocked)
+        guard let answer = try? JSONDecoder().decode([String: String].self, from: body), let setup = answer["setup"].flatMap(YapPebbleSetup.init)
+        else { throw YapComputeFailure.badResponse }
+        return setup
+    }
+
+    /// `GET /v1/wearables`, or `POST` with something to change: the watches paired with `mac`.
+    public func pebbles(
+        on mac: YapPairedMac, change: YapPebbleChange? = nil, isPrivacyLocked: @Sendable () -> Bool
+    ) async throws -> YapPebbles {
+        let sent = try change.map(Self.encodedBody)
+        let body = try await pebble(sent == nil ? "GET" : "POST", "/v1/wearables", sent, mac, isPrivacyLocked)
+        guard let answer = try? JSONDecoder().decode(YapPebbles.self, from: body) else { throw YapComputeFailure.badResponse }
+        return answer
+    }
+
+    private func pebble(
+        _ method: String, _ path: String, _ body: Data?, _ mac: YapPairedMac, _ isPrivacyLocked: @Sendable () -> Bool
+    ) async throws -> Data {
+        guard !isPrivacyLocked() else { throw YapComputeFailure.privacyLocked }
+        var headers = Self.authorization(mac.token)
+        if method == "POST" { headers["Content-Type"] = "application/json" }
+        let request = YapHTTPRequest(method: method, path: path, headers: headers, body: body ?? Data())
+        let response = try await exchange(request, with: mac, over: sealed, timeout: YapRemoteMacTiming.actionTimeout)
+        guard !isPrivacyLocked(), response.status != 423 else { throw YapComputeFailure.privacyLocked }
+        if let failure = YapMacComputeAPI.failure(for: response) { throw failure }
+        return response.body
+    }
+
+    // MARK: What a Mac Remembers
+
+    /// `POST /v1/remote/makima/search`: the lines `mac` has for a question to Makima. Sealed, or not asked. The Mac says no
+    /// while its screen, its vault or Privacy Mute is locked, or iPhones may not use it.
+    ///
+    /// - Parameters:
+    ///   - body: what the app made of the question, and what comes back is for the app to read as well.
+    ///   - isPrivacyLocked: this iPhone's Privacy Lock, read from the store each time: before the Mac is asked, and
+    ///     again before its answer is handed over.
+    public func searchForMakima(
+        _ body: Data, on mac: YapPairedMac, timeout: TimeInterval = YapRemoteMacTiming.makimaSearchTimeout, isPrivacyLocked: @Sendable () -> Bool
+    ) async throws -> Data {
+        guard !isPrivacyLocked() else { throw YapComputeFailure.privacyLocked }
+        var headers = Self.authorization(mac.token)
+        headers["Content-Type"] = "application/json"
+        let response = try await exchange(
+            YapHTTPRequest(method: "POST", path: Self.makimaSearchPath, headers: headers, body: body), with: mac, over: sealed, timeout: timeout)
+        guard !isPrivacyLocked() else { throw YapComputeFailure.privacyLocked }
+        if let failure = YapMacComputeAPI.failure(for: response) { throw failure }
+        return response.body
     }
 
     // MARK: Streaming Compute

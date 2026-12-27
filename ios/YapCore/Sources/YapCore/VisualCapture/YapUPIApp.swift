@@ -66,7 +66,7 @@ public enum YapUPIApp: String, CaseIterable, Codable, Identifiable, Sendable {
         case .automatic: return []
         case .googlePay: return ["tez://upi/pay", "gpay://upi/pay"]
         case .phonePe: return ["phonepe://pay"]
-        case .paytm: return ["paytmmp://pay"]
+        case .paytm: return ["paytmmp://upi/pay"]
         case .cred: return ["credpay://upi/pay"]
         case .bhim: return ["bhim://upi/pay"]
         case .amazonPay: return ["amazonpay://upi/pay"]
@@ -86,20 +86,20 @@ public enum YapUPIApp: String, CaseIterable, Codable, Identifiable, Sendable {
         payPrefixes.first { URL(string: $0).map(canOpen) ?? false }
     }
 
-    /// `payload` as a link of this app's, with every item of the code as it was. `nil` for
-    /// Automatic, and for a mandate anywhere but in `upi://`: the links above are for payments, and
-    /// a mandate must never be passed on as one.
+    /// `payload` as a clean NPCI UPI intent link for this app. `nil` for Automatic, and for a
+    /// mandate anywhere but in `upi://`: the links above are for payments, and a mandate must never
+    /// be passed on as one.
     public func url(for payload: YapUPIPayload) -> URL? {
         guard payload.kind == .pay else {
             return self == .systemUPI ? URL(string: "upi://mandate?\(payload.query)") : nil
         }
-        return payPrefixes.first.flatMap { URL(string: "\($0)?\(payload.query)") }
+        return payPrefixes.first.flatMap { URL(string: "\($0)?\(payload.intentQuery)") }
     }
 
     private func installedURL(for payload: YapUPIPayload, canOpen: (URL) -> Bool) -> URL? {
         guard let prefix = installedPrefix(canOpen) else { return nil }
         guard payload.kind == .pay else { return url(for: payload) }
-        return URL(string: "\(prefix)?\(payload.query)")
+        return URL(string: "\(prefix)?\(payload.intentQuery)")
     }
 
     // MARK: Routing
@@ -149,8 +149,61 @@ public struct YapUPIPayload: Equatable, Sendable {
     /// passed on cannot say anything that was not read here.
     private let items: [Item]
 
-    /// `items` as the end of a link.
+    /// `items` as the end of a link (used verbatim for `upi://mandate`).
     var query: String { items.map(\.text).joined(separator: "&") }
+
+    /// Clean NPCI UPI Intent query for app deep links (`phonepe://pay`, `tez://upi/pay`,
+    /// `paytmmp://upi/pay`, etc.).
+    ///
+    /// Printed UPI QR codes carry camera-scan-only parameters such as `mode=02`, `purpose=00`,
+    /// `orgid=...`, `sign=...`, `ver=01`, `mc=0000`, `paytmqr=...`, or `aid=...`, and frequently
+    /// omit `cu=INR` or `pn`. Passing those QR-only parameters into an iOS UPI intent URL (notably
+    /// `phonepe://pay`) causes the UPI app to reject the handoff with "Something is wrong with the
+    /// QR". Emitting the validated NPCI intent fields with strict RFC-3986 percent-encoding avoids
+    /// QR-mode/signature mismatches while preserving merchant order references (`mc`, `tr`, `tid`,
+    /// `mam`, `url`) when present.
+    var intentQuery: String {
+        var pairs: [(String, String)] = [
+            ("pa", Self.encodeIntentValue(payeeAddress)),
+            ("pn", Self.encodeIntentValue(intentPayeeName ?? payeeAddress))
+        ]
+        if let amountText = rawPositiveAmount {
+            pairs.append(("am", Self.encodeIntentValue(amountText)))
+        }
+        pairs.append(("cu", Self.encodeIntentValue(currency)))
+        if let intentNote {
+            pairs.append(("tn", Self.encodeIntentValue(intentNote)))
+        }
+        // Preserve validated merchant & transaction parameters when present, dropping QR-only tags
+        // (`mode`, `purpose`, `orgid`, `sign`, `ver`, `qrmedium`, `paytmqr`, `aid`, `mc=0000`, ...).
+        var seen: Set<String> = ["pa", "pn", "am", "cu", "tn"]
+        for item in items {
+            guard let rawKey = Self.plain(item.name) else { continue }
+            let key = rawKey.lowercased()
+            guard Self.forwardedIntentNames.contains(key), !seen.contains(key),
+                  let rawValue = item.value, !rawValue.isEmpty,
+                  let decoded = Self.plain(rawValue), !decoded.isEmpty else { continue }
+            switch key {
+            case "mc":
+                guard decoded.range(of: "^[0-9]{4}\\z", options: .regularExpression) != nil,
+                      decoded != "0000" else { continue }
+            case "mam":
+                guard let parsed = Self.parseAmount(decoded, allowZero: false), parsed.value != nil else { continue }
+            case "url":
+                let lower = decoded.lowercased()
+                guard lower.hasPrefix("https://") || lower.hasPrefix("http://") else { continue }
+            default:
+                break
+            }
+            seen.insert(key)
+            pairs.append((key, Self.encodeIntentValue(decoded)))
+        }
+        return pairs.map { "\($0.0)=\($0.1)" }.joined(separator: "&")
+    }
+
+    private let rawPositiveAmount: String?
+    private let intentPayeeName: String?
+    private let intentNote: String?
 
     /// `nil` for everything that is not a UPI payment or mandate to somebody. Refused as well, since
     /// Yap could show one thing and the payment app take another: a code that says twice whom to pay
@@ -181,20 +234,25 @@ public struct YapUPIPayload: Equatable, Sendable {
         }
         guard let address = read["pa"]?.plain, Self.isAddress(address) else { return nil }
         var amount: Decimal?
+        var rawPositiveAmount: String?
         if let text = read["am"]?.plain {
-            guard let value = Self.amount(text) else { return nil }
-            amount = value
+            guard let parsed = Self.parseAmount(text, allowZero: kind == .pay) else { return nil }
+            amount = parsed.value
+            rawPositiveAmount = parsed.raw
         }
         let currency = read["cu"]?.plain ?? "INR"
         guard currency.range(of: "^[A-Za-z]{3}\\z", options: .regularExpression) != nil else { return nil }
 
         self.kind = kind
         self.items = items
+        self.rawPositiveAmount = rawPositiveAmount
         payeeAddress = address
         payeeName = Self.shown(read["pn"]?.raw, limit: 40)
+        intentPayeeName = Self.cleanIntentText(read["pn"]?.raw, limit: 99)
         self.amount = amount
         self.currency = currency.uppercased()
         note = Self.shown(read["tn"]?.raw, limit: 80)
+        intentNote = Self.cleanIntentText(read["tn"]?.raw, limit: 80)
     }
 
     /// One `name=value`, escaped where a link needs it and otherwise as it was written.
@@ -214,6 +272,9 @@ public struct YapUPIPayload: Equatable, Sendable {
 
     /// The items Yap reads. Each may be there once.
     private static let readNames: Set<String> = ["pa", "pn", "am", "cu", "tn"]
+
+    /// Additional NPCI UPI intent fields forwarded to payment apps (excludes QR-scan-only tags).
+    private static let forwardedIntentNames: Set<String> = ["mc", "tr", "tid", "mam", "url"]
 
     /// The payee's name, or the UPI ID when the code has none.
     public var payeeLabel: String { payeeName ?? payeeAddress }
@@ -251,12 +312,47 @@ public struct YapUPIPayload: Equatable, Sendable {
         text.count <= 255 && text.range(of: "^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+\\z", options: .regularExpression) != nil
     }
 
-    /// Plain digits with at most two decimals, and more than nothing.
-    private static func amount(_ text: String) -> Decimal? {
+    /// Plain digits with at most two decimals. Zero (`0`, `0.00`) is used by some Indian bank QRs
+    /// to indicate an open-amount payment and is normalized to `nil` (and omitted from intent URLs)
+    /// when `allowZero` is true.
+    private static func parseAmount(_ text: String, allowZero: Bool) -> (value: Decimal?, raw: String?)? {
         guard text.range(of: "^[0-9]{1,10}(\\.[0-9]{1,2})?\\z", options: .regularExpression) != nil,
-              let value = Decimal(string: text, locale: Locale(identifier: "en_US_POSIX")), value > 0 else { return nil }
-        return value
+              let value = Decimal(string: text, locale: Locale(identifier: "en_US_POSIX")) else { return nil }
+        if value == 0 { return allowZero ? (nil, nil) : nil }
+        guard value > 0 else { return nil }
+        return (value, text)
     }
+
+    private static func cleanIntentText(_ value: String?, limit: Int) -> String? {
+        guard let value else { return nil }
+        let spaced = value.replacingOccurrences(of: "+", with: " ")
+        let decoded = spaced.removingPercentEncoding ?? spaced
+        let cleaned = YapQRCodeAction.oneLine(decoded, limit: limit)
+        if cleaned.hasSuffix("…"), decoded.count > limit {
+            let trimmed = String(cleaned.dropLast()).trimmingCharacters(in: .whitespaces)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
+    /// Strict RFC-3986 query-value encoding (encodes spaces as `%20`, `+` as `%2B`, `&`, `=`, `#`,
+    /// `%`, etc. while leaving unreserved characters and `@` readable).
+    private static func encodeIntentValue(_ text: String) -> String {
+        var result = ""
+        result.reserveCapacity(text.utf8.count)
+        for byte in text.utf8 {
+            if intentValueAllowed.contains(byte) {
+                result.unicodeScalars.append(UnicodeScalar(byte))
+            } else {
+                result += String(format: "%%%02X", byte)
+            }
+        }
+        return result
+    }
+
+    private static let intentValueAllowed = Set(
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~@".utf8
+    )
 
     private static func shown(_ value: String?, limit: Int) -> String? {
         guard let value else { return nil }

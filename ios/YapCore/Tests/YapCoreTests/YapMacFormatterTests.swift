@@ -677,4 +677,40 @@ final class YapMacFormatterTests: XCTestCase {
             "We asked for solid two, three and four.",
         ] { assertFormats(input, input) }
     }
+
+    func testSameSubjectVerbRestartCollapsesWithoutFalsePositives() {
+        assertFormats(
+            "But also have that pairing flow that we paired we planned.",
+            "But also have that pairing flow that we planned."
+        )
+        assertFormats(
+            "But also have that pairing flow that we pairing we planned.",
+            "But also have that pairing flow that we planned."
+        )
+        assertFormats(
+            "But also have that pairing flow that we pairing we plan.",
+            "But also have that pairing flow that we plan."
+        )
+        assertFormats(
+            "Maybe we can we should ship it today.",
+            "Maybe we should ship it today."
+        )
+        assertFormats(
+            "We tested we shipped the fix.",
+            "We shipped the fix."
+        )
+        for keep in [
+            "I think I can do it.",
+            "I thought I sent it yesterday.",
+            "We knew we had to fix that.",
+            "They said they wanted it.",
+            "If I can I will.",
+            "When we need we ask.",
+            "The book we read we loved.",
+            "He said \"we paired we planned\" in the note.",
+        ] {
+            assertFormats(keep, keep)
+        }
+        XCTAssertFalse(YapMacFormatter.format("It's true, I mean, the dogs and cats, stuff,").isEmpty)
+    }
 }

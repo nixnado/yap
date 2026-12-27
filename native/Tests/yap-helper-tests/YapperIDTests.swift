@@ -164,7 +164,7 @@ final class YapperIDTests: XCTestCase {
             return try XCTUnwrap(NSDictionary(contentsOf: url) as? [String: Any])
         }
         let types = try XCTUnwrap(plist("links")["CFBundleURLTypes"] as? [[String: Any]])
-        XCTAssertEqual(types.map { $0["CFBundleURLSchemes"] as? [String] }, [["yap"]])
+        XCTAssertEqual(types.map { $0["CFBundleURLSchemes"] as? [String] }, [["yap", "alo"]])
         let documents = try plist("documents")
         let declared = try XCTUnwrap(documents["UTExportedTypeDeclarations"] as? [[String: Any]]).last
         XCTAssertEqual(declared?["UTTypeIdentifier"] as? String, YapperShare.typeIdentifier)
@@ -204,7 +204,7 @@ final class YapperIDTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: path)[.posixPermissions] as? Int, 0o600)
         let kept = try XCTUnwrap(FileManager.default.contents(atPath: path))
         XCTAssertNil(kept.range(of: Data("Raj".utf8)))
-        XCTAssertEqual(desk.broadcast(isAmbientRecording: false), .contacts)
+        XCTAssertEqual(desk.broadcast(isAmbientRecording: false), .everyone)
         // Another run of Yap that has not read it yet, or whose Keychain is another one.
         XCTAssertEqual(self.desk(gate).broadcast(isAmbientRecording: false), .nothing)
         XCTAssertEqual(self.desk(gate).broadcast(isAmbientRecording: true), .listeningOnly)

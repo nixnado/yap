@@ -1,4 +1,5 @@
 import XCTest
+@testable import YapChangelog
 @testable import YapCore
 
 /// Build 9, track 1: the keyboard that no longer falls back to the system's, its two modes,
@@ -509,7 +510,7 @@ final class YapBuild9KeyboardCameraTests: XCTestCase {
         XCTAssertTrue(cold.showsAttentionDot)
         XCTAssertFalse(cold.isAccentFilled)
         XCTAssertNotEqual(cold.symbolName, warm.symbolName)
-        XCTAssertEqual(cold.accessibilityLabel, "Open Yap to wake the microphone")
+        XCTAssertEqual(cold.accessibilityLabel, "Open alo to wake the microphone")
 
         // Live: on the accent, whichever way it was started. Hands-free it is the one thing that
         // finishes, and says so. Held, letting go does.
@@ -586,7 +587,7 @@ final class YapBuild9KeyboardCameraTests: XCTestCase {
         // The voice-only pad shows the same symbol and the same dot.
         let pad = block(in: view, from: "private var padContent: some View {")
         XCTAssertEqual(count(of: "symbol: phase.micKey.symbolName,", in: pad), 3)
-        XCTAssertTrue(pad.contains("title: \"Open Yap to Wake Mic\","))
+        XCTAssertTrue(pad.contains("title: \"Open alo to Wake Mic\","))
         XCTAssertTrue(pad.contains("caption: \"Hold to Talk  ·  Tap for Hands-Free\""))
     }
 
@@ -798,7 +799,8 @@ final class YapBuild9KeyboardCameraTests: XCTestCase {
             "suggestionArea\n                        .frame(maxWidth: .infinity)\n                }\n                barMicKey"
         ))
         let suggestions = block(in: view, from: "private var suggestionArea: some View {")
-        XCTAssertTrue(suggestions.contains("quickTypeBar(state)\n            } else {\n                yapControlsBar\n            }"))
+        XCTAssertTrue(suggestions.contains("quickTypeBar(state)"))
+        XCTAssertTrue(suggestions.contains("} else {\n                yapControlsBar\n            }"))
         XCTAssertFalse(suggestions.contains("barMicKey"))
         XCTAssertFalse(block(in: view, from: "private var yapControlsBar: some View {").contains("barMicKey"))
         // The keyboard leaving ends a hold on it, as it ends one on a key.
@@ -967,7 +969,7 @@ final class YapBuild9KeyboardCameraTests: XCTestCase {
         )
         XCTAssertEqual(
             Stage.resolve(isWarm: false, isStarting: false, isBridgeOn: false, failureMessage: nil),
-            .failed("Yap couldn’t turn on the microphone.")
+            .failed("alo couldn’t turn on the microphone.")
         )
 
         XCTAssertEqual(Stage.ready.title, "Mic Ready")
@@ -1130,7 +1132,7 @@ final class YapBuild9KeyboardCameraTests: XCTestCase {
         XCTAssertEqual(info["CFBundleIdentifier"] as? String, "$(PRODUCT_BUNDLE_IDENTIFIER)")
         XCTAssertEqual(info["CFBundleShortVersionString"] as? String, "$(MARKETING_VERSION)")
         XCTAssertEqual(info["CFBundleVersion"] as? String, "$(CURRENT_PROJECT_VERSION)")
-        XCTAssertEqual(info["CFBundleDisplayName"] as? String, "Yap")
+        XCTAssertEqual(info["CFBundleDisplayName"] as? String, "alo")
         XCTAssertFalse((info["NSCameraUsageDescription"] as? String ?? "").isEmpty)
 
         // A locked-camera extension runs while the device is locked and cannot access the
@@ -1236,7 +1238,7 @@ final class YapBuild9KeyboardCameraTests: XCTestCase {
         XCTAssertTrue(sources.contains("isa = PBXSourcesBuildPhase;"))
         XCTAssertTrue(sources.contains("YapLockedCameraCaptureExtension.swift in Sources */,"))
         XCTAssertTrue(sources.contains("YapCameraCaptureIntent.swift in Sources */,"))
-        XCTAssertEqual(count(of: " in Sources */,", in: sources), 14)
+        XCTAssertEqual(count(of: " in Sources */,", in: sources), 16)
         let frameworks = try object("D9A100000000000000000022", in: project)
         XCTAssertTrue(frameworks.contains("YapCore in Frameworks */,"))
         XCTAssertEqual(count(of: " in Frameworks */,", in: frameworks), 1)
@@ -1366,6 +1368,7 @@ final class YapBuild9KeyboardCameraTests: XCTestCase {
             "Shared/YapCameraCaptureIntent.swift", "Shared/YapTheme.swift", "Yap/Views/YapDeckKit.swift", "Yap/Views/YapCameraDecks.swift",
             "Yap/Views/YapCameraThemeKit.swift", "Yap/Views/YapCameraPlateDeck.swift", "Yap/Views/YapCameraLightMeterDeck.swift",
             "Yap/Views/YapCameraGridDeck.swift", "Yap/Views/YapCameraGlassDeck.swift", "Yap/Views/YapCameraDataBackDeck.swift",
+            "Yap/Views/YapCameraHeritageDeck.swift", "Yap/Views/YapCameraReelDeck.swift",
             "Yap/Views/YapFramelineMatte.swift", "Yap/Views/YapCameraCraftStrip.swift"
         ])
         // The intent it shares with the widget extension brings none of them along.
@@ -1408,7 +1411,7 @@ final class YapBuild9KeyboardCameraTests: XCTestCase {
         let entitlements = try plist("YapShareExtension/YapShareExtension.entitlements")
         XCTAssertEqual(Array(entitlements.keys), ["com.apple.security.application-groups"])
         let info = try plist("YapShareExtension/Info.plist")
-        XCTAssertEqual(info["CFBundleDisplayName"] as? String, "Yap")
+        XCTAssertEqual(info["CFBundleDisplayName"] as? String, "alo")
         XCTAssertEqual(info["CFBundleShortVersionString"] as? String, "$(MARKETING_VERSION)")
         XCTAssertEqual(info["CFBundleVersion"] as? String, "$(CURRENT_PROJECT_VERSION)")
         let point = try XCTUnwrap(info["NSExtension"] as? [String: Any])

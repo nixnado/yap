@@ -117,7 +117,7 @@ struct YapLaunchpadWidget: Widget {
         ) { entry in
             YapLaunchpadWidgetView(entry: entry)
         }
-        .configurationDisplayName("Yap Launchpad")
+        .configurationDisplayName("alo Launchpad")
         .description("Start dictation, Ambient Listening, meeting notes, or visual capture with live status.")
         .supportedFamilies([.accessoryInline, .accessoryCircular, .accessoryRectangular, .systemSmall, .systemMedium])
     }
@@ -384,7 +384,7 @@ private struct YapLaunchpadInlineView: View {
         if state.isLive {
             Label(state.liveInlineTitle, systemImage: state.liveSymbolName)
         } else {
-            Label("Yap · \(state.primary.title)", systemImage: state.primary.symbolName)
+            Label("alo · \(state.primary.title)", systemImage: state.primary.symbolName)
         }
     }
 }
@@ -419,7 +419,7 @@ private struct YapLaunchpadRectangularView: View {
                 Image(systemName: state.isLive ? state.liveSymbolName : state.primary.symbolName)
                     .font(.headline)
                     .widgetAccentable()
-                Text("Yap")
+                Text("alo")
                     .font(.headline)
                 if state.isLive {
                     YapWidgetLiveDot()
@@ -429,7 +429,7 @@ private struct YapLaunchpadRectangularView: View {
                 .font(.subheadline.weight(.medium))
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
-            Text(state.isLive ? "Live in Yap" : "Tap to start")
+            Text(state.isLive ? "Live in alo" : "Tap to start")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -447,7 +447,7 @@ private struct YapLaunchpadSmallView: View {
         let tiles = state.smallTiles
         VStack(spacing: 6) {
             HStack(spacing: 4) {
-                Text("Yap")
+                Text("alo")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 4)

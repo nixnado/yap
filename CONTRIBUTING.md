@@ -1,12 +1,12 @@
-# Contributing to Yap
+# Contributing to alo
 
-Thanks for helping build Yap. Bug reports, fixes, design craft, and well-scoped ideas are all welcome.
+Thanks for helping build alo. Bug reports, fixes, design craft, and well-scoped ideas are all welcome.
 
 ---
 
-## Vision & What Belongs in Yap
+## Vision & What Belongs in alo
 
-**Yap is a life journal.** Its goal is to make documenting life as **simple**, **social**, and **private** as possible — across macOS and iOS, without forcing your voice, photos, spaces, or memories onto someone else's cloud.
+**alo is a life journal.** Its goal is to make documenting life as **simple**, **social**, and **private** as possible — across macOS and iOS, without forcing your voice, photos, spaces, or memories onto someone else's cloud.
 
 Before opening an issue or pull request, check how your idea fits these principles:
 
@@ -18,11 +18,30 @@ Before opening an issue or pull request, check how your idea fits these principl
 - **Speed, reliability & native craft:** Cutting latency, preventing audio/UI crashes, tightening extension memory usage, improving haptics/typography/accessibility (44pt touch targets, VoiceOver, Reduce Motion).
 
 ### What we will not accept
-- **Cloud-mandatory features or accounts:** Nothing should require signing up for a Yap account, sending transcripts/media to a central Yap server, or adding third-party analytics/telemetry/tracking SDKs.
+- **Cloud-mandatory features or accounts:** Nothing should require signing up for an alo account, sending transcripts/media to a central alo server, or adding third-party analytics/telemetry/tracking SDKs.
 - **Covert or deceptive recording:** Never hide active recording indicators, silently bypass Ghost Mode or Privacy Lock, or relay private media through third parties without explicit sender permission.
 - **Feature bloat or AI slop:** No cluttered dashboards, generic "AI assistant" chatbots disconnected from real capture workflows, or extra modal dialogs on the capture path.
 - **Dictation or keyboard regressions:** Anything on the path from releasing the hotkey to inserting text — or typing in the iOS keyboard — must stay instant and lightweight.
 - **License-incompatible dependencies:** Keep all dependencies compatible with **Apache-2.0** (no GPL/AGPL dependencies).
+
+---
+
+## The Name
+
+The app is **alo**, always in lowercase, also at the start of a sentence. It was called Yap until December 2026. In anything a person reads, write alo.
+
+The code keeps the old name, and so must you. These are contracts with people's devices, and changing one loses data, permissions or pairings:
+
+| Stays | Such as |
+|---|---|
+| Bundle identifiers, App Group, Keychain services | `com.yap-dictate.app`, `com.yap-dictate.ios`, `group.com.yap-dictate.app` |
+| Folders and files | `~/Library/Application Support/yap`, `~/.config/yap`, `~/Yap Meetings`, `.yapmeeting`, `.yapper` |
+| What devices say to each other | `_yap-sync._tcp`, `X-Yap-…` headers, `Yap-E2EE`, `"app": "yap"` |
+| Links | `yap://` and `yap.raj.how` are what is made. `alo://` and `alo.raj.how` are read as well |
+| The command, its variables and the executable | `yap`, `YAP_…`, `alo.app/Contents/MacOS/Yap` |
+| Settings keys, Swift modules, types and targets | `yap.…`, `YapCore`, `yap-helper`, `Yap.xcodeproj` |
+
+A **Yapper** is a person who uses alo, and a **Yapper ID** is their card. Those are names of features and stay. Changelog entries keep the name the app had.
 
 ---
 
@@ -37,19 +56,21 @@ Before opening an issue or pull request, check how your idea fits these principl
 | `ios/Yap/` | iOS app views, services, camera, sync, meetings, ambient, and keyboard integration |
 | `ios/Shared/` | Code intentionally shared between the iOS app and extensions (e.g. `YapKeyboard`, `YapLiveActivity`, `YapShareExtension`) |
 | `ios/YapSyncTests/` | Simulator-hosted integration tests for `YapSyncManager`, pairing, version gates, and `YapArtworkCache` |
+| `pebble/`, `pebble-watchface/` | alo and alo Ink for Pebble (C and PebbleKit JS). Built into `native/Resources/*.pbw` by `node scripts/build-pebble.mjs`; the Mac's end is `native/Sources/yap-helper/Wearables/` |
 | `docs/` | Architecture notes, benchmarks, and code-generated images |
+| `brand/` | The alo lettering as SVG layers, and the approved render they follow. `scripts/make-icon.swift` draws every icon from the layers |
 
 ---
 
 ## Local Setup
 
 ### macOS app & CLI
-You need **macOS 14+** on Apple Silicon, **Node.js 20.11+**, and **Xcode / Command Line Tools** (note: `native/` targets Swift 5 language mode under Swift 6 toolchains, including Xcode 26.3 / Swift 6.2.4+).
+You need **macOS 14+** on Apple Silicon, **Node.js 20.11+**, and **Xcode / Command Line Tools** (note: `native/` targets Swift 5 language mode under Swift 6 toolchains, including Xcode 26.3 / Swift 6.2.4+; the bundled `yap-mlx` helper in `native/mlx-llm` needs Xcode 26.4+ / Swift 6.3+).
 
 ```sh
-git clone https://github.com/xrehpicx/yap.git
-cd yap
-node bin/yap.js start   # builds native/ into ~/Library/Application Support/yap/Yap.app
+git clone https://github.com/xrehpicx/alo.git
+cd alo
+node bin/yap.js start   # builds native/ into /Applications/alo.app
 ```
 
 After editing anything in `native/`, restart to fingerprint & rebuild:
@@ -69,7 +90,7 @@ macOS ties Microphone and Accessibility permissions to the app's code signature.
 YAP_CODESIGN_IDENTITY="Apple Development: Your Name (TEAMID)" npm run build:app
 ```
 
-> **Nested app extensions:** `Yap.app` bundles nested extensions such as `YapQuickLook.appex`. Always sign nested extensions inside-out before signing the enclosing `.app` bundle.
+> **Nested app extensions:** `alo.app` bundles nested extensions such as `YapQuickLook.appex`. Always sign nested extensions inside-out before signing the enclosing `.app` bundle.
 
 ### iOS app
 Open `ios/Yap.xcodeproj` in Xcode, or build from the command line for an iOS Simulator:
@@ -125,7 +146,7 @@ plutil -lint ios/Yap.xcodeproj/project.pbxproj
 ```
 
 ### 5. Measuring formatter changes on real recordings
-`scripts/eval-wispr.py` scores Yap against recordings with reference transcripts and on-screen context (including a negative track verifying unrelated on-screen identifiers never alter output):
+`scripts/eval-wispr.py` scores alo against recordings with reference transcripts and on-screen context (including a negative track verifying unrelated on-screen identifiers never alter output):
 
 ```sh
 cd native && swift build -c release --arch arm64 && cd ..
@@ -147,7 +168,7 @@ These are real pitfalls we have hit across iOS and macOS releases. Check every P
    - Under Privacy Lock, hide titles, thumbnails, and cached media, and purge in-flight captures/offers immediately.
 
 2. **Respect iOS App Extension isolation & memory limits.**
-   - Yap ships 4 iOS extensions: `YapKeyboard.appex`, `YapLiveActivity.appex`, `YapShareExtension.appex`, and `YapLockedCameraCapture.appex`.
+   - alo ships 4 iOS extensions: `YapKeyboard.appex`, `YapLiveActivity.appex`, `YapShareExtension.appex`, and `YapLockedCameraCapture.appex`.
    - `YapKeyboard.appex` runs under a strict ~50–60 MB Jetsam memory ceiling — **never invoke `FoundationModels` or load heavy ML models inside the keyboard extension**. Keep keyboard logic instant and lightweight.
    - `YapLockedCameraCapture.appex` intentionally has **no App Group entitlement**; never assume App Group access inside it.
    - Do not link app-only or forbidden frameworks into extensions, and verify target membership whenever adding files to `ios/Yap.xcodeproj/project.pbxproj`.
@@ -162,7 +183,7 @@ These are real pitfalls we have hit across iOS and macOS releases. Check every P
    - Once a Mac is paired with E2EE (`e2eeRequired`), cleartext `401` responses must never unpair it; only refusals opened with the pairing's key count.
    - Version compatibility checks happen before syncing user payloads, and re-pairing or switching the primary Mac must invalidate in-flight uploads, watermarks, and version holds.
 
-6. **Keep `native/` compatible with Xcode 26.3+ / Swift 6.2.4+.**
+6. **Keep `native/` compatible with Xcode 26.3+ / Swift 6.2.4+** (except `native/mlx-llm`, which needs Xcode 26.4+ / Swift 6.3+).
    - `native/Package.swift` uses `.swiftLanguageMode(.v5)` while compiling under Swift 6 toolchains. Avoid newer-SDK-only APIs without availability guards or compile-time checks.
 
 7. **Design & copy craft.**
@@ -177,8 +198,9 @@ These are real pitfalls we have hit across iOS and macOS releases. Check every P
 Everything in `docs/images` is generated from code so it stays in sync with the app:
 
 ```sh
-swift scripts/make-icon.swift                                 # native/Resources/AppIcon.icns
+swift scripts/make-icon.swift                                 # AppIcon.icns, and the iOS icons (light, dark, tinted)
 swift scripts/make-icon.swift --preview docs/images/icon.png  # the README icon
+swift scripts/make-icon.swift --sheet /tmp/alo-icons.png      # every icon at the sizes people see it
 YAP_DOCS_DIR="$PWD/docs/images" swift test --package-path native --filter DocsImagesTests
 ```
 
@@ -186,7 +208,7 @@ YAP_DOCS_DIR="$PWD/docs/images" swift test --package-path native --filter DocsIm
 
 ## Pull Requests & Review Process
 
-- **One focused change per PR.** Explain *what* changed, *why* it fits Yap, and *how* you verified it.
+- **One focused change per PR.** Explain *what* changed, *why* it fits alo, and *how* you verified it.
 - **Verify real usage yourself.** Beyond unit tests, exercise the feature on a real Mac or iOS Simulator (and check Privacy Lock on/off transitions if relevant).
 - **Do not bump versions or edit `CHANGELOG.md` / `YapChangelog.swift`** in normal feature PRs — release commits handle version bumps.
 - **Check hygiene before opening:**

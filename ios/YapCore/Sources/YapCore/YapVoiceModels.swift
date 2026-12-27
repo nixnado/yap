@@ -44,6 +44,8 @@ public enum YapDictationSource: String, Codable, Sendable {
     case actionButton
     /// Arrived from the paired Mac through Yap Sync.
     case mac
+    /// Said into the user's Pebble.
+    case watch
 
     public init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
@@ -52,10 +54,11 @@ public enum YapDictationSource: String, Codable, Sendable {
 
     public var displayLabel: String {
         switch self {
-        case .app, .simulatorDemo: return "Yap"
+        case .app, .simulatorDemo: return "alo"
         case .keyboard: return "Keyboard"
         case .actionButton: return "Action Button"
         case .mac: return "Mac"
+        case .watch: return "Watch"
         }
     }
 
@@ -65,6 +68,7 @@ public enum YapDictationSource: String, Codable, Sendable {
         case .keyboard: return "keyboard"
         case .actionButton: return "button.horizontal.top.press"
         case .mac: return "macbook"
+        case .watch: return "watch.analog"
         }
     }
 }
@@ -440,6 +444,8 @@ public struct YapMeetingSession: Identifiable, Codable, Equatable, Sendable {
     /// How often somebody has given the meeting a title. A title Yap is still working out is
     /// dropped when this moves on, whatever was typed (`YapMeetingTitle.apply`).
     public private(set) var titleRevision = 0
+    /// Who shared it from their Yap, by name. `nil` for one recorded here.
+    public var sharedBy: String?
 
     public init(
         id: UUID = UUID(),
@@ -450,7 +456,8 @@ public struct YapMeetingSession: Identifiable, Codable, Equatable, Sendable {
         participants: [String] = ["You"],
         notes: String = "",
         speakerEngine: YapSpeakerEngine? = nil,
-        titleOrigin: YapMeetingTitleOrigin? = nil
+        titleOrigin: YapMeetingTitleOrigin? = nil,
+        sharedBy: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -461,6 +468,7 @@ public struct YapMeetingSession: Identifiable, Codable, Equatable, Sendable {
         self.notes = notes
         self.speakerEngine = speakerEngine
         self.titleOrigin = titleOrigin
+        self.sharedBy = sharedBy
     }
 
     /// A meeting saved by an older build has no speaker engine, and one saved by a newer
@@ -477,6 +485,7 @@ public struct YapMeetingSession: Identifiable, Codable, Equatable, Sendable {
         speakerEngine = (try? c.decodeIfPresent(String.self, forKey: .speakerEngine)).flatMap(YapSpeakerEngine.init(rawValue:))
         titleOrigin = (try? c.decodeIfPresent(String.self, forKey: .titleOrigin)).flatMap(YapMeetingTitleOrigin.init(rawValue:))
         titleRevision = (try? c.decodeIfPresent(Int.self, forKey: .titleRevision)) ?? 0
+        sharedBy = (try? c.decodeIfPresent(String.self, forKey: .sharedBy)) ?? nil
     }
 
     /// Gives the meeting a title somebody typed.
@@ -561,7 +570,7 @@ public struct YapCatchUpSummary: Codable, Equatable, Sendable {
         guard !bullets.isEmpty else {
             return "No spoken turns captured in the last \(window.displayTitle)."
         }
-        let header = "Yap Catch-Up (Last \(window.shortLabel)) · \(headline)"
+        let header = "alo Catch-Up (Last \(window.shortLabel)) · \(headline)"
         guard let card = digest?.card, !card.isEmpty else {
             return "\(header)\n" + bullets.map { "• \($0)" }.joined(separator: "\n")
         }
@@ -653,14 +662,20 @@ public struct YapSettings: Codable, Equatable, Sendable {
     public var snapContextEnabled: Bool
     /// Offer the text of a scan on Yap Keyboard for a short while.
     public var snapPasteEnabled: Bool
-    /// Play a quiet chord made from a past day as it is opened.
-    public var dayChordEnabled: Bool
+    /// Show the colours and the rhythm of a day under its date in Ambient (`YapDayChord`). Yap up to
+    /// 0.1.88 saved a `dayChordEnabled` that nobody could see or change, and it is not read.
+    public var showsDayChord: Bool
     /// Tag turns with the sounds heard around them, like laughter or applause.
     public var soundTaggingEnabled: Bool
     /// Read a mood off each turn.
     public var moodAnalysisEnabled: Bool
     /// Offer to open a QR code the camera sees while it is there to take a photo.
     public var cameraLiveQREnabled: Bool
+    /// Automatically open UPI QR codes in the chosen payment app as soon as the camera scans one.
+    /// Applies strictly to UPI QR codes; all other QR codes still wait for a tap.
+    public var cameraAutoOpenUPIQR: Bool
+    /// Film the camera being used, small, and keep that with the photos that were taken (`YapSessionReelPolicy`).
+    public var cameraSessionReelEnabled: Bool
     /// The payment app a UPI code is opened in.
     public var defaultUPIApp: YapUPIApp
     /// Which hardware the camera, Ambient, a live meeting and a saved conversation are
@@ -670,7 +685,7 @@ public struct YapSettings: Codable, Equatable, Sendable {
     public var cameraTheme: YapCameraThemeID
     /// Keep the audio of each meeting on this iPhone, so its page can play it back. On
     /// unless it is switched off: a meeting is then kept as its transcript alone. The audio
-    /// stays here: it is never synced or uploaded, and goes when the meeting is deleted.
+    /// syncs with the primary Mac. Deleting the meeting removes the local copy.
     public var keepMeetingAudio: Bool
     /// Let a squeeze of an AirPods stem do something in Yap while a meeting is recorded. Off
     /// unless it is switched on: until then Yap does not listen for one.
@@ -739,10 +754,12 @@ public struct YapSettings: Codable, Equatable, Sendable {
         glimpseEnabled: Bool = true,
         snapContextEnabled: Bool = true,
         snapPasteEnabled: Bool = true,
-        dayChordEnabled: Bool = false,
+        showsDayChord: Bool = true,
         soundTaggingEnabled: Bool = true,
         moodAnalysisEnabled: Bool = true,
         cameraLiveQREnabled: Bool = true,
+        cameraAutoOpenUPIQR: Bool = true,
+        cameraSessionReelEnabled: Bool = true,
         defaultUPIApp: YapUPIApp = .automatic,
         hardwareDeckStyle: YapHardwareDeckStyle = .default,
         cameraTheme: YapCameraThemeID = .default,
@@ -788,10 +805,12 @@ public struct YapSettings: Codable, Equatable, Sendable {
         self.glimpseEnabled = glimpseEnabled
         self.snapContextEnabled = snapContextEnabled
         self.snapPasteEnabled = snapPasteEnabled
-        self.dayChordEnabled = dayChordEnabled
+        self.showsDayChord = showsDayChord
         self.soundTaggingEnabled = soundTaggingEnabled
         self.moodAnalysisEnabled = moodAnalysisEnabled
         self.cameraLiveQREnabled = cameraLiveQREnabled
+        self.cameraAutoOpenUPIQR = cameraAutoOpenUPIQR
+        self.cameraSessionReelEnabled = cameraSessionReelEnabled
         self.defaultUPIApp = defaultUPIApp
         self.hardwareDeckStyle = hardwareDeckStyle
         self.cameraTheme = cameraTheme
@@ -859,10 +878,14 @@ public struct YapSettings: Codable, Equatable, Sendable {
         glimpseEnabled = flag(.glimpseEnabled, d.glimpseEnabled)
         snapContextEnabled = flag(.snapContextEnabled, d.snapContextEnabled)
         snapPasteEnabled = flag(.snapPasteEnabled, d.snapPasteEnabled)
-        dayChordEnabled = flag(.dayChordEnabled, d.dayChordEnabled)
+        showsDayChord = flag(.showsDayChord, d.showsDayChord)
         soundTaggingEnabled = flag(.soundTaggingEnabled, d.soundTaggingEnabled)
         moodAnalysisEnabled = flag(.moodAnalysisEnabled, d.moodAnalysisEnabled)
         cameraLiveQREnabled = flag(.cameraLiveQREnabled, d.cameraLiveQREnabled)
+        cameraAutoOpenUPIQR = flag(.cameraAutoOpenUPIQR, d.cameraAutoOpenUPIQR)
+        // One that is there and cannot be read may have been switched off. Nothing is filmed on a guess.
+        cameraSessionReelEnabled = c.contains(.cameraSessionReelEnabled)
+            ? (try? c.decode(Bool.self, forKey: .cameraSessionReelEnabled)) ?? false : d.cameraSessionReelEnabled
         // An app that a later build knows and this one does not reads as Automatic.
         defaultUPIApp = (try? c.decodeIfPresent(YapUPIApp.self, forKey: .defaultUPIApp)) ?? d.defaultUPIApp
         // Added with the hardware decks. Settings from before have neither: the decks are
@@ -1109,6 +1132,9 @@ public struct YapKeyboardCommand: Identifiable, Codable, Equatable, Sendable {
     public var isDraft: Bool?
     /// The dictation that Undo brings back.
     public var cancelledRequestId: UUID?
+    /// The dictation is taken in Private Mode: its words go to the keyboard and nowhere else. `nil` for
+    /// any other.
+    public var isPrivateMode: Bool?
 
     public init(
         id: UUID = UUID(),
@@ -1121,10 +1147,12 @@ public struct YapKeyboardCommand: Identifiable, Codable, Equatable, Sendable {
         touchDownUptime: TimeInterval? = nil,
         noteID: UUID? = nil,
         isDraft: Bool? = nil,
-        cancelledRequestId: UUID? = nil
+        cancelledRequestId: UUID? = nil,
+        isPrivateMode: Bool? = nil
     ) {
         self.isDraft = isDraft
         self.cancelledRequestId = cancelledRequestId
+        self.isPrivateMode = isPrivateMode
         self.noteID = noteID
         self.id = id
         self.action = action
@@ -1440,6 +1468,8 @@ public struct YapKeyboardPendingRequest: Codable, Equatable, Sendable {
     /// When the keyboard stopped waiting for its text, in seconds since 1970. It is kept so that
     /// text that comes after all is still offered (`YapLateDelivery`). `nil` while it is awaited.
     public var gaveUpAt: TimeInterval?
+    /// It was asked for in Private Mode, or Private Mode went on while it was taken. `nil` for any other.
+    public var isPrivateMode: Bool?
 
     public enum AnchorLoss: String, Codable, Sendable {
         /// The cursor has been in another field since: another app, or another box in this one.
@@ -1465,10 +1495,12 @@ public struct YapKeyboardPendingRequest: Codable, Equatable, Sendable {
         isLipReading: Bool? = nil,
         noteID: UUID? = nil,
         isDraft: Bool? = nil,
-        isContinued: Bool? = nil
+        isContinued: Bool? = nil,
+        isPrivateMode: Bool? = nil
     ) {
         self.isDraft = isDraft
         self.isContinued = isContinued
+        self.isPrivateMode = isPrivateMode
         self.noteID = noteID
         self.isLipReading = isLipReading
         self.id = id

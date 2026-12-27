@@ -849,7 +849,7 @@ final class YapBuild4Tests: XCTestCase {
         XCTAssertEqual(YapPrivacyLock.effects(wasEnabled: false, isEnabled: false), .none)
         XCTAssertEqual(
             YapPrivacyLock.explanation,
-            "Hides transcripts, summaries, photos, and meeting audio in Yap, Yap Keyboard, and Live Activities."
+            "Hides transcripts, summaries, photos, and meeting audio in alo, alo Keyboard, and Live Activities."
         )
     }
 
@@ -921,10 +921,10 @@ final class YapBuild4Tests: XCTestCase {
         )
         let line = YapLiveActivityLine(snapshot)
         XCTAssertFalse(line.isRedacted)
-        XCTAssertEqual(line.displayText(mode: .voiceBridge), "Dictate in any app without opening Yap")
+        XCTAssertEqual(line.displayText(mode: .voiceBridge), "Dictate in any app without opening alo")
         XCTAssertFalse(line.displayText(mode: .voiceBridge).contains("Privacy"))
 
-        XCTAssertEqual(YapLiveSessionMode.voiceBridge.displayName, "Yap Keyboard")
+        XCTAssertEqual(YapLiveSessionMode.voiceBridge.displayName, "alo Keyboard")
         XCTAssertEqual(YapLiveActivityAction.buttons(for: .voiceBridge), [.stopSession], "no Catch-Up button")
         XCTAssertEqual(YapLiveActivityAction.buttons(for: .voiceBridge, showingCatchUp: true), [.stopSession])
         XCTAssertEqual(YapLiveActivityAction.stopSession.title(for: .voiceBridge), "Turn Off")

@@ -1768,7 +1768,7 @@ final class YapKeyboardHostedLayoutTests: XCTestCase {
         let trail = try XCTUnwrap(overlay.layer.sublayers?.compactMap { $0 as? YapGlideTrailLayer }.first)
         XCTAssertNotNil(trail.path)
         XCTAssertFalse(trail.isHidden)
-        assertSameColor(UIColor(cgColor: try XCTUnwrap(trail.fillColor)), YapThemeColor(0xFF6B2C, alpha: 0.72), "glass")
+        assertSameColor(UIColor(cgColor: try XCTUnwrap(trail.fillColor)), YapThemeColor(0x1561FE, alpha: 0.72), "glass")
 
         // The theme changes while the finger is down.
         let orange = palette(.bramsOrange, isDark: false)
@@ -2304,7 +2304,8 @@ final class YapKeyboardHostedLayoutTests: XCTestCase {
         }
         let ways: [(String, () -> Void)] = [
             ("closed", { drawers.close() }),
-            ("another drawer", { drawers.show(.emoji) }),
+            // `.emoji` shows recent stickers alongside recent emoji; `.kaomoji` has no stickers.
+            ("another drawer", { drawers.show(.kaomoji) }),
             ("the keyboard goes", { session.end() }),
             ("Privacy Lock", { session.isPrivacyLocked = true }),
             ("a code field", {
@@ -2776,9 +2777,9 @@ final class YapKeyboardHostedLayoutTests: XCTestCase {
 
     func testAYapThatHasGoneQuietIsNotWaitedForForEver() throws {
         for (what, quiet, waited, note) in [
-            ("never said a word", nil, 12.0, "Yap didn't answer"),
-            ("stopped saying so", 9.0, 14.0, "Yap didn't answer"),
-            ("said one thing at once", 8.0, 9.0, "Yap didn't answer"),
+            ("never said a word", nil, 12.0, "alo didn't answer"),
+            ("stopped saying so", 9.0, 14.0, "alo didn't answer"),
+            ("said one thing at once", 8.0, 9.0, "alo didn't answer"),
             ("says so for ever", 1.0, 25.0, "Still working on it"),
         ] as [(String, Double?, Double, String)] {
             let desk = Desk(store: try sharedStore())

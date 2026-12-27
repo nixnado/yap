@@ -124,7 +124,7 @@ enum SpeakersCLI {
         Without --by, or without a terminal, an agent is assumed to be asking. What it does waits for the
         user's approval behind a "?" and never trains a Voice ID. "--by user" at a terminal gives a name for
         good, and only --enroll-voice adds the voice to that person's Voice ID. Nobody can say here that a
-        voice is the user's own; that is confirmed in Yap.
+        voice is the user's own; that is confirmed in alo.
         """
 
     static func run(_ arguments: [String]) {
@@ -246,7 +246,7 @@ enum SpeakersCLI {
 
     private static func reply(_ operation: SpeakerOperation) throws -> CLIOutput {
         let who = operation.after.map(\.label).joined(separator: ", ")
-        let note = (operation.approval == .pendingApproval ? " Waiting for the user's approval in Yap." : "")
+        let note = (operation.approval == .pendingApproval ? " Waiting for the user's approval in alo." : "")
             + (operation.note.map { " " + $0 } ?? "")
         // An undo is not undone. The same thing is simply done again.
         let by = operation.actor.isAgent ? "" : " --by user"

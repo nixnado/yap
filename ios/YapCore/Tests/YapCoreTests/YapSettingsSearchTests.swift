@@ -153,10 +153,10 @@ final class YapSettingsSearchTests: XCTestCase {
 
     func testEverySwitchInSettingsIsInTheCatalog() throws {
         // Not rows of Settings: what is running or paired just now, and the older copy of a
-        // keyboard preference. And the four in `YapSettingsCatalog.notBuiltYet`.
+        // keyboard preference. And the three in `YapSettingsCatalog.notBuiltYet`.
         let elsewhere: Set = [
             "ambientListeningEnabled", "macCompanionConnected", "autoListenOnKeyboardAppear",
-            "glimpseEnabled", "snapContextEnabled", "snapPasteEnabled", "dayChordEnabled"
+            "glimpseEnabled", "snapContextEnabled", "snapPasteEnabled"
         ]
         let saved = try XCTUnwrap(try object(YapSettings()))
         func check(_ changed: [String: Any], _ name: String) throws {
@@ -347,7 +347,7 @@ final class YapSettingsSearchTests: XCTestCase {
 
     /// Each of the packs can be found, chosen apart from any deck, kept, and let go again.
     func testEverySoundPackWorksWithEveryDeck() throws {
-        XCTAssertEqual(YapSoundPack.allCases.count, 12)
+        XCTAssertEqual(YapSoundPack.allCases.count, 17)
         for pack in YapSoundPack.allCases {
             XCTAssertTrue(shown.search(query: pack.displayName).contains { $0.id == "sound.pack" }, pack.displayName)
             for deck in YapHardwareDeckStyle.allCases {

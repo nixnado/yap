@@ -12,6 +12,8 @@ public struct CLIOptions: Equatable, Sendable {
     public var idleTimeout: TimeInterval = 180
     /// Download the weights (JSON progress lines on stdout), then exit without serving.
     public var downloadOnly = false
+    /// Extra folders local images and clips in chat requests may come from, besides Yap's support folder.
+    public var mediaRoots: [URL] = []
     /// Exit when this process exits, so a crashed parent never strands GPU memory.
     public var parentPID: Int32?
     public var showHelp = false
@@ -103,6 +105,8 @@ public struct CLIOptions: Equatable, Sendable {
           --music-cache-dir <dir>   SA3 music cache (default ~/Library/Application Support/yap/models/sa3-small-music)
           --image-cache-dir <dir>   FLUX.2 image cache (default ~/Library/Application Support/yap/models/flux2-klein-4b-4bit)
           --idle-timeout <secs>     Exit after this long without requests (default 180, 0 = never)
+          --media-root <dir>        Folder that `file://` images and clips may come from, besides
+                                    ~/Library/Application Support/yap (repeatable)
           --download-only           Download LLM weights with JSON progress lines on stdout, then exit
           --download-music          Download SA3 Small-Music weights (3 files, ~1.05 GB), then exit
           --music-status            Print SA3 Small-Music cache status as JSON, then exit
@@ -128,7 +132,7 @@ public struct CLIOptions: Equatable, Sendable {
 
         endpoints:
           GET  /health                 {"status":"ok","model":"...","loaded":true|false}
-          POST /v1/chat/completions    OpenAI-compatible, JSON or `stream: true` SSE
+          POST /v1/chat/completions    OpenAI-compatible, JSON or `stream: true` SSE; text, image and audio parts
           POST /v1/load                Load the LLM now (returns once it is ready)
           POST /v1/unload              Drop the LLM and clear the GPU cache
           GET  /v1/audio/music         SA3 Small-Music cache status JSON
@@ -193,6 +197,10 @@ public struct CLIOptions: Equatable, Sendable {
                 let v = try value(for: flag, inline: inline)
                 guard !v.isEmpty else { throw ParseError.invalidValue(flag, v) }
                 options.cacheDir = URL(fileURLWithPath: (v as NSString).expandingTildeInPath, isDirectory: true)
+            case "--media-root":
+                let v = (try value(for: flag, inline: inline) as NSString).expandingTildeInPath
+                guard v.hasPrefix("/"), v != "/" else { throw ParseError.invalidValue(flag, v) }
+                options.mediaRoots.append(URL(fileURLWithPath: v, isDirectory: true))
             case "--idle-timeout":
                 let v = try value(for: flag, inline: inline)
                 guard let seconds = TimeInterval(v), seconds >= 0, seconds.isFinite else {

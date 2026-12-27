@@ -281,7 +281,8 @@ public struct YapFlipPause: Equatable, Sendable {
 }
 
 /// The ways a capture is held with `.user`: the Pause button of a meeting, the iPhone lying face
-/// down, and somebody nearby in Ghost Mode. The capture is held for as long as any of them holds.
+/// down, somebody nearby in Ghost Mode, and a watch whose wearer walked away or fell asleep. The
+/// capture is held for as long as any of them holds.
 ///
 /// Kept here and not as a `YapRecordingPauseReason` of its own: those are saved and sent to a
 /// paired Mac, and one that does not know the reason could not read what it is in. That somebody
@@ -293,11 +294,18 @@ public struct YapAmbientHolds: Equatable, Sendable {
     public private(set) var isHeldByFlip = false
     /// Holds a meeting as well: whoever is near does not want to be in that either.
     public private(set) var isHeldByGhost = false
+    /// Like a flip: a meeting is recorded wherever the watch is.
+    public private(set) var isHeldByWatch = false
+    /// The user talks into their watch. That is theirs, as a dictation is, and no part of what is said around them.
+    public private(set) var isHeldByJot = false
     private var isMeetingActive = false
 
     public init() {}
 
-    public var isHeld: Bool { isHeldByUser || isHeldByGhost || (isHeldByFlip && !isMeetingActive) }
+    public var isHeld: Bool { isHeldByUser || isHeldByGhost || ((isHeldByFlip || isHeldByWatch || isHeldByJot) && !isMeetingActive) }
+
+    /// Nothing but the watch holds it: the watch may listen in place of this iPhone.
+    public var isHeldByWatchAlone: Bool { isHeldByWatch && !isHeldByJot && !isHeldByUser && !isHeldByGhost && !isHeldByFlip && !isMeetingActive }
 
     /// Returns whether the capture is held, all told.
     public mutating func set(_ isHeld: Bool, byFlip: Bool) -> Bool {
@@ -308,6 +316,19 @@ public struct YapAmbientHolds: Equatable, Sendable {
     /// Somebody nearby is in Ghost Mode, or no longer. Returns whether the capture is held, all told.
     public mutating func setGhost(_ isHeld: Bool) -> Bool {
         isHeldByGhost = isHeld
+        return self.isHeld
+    }
+
+    /// The wearer of a paired watch walked away from this iPhone, or fell asleep, or no longer. Returns
+    /// whether the capture is held, all told.
+    public mutating func setWatch(_ isHeld: Bool) -> Bool {
+        isHeldByWatch = isHeld
+        return self.isHeld
+    }
+
+    /// The user begins to talk into their watch, or is done. Returns whether the capture is held, all told.
+    public mutating func setJot(_ isHeld: Bool) -> Bool {
+        isHeldByJot = isHeld
         return self.isHeld
     }
 

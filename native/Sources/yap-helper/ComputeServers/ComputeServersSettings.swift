@@ -186,7 +186,7 @@ struct PrivacyLockSettingsSection: View {
                 set: { on in store.updateConfig { $0.computeServersWhileLocked = on } }
             )) {
                 Text("Allow Linux servers while locked")
-                Text("For the titles and briefs of meetings. Off, this Mac writes them itself. If Yap can’t read its settings, this is off.")
+                Text("For the titles and briefs of meetings. Off, this Mac writes them itself. If alo can’t read its settings, this is off.")
             }
         } header: {
             Text("Privacy Lock")

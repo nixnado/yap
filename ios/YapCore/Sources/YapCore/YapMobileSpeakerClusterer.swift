@@ -723,9 +723,11 @@ public extension YapSharedStore {
     /// theirs. Returns how many turns were changed.
     @discardableResult
     func renameSpeaker(inMeetingID id: String, from old: String, to new: String) -> Int {
-        guard let session = YapMeetingLibrary.sessionID(fromLocalID: id) else { return 0 }
+        guard !loadPrivacyLockEnabled(), !isPrivacyLockOnOrUnknown,
+              let session = YapMeetingLibrary.sessionID(fromLocalID: id) else { return 0 }
         let result = YapMeetingSpeakers.renaming(loadTurns(), inSession: session, from: old, to: new)
-        if result.changed > 0 { saveTurns(result.turns) }
+        guard result.changed > 0, !loadPrivacyLockEnabled(), !isPrivacyLockOnOrUnknown else { return 0 }
+        saveTurns(result.turns)
         return result.changed
     }
 

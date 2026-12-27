@@ -3,7 +3,8 @@ import SwiftUI
 
 // MARK: - The Activity list
 
-/// A day as places and what was worked on there. A list and not a contact sheet: a span is one line.
+/// A day as places and what was worked on there. Sections are collapsed by default into one compact
+/// summary header so short app-switch spans never flood the list; clicking expands a section.
 struct AmbientTraceList: View {
     let sections: [AmbientTraceSection]
     let lockedCount: Int
@@ -14,37 +15,98 @@ struct AmbientTraceList: View {
     let onUnlock: () -> Void
 
     @Environment(\.colorScheme) private var scheme
+    @State private var expandedSections: Set<String> = []
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             if lockedCount > 0 { locked }
             ForEach(sections) { section in
+                let isExpanded = Self.isSectionExpanded(section, expanded: expandedSections, openID: openID)
                 VStack(alignment: .leading, spacing: 1) {
-                    if let stay = section.stay { header(stay) } else { hairline.padding(.vertical, 6) }
-                    ForEach(section.rows) { event in
-                        AmbientTraceRow(event: event, selected: openID == event.id) { onOpen(event) }
-                            .id("t-\(event.id)")
+                    sectionHeader(section, isExpanded: isExpanded)
+                    if isExpanded {
+                        ForEach(section.rows) { event in
+                            AmbientTraceRow(event: event, selected: openID == event.id) { onOpen(event) }
+                                .id("t-\(event.id)")
+                        }
                     }
                 }
-                .padding(.bottom, 12)
+                .padding(.bottom, isExpanded ? 12 : 4)
             }
         }
+        .onChange(of: sections.map(\.id)) { _, ids in
+            let valid = Set(ids)
+            expandedSections = expandedSections.intersection(valid)
+        }
+        .onChange(of: lockedCount) { _, locked in
+            if locked > 0 { expandedSections.removeAll() }
+        }
+    }
+
+    static func isSectionExpanded(_ section: AmbientTraceSection, expanded: Set<String>, openID: String?) -> Bool {
+        if expanded.contains(section.id) { return true }
+        if let openID, section.rows.contains(where: { $0.id == openID }) { return true }
+        return false
+    }
+
+    static func summary(for rows: [AmbientTraceEvent]) -> String {
+        let count = rows.count
+        let countText = "\(count) span\(count == 1 ? "" : "s")"
+        let seconds = rows.reduce(0.0) { total, event in
+            guard event.kind == .work, let end = event.end else { return total }
+            return total + max(0, end - event.start)
+        }
+        if seconds > 0 {
+            return "\(countText) · \(AmbientTraceCoalescer.duration(seconds))"
+        }
+        return countText
     }
 
     private var hairline: some View { Rectangle().fill(Surface.faintHairline(scheme)).frame(height: 1) }
 
-    private func header(_ stay: AmbientTraceStay) -> some View {
-        HStack(spacing: 7) {
-            Image(systemName: "mappin.and.ellipse").font(.system(size: 10)).foregroundStyle(.tertiary)
-            Text(stay.label).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.primary.opacity(0.85)).lineLimit(1)
-            Text(Self.hours(stay))
-                .onOneLine()
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(.secondary)
-            hairline
+    private func sectionHeader(_ section: AmbientTraceSection, isExpanded: Bool) -> some View {
+        let summaryText = Self.summary(for: section.rows)
+        let title = section.stay?.label ?? "Activity"
+        return Button {
+            withAnimation(.easeInOut(duration: 0.18)) {
+                if expandedSections.contains(section.id) {
+                    expandedSections.remove(section.id)
+                } else {
+                    expandedSections.insert(section.id)
+                }
+            }
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 11)
+                if section.stay != nil {
+                    Image(systemName: "mappin.and.ellipse").font(.system(size: 10)).foregroundStyle(.tertiary)
+                }
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(.primary.opacity(0.85))
+                    .lineLimit(1)
+                if let stay = section.stay {
+                    Text(Self.hours(stay))
+                        .onOneLine()
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                hairline
+                Text(summaryText)
+                    .onOneLine()
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            .frame(height: 28)
+            .contentShape(Rectangle())
         }
-        .frame(height: 24)
+        .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title), \(summaryText)")
+        .accessibilityHint(isExpanded ? "Collapse activity section" : "Expand activity section")
         .accessibilityAddTraits(.isHeader)
     }
 

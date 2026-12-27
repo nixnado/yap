@@ -2,6 +2,7 @@ import Combine
 import SwiftUI
 import UIKit
 import YapCore
+import YapVision
 
 /// What the viewer asks of the controller that shows it.
 @MainActor
@@ -12,11 +13,13 @@ protocol YapMediaViewerHost: AnyObject {
     func pagesChanged()
     func privacyLockChanged(isLocked: Bool)
     func redactingChanged()
+    func liftingChanged()
     /// Up or down with what is known about the moment. `isAtWords` when it was asked for from the
     /// words over the picture.
     func setInspector(open: Bool, isAtWords: Bool)
     func share(_ moments: [YapVisualMoment], original: Bool)
     func showLiftedStickers(_ lifted: YapLiftedSticker)
+    func showCard(of moment: YapVisualMoment, as kind: YapPhotoCardKind)
     func close()
 }
 
@@ -56,6 +59,10 @@ final class YapMediaViewerModel: ObservableObject {
     @Published private(set) var captioningID: UUID?
     @Published private(set) var captionPartial = ""
     @Published private(set) var isLiftingSticker = false
+    /// The photo, while what to lift out of it is being chosen.
+    @Published private(set) var lift: YapLiftSession? {
+        didSet { if (lift == nil) != (oldValue == nil) { host?.liftingChanged() } }
+    }
     /// The photo without blocks, while they are being placed.
     @Published private(set) var redacting: UIImage? {
         didSet {
@@ -65,12 +72,25 @@ final class YapMediaViewerModel: ObservableObject {
         }
     }
 
+    /// The same for a clip: the page its covers are chosen on.
+    @Published private(set) var covering: YapClipCoverSession? {
+        didSet {
+            guard covering !== oldValue else { return }
+            oldValue?.end()
+            if covering == nil { endHoldForBlocks() }
+            host?.redactingChanged()
+        }
+    }
+    /// One of the two is up.
+    var isPlacingBlocks: Bool { redacting != nil || covering != nil }
+
     private var moments: [UUID: YapVisualMoment] = [:]
     private var index: [UUID: Int] = [:]
     /// The photo that goes nowhere for as long as blocks are placed on it.
     private var heldForBlocks: UUID?
     private var settling: Task<Void, Never>?
-    private var lifting: Task<Void, Never>?
+    private var opening: Task<Void, Never>?
+    private var saving: Task<YapStickerLift.Kept, Error>?
     private var subscriptions = Set<AnyCancellable>()
     private var isClosed = false
     private var hasBegun = false
@@ -237,6 +257,7 @@ final class YapMediaViewerModel: ObservableObject {
         access = next
         // Yap left the screen while blocks were being moved: the photo without them goes.
         if redacting != nil, moment?.isRedacted == true, !next.open.contains(currentID) { redacting = nil }
+        if covering != nil, moment?.isRedacted == true, !next.open.contains(currentID) { covering = nil }
         if !isOpen { evict() } else if !wasOpen { settle() }
         host?.pagesChanged()
     }
@@ -282,9 +303,12 @@ final class YapMediaViewerModel: ObservableObject {
     }
 
     private func letGoOfSticker() {
-        lifting?.cancel()
-        lifting = nil
+        opening?.cancel()
+        opening = nil
+        saving?.cancel()
+        saving = nil
         isLiftingSticker = false
+        if lift != nil { lift = nil }
     }
 
     private func letGoOfWords() {
@@ -294,6 +318,7 @@ final class YapMediaViewerModel: ObservableObject {
         selection = ""
         isPeeking = false
         if redacting != nil { redacting = nil }
+        if covering != nil { covering = nil }
     }
 
     /// Reads the moment once the pager has rested on it for a moment. A flick through ten of them
@@ -402,7 +427,7 @@ final class YapMediaViewerModel: ObservableObject {
 
     /// The line over the picture.
     var pill: YapMomentContextPill? {
-        guard redacting == nil, !isInspectorOpen else { return nil }
+        guard !isPlacingBlocks, lift == nil, !isInspectorOpen else { return nil }
         return YapMomentContextPill.make(
             transcript: transcript, caption: words.caption,
             clipSeconds: moment?.isVideo == true && clip.momentID == currentID ? clip.time : nil,
@@ -441,7 +466,7 @@ final class YapMediaViewerModel: ObservableObject {
     }
 
     func openInspector(atWords: Bool = false) {
-        guard !isPrivacyLocked, moment != nil, redacting == nil else { return }
+        guard !isPrivacyLocked, moment != nil, !isPlacingBlocks, lift == nil else { return }
         host?.setInspector(open: true, isAtWords: atWords)
     }
 
@@ -597,6 +622,60 @@ final class YapMediaViewerModel: ObservableObject {
         if moment?.isLocked == false { visual.closeLockedMoment(currentID) }
     }
 
+    /// "Cover It": the page for a clip, on the clip as it was before any cover. Seeing that again takes
+    /// Face ID, and it goes nowhere meanwhile, as with blocks.
+    ///
+    /// - Parameter faces: those "Cover N Faces" was tapped for. They are covered at once.
+    func startCovering(_ moment: YapVisualMoment, faces: [YapVideoRedactionTarget] = []) {
+        guard heldForBlocks == nil, mayAct, moment.isVideo, moment.id == currentID else { return }
+        heldForBlocks = moment.id
+        visual.beginEditing(moment.id)
+        clip.pause()
+        Task {
+            var isPlacing = false
+            defer { if !isPlacing { endHoldForBlocks() } }
+            if moment.isRedacted {
+                guard await visual.openLocked(moment, reason: "Show the clip without its covers.") else { return }
+            }
+            guard let gate = visual.coverGate(), let copy = await visual.clipForCovers(of: moment) else { return }
+            let pictures = try? await YapClipPictures(movieAt: copy.url)
+            // As it is now, as in `startRedacting`.
+            guard let pictures, gate.isOpen, mayAct, currentID == moment.id, let current = visual.moment(moment.id),
+                  current.imageFilename == moment.imageFilename, visual.access.allowsOriginal(of: current) else {
+                copy.remove()
+                if mayAct, currentID == moment.id { say("That clip couldn't be opened") }
+                return
+            }
+            host?.setInspector(open: false, isAtWords: false)
+            clip.pause()
+            isPlacing = true
+            covering = YapClipCoverSession(moment: current, clip: copy, gate: gate, pictures: pictures, faces: faces) { [weak self] session, plan in
+                await self?.saveCovers(session, plan) ?? false
+            }
+        }
+    }
+
+    private func saveCovers(_ session: YapClipCoverSession, _ plan: YapVideoRedactionPlan) async -> Bool {
+        guard mayAct, covering === session else { return false }
+        let isMade = await visual.redact(
+            clip: session.moment, with: session.recipe, followed: (session.clipURL, session.clipGate, plan)
+        ) { [weak session] part in
+            Task { @MainActor in session?.progressed(.making(part)) }
+        }
+        guard isMade else { return false }
+        covering = nil
+        evict()
+        settle()
+        host?.pagesChanged()
+        say(YapVideoRedactionPlan.blackoutNotice(seconds: plan.blackoutSeconds).map { "Covered · \($0)" } ?? "Covered")
+        return true
+    }
+
+    func endCovering() {
+        covering = nil
+        if moment?.isLocked == false { visual.closeLockedMoment(currentID) }
+    }
+
     private func endHoldForBlocks() {
         guard let id = heldForBlocks else { return }
         heldForBlocks = nil
@@ -605,9 +684,16 @@ final class YapMediaViewerModel: ObservableObject {
 
     func restoreOriginal(_ moment: YapVisualMoment) {
         Task {
-            guard await visual.openLocked(moment, reason: "Show the photo without its blocks."), !visual.isLockedNow() else { return }
-            say(visual.removeRedaction(moment) ? "Blocks removed" : "The blocks couldn't be removed")
+            guard await visual.openLocked(moment, reason: moment.isVideo ? "Show the clip without its covers." : "Show the photo without its blocks."), !visual.isLockedNow() else { return }
+            let what = moment.isVideo ? "covers" : "blocks"
+            say(visual.removeRedaction(moment) ? "\(what.capitalized) removed" : "The \(what) couldn't be removed")
         }
+    }
+
+    func makeCard(_ kind: YapPhotoCardKind) {
+        guard mayAct, let moment, YapPostcardComposer.isOffered(for: moment) else { return }
+        clip.pause()
+        host?.showCard(of: moment, as: kind)
     }
 
     func openLiftedStickers() {
@@ -615,39 +701,61 @@ final class YapMediaViewerModel: ObservableObject {
         host?.showLiftedStickers(YapLiftedSticker())
     }
 
+    /// The page to tap what is to be lifted. Nothing is kept until Lift Sticker is tapped there.
     func liftSticker(_ moment: YapVisualMoment) {
-        guard mayAct, !visual.isLockedNow(),
-              YapStickerLift.isOffered(for: moment, isPrivacyLocked: isPrivacyLocked),
-              lifting == nil else { return }
+        guard mayAct, YapStickerLift.isOffered(for: moment, isPrivacyLocked: isPrivacyLocked),
+              opening == nil, lift == nil else { return }
         YapHaptics.light()
-        say("Lifting…")
         let store = visual.store
         let caption = words.caption
         let unlocked = store.confirmedUnlockedGeneration
         isLiftingSticker = true
-        lifting = Task { [weak self] in
-            defer {
-                self?.lifting = nil
-                self?.isLiftingSticker = false
-            }
-            guard let self,
-                  let pair = await self.picture(of: moment),
-                  let cgImage = (pair.graded ?? pair.original).cgImage else { return }
-            do {
-                let sticker = try await YapStickerCutoutService.lift(cgImage, caption: caption, store: store) {
-                    unlocked == nil || store.confirmedUnlockedGeneration != unlocked
-                }
-                guard !Task.isCancelled, self.mayAct, !self.visual.isLockedNow(), self.currentID == moment.id else { return }
-                self.notice = nil
-                YapHaptics.success()
-                self.host?.showLiftedStickers(YapLiftedSticker(newest: sticker.id, isOnKeyboard: sticker.isOnKeyboard))
-            } catch {
-                guard !Task.isCancelled, self.mayAct, !self.visual.isLockedNow(), self.currentID == moment.id else { return }
-                YapHaptics.warning()
-                self.say((error as? YapStickerLiftError ?? .notSaved).message)
+        opening = Task { [weak self] in
+            let pair = await self?.picture(of: moment)
+            // Let go of since: there may be another by now.
+            guard !Task.isCancelled, let self else { return }
+            self.opening = nil
+            self.isLiftingSticker = false
+            guard let pair, self.mayAct, self.currentID == moment.id,
+                  let current = self.moment, current.imageFilename == moment.imageFilename,
+                  YapStickerLift.isOffered(for: current, isPrivacyLocked: self.isPrivacyLocked) else { return }
+            self.host?.setInspector(open: false, isAtWords: false)
+            self.selection = ""
+            self.lift = YapLiftSession(picture: pair.graded ?? pair.original, caption: caption) {
+                unlocked == nil || store.confirmedUnlockedGeneration != unlocked
             }
         }
     }
+
+    /// Keeps the object at `point`, or everything without one, and shows it. Returns what went wrong.
+    func saveSticker(from photo: YapLiftPhoto, at point: CGPoint?) async -> YapStickerLiftError? {
+        guard let lift, saving == nil else { return nil }
+        guard mayAct else { return .privacyLocked }
+        let store = visual.store
+        let work = Task {
+            try await YapStickerCutoutService.liftSticker(
+                from: photo, at: point, caption: lift.caption, store: store, isPrivacyLocked: lift.isPrivacyLocked
+            )
+        }
+        saving = work
+        let result = await work.result
+        // Cancelled, the page is gone, and there may be another.
+        guard !work.isCancelled else { return nil }
+        saving = nil
+        switch result {
+        case .success(let sticker):
+            guard mayAct else { return .privacyLocked }
+            endLifting()
+            YapHaptics.success()
+            host?.showLiftedStickers(YapLiftedSticker(newest: sticker.id, isOnKeyboard: sticker.isOnKeyboard))
+            return nil
+        case .failure(let error):
+            YapHaptics.warning()
+            return error as? YapStickerLiftError ?? .notSaved
+        }
+    }
+
+    func endLifting() { letGoOfSticker() }
 
     // MARK: Elsewhere
 
@@ -705,11 +813,13 @@ final class YapMomentSharer {
         guard sheet == nil, !visual.isLockedNow() else { return }
         dropCopies()
         staging?.cancel()
-        let store = visual.store, access = visual.access
-        let items = moments.map { moment in
-            (moment, original ? nil : moment.drawnLook(YapLookSwitches.shared.rules, words: visual.words(of: moment)))
-        }
+        let store = visual.store, access = visual.access, visual = visual
         staging = Task { [weak self] in
+            // Whose faces are in it is asked here, on its way out, and nowhere before.
+            guard let moments = await YapPhotoDoor.shared.ask(moments, from: presenter), !Task.isCancelled else { return }
+            let items = moments.map { moment in
+                (moment, original ? nil : moment.drawnLook(YapLookSwitches.shared.rules, words: visual.words(of: moment)))
+            }
             let copies = await Task.detached(priority: .userInitiated) {
                 items.compactMap { YapMomentExport.staged($0.0, in: $0.1, access: access, store: store) }
             }.value
@@ -721,6 +831,15 @@ final class YapMomentSharer {
             self.staged = copies
             self.present(copies.map(\.url), from: presenter)
         }
+    }
+
+    /// Hands over cards that were made for it (`YapCardSession`). They are deleted as the sheet goes, and
+    /// when it does not come up.
+    func share(cards copies: [YapStagedMoment], from presenter: UIViewController?) {
+        guard sheet == nil, !copies.isEmpty, !visual.isLockedNow(), let presenter else { return copies.forEach { $0.remove() } }
+        dropCopies()
+        staged = copies
+        present(copies.map(\.url), from: presenter)
     }
 
     private func present(_ urls: [URL], from presenter: UIViewController) {

@@ -89,7 +89,7 @@ public extension YapKeyboardVoicePhase {
         case .needsWake:
             return YapMicKeyAppearance(
                 symbolName: "arrow.up.forward.app.fill", emphasis: .attention,
-                accessibilityLabel: "Open Yap to wake the microphone"
+                accessibilityLabel: "Open alo to wake the microphone"
             )
         case .listening(let hold):
             return YapMicKeyAppearance(
@@ -343,7 +343,7 @@ public enum YapKeyboardWakeStage: Equatable, Sendable {
     ) -> YapKeyboardWakeStage {
         if isWarm { return .ready }
         if isStarting || (isBridgeOn && failureMessage == nil) { return .waking }
-        return .failed(failureMessage ?? "Yap couldn’t turn on the microphone.")
+        return .failed(failureMessage ?? "alo couldn’t turn on the microphone.")
     }
 
     public var title: String {

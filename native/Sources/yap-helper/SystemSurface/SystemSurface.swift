@@ -3,8 +3,8 @@ import Foundation
 
 /// Why an intent did nothing. Shortcuts shows the sentence, and it says nothing of any meeting.
 enum SystemSurfaceRefusal: String, Error, Equatable, CustomLocalizedStringResourceConvertible {
-    case notReady = "Yap is still starting. Try again in a moment."
-    case yapIsOff = "Yap is switched off."
+    case notReady = "alo is still starting. Try again in a moment."
+    case yapIsOff = "alo is switched off."
     case macLocked = "This Mac is locked."
     case privacyLocked = "Privacy Lock is on."
     case vaultLocked = "The Ambient Vault is on."
@@ -15,8 +15,8 @@ enum SystemSurfaceRefusal: String, Error, Equatable, CustomLocalizedStringResour
     case empty = "There is no text."
     case tooLong = "That is too much text."
     case noAnswer = "The model on this Mac gave no answer."
-    case notAllowed = "Yap cannot use that file."
-    case busy = "Yap is already transcribing a file."
+    case notAllowed = "alo cannot use that file."
+    case busy = "alo is already transcribing a file."
     case noSpeech = "There is no speech in that file."
     case notTranscribed = "That file could not be transcribed."
 

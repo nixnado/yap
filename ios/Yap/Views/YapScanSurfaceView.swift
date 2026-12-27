@@ -145,14 +145,14 @@ struct YapScanSurfaceView: View {
                 YapDataScanner(scan: scan)
             case .denied:
                 unavailable(
-                    "Camera Access Is Off", "Allow the camera for Yap in Settings to read text and codes.", "camera.badge.ellipsis"
+                    "Camera Access Is Off", "Allow the camera for alo in Settings to read text and codes.", "camera.badge.ellipsis"
                 )
             case .unsupported:
                 #if DEBUG && targetEnvironment(simulator)
                 YapScanSamples(scan: scan)
                 #else
                 unavailable(
-                    "Scan Isn't Available", "This iPhone can't read text live. Take a photo instead, and Yap reads the text in it.",
+                    "Scan Isn't Available", "This iPhone can't read text live. Take a photo instead, and alo reads the text in it.",
                     "text.viewfinder"
                 )
                 #endif

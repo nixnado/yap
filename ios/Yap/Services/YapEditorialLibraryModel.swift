@@ -21,6 +21,12 @@ final class YapEditorialLibraryModel: ObservableObject {
     /// The covers composed for days that have no painted one and no photo, by `yyyy-MM-dd`.
     @Published private(set) var dayCovers: [String: YapMeetingCover] = [:]
 
+    /// The words of meetings that somebody shared.
+    nonisolated static let keptMeetings = YapKeptMeetings(
+        directory: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent(YapKeptMeetings.directoryName, isDirectory: true),
+        isLocked: { !YapSharedStore.shared.isPrivacyLockConfirmedOff() })
+
     /// Search by meaning, for both tabs. It has what they list, and nothing under Privacy Lock.
     private let semantics = YapSemanticSearchModel.shared
     private var subscriptions = Set<AnyCancellable>()
@@ -61,7 +67,15 @@ final class YapEditorialLibraryModel: ObservableObject {
             .map { $0.filter { $0.meetingId != nil } }
             .removeDuplicates()
 
-        Publishers.CombineLatest4(app.$meetings, app.$turns, app.$meetingAnnotations, privacyLock)
+        // Words of a meeting that is gone, if Yap was ended between the two.
+        let listed = app.meetings
+        Task.detached(priority: .utility) { Self.keptMeetings.sweep(keeping: listed) }
+        // Read again when a meeting comes or goes, and gone under the lock.
+        let kept = app.$meetings.map { $0.filter { $0.sharedBy != nil } }.removeDuplicates { $0.map(\.id) == $1.map(\.id) }
+            .combineLatest(privacyLock)
+            .map { meetings, isLocked in isLocked ? [] : Self.keptMeetings.turns(of: meetings) }
+        let turns = app.$turns.combineLatest(kept).map { own, shared in shared.isEmpty ? own : own + shared }
+        Publishers.CombineLatest4(app.$meetings, turns, app.$meetingAnnotations, privacyLock)
             .combineLatest(app.vibes.$snapshot.map(\.meetings).removeDuplicates(), app.$sampleMacMeetings, recording)
             .combineLatest(meetingPhotos)
             .sink { [weak self] sources, photos in
@@ -133,8 +147,20 @@ final class YapEditorialLibraryModel: ObservableObject {
             .sink { [weak self] next in self?.updateAmbient { $0.update(gaps: next) } }
             .store(in: &subscriptions)
 
+        app.watch.$days.combineLatest(privacyLock)
+            .map { YapAmbientTimeline.watchByDay($0, isPrivacyLocked: $1) }
+            .removeDuplicates()
+            .sink { [weak self] next in self?.updateAmbient { $0.update(watch: next) } }
+            .store(in: &subscriptions)
+
         // A moment is found by what it is tagged with too.
+        // A photo is found by what was said while the camera was open.
+        let visual = YapVisualCaptureService.shared
+        let said = visual.$moments.combineLatest(visual.$cameraSessions).map { moments, sessions in
+            YapCameraSessionGrouping.tags(moments, words: sessions.compactMapValues { $0.isLocked ? nil : $0.group.captions.map(\.text) })
+        }.removeDuplicates()
         YapShelfTaggerService.shared.$shelf.map { shelf in shelf.records.mapValues(\.tags.words) }
+            .combineLatest(said) { $0.merging($1) { $0 + $1 } }
             .combineLatest(privacyLock)
             .map { $1 ? [:] : $0 }
             .removeDuplicates()

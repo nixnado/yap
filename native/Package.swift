@@ -4,11 +4,18 @@ import PackageDescription
 var appSettings: [SwiftSetting] = [.swiftLanguageMode(.v5)]
 // Set by scripts/build-native.mjs and by nothing else: has the compiler also write down the constants
 // that Metadata.appintents is made from.
-if let values = Context.environment["YAP_CONST_VALUES"], let protocols = Context.environment["YAP_CONST_PROTOCOLS"] {
-    appSettings.append(.unsafeFlags([
-        "-emit-const-values-path", values,
-        "-Xfrontend", "-const-gather-protocols-file", "-Xfrontend", protocols,
-    ]))
+if let protocols = Context.environment["YAP_CONST_PROTOCOLS"] {
+    if let values = Context.environment["YAP_CONST_VALUES"] {
+        appSettings.append(.unsafeFlags([
+            "-emit-const-values-path", values,
+            "-Xfrontend", "-const-gather-protocols-file", "-Xfrontend", protocols,
+        ]))
+    } else {
+        appSettings.append(.unsafeFlags([
+            "-emit-const-values",
+            "-Xfrontend", "-const-gather-protocols-file", "-Xfrontend", protocols,
+        ]))
+    }
 }
 
 let package = Package(
@@ -20,9 +27,15 @@ let package = Package(
     targets: [
         // Objective-C, for the one thing Swift cannot do: catch an NSException. Linked into yap-helper.
         .target(name: "YapObjCBridge"),
+        // Turns a watch's Speex into sound. The iPhone's copy, and WatchDeskTests compares the two.
+        .target(
+            name: "CSpeexDecoder",
+            exclude: ["README.md", "COPYING"],
+            cSettings: [.define("EXPORT", to: ""), .headerSearchPath("."), .headerSearchPath("libspeex")]
+        ),
         .executableTarget(
             name: "yap-helper",
-            dependencies: ["YapObjCBridge", .product(name: "FluidAudio", package: "FluidAudio")],
+            dependencies: ["YapObjCBridge", "CSpeexDecoder", .product(name: "FluidAudio", package: "FluidAudio")],
             swiftSettings: appSettings
         ),
         .testTarget(

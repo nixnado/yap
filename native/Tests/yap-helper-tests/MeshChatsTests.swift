@@ -44,17 +44,18 @@ final class MeshChatsTests: XCTestCase {
         gate.watch { [weak yapper] in yapper?.setLocked($0) }
         addTeardownBlock { defaults.removePersistentDomain(forName: name) }
         let desk = MeshDesk(
-            gate: gate, yapper: yapper, folder: MeshFolder(directory: folder()), secrets: YapperMemorySecrets(),
+            gate: gate, yapper: yapper, folder: MeshFolder(directory: folder()),
+            makimaFolder: MeshFolder(directory: folder()), secrets: YapperMemorySecrets(),
             transport: YapMeshLoopbackTransport(room: room), defaults: defaults, ghostFile: folder().appendingPathComponent("ghost.json"),
             isMuted: { mute.isOn })
-        XCTAssertFalse(desk.isTabShown, "nobody has looked yet")
+        XCTAssertFalse(desk.hasIdentity, "nobody has looked yet")
         yapper.setLocked(false)
         yapper.reload()
         desk.setGhost(GhostState())
         let chats = ChatsModel(desk: desk), keys = try maya.keys(), me = yapper.snapshot.card!
         let phone = YapMeshEngine(
             gate: YapMeshGate { false }, folder: MeshFolder(directory: folder()), secrets: YapperMemorySecrets(),
-            transport: YapMeshLoopbackTransport(room: room), app: "iPhone", people: { YapMeshPeople(keys: keys, contacts: [me]) },
+            transport: YapMeshLoopbackTransport(room: room), app: "iPhone", people: { YapMeshPeople(keys: keys, contacts: [me], met: []) },
             conditions: { YapMeshConditions(isPrivacyLocked: false, visibility: YapperVisibility(), isGhostModeOn: false, isNearbyOn: true) })
         addTeardownBlock { @MainActor in
             desk.stop()
@@ -79,10 +80,9 @@ final class MeshChatsTests: XCTestCase {
 
     func testTheTabIsThereOnceThereIsAYapperIDAndNothingIsOpenedBeforeSomebodyComes() async throws {
         let mac = try await mac()
-        await eventually("the tab") { mac.desk.isTabShown }
+        await eventually("chats with people") { mac.desk.hasIdentity }
         XCTAssertEqual(mac.desk.holdings, nothing)
-        XCTAssertEqual(AppStore.Tab.primary(hasChats: true).map(\.rawValue), ["Home", "Vibes", "Chats", "People", "History", "Settings"])
-        XCTAssertFalse(AppStore.Tab.primary(hasChats: false).contains(.chats))
+        XCTAssertEqual(AppStore.Tab.primary.map(\.rawValue), ["Home", "Vibes", "Chats", "People", "History", "Settings"])
         mac.chats.setShown(true)
         await eventually("open") { mac.desk.holdings.isOpen }
         XCTAssertFalse(mac.desk.holdings.isRunning, "and nobody is told that this Mac is here")
@@ -90,7 +90,7 @@ final class MeshChatsTests: XCTestCase {
         await eventually("linked") { !mac.desk.status.linked.isEmpty }
         // Under the lock the tab stays.
         mac.gate.setScreenLocked(true)
-        XCTAssertTrue(mac.desk.isTabShown)
+        XCTAssertTrue(mac.desk.hasIdentity)
     }
 
     func testPrivacyMuteTheVaultAndTheScreenLockEachEmptyItInTheSameTurn() async throws {
@@ -136,6 +136,150 @@ final class MeshChatsTests: XCTestCase {
             }
             await eventually("what waited") { mac.desk.conversations.first?.lastMessage?.body == .text("while shut") }
         }
+    }
+
+    /// Makima is held to the same three locks, is there without a Yapper ID, and nothing said to her is on the mesh.
+    func testMakimaIsAChatHeldToTheSameLocks() async throws {
+        let mac = try await mac(), makima = mac.desk.makima
+        let line = YapMakimaSource(kind: .ambient, session: "s", item: "1", speaker: "Maya", text: "The van is booked for Friday.", at: Date())
+        makima.means = YapMakimaMeans(known: { ["Maya"] }, gather: { _ in ([line], [:]) }, writers: [])
+        mac.chats.setShown(true)
+        await eventually("read") { makima.hasLoaded }
+        mac.chats.showMakima()
+        let thread = try XCTUnwrap(mac.chats.thread)
+        thread.draft = "What did Maya say about the van?"
+        thread.sendText()
+        await eventually("answered") { thread.messages.count == 2 }
+        XCTAssertEqual(makima.turns.last?.sources, [line])
+        let theirs = try await mac.desk.engine.conversations()
+        XCTAssertEqual(theirs, [])
+        for way in 0..<3 {
+            switch way {
+            case 0:
+                mac.mute.set(true)
+                mac.desk.privacyChanged()
+            case 1: mac.gate.setVaultOn(true)
+            default: mac.gate.setScreenLocked(true)
+            }
+            XCTAssertEqual(makima.turns, [], "way \(way)")
+            XCTAssertEqual(thread.messages, [])
+            XCTAssertNil(mac.chats.thread)
+            makima.ask("Anything?")
+            XCTAssertEqual(makima.turns, [])
+            switch way {
+            case 0:
+                mac.mute.set(false)
+                mac.desk.privacyChanged()
+            case 1: mac.gate.setVaultOn(false)
+            default: mac.gate.setScreenLocked(false)
+            }
+            await eventually("back") { makima.turns.count == 2 }
+        }
+    }
+
+    /// Sealed by the Ambient Vault, deleted, or a picture that was deleted, covered or locked: an answer is not a way
+    /// to go on reading it.
+    func testWhatWasSealedOrDeletedLeavesHerAnswers() async throws {
+        let mac = try await mac(), makima = mac.desk.makima, index = MeetingSearchIndex(databaseURL: folder().appendingPathComponent("search.sqlite"))
+        defer { index.close() }
+        let tag = UUID().uuidString
+        func line(_ name: String, _ kind: YapMakimaSource.Kind = .ambient) -> YapMakimaSource {
+            YapMakimaSource(
+                kind: kind, session: kind == .visual ? nil : name + tag, item: (kind == .visual ? "p-" : "") + name + tag, speaker: "Maya",
+                text: "The van is booked for Friday.", at: Date())
+        }
+        let lines = [line("sealed"), line("alsoSealed"), line("deleted"), line("photo", .visual), line("kept")]
+        var next = 0
+        makima.means = YapMakimaMeans(known: { ["Maya"] }, gather: { _ in ([lines[next]], [:]) }, writers: [])
+        mac.chats.setShown(true)
+        await eventually("read") { makima.hasLoaded }
+        for place in lines.indices {
+            next = place
+            makima.ask("What did Maya say about the van?")
+            await eventually("answered") { !makima.isAnswering && makima.turns.count == 2 * place + 2 }
+        }
+        func left() -> [YapMakimaSource] { makima.turns.flatMap(\.sources) }
+        XCTAssertEqual(left(), lines)
+
+        var told: [String] = []
+        let watch = NotificationCenter.default.addObserver(forName: MeetingSearchIndex.didDelete, object: nil, queue: nil) { note in
+            if let id = note.object as? String, id.hasSuffix(tag) { told.append(id) }
+        }
+        defer { NotificationCenter.default.removeObserver(watch) }
+        // As the vault does it, and as deleting does.
+        index.remove(ids: ["sealed" + tag, "alsoSealed" + tag])
+        XCTAssertEqual(told.sorted(), ["alsoSealed" + tag, "sealed" + tag])
+        await eventually("both sealed ones") { left() == Array(lines[2...]) }
+        index.remove(id: "deleted" + tag)
+        XCTAssertEqual(told.count, 3, "said once")
+        await eventually("the deleted one") { left() == Array(lines[3...]) }
+        index.index.removeVisualsSync(ids: ["photo" + tag])
+        await eventually("the picture") { left() == [lines[4]] }
+        XCTAssertEqual(makima.turns.filter { $0.text == "What this was about can’t be shown any more." }.count, 4)
+
+        // The vault seals while the page is shut. What she said is gone when it opens.
+        mac.gate.setVaultOn(true)
+        index.remove(ids: ["kept" + tag])
+        mac.gate.setVaultOn(false)
+        await eventually("the last one") { makima.turns.count == 10 && left().isEmpty }
+    }
+
+    /// The same code as on the iPhone reads a question here: a word of asking with a letter wrong is no subject, and
+    /// her chat is never kept out of screenshots.
+    func testAQuestionTypedInAHurryIsUnderstoodAndHerChatCanBePhotographed() async throws {
+        let now = Date(timeIntervalSince1970: 1_798_113_600), day = Calendar.current.startOfDay(for: now)
+        let lines = [
+            YapMakimaSource(kind: .meeting, session: "m", item: "1", title: "Launch Review", speaker: "Maya Rao", text: "The budget is fourteen thousand.", at: day.addingTimeInterval(-50_000)),
+            YapMakimaSource(kind: .ambient, session: "a", item: "2", speaker: "Maya Rao", text: "The lens hood fits the old mount.", at: day.addingTimeInterval(-40_000)),
+        ]
+        for text in ["summerize yesterday", "sumarize what happened yesterday", "Summarize yesterday", "what hapened yestrday"] {
+            let question = YapMakimaQuestion(text, known: ["Maya Rao"], now: now)
+            XCTAssertFalse(question.namesASubject, text)
+            XCTAssertEqual(question.when?.phrase, "yesterday", text)
+            XCTAssertEqual(YapMakimaSearch.find(question, in: lines, limit: 20), lines, text)
+        }
+        XCTAssertTrue(YapMakimaQuestion("What about the summer yesterday?", known: [], now: now).namesASubject)
+        let mac = try await mac()
+        mac.chats.setShown(true)
+        mac.chats.showMakima()
+        let hers = try XCTUnwrap(mac.chats.thread)
+        XCTAssertTrue(hers.allowsScreenshots)
+        await eventually("read") { mac.desk.makima.hasLoaded }
+        XCTAssertTrue(hers.allowsScreenshots)
+        mac.chats.open(mac.maya.card.yapperID)
+        let theirs = try XCTUnwrap(mac.chats.thread)
+        XCTAssertFalse(theirs.allowsScreenshots, "with somebody else in it, a chat is kept out of them until both say otherwise")
+        // What her chat offers is what there is to answer from.
+        mac.desk.makima.means = YapMakimaMeans(known: { ["Maya Rao"] }, gather: { _ in ([lines[1]], [:]) }, writers: [])
+        let offered = await mac.desk.makima.suggestions()
+        XCTAssertNil(offered.note)
+        mac.desk.makima.means = YapMakimaMeans(known: { [] }, gather: { _ in ([], [:]) }, writers: [])
+        let nothing = await mac.desk.makima.suggestions()
+        XCTAssertEqual(nothing.asks, [])
+        XCTAssertEqual(nothing.note, YapMakimaSuggestions.nothingYet)
+        let older = await mac.desk.makima.suggestions(hasMore: true)
+        XCTAssertNil(older.note, "there is something, only not of this week")
+        mac.gate.setScreenLocked(true)
+        let locked = await mac.desk.makima.suggestions()
+        XCTAssertEqual(locked.asks, [])
+        XCTAssertNil(locked.note)
+    }
+
+    func testWhatSheMayDoOnThisMacIsWhatWasApproved() throws {
+        let hook = try MakimaTrigger(phrase: "morning focus", action: .app, value: "Calendar").hook(id: "focus")
+        var ran: [String] = []
+        let actions = MakimaChatActions(commands: { [hook] }, run: { one, _ in ran.append(one.id) }, engine: { nil })
+        XCTAssertNotNil(actions.command("morning focus"))
+        XCTAssertNil(actions.command("what about the morning focus group"))
+        XCTAssertNotNil(actions.act("morning focus"))
+        XCTAssertEqual(ran, ["focus"])
+        XCTAssertEqual(actions.act("open Safari")?.text, "Turn on Makima’s computer control in Settings and I can do that.")
+        // Anything with a consequence waits for a yes.
+        let gate = MakimaControlEngine(mode: { .assist }, sessionUnlocked: { true }, snapshotProvider: { nil }, executor: { _, _, _ in
+            XCTFail("nothing is done here")
+            return .init(ok: false, message: "", usedBackgroundAX: false, dispatchMs: 0)
+        })
+        XCTAssertEqual(MakimaChatActions(commands: { [] }, run: { _, _ in }, engine: { gate }).confirm(true).text, "That is no longer waiting. Ask again.")
     }
 
     func testWithoutKnowingPrivacyMuteItIsShut() async throws {
@@ -366,8 +510,10 @@ final class MeshChatsTests: XCTestCase {
         await eventually("the photo") { taken.drafts.count == 1 }
         XCTAssertEqual(taken.drafts[0]?.outgoing.width, 1_200)
         XCTAssertTrue(drop(NSItemProvider(object: words as NSURL)))
-        await eventually("no picture") { taken.drafts.count == 2 }
-        XCTAssertNil(taken.drafts[1])
+        await eventually("a file") { taken.drafts.count == 2 }
+        XCTAssertEqual(taken.drafts[1]?.outgoing.kind, .file)
+        XCTAssertEqual(taken.drafts[1]?.outgoing.name, "notes.txt")
+        ChatMedia.removeWaiting()
         let data = try picture(), browser = NSItemProvider()
         browser.registerDataRepresentation(forTypeIdentifier: "public.png", visibility: .all) { $0(data, nil); return nil }
         XCTAssertTrue(drop(browser))
@@ -388,6 +534,64 @@ final class MeshChatsTests: XCTestCase {
         XCTAssertEqual(taken.drafts.count, 3)
     }
 
+    /// Copied to be sent, and then the lock, Cancel, or a second one in its place.
+    func testNothingThatWasNotSentStaysOnTheDisk() async throws {
+        ChatMedia.removeWaiting()
+        let folder = folder(), words = folder.appendingPathComponent("notes.txt")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("a secret".utf8).write(to: words)
+        func waiting() throws -> [String] { try FileManager.default.contentsOfDirectory(atPath: ChatMedia.waitingFolder().path) }
+        func draft() throws -> ChatDraft { try XCTUnwrap(ChatMedia.file(at: words)) }
+        // Dropped, and locked while it was copied: asked for the third time, on the main thread, the lock is on.
+        final class Asked: @unchecked Sendable {
+            private let lock = NSLock()
+            private var count = 0
+            var isLocked: Bool { lock.withLock { count += 1; return count > 2 } }
+            var times: Int { lock.withLock { count } }
+        }
+        let asked = Asked()
+        XCTAssertTrue(ChatMedia.take([NSItemProvider(object: words as NSURL)], isLocked: { asked.isLocked }, done: { _ in XCTFail("given under the lock") }))
+        try await eventually("dropped again") { try asked.times >= 3 && waiting().isEmpty }
+
+        let mac = try await mac()
+        mac.desk.setNearby(true)
+        mac.chats.setShown(true)
+        await eventually("linked") { !mac.desk.status.linked.isEmpty }
+        mac.chats.open(mac.maya.card.yapperID)
+        let thread = try XCTUnwrap(mac.chats.thread)
+        // Cancel, as the sheet does it.
+        thread.preview(try draft())
+        XCTAssertEqual(try waiting().count, 1)
+        thread.sending = nil
+        XCTAssertEqual(try waiting(), [])
+        // Another one in its place.
+        thread.preview(try draft())
+        thread.preview(try draft())
+        XCTAssertEqual(try waiting().count, 1)
+        // Sent: it is there until it has gone, and arrives.
+        thread.confirm(try XCTUnwrap(thread.sending).outgoing)
+        try await eventually("on the iPhone") {
+            guard case .media(let media)? = try await mac.phone.messages(with: mac.me).last?.body else { return false }
+            return media.attachment.name == "notes.txt" && media.standing == .here
+        }
+        try await eventually("and gone from here") { try waiting().isEmpty }
+        // Privacy Mute goes on while the file is made, before anybody has been told.
+        let late = try draft(), sent = try draft()
+        mac.mute.set(true)
+        XCTAssertFalse(mac.desk.isLocked, "not told yet")
+        thread.preview(late)
+        XCTAssertNil(thread.sending)
+        thread.confirm(sent.outgoing)
+        XCTAssertEqual(try waiting(), [])
+        // And with one in front of the person.
+        mac.mute.set(false)
+        thread.preview(try draft())
+        mac.mute.set(true)
+        mac.desk.privacyChanged()
+        XCTAssertNil(thread.sending)
+        XCTAssertEqual(try waiting(), [])
+    }
+
     func testAChosenFileIsOnlyReadWhenItIsAPictureOfASensibleSize() throws {
         let folder = folder()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -400,6 +604,402 @@ final class MeshChatsTests: XCTestCase {
         XCTAssertNil(ChatMedia.photo(at: huge))
         XCTAssertNil(ChatMedia.photo(at: folder))
         XCTAssertNil(ChatMedia.photo(at: folder.appendingPathComponent("missing.png")))
+    }
+
+    // MARK: - Groups, files and meetings
+
+    private func meeting() -> YapMeshMeeting {
+        let start = Date(timeIntervalSince1970: 1_790_000_000)
+        return YapMeshMeeting(
+            title: "Trip Planning", startedAt: start, duration: 1_480, notes: "Lake road, not the highway. Leave at six.",
+            lines: [
+                .init(speaker: "You", text: "Shall we take the lake road?", time: start + 2, isMe: true),
+                .init(speaker: "Dev", text: "Only if we stop for the view.", time: start + 9, isMe: false)
+            ], stretches: [.init(start: start, offset: 0, duration: 1_480)])
+    }
+
+    func testAMeetingThatIsSharedIsKeptAsOneOfThisMacWithWhoItIsFrom() async throws {
+        let mac = try await mac(), root = folder(), scratch = folder()
+        mac.desk.setNearby(true)
+        await eventually("linked") { !mac.desk.status.linked.isEmpty }
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let sound = scratch.appendingPathComponent("sound.m4a"), heard = Data((0..<7_000_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        try heard.write(to: sound)
+        let id = try await mac.phone.send(meeting().named("Maya").outgoing(audio: sound, in: scratch), to: mac.me)
+        try await eventually("its words") { (try? await mac.desk.engine.head(of: id)) != nil }
+        func message() async throws -> YapMeshMessage {
+            let all = try await mac.desk.engine.messages(with: mac.maya.card)
+            return try XCTUnwrap(all.first { $0.id == id })
+        }
+        let keeper = MeshKeeper(desk: mac.desk, meetings: root)
+        // Before its sound is asked for: the words are enough.
+        let saved = try await keeper.saveMeeting(message(), from: "Maya Rao"), kept = root.appendingPathComponent(saved)
+        let doc = try XCTUnwrap(MeetingStore.loadTranscript(in: kept))
+        XCTAssertEqual(doc.sharedBy, "Maya Rao")
+        XCTAssertEqual(doc.title, "Trip Planning")
+        XCTAssertEqual(doc.segments.map(\.speakerLabel), ["Maya", "Dev"])
+        XCTAssertFalse(doc.speakers.contains(where: \.isYou), "this Mac's person was not there")
+        XCTAssertEqual(MeetingStore.loadNotes(in: kept), "Lake road, not the highway. Leave at six.")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: kept.appendingPathComponent("audio.m4a").path))
+        XCTAssertEqual(MeetingStore.listSessions(root: root).map(\.id), [saved])
+        try await mac.desk.engine.fetch(id)
+        try await eventually("its sound") {
+            if case .media(let media) = try await message().body { return media.standing == .here } else { return false }
+        }
+        let again = try await keeper.saveMeeting(message(), from: "Maya Rao")
+        XCTAssertEqual(again, saved)
+        XCTAssertEqual(try Data(contentsOf: kept.appendingPathComponent("audio.m4a")), heard)
+        // Not under the lock, and not what the sender does not let go of.
+        let last = try await message()
+        mac.gate.setScreenLocked(true)
+        do {
+            try await keeper.saveMeeting(last, from: "Maya Rao")
+            XCTFail("kept under the lock")
+        } catch { XCTAssertEqual(error as? YapMesh.Failure, .locked) }
+        mac.gate.setScreenLocked(false)
+        var lent = try meeting().outgoing(audio: nil, in: scratch)
+        lent.maySave = false
+        let other = try await mac.phone.send(lent, to: mac.me)
+        try await eventually("the other one") { try await mac.desk.engine.messages(with: mac.maya.card).contains { $0.id == other } }
+        let all = try await mac.desk.engine.messages(with: mac.maya.card), borrowed = try XCTUnwrap(all.first { $0.id == other })
+        XCTAssertNil(MeshKeeper.mayKeep(borrowed))
+        do {
+            try await keeper.saveMeeting(borrowed, from: "Maya Rao")
+            XCTFail("kept what was only lent")
+        } catch { XCTAssertTrue(error is MeshKeeper.Problem) }
+    }
+
+    /// The bubbles of a chat are drawn again for nothing but their messages. What was kept since is not in a message:
+    /// the card of a meeting listens for it, and says "In My Meetings" once it is.
+    func testTheCardOfAMeetingSaysThatItWasKept() async throws {
+        let mac = try await mac(), root = folder(), scratch = folder()
+        mac.chats.meetings = root
+        mac.desk.setNearby(true)
+        mac.chats.setShown(true)
+        await eventually("linked") { !mac.desk.status.linked.isEmpty }
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let id = try await mac.phone.send(meeting().named("Maya").outgoing(audio: nil, in: scratch), to: mac.me)
+        try await eventually("its words") { (try? await mac.desk.engine.head(of: id)) != nil }
+        mac.chats.open(mac.maya.card.yapperID)
+        let thread = try XCTUnwrap(mac.chats.thread)
+        await eventually("shown") { thread.messages.contains { $0.id == id } }
+        let message = try XCTUnwrap(thread.messages.first { $0.id == id })
+        XCTAssertNotNil(MeshKeeper.mayKeep(message))
+        // One bubble, as the list has it: the same for as long as its message is.
+        let size = CGSize(width: 420, height: 160)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .aqua)
+        let host = NSHostingView(rootView: ChatBubble(
+            message: message, name: "Maya Rao", isFirst: true, isLast: true, maxWidth: 380, tint: .orange,
+            doing: ChatBubbleDoing(thread: thread, model: mac.chats, player: mac.chats.player)).equatable().frame(width: size.width, height: size.height))
+        host.sizingOptions = []
+        host.frame = NSRect(origin: .zero, size: size)
+        window.contentView = host
+        func picture() async throws -> Data {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(nanoseconds: 700_000_000)
+            host.layoutSubtreeIfNeeded()
+            let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            return try XCTUnwrap(bitmap.tiffRepresentation)
+        }
+        let before = try await picture(), kept = mac.chats.keptRevision
+        let same = try await picture()
+        XCTAssertEqual(before, same, "it stands still while nothing is kept")
+        mac.chats.saveMeeting(message, from: "Maya Rao")
+        await eventually("kept") { mac.chats.keptRevision > kept }
+        XCTAssertEqual(MeetingStore.listSessions(root: root).count, 1)
+        XCTAssertEqual(thread.messages.first { $0.id == id }, message, "the message is what it was: nothing else draws the bubble again")
+        let after = try await picture()
+        XCTAssertNotEqual(after, before, "Save to My Meetings has become In My Meetings")
+        window.contentView = NSView()
+    }
+
+    // MARK: - The lock, before the chats have heard of it
+
+    /// Privacy Mute is asked where it is kept, on any thread, and the chats hear of it a turn later. In between,
+    /// nothing that was in the field goes, and nothing is put into it.
+    func testNothingIsSentOrPutBackUnderALockTheChatsHaveNotHeardOf() async throws {
+        let mac = try await mac()
+        mac.desk.setNearby(true)
+        mac.chats.setShown(true)
+        await eventually("linked") { !mac.desk.status.linked.isEmpty }
+        try await mac.phone.send("Are you coming tonight?", to: mac.me)
+        await eventually("listed") { mac.desk.conversations.count == 1 }
+        mac.chats.open(mac.maya.card.yapperID)
+        let thread = try XCTUnwrap(mac.chats.thread)
+        await eventually("shown") { thread.messages.count == 1 }
+        thread.draft = "Not under the lock"
+        mac.mute.set(true)
+        XCTAssertTrue(thread.isLockedNow)
+        XCTAssertFalse(mac.desk.isLocked, "nobody has told the desk yet")
+        thread.sendText()
+        XCTAssertEqual(thread.draft, "Not under the lock", "not taken out of the field to go")
+        XCTAssertNil(thread.problem)
+        // One that was not sent keeps its words to itself as well.
+        var failed = try XCTUnwrap(thread.messages.first)
+        failed.state = .notSent(.refused)
+        thread.draft = ""
+        thread.again(failed, name: "Maya Rao")
+        XCTAssertEqual(thread.draft, "")
+        XCTAssertNil(thread.toast)
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        let got = try await mac.phone.messages(with: mac.me)
+        XCTAssertEqual(got.count, 1, "nothing left this Mac")
+        XCTAssertEqual(thread.messages.count, 1)
+        // With the lock off again, both do what they are for.
+        mac.mute.set(false)
+        thread.again(failed, name: "Maya Rao")
+        XCTAssertEqual(thread.draft, "Are you coming tonight?", "back in the field, to go again")
+        XCTAssertEqual(thread.toast, YapMeshWords.detail(.notSent(.refused), name: "Maya Rao"))
+        // Not over words that somebody has begun to write, and nothing for one that went.
+        thread.draft = "Half a"
+        thread.again(failed, name: "Maya Rao")
+        XCTAssertEqual(thread.draft, "Half a")
+        failed.state = .read(at: Date())
+        thread.draft = ""
+        thread.again(failed, name: "Maya Rao")
+        XCTAssertEqual(thread.draft, "")
+        thread.draft = "On my way"
+        thread.sendText()
+        XCTAssertEqual(thread.draft, "")
+        await eventually("sent") { thread.messages.count == 2 }
+        try await eventually("there") { try await mac.phone.messages(with: mac.me).count == 2 }
+    }
+
+    func testAPhotoGoesIntoAmbientWithWhoItIsFrom() async throws {
+        let mac = try await mac()
+        mac.desk.setNearby(true)
+        await eventually("linked") { !mac.desk.status.linked.isEmpty }
+        var photo = try XCTUnwrap(ChatMedia.photo(picture())).outgoing
+        (photo.caption, photo.maySave) = ("Our spot", true)
+        let id = try await mac.phone.send(photo, to: mac.me)
+        try await eventually("here") {
+            if case .media(let media)? = try await mac.desk.engine.messages(with: mac.maya.card).first?.body { return media.standing == .here } else { return false }
+        }
+        let all = try await mac.desk.engine.messages(with: mac.maya.card), message = try XCTUnwrap(all.first { $0.id == id })
+        // As a photo of a paired iPhone comes in, into a folder of the test's own.
+        let store = PhoneSyncMediaStore(), root = folder()
+        store.environment = {
+            var environment = PhoneSyncMediaEnvironment()
+            environment.root = root
+            environment.ambientVaultLocked = false
+            return environment
+        }
+        let device = PhoneSyncDevice(deviceId: "chats", deviceName: "Chats", tokenHash: "", pairedAt: 0)
+        let keeper = MeshKeeper(desk: mac.desk, meetings: folder(), takePhoto: { body in
+            let answer = await store.respond(to: PhoneSyncHTTPRequest(method: "POST", path: "/v1/media", body: body), device: device, now: Date())
+            return (try? JSONDecoder().decode(PhoneSyncMediaResponse.self, from: answer.body))?.saved == true
+        })
+        try await keeper.addToAmbient(message, from: "Maya Rao")
+        try await keeper.addToAmbient(message, from: "Maya Rao")
+        let records = PhoneSyncMediaFiles.dayFolders(in: root).flatMap { day -> [PhoneSyncMediaRecord] in
+            let directory = root.appendingPathComponent(day)
+            return ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []).filter { $0.hasSuffix(".json") }
+                .compactMap { PhoneSyncMediaFiles.record(inSidecar: $0, of: directory) }
+        }
+        XCTAssertEqual(records.map(\.caption), ["From Maya Rao · Our spot"], "twice is once")
+    }
+
+    func testSavingAFileLandsDirectlyInDownloadsWithCollisionSafetyAndPrivacyLock() async throws {
+        let mac = try await mac(), downloads = folder(), scratch = folder()
+        mac.chats.downloads = downloads
+        mac.desk.setNearby(true)
+        mac.chats.setShown(true)
+        await eventually("linked") { !mac.desk.status.linked.isEmpty }
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        let payload = Data("alo-logo-assets-zip-bytes".utf8)
+        let source = scratch.appendingPathComponent("ALO-Logo-Assets.zip")
+        try payload.write(to: source)
+        var outgoing = YapMeshOutgoing(kind: .file, file: Data(), mime: "application/zip", source: .library, time: Date())
+        outgoing.url = source
+        outgoing.name = "ALO-Logo-Assets.zip"
+        outgoing.maySave = true
+        let id = try await mac.phone.send(outgoing, to: mac.me)
+        try await eventually("file arrived") {
+            if case .media(let media)? = try await mac.desk.engine.messages(with: mac.maya.card).first(where: { $0.id == id })?.body {
+                return media.standing == .here
+            }
+            return false
+        }
+        let fetchedMessages = try await mac.desk.engine.messages(with: mac.maya.card)
+        let message = try XCTUnwrap(fetchedMessages.first { $0.id == id })
+        // Clicking the download icon marks it for automatic save on arrival; when standing becomes .here, it lands straight in Downloads.
+        let beforeRev = mac.chats.keptRevision
+        mac.chats.markSaveOnArrival(message)
+        mac.chats.finishArrivalIfRequested(message)
+        await eventually("auto-saved to Downloads") { mac.chats.keptRevision > beforeRev }
+        let firstURL = try XCTUnwrap(mac.chats.savedFile(for: message.id))
+        XCTAssertEqual(firstURL.lastPathComponent, "ALO-Logo-Assets.zip")
+        XCTAssertEqual(try Data(contentsOf: firstURL), payload)
+        // A second save never overwrites the first copy.
+        let keeper = MeshKeeper(desk: mac.desk, meetings: folder(), downloads: downloads)
+        let secondURL = try await keeper.saveToDownloads(message)
+        XCTAssertEqual(secondURL.lastPathComponent, "ALO-Logo-Assets 2.zip")
+        XCTAssertEqual(try Data(contentsOf: secondURL), payload)
+        // Fail-closed under Privacy Lock.
+        mac.gate.setScreenLocked(true)
+        XCTAssertNil(mac.chats.savedFile(for: message.id))
+        do {
+            _ = try await keeper.saveToDownloads(message)
+            XCTFail("saved under Privacy Lock")
+        } catch { XCTAssertEqual(error as? YapMesh.Failure, .locked) }
+        mac.gate.setScreenLocked(false)
+        // Never saves a view-only / lent file.
+        var lent = YapMeshOutgoing(kind: .file, file: Data(), mime: "application/zip", source: .library, time: Date())
+        lent.url = source
+        lent.name = "Lent.zip"
+        lent.maySave = false
+        let lentID = try await mac.phone.send(lent, to: mac.me)
+        try await eventually("lent arrived") {
+            try await mac.desk.engine.messages(with: mac.maya.card).contains { $0.id == lentID }
+        }
+        let lentMessages = try await mac.desk.engine.messages(with: mac.maya.card)
+        let lentMsg = try XCTUnwrap(lentMessages.first { $0.id == lentID })
+        do {
+            _ = try await keeper.saveToDownloads(lentMsg)
+            XCTFail("saved a lent file")
+        } catch { XCTAssertTrue(error is MeshKeeper.Problem) }
+    }
+
+    func testTheWindowOfAChatIsLeftOutOfScreenshotsUntilTheyAreAllowed() async throws {
+        let mac = try await mac()
+        mac.desk.setNearby(true)
+        await eventually("linked") { !mac.desk.status.linked.isEmpty }
+        try await mac.phone.send("one", to: mac.me)
+        await eventually("listed") { mac.desk.conversations.count == 1 }
+        let store = AppStore(config: Config(), state: DaemonState())
+        store.showOnboarding = false
+        store.mesh = mac.desk
+        store.chats = mac.chats
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
+        XCTAssertNotEqual(window.sharingType, .none)
+        // Next to invisible, and there: what the window server makes of it is what counts.
+        window.alphaValue = 0.01
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        func isLeftOut() -> Bool? {
+            let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(window.windowNumber)) as? [[String: Any]]
+            return (list?.first?[kCGWindowSharingState as String] as? Int).map { $0 == 0 }
+        }
+        let host = NSHostingView(rootView: ChatsView(store: store))
+        host.sizingOptions = []
+        window.contentView = host
+        func settles(_ isOut: Bool, _ what: String) async {
+            await eventually(what) {
+                host.layoutSubtreeIfNeeded()
+                return ChatShield.Windows.shared.isProtected(window) == isOut
+                    && isLeftOut() ?? isOut == (isOut || !ChatShield.Windows.canProtectAgain)
+            }
+        }
+        await settles(true, "the list")
+        mac.chats.open(mac.maya.card.yapperID)
+        mac.chats.showsInfo = true
+        await settles(true, "the chat")
+        let thread = try XCTUnwrap(mac.chats.thread)
+        thread.allowScreenshots(true)
+        await eventually("said") { thread.iAllowScreenshots }
+        XCTAssertFalse(thread.allowsScreenshots)
+        XCTAssertTrue(ChatShield.Windows.shared.isProtected(window), "one of the two is not enough")
+        try await mac.phone.allowScreenshots(true, in: .person(mac.me))
+        await settles(false, "allowed by both")
+        thread.allowScreenshots(false)
+        await settles(true, "off again")
+        window.contentView = NSView()
+        await settles(false, "another tab")
+    }
+
+    func testLeavingChatsTabRestoresScreenshotsOnMainWindowEvenOnMacOS27() async throws {
+        let mac = try await mac()
+        mac.desk.setNearby(true)
+        await eventually("linked") { !mac.desk.status.linked.isEmpty }
+        try await mac.phone.send("secret", to: mac.me)
+        await eventually("listed") { mac.desk.conversations.count == 1 }
+
+        let store = AppStore(config: Config(), state: DaemonState())
+        store.showOnboarding = false
+        store.mesh = mac.desk
+        store.chats = mac.chats
+
+        let controller = SettingsWindowController(store: store) { _ in }
+        controller.show(tab: .chats)
+        let firstWindow = try XCTUnwrap(controller.window)
+        firstWindow.alphaValue = 0.01
+        defer { controller.window?.close() }
+
+        await eventually("chats tab shields main window") {
+            guard let w = controller.window else { return false }
+            w.contentView?.layoutSubtreeIfNeeded()
+            return ChatShield.Windows.shared.isProtected(w) && w.sharingType == .none
+        }
+
+        // Switching to Settings must release the shield and (on macOS 27 where sharingType is sticky)
+        // swap in a fresh screenshottable window without requiring a manual layout flush.
+        store.selectedTab = .settings
+        await eventually("settings tab restores screenshottable window") {
+            guard let w = controller.window else { return false }
+            return !ChatShield.Windows.shared.isProtected(w) && w.sharingType != .none
+        }
+        let settingsWindow = try XCTUnwrap(controller.window)
+        settingsWindow.alphaValue = 0.01
+
+        // Returning to Chats must shield the refreshed window again.
+        store.selectedTab = .chats
+        await eventually("returning to chats re-shields window") {
+            guard let w = controller.window else { return false }
+            return ChatShield.Windows.shared.isProtected(w) && w.sharingType == .none
+        }
+    }
+
+    /// With `YAP_MESH_PNGS`: a group with a meeting, a file on its way and somebody's screenshot.
+    func testAGroupRenders() async throws {
+        let directory = ProcessInfo.processInfo.environment["YAP_MESH_PNGS"].map { URL(fileURLWithPath: $0) } ?? folder(), scratch = folder()
+        for one in [directory, scratch] { try FileManager.default.createDirectory(at: one, withIntermediateDirectories: true) }
+        let dev = try Person("Dev Patel", 1), mac = try await mac(others: [dev]), engine = mac.desk.engine
+        mac.desk.setNearby(true)
+        mac.chats.setShown(true)
+        await eventually("linked") { !mac.desk.status.linked.isEmpty }
+        let id = try await engine.makeGroup("Lake Trip", with: [mac.maya.card, dev.card]), group = YapMeshAddress.group(id)
+        try await eventually("in it") { try await mac.phone.conversations().contains { $0.id == id } }
+        try await mac.phone.joinGroup(id)
+        let question = try await engine.send("Who can bring the big tent?", to: group)
+        try await eventually("asked") { try await mac.phone.messages(in: group).contains { $0.id == question } }
+        try await mac.phone.send("Me. Here is how we split it all.", to: group, replyTo: question)
+        try await mac.phone.send(meeting().named("Maya").outgoing(audio: nil, in: scratch), to: group)
+        let map = scratch.appendingPathComponent("map.pdf")
+        try Data(repeating: 7, count: 48_000_000).write(to: map)
+        var file = YapMeshOutgoing(kind: .file, file: Data(), mime: "application/pdf", source: .library, time: Date())
+        (file.url, file.name, file.maySave) = (map, "Lake District Map.pdf", true)
+        let large = try await mac.phone.send(file, to: group)
+        try await eventually("the file") { try await engine.messages(in: group).contains { $0.id == large } }
+        try await engine.fetch(large)
+        try await eventually("stopped half way") {
+            guard case .media(let media)? = try await engine.messages(in: group).first(where: { $0.id == large })?.body else { return false }
+            if case .coming(let part) = media.standing, part > 0.2 { try await engine.pause(large) }
+            if case .paused = media.standing { return true } else { return media.standing == .here }
+        }
+        try await mac.phone.tellOfScreenshot(in: group)
+        await eventually("listed") { mac.desk.conversations.first?.group != nil }
+        mac.chats.open(YapMeshGroup.key(id))
+        let thread = try XCTUnwrap(mac.chats.thread)
+        await eventually("told") { thread.messages.last?.body == .event(.screenshotTaken) }
+        XCTAssertEqual(thread.messages.filter { $0.id == large }.map(\.authorName), ["Maya Rao"])
+        var state = DaemonState()
+        (state.accessibility, state.microphone, state.modelReady) = (true, "granted", true)
+        let store = AppStore(config: Config(), state: state)
+        store.showOnboarding = false
+        store.mesh = mac.desk
+        store.chats = mac.chats
+        store.selectedTab = .chats
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            for showsInfo in [false, true] {
+                mac.chats.showsInfo = showsInfo
+                try await save(MainWindowView(store: store), CGSize(width: 1_000, height: 760), appearance,
+                    directory.appendingPathComponent("mac-group-\(showsInfo ? "info" : "thread")-\(name).png"))
+            }
+        }
     }
 
     // MARK: - No way out
@@ -466,12 +1066,321 @@ final class MeshChatsTests: XCTestCase {
                     directory.appendingPathComponent("yap-mesh-pack2-mac-\(showsInfo ? "info" : "thread")-\(width)-\(name).png"))
             }
         }
+        if ProcessInfo.processInfo.environment["YAP_MESH_PNGS"] != nil { try await makimaPictures(mac, store, directory) }
         mac.chats.open(nil)
         try await save(MainWindowView(store: store), CGSize(width: 620, height: 640), .aqua, directory.appendingPathComponent("yap-mesh-pack2-mac-list-620-light.png"))
         mac.gate.setScreenLocked(true)
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             try await save(MainWindowView(store: store), CGSize(width: 900, height: 640), appearance, directory.appendingPathComponent("yap-mesh-pack2-mac-locked-900-\(name).png"))
         }
+    }
+
+    /// What a short message looks like on the Mac: as wide as its words, the two buttons right beside it, and the
+    /// clock, the tick and the two ticks of the table. With `YAP_MESH_PNGS` the pictures are kept.
+    func testAShortBubbleIsAsWideAsItsWordsAndItsButtonsAreBesideIt() async throws {
+        let directory = ProcessInfo.processInfo.environment["YAP_MESH_PNGS"].map { URL(fileURLWithPath: $0) } ?? folder()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let mac = try await mac(), engine = mac.desk.engine, maya = mac.maya.card, me = mac.me
+        mac.desk.setNearby(true)
+        mac.chats.setShown(true)
+        await eventually("linked") { !mac.desk.status.linked.isEmpty }
+        let asked = try await mac.phone.send("Are you coming tonight?", to: me)
+        await eventually("here") { mac.desk.conversation(maya.yapperID) != nil }
+        mac.chats.open(maya.yapperID)
+        let thread = try XCTUnwrap(mac.chats.thread)
+        var state = DaemonState()
+        (state.accessibility, state.microphone, state.modelReady) = (true, "granted", true)
+        let store = AppStore(config: Config(), state: state)
+        store.showOnboarding = false
+        store.mesh = mac.desk
+        store.chats = mac.chats
+        store.selectedTab = .chats
+        // Read by her while this Mac looks at the chat, then delivered and not read, then not gone at all.
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 640), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = NSHostingView(rootView: MainWindowView(store: store))
+        try await engine.send("ok", to: maya, replyTo: asked)
+        try await eventually("read") {
+            try await mac.phone.markRead(.person(me))
+            if case .read? = thread.messages.last?.state { return true } else { return false }
+        }
+        try await engine.send("helo", to: maya)
+        await eventually("delivered") { if case .delivered? = thread.messages.last?.state { return true } else { return false } }
+        mac.phone.lock()
+        await eventually("alone") { mac.desk.status.linked.isEmpty }
+        try await engine.send("Leaving at six, so be ready by then", to: maya)
+        await eventually("waiting") { if case .waiting? = thread.messages.last?.state { return true } else { return false } }
+        XCTAssertEqual(thread.messages.count, 4)
+        XCTAssertEqual(thread.rows.count, 6, "the day, where the new ones begin, and the four")
+        window.contentView = NSView()
+        // The size a bubble takes is that of its words.
+        func width(_ text: String) -> CGFloat {
+            let message = thread.messages.first { $0.body == .text(text) } ?? thread.messages[0]
+            let bubble = ChatBubble(
+                message: message, name: "Maya Rao", isFirst: true, isLast: true, maxWidth: 520, tint: .orange,
+                doing: ChatBubbleDoing(thread: thread, model: mac.chats, player: mac.chats.player))
+            return NSHostingView(rootView: bubble).fittingSize.width
+        }
+        XCTAssertLessThan(width("helo"), 130, "and not as wide as it may be")
+        XCTAssertLessThan(width("helo"), width("Leaving at six, so be ready by then"))
+        XCTAssertLessThanOrEqual(width("Leaving at six, so be ready by then"), 520.5)
+        #if DEBUG
+        ChatHover.isShownForPictures = true
+        defer { ChatHover.isShownForPictures = false }
+        #endif
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            try await save(MainWindowView(store: store), CGSize(width: 900, height: 520), appearance, directory.appendingPathComponent("mac-thread-ticks-\(name).png"))
+        }
+    }
+
+    /// The window of a chat with somebody, and the app around it.
+    private func store(_ mac: Mac) -> AppStore {
+        var state = DaemonState()
+        (state.accessibility, state.microphone, state.modelReady) = (true, "granted", true)
+        let store = AppStore(config: Config(), state: state)
+        store.showOnboarding = false
+        store.mesh = mac.desk
+        store.chats = mac.chats
+        store.selectedTab = .chats
+        return store
+    }
+
+    /// Bold, lists, code, addresses and emoji in both blues and on paper, and what a bubble of them measures.
+    /// With `YAP_MESH_PNGS` the pictures are kept.
+    func testRichMessagesStandInTheirBubbles() async throws {
+        let directory = ProcessInfo.processInfo.environment["YAP_MESH_PNGS"].map { URL(fileURLWithPath: $0) } ?? folder()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let mac = try await mac(), engine = mac.desk.engine, maya = mac.maya.card
+        mac.desk.setNearby(true)
+        mac.chats.setShown(true)
+        await eventually("linked") { !mac.desk.status.linked.isEmpty }
+        let code = "func greet(_ name: String) -> String {\n    return \"Hello, \\(name). This line is longer than any bubble can be wide, so it goes on below.\"\n}"
+        let list = """
+        ### Names, ranked
+        - **`alo — Private Life Journal`** (26/30) — *Opus #1*
+          - short, and it says `what_it_is`
+        - ***"A journal for people who never keep one."*** *(Opus #1)*
+        1. ~~Yap~~
+
+        **App Store Name (`alo — …`):** see https://alo.raj.how/a_b_c.
+        """
+        let texts = [list, "```swift\n\(code)\n```", "- ok", "❤️", "> one\n> two\n\nYes to both", "```\nls\n```", "Use `swift build` first"]
+        for text in texts {
+            try await mac.phone.send(text, to: mac.me)
+            await eventually("here") { mac.desk.conversation(maya.yapperID)?.lastMessage?.body == .text(text) }
+        }
+        for text in texts { try await engine.send(text, to: maya) }
+        mac.chats.open(maya.yapperID)
+        let thread = try XCTUnwrap(mac.chats.thread)
+        await eventually("all of it") { thread.messages.count == texts.count * 2 }
+        func size(_ text: String) throws -> CGSize {
+            let message = try XCTUnwrap(thread.messages.last { $0.body == .text(text) })
+            let bubble = ChatBubble(
+                message: message, name: "Maya Rao", isFirst: true, isLast: true, maxWidth: 420, tint: .orange,
+                doing: ChatBubbleDoing(thread: thread, model: mac.chats, player: mac.chats.player))
+            return NSHostingView(rootView: bubble).fittingSize
+        }
+        XCTAssertLessThan(try size("- ok").width, 130, "as wide as its time, and not as wide as it may be")
+        XCTAssertLessThan(try size("❤️").width, 130)
+        XCTAssertLessThan(try size("```\nls\n```").width, 200)
+        XCTAssertLessThan(try size("Use `swift build` first").height, 36, "one line, with the time on it")
+        for text in texts { XCTAssertLessThanOrEqual(try size(text).width, 420.5) }
+        #if DEBUG
+        ChatHover.isShownForPictures = ProcessInfo.processInfo.environment["YAP_MESH_HOVER"] != nil
+        defer { ChatHover.isShownForPictures = false }
+        #endif
+        let store = store(mac)
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            for width in [900, 620] {
+                try await save(MainWindowView(store: store), CGSize(width: width, height: 1_700), appearance, directory.appendingPathComponent("mac-rich-\(width)-\(name).png"))
+            }
+        }
+    }
+
+    /// ⌘B, ⌘I, ⌘E and ⇧⌘X in the real field: the words of the field and of the chat follow, and nothing under the lock.
+    func testTheKeysForBoldAndTheOthersMarkWhatIsSelected() async throws {
+        let mac = try await mac(), maya = mac.maya.card
+        mac.desk.setNearby(true)
+        mac.chats.setShown(true)
+        await eventually("linked") { !mac.desk.status.linked.isEmpty }
+        mac.chats.open(maya.yapperID)
+        let thread = try XCTUnwrap(mac.chats.thread)
+        let window = KeyWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: MainWindowView(store: store(mac)))
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        await eventually("the field is typed in") { window.firstResponder is NSTextView }
+        let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+        // As the keyboard sends it: Shift is told by the second of the two alone.
+        func key(_ letter: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = .command) async throws {
+            let event = try XCTUnwrap(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: letter.lowercased(), charactersIgnoringModifiers: letter, isARepeat: false, keyCode: code))
+            XCTAssertTrue(window.performKeyEquivalent(with: event), letter)
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        editor.insertText("one two", replacementRange: NSRange(location: 0, length: 0))
+        try await Task.sleep(nanoseconds: 300_000_000)
+        editor.setSelectedRange(NSRange(location: 4, length: 3))
+        for (letter, code, flags, text) in [
+            ("b", UInt16(11), NSEvent.ModifierFlags.command, "one **two**"), ("i", 34, .command, "one ***two***"), ("b", 11, .command, "one *two*"),
+            ("i", 34, .command, "one two"), ("e", 14, .command, "one `two`"), ("e", 14, .command, "one two"), ("X", 7, [.command, .shift], "one ~~two~~"),
+        ] {
+            try await key(letter, code, flags)
+            XCTAssertEqual(editor.string, text)
+            XCTAssertTrue(window.firstResponder === editor, "it is still typed in")
+        }
+        await eventually("the chat has it") { thread.draft == "one ~~two~~" }
+        let cut = try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: "x", charactersIgnoringModifiers: "x", isARepeat: false, keyCode: 7))
+        XCTAssertFalse(window.performKeyEquivalent(with: cut), "⌘X is left to Cut")
+        XCTAssertEqual(editor.string, "one ~~two~~")
+        XCTAssertFalse(mac.chats.showsInfo, "⌘I is for italics here")
+        try await key("i", 34, [.command, .option])
+        XCTAssertTrue(mac.chats.showsInfo)
+        XCTAssertEqual(editor.string, "one ~~two~~")
+        mac.chats.showsInfo = false
+        try await Task.sleep(nanoseconds: 300_000_000)
+        window.makeFirstResponder(editor)
+        try await mac.desk.engine.send("```\nls\n```", to: maya)
+        await eventually("sent") { !thread.messages.isEmpty }
+        mac.mute.set(true)
+        XCTAssertTrue(thread.isLockedNow)
+        try await key("b", 11)
+        XCTAssertFalse(editor.string.contains("**"))
+        let board = NSPasteboard.general.changeCount
+        XCTAssertFalse(thread.copy(thread.messages[0], code: "ls"), "and the button does not say that it did")
+        XCTAssertEqual(NSPasteboard.general.changeCount, board)
+    }
+
+    /// The button beside code: one click, the code as it was written, and nothing under the lock.
+    func testOneClickCopiesTheCodeAndNothingUnderTheLock() async throws {
+        for isLocked in [false, true] {
+            var copied: [String] = []
+            let view = YapMeshMessageText("```swift\nlet a = **1**\n```", mine: true, isLocked: { isLocked }, copy: { copied.append($0); return true }) { EmptyView() }
+            let window = KeyWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let host = NSHostingView(rootView: YapMeshColumn(fills: true) { view }.frame(width: 300, height: 100, alignment: .top))
+            window.contentView = host
+            window.makeKeyAndOrderFront(nil)
+            defer { window.close() }
+            try await Task.sleep(nanoseconds: 300_000_000)
+            for x in stride(from: CGFloat(30), to: 300, by: 20) where copied.isEmpty {
+                for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    NSApp.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(
+                        with: kind, location: NSPoint(x: x, y: 83), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                        windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)))
+                }
+                try await Task.sleep(nanoseconds: 60_000_000)
+            }
+            XCTAssertEqual(copied, isLocked ? [] : ["let a = **1**"])
+        }
+    }
+
+    /// In a test no window is the key one by itself.
+    private final class KeyWindow: NSWindow {
+        override var canBecomeKey: Bool { true }
+        override var isKeyWindow: Bool { true }
+        override var isMainWindow: Bool { true }
+    }
+
+    /// Her chat, with an answer a model wrote, the lines alone when none did, and something that wants a yes.
+    private func makimaPictures(_ mac: Mac, _ store: AppStore, _ directory: URL) async throws {
+        let day = Calendar.current.startOfDay(for: Date()).addingTimeInterval(-86_400)
+        func line(_ item: String, _ speaker: String, _ text: String, _ hour: Double, _ kind: YapMakimaSource.Kind = .ambient, _ title: String = "") -> YapMakimaSource {
+            YapMakimaSource(kind: kind, session: kind == .visual ? nil : "s-\(title)", item: item, title: title, speaker: speaker, text: text, at: day.addingTimeInterval(hour * 3_600))
+        }
+        let lines = [
+            line("1", "Maya Rao", "The lens hood arrived this morning and it fits the old mount.", 10.2),
+            line("2", "Maya Rao", "Let’s rent the van on Friday and drive up before the light goes.", 15.7, .meeting, "Shoot Planning"),
+            line("3", "", "Harbour timetable: last ferry 18:40", 12, .visual),
+        ]
+        let makima = mac.desk.makima
+        mac.chats.setShown(true)
+        await eventually("read") { makima.hasLoaded }
+        makima.means = YapMakimaMeans(
+            known: { ["Maya Rao"] }, gather: { _ in (lines, [:]) },
+            writers: [.init(.mac, room: .computer) { toolbox, _ in
+                let asked = toolbox.prompt.question.text
+                if asked.contains("second") { return .init("Maya wants to rent the van on Friday, and drive up before the light goes [T2].") }
+                guard asked.contains("Maya") else { return nil }
+                return .init("Maya said the lens hood fits the old mount [T1]. She also wants to rent the van on Friday and drive up before the light goes [T2].")
+            }])
+        makima.means?.mac = { "this Mac" }
+        mac.chats.showMakima()
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] where makima.turns.isEmpty {
+            try await save(MainWindowView(store: store), CGSize(width: 900, height: 640), appearance, directory.appendingPathComponent("mac-makima-empty-\(name).png"))
+        }
+        for text in ["What did Maya say yesterday?", "Tell me more about the second one", "When is the last ferry?", "Run shortcut Packing List"] {
+            makima.ask(text)
+            await eventually("answered") { !makima.isAnswering }
+        }
+        XCTAssertNil(makima.stage, "nothing is being answered")
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            try await save(
+                Form { MakimaSettingsSection(store: store) }.formStyle(.grouped), CGSize(width: 640, height: 620), appearance,
+                directory.appendingPathComponent("mac-makima-settings-\(name).png"))
+        }
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            for width in [900, 620] {
+                try await save(MainWindowView(store: store), CGSize(width: width, height: 900), appearance, directory.appendingPathComponent("mac-makima-thread-\(width)-\(name).png"))
+            }
+            try await saveMenu(ChatMakimaMenu(makima: makima, isClearing: .constant(false)), appearance, directory.appendingPathComponent("mac-makima-menu-open-\(name).png"))
+        }
+        // In the middle of an answer, and stopped there.
+        makima.means?.writers = [.init(.mac, room: .computer) { _, show in
+            while show("Maya said the lens hood fits the old mount [T1]. She also wants to rent the van on Friday and"), !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            return nil
+        }]
+        makima.ask("What did Maya say yesterday?")
+        await eventually("writing") { makima.partial != nil }
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            try await save(MainWindowView(store: store), CGSize(width: 900, height: 640), appearance, directory.appendingPathComponent("mac-makima-writing-\(name).png"))
+        }
+        // The next question is typed meanwhile: Stop stays, beside Send.
+        mac.chats.thread?.draft = "And the van?"
+        try await save(MainWindowView(store: store), CGSize(width: 900, height: 640), .darkAqua, directory.appendingPathComponent("mac-makima-writing-draft-dark.png"))
+        mac.chats.thread?.draft = ""
+        makima.stop()
+        XCTAssertEqual(makima.turns.last?.isStopped, true)
+        try await save(MainWindowView(store: store), CGSize(width: 900, height: 640), .aqua, directory.appendingPathComponent("mac-makima-stopped-light.png"))
+    }
+
+    /// A menu as it is when it is open: in a window of its own, which is there only as long as somebody is in it.
+    private func saveMenu<V: View>(_ view: V, _ appearance: NSAppearance.Name, _ url: URL) async throws {
+        let window = NSWindow(contentRect: NSRect(x: 200, y: 400, width: 330, height: 190), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: appearance)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: view.padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading))
+        window.orderFrontRegardless()
+        defer { window.close() }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        func button(_ view: NSView) -> NSPopUpButton? { view as? NSPopUpButton ?? view.subviews.lazy.compactMap(button).first }
+        let opener = try XCTUnwrap(window.contentView.flatMap(button))
+        let menu = try XCTUnwrap(opener.menu)
+        menu.appearance = window.appearance
+        // Its glass is drawn by the window server, so it is asked for the picture: of the windows of this test alone.
+        typealias Draw = @convention(c) (CGRect, CFArray, UInt32) -> Unmanaged<CGImage>?
+        let draw = unsafeBitCast(try XCTUnwrap(dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImageFromArray")), to: Draw.self)
+        var picture: Data?
+        let timer = Timer(timeInterval: 0.8, repeats: false) { _ in
+            // From the front to the back.
+            func rank(_ one: NSWindow) -> Int? {
+                let kind = String(describing: type(of: one))
+                return one === window ? 2 : !one.isVisible ? nil : kind.contains("Menu") ? 0 : kind.contains("Glass") ? 1 : nil
+            }
+            var numbers = NSApp.windows.filter { rank($0) != nil }.sorted { rank($0)! < rank($1)! }.map { UnsafeRawPointer(bitPattern: $0.windowNumber) }
+            if let list = CFArrayCreate(nil, &numbers, numbers.count, nil), let image = draw(.null, list, 0)?.takeRetainedValue() {
+                picture = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+            }
+            menu.cancelTracking()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        opener.performClick(nil)
+        try XCTUnwrap(picture).write(to: url)
     }
 
     private func save<V: View>(_ view: V, _ size: CGSize, _ appearance: NSAppearance.Name, _ url: URL) async throws {

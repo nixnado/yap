@@ -1,4 +1,5 @@
 import SwiftUI
+import YapChangelog
 import YapCore
 
 /// The Settings tab: how Yap looks and sounds, and then a list of pages, one for each part of
@@ -8,7 +9,7 @@ import YapCore
 ///   Camera                  Camera Theme
 ///   Sound Effects           On or off · Sound Pack
 ///   Features                Ambient & Meetings · Dictation & Correction · Keyboard · Vibes & Visual Capture
-///   Connected & Compute     Paired Computers & Sync · Compute & Streaming · On-Device Models & Storage
+///   Connected & Compute     Paired Computers & Sync · Pebble · Compute & Streaming · On-Device Models & Storage
 ///   People                  My Yapper ID
 ///   System & Privacy        Shortcuts, Controls & Widgets · Privacy & Data
 ///   About & Setup           What's New · Run Setup Guide, and the version
@@ -44,7 +45,6 @@ struct SettingsTabView: View {
                     resultsSection
                 } else {
                     appearanceSection
-                    cameraSection
                     soundSection
                     featuresSection
                     peopleSection
@@ -118,12 +118,16 @@ struct SettingsTabView: View {
             KeyboardSandboxView()
         case .keyboardThemes:
             KeyboardThemePickerView()
+        case .keyboardStickers:
+            YapIOSStickerImportView()
         case .silentTyping:
             YapSilentTypingSettingsView()
         case .vibes:
             VibesSettingsView()
         case .macSync:
             MacSyncView()
+        case .pebble:
+            YapPebbleView()
         case .compute:
             ComputeSettingsView()
         case .models:
@@ -136,10 +140,13 @@ struct SettingsTabView: View {
             YapPrivacyLockDetailView()
         case .sounds:
             SoundPackSettingsView()
+        // Where the camera's themes were chosen, and what is left to choose of it.
         case .camera:
-            YapCameraThemeSettingsView()
+            VibesSettingsView()
         case .yapperID:
             YapYapperIDView(yapper: model.yapper, autoSync: model.yapperSync)
+        case .watch:
+            YapWatchView(watch: model.watch.manager)
         }
     }
 
@@ -219,7 +226,7 @@ struct SettingsTabView: View {
 
     // MARK: - Appearance
 
-    /// Which hardware the camera, the Ambient tab, a live meeting and a saved conversation
+    /// Which hardware the Ambient tab, a live meeting and a saved conversation
     /// are drawn as. Chosen here, on three cards, and they follow at once, with the sounds
     /// and the keyboard theme that go with the deck.
     private var appearanceSection: some View {
@@ -231,26 +238,8 @@ struct SettingsTabView: View {
         } header: {
             Text("Appearance")
         } footer: {
-            Text("Applies to Camera, Ambient, and Meetings. Each deck brings its own sounds and keyboard theme, except one you chose yourself.")
+            Text("Applies to Ambient and Meetings. Each deck brings its own sounds and keyboard theme, except one you chose yourself.")
                 .accessibilityIdentifier("settings_deck_style_footer")
-        }
-    }
-
-    // MARK: - Camera
-
-    /// What the camera's own controls are drawn as. Classic goes with the deck above.
-    private var cameraSection: some View {
-        Section {
-            YapSettingsLink(
-                .camera, "Camera Theme",
-                systemImage: "camera",
-                value: model.settings.cameraTheme.displayName,
-                identifier: "settings_camera_theme"
-            )
-        } header: {
-            Text("Camera")
-        } footer: {
-            Text("Classic matches your hardware deck. The other themes stay the same with any deck.")
         }
     }
 
@@ -374,6 +363,16 @@ struct SettingsTabView: View {
                 }
             }
 
+            // Says nothing about the watch: this row is there with Privacy Lock on too.
+            YapSettingsLink(
+                .watch, "Watch",
+                systemImage: "watch.analog",
+                value: model.settings.privacyLockEnabled ? "Locked" : "",
+                identifier: "settings_watch"
+            )
+
+            YapSettingsLink(.pebble, "Pebble", systemImage: "watch.analog", value: "", identifier: "settings_pebble")
+
             // Where a dictation is turned into text: a paired Mac, or this iPhone.
             YapSettingsLink(
                 .compute, "Compute & Streaming",
@@ -449,7 +448,7 @@ struct SettingsTabView: View {
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
                 Text("The setup guide walks through permissions, pairing a Mac, and the fastest ways to dictate.")
-                Text("\(YapAppVersion.display) · \(model.store.isUsingAppGroupContainer ? "Shared with Yap Keyboard" : "This app only")")
+                Text("\(YapAppVersion.display) · \(model.store.isUsingAppGroupContainer ? "Shared with alo Keyboard" : "This app only")")
                     .monospacedDigit()
                     .accessibilityIdentifier("settings_version_footer")
             }

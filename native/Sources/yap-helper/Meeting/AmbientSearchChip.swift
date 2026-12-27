@@ -9,7 +9,7 @@ struct AmbientSearchSettings: View {
 
     private var owner: String? {
         guard #available(macOS 15, *) else { return nil }
-        return LylaSpeaker.available(in: store.speakerProfiles).first(where: \.isSelfProfile)?.id
+        return MakimaSpeaker.available(in: store.speakerProfiles).first(where: \.isSelfProfile)?.id
     }
 
     var body: some View {
@@ -51,7 +51,7 @@ struct AmbientSearchSettings: View {
                 store.updateConfig { $0.ambientSearchOwnerID = enabled ? (owner ?? "") : "" }
             })) {
                 Text("Only my voice · Include saved conversations")
-                Text("Requires your Voice ID and macOS 15. Also searches recent pinned Ambient recordings and bookmarked turns outside the vault. Open a match to read it in Yap.")
+                Text("Requires your Voice ID and macOS 15. Also searches recent pinned Ambient recordings and bookmarked turns outside the vault. Open a match to read it in alo.")
             }
             .disabled(owner == nil && store.config.ambientSearchOwnerID.isEmpty)
             Toggle(isOn: Binding(get: { store.config.ambientLocalAnswers }, set: { enabled in
@@ -73,7 +73,7 @@ struct AmbientSearchSettings: View {
                 Text("Automatic answers").tag(2)
             }
             Text(store.config.ambientWebAnswers
-                ? "Yap sends eligible spoken questions to DuckDuckGo and Wikipedia automatically. Nearby voices can trigger searches. The chip shows a source and, when available, a local AI summary."
+                ? "alo sends eligible spoken questions to DuckDuckGo and Wikipedia automatically. Nearby voices can trigger searches. The chip shows a source and, when available, a local AI summary."
                 : "Automatic answers send spoken questions to DuckDuckGo and Wikipedia, including nearby voices. On click only opens a search when you approve it.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if store.config.ambientWebSearch {

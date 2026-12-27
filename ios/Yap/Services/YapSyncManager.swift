@@ -117,6 +117,14 @@ final class YapSyncManager: ObservableObject {
     private var isSyncing = false
     private var syncAgainWhenDone = false
     private let parity: YapMacParityClient
+    /// The Mac's meetings, listened to here: asked for over nothing but a sealed connection.
+    private let meetingAPI: YapMacMeetingAPI
+    private let meetingUpload: YapMeetingSyncUpload
+    private var uploadingMeetings: Task<Void, Never>?
+    private var meetingsDueAgain = false
+    private var meetingsUnsupportedUntil: Date?
+    var finishingMeetingID: () -> UUID? = { nil }
+    private let meetingCache: YapMacMeetingCache
     private var isSyncingVoices = false
     private var syncsVoicesAgain = false
     /// How far each paired Mac's clock is from this iPhone's, from the syncs since launch.
@@ -193,6 +201,8 @@ final class YapSyncManager: ObservableObject {
         compute: YapMacComputeClient = YapMacComputeClient(),
         remoteAPI: YapRemoteMacAPI = YapRemoteMacAPI(transport: YapPhoneSyncE2EETransport.standard),
         parityTransport: YapSyncTransport = YapPhoneSyncE2EETransport.standard,
+        meetingTransport: YapSyncTransport = YapPhoneSyncE2EETransport.standard.requiringEncryption,
+        meetingCache: YapMacMeetingCache? = nil,
         versions: YapMacVersionCheck = YapMacVersionCheck(gate: .lenient)
     ) {
         self.versions = versions
@@ -209,6 +219,12 @@ final class YapSyncManager: ObservableObject {
         // Read from the file each time: settings that cannot be read count as locked.
         self.parity = YapMacParityClient(
             transport: parityTransport, versions: versions, isPrivacyLocked: { store.loadPrivacyLockEnabled() })
+        self.meetingAPI = YapMacMeetingAPI(
+            transport: meetingTransport, versions: versions, isPrivacyLocked: { store.loadPrivacyLockEnabled() })
+        self.meetingUpload = YapMeetingSyncUpload(
+            store: store, transport: meetingTransport, versions: versions,
+            audio: { id in YapMeetingAudioRecorder.stored(for: id) })
+        self.meetingCache = meetingCache ?? .standard(isPrivacyLocked: { store.loadPrivacyLockEnabled() })
         // A pairing made by a build that knew one Mac becomes the first paired Mac here.
         var loaded = store.loadSyncStateMigratingPairedMacs()
         // That build kept its one token under one name. It is copied to the Mac's own slot
@@ -357,7 +373,7 @@ final class YapSyncManager: ObservableObject {
     private static func describeBrowse(_ error: NWError) -> String {
         // -65570 is kDNSServiceErr_PolicyDenied: Local Network access was refused.
         if case .dns(let code) = error, code == -65570 {
-            return "Allow Local Network for Yap in Settings to find your Mac nearby."
+            return "Allow Local Network for alo in Settings to find your Mac nearby."
         }
         return "Can't look for Macs right now. Check that Wi-Fi is on."
     }
@@ -413,6 +429,7 @@ final class YapSyncManager: ObservableObject {
             yapLog(.sync, "pair.keychain_failed")
             throw YapPeerSyncError.server(status: 0, message: "Couldn't save the pairing in the Keychain.")
         }
+        store.saveMeetingUploadCursors(nil, for: mac.id)
         tokenCache[mac.id] = response.token
         compute.forget(mac.id)
         let becomesPrimary = existing?.isPrimarySync ?? !next.isPaired
@@ -636,6 +653,18 @@ final class YapSyncManager: ObservableObject {
         artworkUnreachableUntil = nil
         let artwork = artwork
         Task { await artwork.removeAll() }
+        // So did the meetings that were listened to.
+        meetingCache.wipe()
+    }
+
+    /// Listens to one of the Primary Sync Mac's meetings.
+    func makeMeetingStream() -> YapMacMeetingStream {
+        let store = store
+        return YapMacMeetingStream(
+            api: meetingAPI, cache: meetingCache, isPrivacyLocked: { store.loadPrivacyLockEnabled() },
+            mac: { [weak self] in
+                self?.pairedMacs.first { $0.isPrimarySync && $0.kind == .mac && !$0.token.isEmpty }
+            })
     }
 
     // MARK: - Paste Into the Mac
@@ -948,6 +977,7 @@ final class YapSyncManager: ObservableObject {
                 // That took a while, and may itself have been turned away.
                 guard isStillPrimary(pairing), peerUpdateRequirement == nil else { return }
             }
+            if status == 200 { sendMeetings(to: reached, pairing: pairing) }
             // The Mac's Vibes follow a sync, without holding it up.
             Task { @MainActor [weak self] in
                 await self?.fetchVibes(reason: .afterSync)
@@ -1025,6 +1055,38 @@ final class YapSyncManager: ObservableObject {
         }
     }
 
+    // MARK: - Meeting uploads
+
+    // Audio can take a while. A later sync asks for another pass without interrupting this one.
+    private func sendMeetings(to endpoint: YapSyncEndpoint, pairing: PrimaryPairing) {
+        guard let macID = pairing.macID, let token = pairing.token, isPrimary(pairing),
+              peerUpdateRequirement == nil, isPrivacyLocked != true, !store.loadPrivacyLockEnabled(),
+              meetingsUnsupportedUntil.map({ $0 <= Date() }) ?? true else { return }
+        guard uploadingMeetings == nil else { meetingsDueAgain = true; return }
+        uploadingMeetings = Task(priority: .utility) { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            let background = YapBackgroundHold(name: "YapMeetingSync")
+            defer { background.end() }
+            repeat {
+                meetingsDueAgain = false
+                let excluded = Set([finishingMeetingID(), YapMeetingAudioRecorder.shared.recordingMeeting].compactMap { $0 })
+                let result = await meetingUpload.run(
+                    macID: macID, deviceId: state.deviceId, endpoint: endpoint, token: token,
+                    excluding: excluded, settleTime: settleTime)
+                guard !Task.isCancelled else { return }
+                if result == .unsupported { meetingsUnsupportedUntil = Date().addingTimeInterval(3600) }
+                if result != .done { break }
+            } while meetingsDueAgain
+            uploadingMeetings = nil
+        }
+    }
+
+    private func cancelMeetingUpload() {
+        uploadingMeetings?.cancel()
+        uploadingMeetings = nil
+        meetingsDueAgain = false
+    }
+
     // MARK: - Versions
 
     private func hold(for requirement: YapPeerUpdateRequirement) {
@@ -1032,6 +1094,7 @@ final class YapSyncManager: ObservableObject {
             "side": requirement.side == .mac ? "mac" : "iphone", "remote_update": requirement.canTriggerRemoteUpdate
         ])
         versionCheckedAt = Date()
+        cancelMeetingUpload()
         holdCount += 1
         peerUpdateRequirement = requirement
         // Nor does what was left over for later. The first sync that goes through again finds what is
@@ -1325,7 +1388,7 @@ final class YapSyncManager: ObservableObject {
     private static func telemetryFailureText(_ failure: YapPeerSyncError) -> String {
         switch failure {
         case .server(let status, _) where status == 404 || status == 405:
-            return "Update Yap on your Mac to receive resource usage."
+            return "Update alo on your Mac to receive resource usage."
         case .unreachable, .timedOut, .invalidEndpoint:
             return "Couldn’t reach your Mac."
         case .unauthorized:
@@ -1405,7 +1468,7 @@ final class YapSyncManager: ObservableObject {
                     activity = .idle
                     return
                 }
-                activity = .failed("Yap couldn’t write down what this sync would change, so nothing was changed. Try again.")
+                activity = .failed("alo couldn’t write down what this sync would change, so nothing was changed. Try again.")
                 return
             }
         }
@@ -1545,6 +1608,12 @@ final class YapSyncManager: ObservableObject {
 
         artworkUnreachableUntil = nil
         store.saveVibesSnapshot(snapshot)
+        // A meeting that was deleted on the Mac, or that it keeps to itself now, goes from here too.
+        if snapshot.ambientLocked {
+            meetingCache.wipe()
+        } else {
+            meetingCache.retain(Set(snapshot.meetings.filter { !$0.isLocked && !$0.isAmbient }.map(\.id)))
+        }
         // Under Privacy Lock nothing made from Ambient Listening is kept or fetched ahead. The
         // cache knows which covers those are before anything shows these Vibes.
         let sealing = sealArtwork(of: snapshot)
@@ -1591,7 +1660,12 @@ final class YapSyncManager: ObservableObject {
     func setPrivacyLocked(_ isLocked: Bool) {
         let wasLocked = isPrivacyLocked == true
         gateReader.tell(isLocked)
-        if isLocked { lockCount += 1 }
+        if isLocked {
+            cancelMeetingUpload()
+            lockCount += 1
+            // What was listened to of the Mac's meetings, and whatever of them is on its way.
+            meetingCache.wipe()
+        }
         // What was said and selected goes with the lock. Once more as it goes off, should the
         // first time not have worked.
         if isLocked || wasLocked { _ = YapVoiceMagicStorage.clearAll(in: store) }
@@ -1731,6 +1805,7 @@ final class YapSyncManager: ObservableObject {
             // A Mac that is gone is owed nothing: its watermark goes, and so does the leave
             // an upload already on its way to it had to write one.
             telemetryStore.retainWatermarks(forMacIDs: pairedMacs)
+            for id in previousMacs.subtracting(pairedMacs) { store.saveMeetingUploadCursors(nil, for: id) }
             onUnpaired?(previousMacs.subtracting(pairedMacs))
             onYapperMacsUnpaired?(previousMacs.subtracting(pairedMacs))
         }
@@ -1740,6 +1815,8 @@ final class YapSyncManager: ObservableObject {
         }
         let currentPrimary = PrimaryPairing(macID: next.primaryMac?.id, token: primaryToken)
         if currentPrimary != lastCommittedPrimary {
+            cancelMeetingUpload()
+            meetingsUnsupportedUntil = nil
             lastCommittedPrimary = currentPrimary
             refreshTelemetrySyncStatus()
             forgetMacVersion()
@@ -2229,6 +2306,27 @@ extension YapSyncManager {
         guard asked == selectionRequests, state.pairedMac(id: mac.id) != nil else { throw CancellationError() }
         guard kept.save(payload, isPrivacyLocked: isLocked()) else { throw YapComputeFailure.badResponse }
         return outcome
+    }
+
+    // MARK: Pebble
+
+    /// What pairs the watch beside this iPhone with the primary Mac.
+    func pebbleSetup() async throws -> YapPebbleSetup {
+        let store = store
+        return try await remoteAPI.pebbleSetup(from: try pebbleMac(), isPrivacyLocked: { store.loadPrivacyLockEnabled() || store.isPrivacyLockOnOrUnknown })
+    }
+
+    /// The watches paired with the primary Mac, after `change` when there is one.
+    func pebbles(change: YapPebbleChange? = nil) async throws -> YapPebbles {
+        let store = store
+        return try await remoteAPI.pebbles(
+            on: try pebbleMac(), change: change, isPrivacyLocked: { store.loadPrivacyLockEnabled() || store.isPrivacyLockOnOrUnknown })
+    }
+
+    private func pebbleMac() throws -> YapPairedMac {
+        guard isPrivacyLocked != true else { throw YapComputeFailure.privacyLocked }
+        guard let mac = pairedMacs.first(where: \.isPrimarySync) else { throw YapComputeFailure.unreachable }
+        return mac
     }
 
     // MARK: Offloading a Dictation

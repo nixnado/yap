@@ -33,7 +33,7 @@ public struct YapPrivacyLockEffects: Equatable, Sendable {
 
 public enum YapPrivacyLock {
     /// One line for wherever the switch is explained.
-    public static let explanation = "Hides transcripts, summaries, photos, and meeting audio in Yap, Yap Keyboard, and Live Activities."
+    public static let explanation = "Hides transcripts, summaries, photos, and meeting audio in alo, alo Keyboard, and Live Activities."
 
     /// For wherever Paired Mac Compute is explained.
     public static let computeNote = "While Privacy Lock is on, this iPhone does the work itself, unless you allow otherwise in Privacy Lock Details."

@@ -91,9 +91,8 @@ final class AppStore: ObservableObject {
         var id: String { rawValue }
 
         /// Tabs drawn by the segmented `TabSwitcher`; `.ambient` sits after it.
-        static let primary: [Tab] = [.home, .vibes, .people, .history, .settings]
-
-        static func primary(hasChats: Bool) -> [Tab] { hasChats ? [.home, .vibes, .chats, .people, .history, .settings] : primary }
+        /// Chats is there for everybody: Makima is in it.
+        static let primary: [Tab] = [.home, .vibes, .chats, .people, .history, .settings]
 
         var showsNearbyAmbientRail: Bool { self == .home || self == .ambient }
     }
@@ -121,7 +120,7 @@ final class AppStore: ObservableObject {
             case .vocabulary: return "Vocabulary"
             case .meetings: return "Meetings"
             case .ambient: return "Ambient"
-            case .voice: return "Read Aloud & LYLA"
+            case .voice: return "Read Aloud & MAKIMA"
             case .devices: return "iPhone & Nearby"
             case .agents: return "Agents"
             case .appearance: return "Appearance & Sound"
@@ -167,7 +166,7 @@ final class AppStore: ObservableObject {
         case dictate = "Dictate"
         case listenAndSpeak = "Listen & Speak"
         case connect = "Connect"
-        case yap = "Yap"
+        case yap = "alo"
 
         var id: String { rawValue }
         var title: String { rawValue }
@@ -286,6 +285,8 @@ final class AppStore: ObservableObject {
         defaultUpgradeNotice = nil
         UserDefaults.standard.removeObject(forKey: Config.pendingUpgradeNoticeKey)
     }
+    /// "Yap is now alo", on Home, for somebody who had Yap and gets no notifications.
+    @Published var showsRenameNotice = false
     /// The release whose banner was closed. It stays closed for that release only.
     @Published var dismissedUpdateTag: String? = UserDefaults.standard.string(forKey: AppStore.dismissedUpdateKey) {
         didSet {
@@ -670,6 +671,8 @@ final class AppStore: ObservableObject {
     }
     /// Ghost Mode, from this Mac and nearby. Nil in a store no app stands behind.
     var ghost: GhostService?
+    /// The user's Pebble. Nil where Bluetooth is not to be used.
+    var watch: WatchDesk?
     @Published var ambientSnapshot = AmbientRecordingController.Snapshot() {
         didSet { ambientDeckSession.update(ambientSnapshot) }
     }
@@ -1004,9 +1007,18 @@ final class AppStore: ObservableObject {
     /// My Yapper ID, contacts and teams, behind it too.
     lazy var yapper = YapperDesk(gate: peopleVoices.gate)
     /// Chats with devices nearby. Shut until Privacy Mute can be asked (`MeshDesk.follow(mute:)`).
+    /// Ambient Events (`yap event`). Reads nothing until the app starts it.
+    let ambientEvents = MacAmbientEventDesk()
     lazy var mesh = MeshDesk(gate: peopleVoices.gate, yapper: yapper.model)
+    /// Spaces, their Dimensions and the table, behind the same lock as Chats.
+    lazy var spaces = SpacesDesk(mesh: mesh)
     /// What the Chats tab has open.
-    lazy var chats = ChatsModel(desk: mesh)
+    lazy var chats: ChatsModel = {
+        let chats = ChatsModel(desk: mesh)
+        chats.takePhoto = { [weak self] body in await self?.phoneSync.onKeepPhoto?(body) ?? false }
+        chats.meetingsChanged = { [weak self] in self?.reloadMeetings() }
+        return chats
+    }()
     /// Quick Sort is to open in People & Voices, for one meeting or for all.
     @Published var wantsQuickSort = false
     var quickSortMeeting: String?
@@ -1016,6 +1028,13 @@ final class AppStore: ObservableObject {
     func openPeople() {
         showingSpeakerProfiles = false
         selectedTab = .people
+    }
+
+    /// The contact book says who in People & Voices is which contact: the two are brought in step. Nothing is
+    /// read or changed while People is locked.
+    func reconcileYapperVoices() {
+        guard !peopleVoices.gate.isShut, !TestDataGuard.isRunningUnderXCTest else { return }
+        if YapperVoiceLinks.reconcile(yapper.model) { peopleVoices.reload() }
     }
 
     func openQuickSort(meeting: String? = nil) {
@@ -1132,9 +1151,9 @@ final class AppStore: ObservableObject {
     }
 
     // Event hooks (Settings → Agents).
-    @Published var lylaCommands = HookEngineSnapshot()
-    @Published var lylaDiagnostics: LylaDiagnostics?
-    var reloadLylaCommands: (() -> Void)?
+    @Published var makimaCommands = HookEngineSnapshot()
+    @Published var makimaDiagnostics: MakimaDiagnostics?
+    var reloadMakimaCommands: (() -> Void)?
     @Published var hooksSnapshot = HookEngineSnapshot()
     @Published var hookTestResults: [String: HookRunRecord] = [:]
     @Published var testingHookIds: Set<String> = []
@@ -1426,7 +1445,7 @@ final class AppStore: ObservableObject {
                 if let firstFailure = result.failures.first {
                     self.agentSkillErrorMessage = "Failed for \(firstFailure.0): \(firstFailure.1)"
                 } else if result.conflictCount > 0 {
-                    self.agentSkillErrorMessage = "Skipped \(result.conflictCount) existing non-Yap folder(s)."
+                    self.agentSkillErrorMessage = "Skipped \(result.conflictCount) existing non-alo folder(s)."
                 } else {
                     let agentCount = statuses.filter { $0.isTargeted && $0.installState == .installed }.count
                     if agentCount > 0 {
@@ -1459,8 +1478,8 @@ final class AppStore: ObservableObject {
                     self.agentSkillErrorMessage = "Could not remove from \(firstFailure.0): \(firstFailure.1)"
                 } else {
                     self.agentSkillStatusMessage = result.removedCount > 0
-                        ? "Removed Yap skill from \(result.removedCount) \(result.removedCount == 1 ? "location" : "locations")."
-                        : "Yap skill is not installed."
+                        ? "Removed alo skill from \(result.removedCount) \(result.removedCount == 1 ? "location" : "locations")."
+                        : "alo skill is not installed."
                 }
             }
         }
@@ -1485,7 +1504,7 @@ final class AppStore: ObservableObject {
                 if let firstFailure = result.failures.first {
                     self.agentSkillErrorMessage = "Failed for \(firstFailure.0): \(firstFailure.1)"
                 } else if result.conflictCount > 0 {
-                    self.agentSkillErrorMessage = "Skipped existing non-Yap folder."
+                    self.agentSkillErrorMessage = "Skipped existing non-alo folder."
                 } else if let name = result.entries.first?.agentName {
                     self.agentSkillStatusMessage = "Installed for \(name)."
                 }
@@ -2720,7 +2739,7 @@ struct WindowChrome: Equatable {
 
 /// Hosts the frameless, vibrant native macOS `Yap` window.
 final class SettingsWindowController: NSObject, NSWindowDelegate {
-    private var window: NSWindow?
+    internal private(set) var window: NSWindow?
     private let store: AppStore
     private let onVisibilityChange: (Bool) -> Void
 
@@ -2737,9 +2756,18 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         store.reloadHistory()
         store.reloadMeetings()
 
+        MainActor.assumeIsolated {
+            ChatShield.Windows.shared.onNeedsFreshUnprotectedWindow = { [weak self] stale in
+                self?.replaceProtectedWindowIfNeeded(stale)
+            }
+        }
+
         if let window {
             onVisibilityChange(true)
             bringToFront(window)
+            MainActor.assumeIsolated {
+                self.replaceProtectedWindowIfNeeded(window)
+            }
             return
         }
 
@@ -2766,12 +2794,62 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         bringToFront(window)
     }
 
-    /// Yap has no Dock icon to bring its window back with, so this does all of it: out of the
-    /// Dock when minimized, active, and in front.
+    /// On macOS 27+, once `NSWindow.sharingType` is set to `.none` for a protected chat, WindowServer
+    /// refuses to flip that same `NSWindow` back to `.readOnly`. When the user leaves the protected
+    /// chat (or both sides allow screenshots), seamlessly swap in a fresh `YapMainWindow` carrying
+    /// the same SwiftUI hosting controller and exact frame so screenshots work immediately again.
+    @MainActor
+    func replaceProtectedWindowIfNeeded(_ stale: NSWindow) {
+        guard stale === window,
+              stale.isVisible,
+              stale.sharingType == .none,
+              !ChatShield.Windows.shared.isProtected(stale),
+              stale.sheets.isEmpty,
+              stale.attachedSheet == nil,
+              let hosting = stale.contentViewController
+        else { return }
+
+        let frame = stale.frame
+        let wasKey = stale.isKeyWindow
+        let wasMiniaturized = stale.isMiniaturized
+
+        let fresh = Self.makeWindow()
+        fresh.contentMinSize = stale.contentMinSize
+        fresh.contentMaxSize = stale.contentMaxSize
+        fresh.isReleasedWhenClosed = false
+        fresh.delegate = self
+
+        stale.delegate = nil
+        stale.contentViewController = nil
+
+        fresh.contentViewController = hosting
+        fresh.setFrame(frame, display: true)
+        fresh.setFrameAutosaveName("YapWindowV4")
+        self.window = fresh
+
+        if wasMiniaturized {
+            fresh.orderBack(nil)
+            fresh.miniaturize(nil)
+        } else if wasKey || NSApp.isActive {
+            fresh.makeKeyAndOrderFront(nil)
+        } else {
+            fresh.order(.above, relativeTo: stale.windowNumber)
+        }
+        stale.orderOut(nil)
+        syncWindowVisibilityState()
+    }
+
+    /// Brings the window out of the Dock when minimized, activates Yap (so Cmd+Tab & menu bar
+    /// reflect it immediately after switching from `.accessory` to `.regular`), and orders it front.
     private func bringToFront(_ window: NSWindow) {
         if window.isMiniaturized { window.deminiaturize(nil) }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+        DispatchQueue.main.async { [weak window] in
+            guard let window, window.isVisible else { return }
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+        }
         syncWindowVisibilityState()
     }
 
@@ -2785,7 +2863,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             contentRect: NSRect(origin: .zero, size: defaultSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
-        window.title = "Yap"
+        window.title = "alo"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
@@ -2846,6 +2924,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     func windowDidBecomeKey(_ notification: Notification) {
         syncWindowVisibilityState()
+        if let w = window {
+            MainActor.assumeIsolated {
+                self.replaceProtectedWindowIfNeeded(w)
+            }
+        }
         store.refreshSystemChecks()
         store.reloadHistory()
         store.reloadMeetings()
@@ -2861,6 +2944,15 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     func windowDidDeminiaturize(_ notification: Notification) {
         syncWindowVisibilityState()
+        if let w = window {
+            MainActor.assumeIsolated { self.replaceProtectedWindowIfNeeded(w) }
+        }
+    }
+
+    func windowDidEndSheet(_ notification: Notification) {
+        if let w = window {
+            MainActor.assumeIsolated { self.replaceProtectedWindowIfNeeded(w) }
+        }
     }
 
     func windowDidChangeOcclusionState(_ notification: Notification) {
@@ -3526,10 +3618,13 @@ private final class IsolatedTabContainerNSView: NSView {
         for (tab, entry) in entries {
             let isActive = (tab == selectedTab)
             let wasHidden = entry.host.isHidden
+            var needsDeactivationFlush = false
             if entry.visibility.isActive != isActive {
                 entry.visibility.isActive = isActive
                 if !isActive {
                     entry.host.allowHiddenLayoutPass = true
+                    entry.host.needsLayout = true
+                    needsDeactivationFlush = true
                 }
             }
             if entry.visibility.isWindowOnScreen != isWindowOnScreen {
@@ -3540,6 +3635,11 @@ private final class IsolatedTabContainerNSView: NSView {
             }
             if entry.appearance.colorScheme != colorScheme {
                 entry.appearance.colorScheme = colorScheme
+            }
+            if needsDeactivationFlush {
+                // Flush one layout pass BEFORE hiding so AppKit does not skip SwiftUI
+                // updateNSView / ChatShield release on the newly hidden tab host.
+                entry.host.layoutSubtreeIfNeeded()
             }
             if entry.host.isHidden != !isActive {
                 entry.host.isHidden = !isActive
@@ -3918,10 +4018,10 @@ private struct TabSwitcher: View {
     @State private var hovered: AppStore.Tab?
 
     private var activeThumb: some View {
-        RoundedRectangle(cornerRadius: 5.5, style: .continuous)
-            .fill(scheme == .dark ? Color.white.opacity(0.13) : Color.white)
+        RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+            .fill(scheme == .dark ? Color.white.opacity(0.14) : Color.white)
             .overlay(
-                RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
                     .strokeBorder(Surface.faintHairline(scheme), lineWidth: 0.5)
             )
             .shadow(color: .black.opacity(scheme == .dark ? 0.25 : 0.1), radius: 1, y: 0.5)
@@ -3929,8 +4029,8 @@ private struct TabSwitcher: View {
     }
 
     var body: some View {
-        HStack(spacing: 1) {
-            ForEach(AppStore.Tab.primary(hasChats: desk.isTabShown)) { tab in
+        HStack(spacing: 2) {
+            ForEach(AppStore.Tab.primary) { tab in
                 let active = selection == tab
                 Button {
                     withAnimation(.snappy(duration: 0.24)) { selection = tab }
@@ -3941,7 +4041,8 @@ private struct TabSwitcher: View {
                         .foregroundStyle(
                             active ? Color.primary : hovered == tab ? Color.primary.opacity(0.8) : Color.secondary
                         )
-                        .frame(width: desk.isTabShown ? 53 : 60, height: 22)
+                        .padding(.horizontal, 10)
+                        .frame(minWidth: 52, minHeight: 24, maxHeight: 24)
                         .overlay(alignment: .topTrailing) {
                             if tab == .chats, desk.unreadChats > 0 {
                                 Circle().fill(Palette.accent).frame(width: 5, height: 5).padding(4)
@@ -3958,15 +4059,21 @@ private struct TabSwitcher: View {
                 .accessibilityLabel(tab == .chats && desk.unreadChats > 0 ? "Chats, \(desk.unreadChats) unread" : tab.rawValue)
             }
 
+            Rectangle()
+                .fill(Surface.faintHairline(scheme))
+                .frame(width: 1, height: 13)
+                .padding(.horizontal, 3)
+                .opacity((selection == .settings || selection == .ambient) ? 0.35 : 1)
+
             ambientEndSegment
         }
-        .padding(2)
+        .padding(2.5)
         .background(
-            RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .fill(scheme == .dark ? Color.black.opacity(0.22) : Color.black.opacity(0.06))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 7.5, style: .continuous)
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .strokeBorder(Surface.faintHairline(scheme), lineWidth: 0.5)
         )
         .animation(.easeOut(duration: 0.12), value: hovered)
@@ -3981,11 +4088,11 @@ private struct TabSwitcher: View {
             return false
         }()
         let showsStatusDot = ambientSnapshot.isCapturing || ambientSnapshot.isPrivacyMuted
-        return HStack(spacing: 5) {
+        return HStack(spacing: 6) {
             Button {
                 withAnimation(.snappy(duration: 0.24)) { selection = .ambient }
             } label: {
-                HStack(spacing: 4.5) {
+                HStack(spacing: 5) {
                     if isFinalizing {
                         ProgressView()
                             .controlSize(.mini)
@@ -4004,8 +4111,8 @@ private struct TabSwitcher: View {
                                 : ambientEnabled ? Color.primary.opacity(0.88) : Color.secondary
                         )
                 }
-                .padding(.leading, 8)
-                .frame(height: 22)
+                .padding(.leading, 9)
+                .frame(height: 24)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -4018,10 +4125,10 @@ private struct TabSwitcher: View {
                 .tint(Palette.accent)
                 .labelsHidden()
                 .focusable(false)
-                .scaleEffect(0.84)
-                .padding(.trailing, 4)
+                .scaleEffect(0.82)
+                .padding(.trailing, 5)
         }
-        .frame(height: 22)
+        .frame(height: 24)
         .background {
             if active { activeThumb }
         }
@@ -4058,13 +4165,13 @@ extension AppStore {
         case .upToDate(let checkedAt):
             return "Up to date · checked \(checkedAt.formatted(date: .omitted, time: .shortened))"
         case .available(let release):
-            return "Yap \(release.displayVersion) is available"
+            return "alo \(release.displayVersion) is available"
         case .downloading(let release, let progress):
             return "Downloading \(release.displayVersion)… \(Int((progress * 100).rounded()))%"
         case .installing(let release):
             return "Installing \(release.displayVersion)…"
         case .waitingForIdle(let release):
-            return isDictating ? "Waiting to finish dictating…" : (isRecordingMeeting ? "Finish your recording to restart" : "Yap \(release.displayVersion) is ready to install")
+            return isDictating ? "Waiting to finish dictating…" : (isRecordingMeeting ? "Finish your recording to restart" : "alo \(release.displayVersion) is ready to install")
         case .failed(let message, _):
             return message
         }
@@ -4224,13 +4331,15 @@ private struct OnboardingView: View {
     @ObservedObject var store: AppStore
     @ObservedObject private var storage = ModelStorageManager.shared
     @Environment(\.colorScheme) private var scheme
-    private let stepCount = 6
+    private let stepCount = 7
     /// Local AI Pack & Storage step: pick Tier 1, 2, or 3 based on real disk space & RAM.
     private let modelsStep = 2
-    /// The Nearby explainer, before shortcuts and the final "try it" step.
+    /// The Nearby explainer, before the card, shortcuts and the final "try it" step.
     private let nearbyStep = 3
+    /// A Yapper ID: a name that is there already and one click, or "Not Now".
+    private let yapperStep = 4
     /// Default shortcuts overview where users can inspect or rebind before starting.
-    private let shortcutsStep = 4
+    private let shortcutsStep = 5
 
     private var step: Int { min(max(store.onboardingStep, 0), stepCount - 1) }
 
@@ -4246,6 +4355,7 @@ private struct OnboardingView: View {
         case 1: return store.needsPermission ? "Two quick\npermissions" : "You’re\nall set"
         case modelsStep: return "Local AI Pack\n& Storage"
         case nearbyStep: return "Other Yappers,\nright here"
+        case yapperStep: return "Your card,\nfor people you meet"
         case shortcutsStep: return "Your shortcuts,\nready to go"
         default: return "Hold \(store.hotkeyDisplay).\nJust talk."
         }
@@ -4258,15 +4368,18 @@ private struct OnboardingView: View {
                 + "Transcribed on this Mac in about 50 ms."
         case 1:
             return store.needsPermission
-                ? "Accessibility lets Yap notice your key and paste for you. "
+                ? "Accessibility lets alo notice your key and paste for you. "
                     + "The microphone is only on while you hold the key."
-                : "Yap can hear your key and your voice. Nothing you say leaves this Mac."
+                : "alo can hear your key and your voice. Nothing you say leaves this Mac."
         case modelsStep:
             return "Pick the local AI pack that fits your Mac. Downloads run quietly in the "
                 + "background — you can start dictating right away and switch tiers anytime."
         case nearbyStep:
-            return "Yap can find other Yappers on this network, to share who’s who "
+            return "alo can find other Yappers on this network, to share who’s who "
                 + "and record one meeting with every Mac’s mic. Your dictation never leaves this Mac."
+        case yapperStep:
+            return "A Yapper ID lets you chat with people when you’re near each other. "
+                + "No account and no server: it is made on this Mac, and syncs with your paired iPhone."
         case shortcutsStep:
             return "Dictate, read selected text aloud, record meetings, and bookmark moments "
                 + "without leaving your app. Keep the defaults or click any shortcut to change it."
@@ -4322,6 +4435,7 @@ private struct OnboardingView: View {
                 case 1: PermissionsStage(store: store).transition(.opacity)
                 case modelsStep: OnboardingModelsStage(store: store).transition(.opacity)
                 case nearbyStep: NearbyIntroStage(store: store).transition(.opacity)
+                case yapperStep: OnboardingYapperStage(store: store) { store.onboardingStep = yapperStep + 1 }.transition(.opacity)
                 case shortcutsStep: ShortcutsStage(store: store).transition(.opacity)
                 default: DictationStage(store: store, scripted: step == 0).transition(.opacity)
                 }
@@ -4380,7 +4494,7 @@ private struct OnboardingView: View {
                     Text("Next").onOneLine()
                 } else {
                     ViewThatFits(in: .horizontal) {
-                        Text("Start Using Yap").fixedSize()
+                        Text("Start Using alo").fixedSize()
                         Text("Start").fixedSize()
                     }
                 }
@@ -4540,7 +4654,7 @@ private struct HomeView: View {
         switch status {
         case .listening: return "Listening"
         case .transcribing: return "Writing\nit down"
-        case .off: return "Yap is\nswitched off"
+        case .off: return "alo is\nswitched off"
         case .modelFailed: return "The model\ndidn’t load"
         case .needsAccessibility, .needsMicrophone, .fnKeyTaken: return "One step\nto go"
         case .loading: return "Warming up"
@@ -4558,13 +4672,13 @@ private struct HomeView: View {
         case .transcribing:
             return "Your words are on their way to the cursor."
         case .off:
-            return "\(key) works as usual until you switch Yap back on."
+            return "\(key) works as usual until you switch alo back on."
         case .modelFailed:
-            return store.state.error ?? "Yap couldn’t load its speech model."
+            return store.state.error ?? "alo couldn’t load its speech model."
         case .needsAccessibility:
-            return "Allow Accessibility so Yap can notice \(key) and paste into your apps."
+            return "Allow Accessibility so alo can notice \(key) and paste into your apps."
         case .needsMicrophone:
-            return "Allow the microphone so Yap can hear you while \(key) is held."
+            return "Allow the microphone so alo can hear you while \(key) is held."
         case .fnKeyTaken:
             return "macOS is also using the fn key. In Keyboard settings, set “Press 🌐 key to” to Do Nothing."
         case .loading:
@@ -4776,8 +4890,43 @@ private struct HomeLibraryDashboardView: View {
         .overlay(shape.strokeBorder(Palette.accent.opacity(0.28), lineWidth: 0.6))
     }
 
+    private var renameBanner: some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return HStack(spacing: 10) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 30, height: 30)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(RenameNotice.title)
+                    .font(.system(size: 12, weight: .semibold))
+                Text(RenameNotice.body)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 6)
+            Button("Got it") {
+                withAnimation(.easeOut(duration: 0.16)) { store.showsRenameNotice = false }
+            }
+            .buttonStyle(ChipButtonStyle(selected: false))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(shape.fill(Surface.card(scheme)))
+        .overlay(shape.strokeBorder(.primary.opacity(0.1), lineWidth: 0.6))
+        .onAppear { RenameNotice.finish() }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
+            if store.showsRenameNotice {
+                renameBanner
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+                    .transition(.opacity)
+            }
+
             if let notice = store.defaultUpgradeNotice {
                 defaultUpgradeBanner(notice)
                     .padding(.horizontal, 16)
@@ -4842,6 +4991,7 @@ private struct HomeLibraryDashboardView: View {
                     if useSplitRail {
                         VStack(spacing: 8) {
                             HomeRecordComposerCard(store: store, railWidth: railWidth)
+                            MeetingWithContactsBar(store: store)
                             HomeCompactAmbientBar(store: store)
                             if store.historyEntries.isEmpty {
                                 Stage {
@@ -5532,7 +5682,7 @@ private struct PermissionsStage: View {
                 PermissionCard(
                     symbol: "globe",
                     title: "The fn key",
-                    detail: store.fnKeyFree ? "Free for Yap" : "Set it to Do Nothing",
+                    detail: store.fnKeyFree ? "Free for alo" : "Set it to Do Nothing",
                     done: store.fnKeyFree
                 ) {
                     Button("Open…") { store.onOpenKeyboardSettings?() }
@@ -6321,10 +6471,13 @@ private struct SettingsView: View {
         case .ambientNotices: ambientNoticesSection
         case .ambientPower: ambientPowerSection
         case .tts: readAloudVoiceSection
-        case .lyla: LylaSettingsSection(store: store)
+        case .makima: MakimaSettingsSection(store: store)
         case .iphone: PhoneSyncSettingsSection(store: store)
+        case .watch: WatchSettingsSection(desk: store.watch)
+        case .pebble: WearableSettingsSection(store: store)
         case .computeServers: ComputeServersSettingsSection()
         case .nearby: NearbySettingsSection(store: store)
+        case .spaces: SpacesSettingsSection(store: store)
         case .ai: AISettingsSection(store: store)
         case .agentContext: agentContextSection
         case .hardwareDeck: hardwareDeckSection
@@ -6631,7 +6784,7 @@ private struct SettingsView: View {
 
             Toggle(isOn: binding(\.meetingAutoMicSwitch)) {
                 Text("Move to a better microphone automatically")
-                Text("If yours sounds poor during a meeting, Yap switches in a pause and marks the spot in the transcript. A microphone you pick yourself stays.")
+                Text("If yours sounds poor during a meeting, alo switches in a pause and marks the spot in the transcript. A microphone you pick yourself stays.")
             }
 
             Toggle(isOn: binding(\.airPodsStemPinchEnabled)) {
@@ -6847,11 +7000,6 @@ private struct SettingsView: View {
 
             AmbientVaultSettingsRow(store: store)
 
-            Toggle(isOn: binding(\.broadcastAmbientPresence)) {
-                Text("Let nearby Yappers know when Ambient is listening")
-                Text("Advertises your active Ambient listening over local Wi-Fi so people near you can mute their own voice in one click.")
-            }
-
             if store.config.ambientAgentContext {
                 Button {
                     store.focusSettingsAnchor = MacSettingsSection.agentContext.rawValue
@@ -6906,6 +7054,8 @@ private struct SettingsView: View {
             }
 
             AmbientSearchSettings(store: store)
+
+            MacAmbientEventSettingsRow(desk: store.ambientEvents)
         } header: {
             Text("Alerts & Suggestions")
         }
@@ -7029,7 +7179,7 @@ private struct SettingsView: View {
                     footnote("Esc cancels a take.")
                 }
                 if !store.canAddHotkey {
-                    footnote("Yap listens for up to \(Config.maxHotkeys) keys. Remove one to add another.")
+                    footnote("alo listens for up to \(Config.maxHotkeys) keys. Remove one to add another.")
                 }
             }
         }
@@ -7155,7 +7305,7 @@ private struct SettingsView: View {
 
             Toggle(isOn: binding(\.system.craft.appleIntelligenceForSummaries)) {
                 Text("Use Apple Intelligence")
-                Text("Writes Quick Catch-Up with the model built into macOS 26 and later, on this Mac. Turned off, or while Privacy Lock or the Ambient Vault is on, Yap’s own local model writes it.")
+                Text("Writes Quick Catch-Up with the model built into macOS 26 and later, on this Mac. Turned off, or while Privacy Lock or the Ambient Vault is on, alo’s own local model writes it.")
                 Text("Apple Intelligence: \(YapCatchUpAppleEngine.statusText)")
             }
 
@@ -7264,7 +7414,7 @@ private struct SettingsView: View {
         } header: {
             Text("Speed & Accuracy")
         } footer: {
-            footnote("Models run locally on Apple Silicon. Speed shows warm key-up → paste latency; accuracy comes from Yap's multi-accent benchmark & Open ASR. Switching takes effect straight away.")
+            footnote("Models run locally on Apple Silicon. Speed shows warm key-up → paste latency; accuracy comes from alo's multi-accent benchmark & Open ASR. Switching takes effect straight away.")
         }
     }
 
@@ -7304,7 +7454,7 @@ private struct SettingsView: View {
                 CaramelVoiceRow()
                 Toggle(isOn: binding(\.caramelAutomaticDelivery)) {
                     Text("Automatic tone and pauses")
-                    Text("Keeps a brisk, conversational pace with brief pauses at changes of thought. Also applies to LYLA narration.")
+                    Text("Keeps a brisk, conversational pace with brief pauses at changes of thought. Also applies to MAKIMA narration.")
                 }
             }
 
@@ -7819,7 +7969,7 @@ private struct SettingsView: View {
     private var learnedSection: some View {
         Section {
             if store.learned.isEmpty {
-                Text("Fix a word after Yap types it, and Yap will remember it.")
+                Text("Fix a word after alo types it, and alo will remember it.")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
             } else {
@@ -7846,11 +7996,11 @@ private struct SettingsView: View {
                         .buttonStyle(.link)
                         .font(.system(size: 11))
                         .confirmationDialog(
-                            "Forget everything Yap learned from your fixes?", isPresented: $confirmForgetAllLearned
+                            "Forget everything alo learned from your fixes?", isPresented: $confirmForgetAllLearned
                         ) {
                             Button("Forget All", role: .destructive) { store.onForgetAllLearned?() }
                         } message: {
-                            Text("Yap won’t learn these same fixes again on its own.")
+                            Text("alo won’t learn these same fixes again on its own.")
                         }
                 }
             }
@@ -7890,14 +8040,14 @@ private struct SettingsView: View {
         } header: {
             Text("Vocabulary")
         } footer: {
-            footnote("Words Yap should always listen for, on top of what it reads on screen.")
+            footnote("Words alo should always listen for, on top of what it reads on screen.")
         }
     }
 
     private var replacementsSection: some View {
         Section {
             HStack(spacing: 8) {
-                TextField("Heard", text: $newPhrase, prompt: Text("When Yap hears"))
+                TextField("Heard", text: $newPhrase, prompt: Text("When alo hears"))
                     .labelsHidden()
                 Image(systemName: "arrow.right")
                     .font(.system(size: 10, weight: .semibold))
@@ -7938,7 +8088,7 @@ private struct SettingsView: View {
                 Image(systemName: "arrow.right")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.tertiary)
-                TextField("Expansion", text: $newSnippetExpansion, prompt: Text("Yap writes"))
+                TextField("Expansion", text: $newSnippetExpansion, prompt: Text("alo writes"))
                     .labelsHidden()
                     .onSubmit { addSnippet() }
                 Button("Add") { addSnippet() }
@@ -7964,7 +8114,7 @@ private struct SettingsView: View {
         } header: {
             Text("Snippets")
         } footer: {
-            footnote("Say the trigger and Yap writes the longer text. Snippets sync with Yap on your iPhone.")
+            footnote("Say the trigger and alo writes the longer text. Snippets sync with alo on your iPhone.")
         }
     }
 
@@ -7985,7 +8135,7 @@ private struct SettingsView: View {
             Text("Updates")
         } footer: {
             if case .waitingForIdle = store.updateStatus, store.config.autoUpdate {
-                footnote("Yap restarts on its own once you’ve stepped away for a minute or two.")
+                footnote("alo restarts on its own once you’ve stepped away for a minute or two.")
             }
         }
     }
@@ -7996,13 +8146,13 @@ private struct SettingsView: View {
                 get: { store.loginItemEnabled },
                 set: { store.setLoginItem($0) }
             )) {
-                Text("Start Yap at login")
+                Text("Start alo at login")
                 if let note = store.loginItemNote {
                     Text(note).foregroundStyle(.red)
                 }
             }
 
-            LabeledContent("Yap \(appVersion)") {
+            LabeledContent("alo \(appVersion)") {
                 Button("Show the Walkthrough") { store.reopenOnboarding() }
                     .controlSize(.small)
             }
@@ -8029,7 +8179,7 @@ private struct SettingsView: View {
                 }
             } label: {
                 Text("Diagnostics")
-                Text("Yap’s config, log and data folder.")
+                Text("alo’s config, log and data folder.")
             }
         } header: {
             Text("App")
@@ -8281,7 +8431,7 @@ private struct UpdateStatusRow: View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
-                    Text("Yap \(version)")
+                    Text("alo \(version)")
                     Button("Changelog") { store.onShowChangelog?() }
                         .buttonStyle(.link)
                         .font(.system(size: 12))
@@ -8647,8 +8797,8 @@ struct LearnedCorrectionEditor: View {
             Text("Edit learned correction").font(.headline)
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
                 GridRow {
-                    Text("Yap heard").foregroundStyle(.secondary)
-                    TextField("Yap heard", text: $heard).labelsHidden()
+                    Text("alo heard").foregroundStyle(.secondary)
+                    TextField("alo heard", text: $heard).labelsHidden()
                 }
                 GridRow {
                     Text("Type instead").foregroundStyle(.secondary)
@@ -9371,7 +9521,7 @@ private struct BriefReminderSettings: View {
             .disabled(!store.config.meetingBrief && !store.config.meetingAutoReminders)
             Toggle(isOn: setting(\.meetingReminderSync)) {
                 Text("Sync completion with Apple Reminders")
-                Text("Complete or reopen a task in either app. Only reminders added by Yap are linked. Edits and deletions stay separate.")
+                Text("Complete or reopen a task in either app. Only reminders added by alo are linked. Edits and deletions stay separate.")
             }
             if let error = store.briefReminderError {
                 Text(error).font(.caption).foregroundStyle(.red)

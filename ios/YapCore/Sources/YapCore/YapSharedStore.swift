@@ -126,6 +126,7 @@ public final class YapSharedStore: @unchecked Sendable {
         case ghostMode = "yap.shared.ghostMode.v1"
         case computePreference = "yap.shared.computePreference.v1"
         case onboarding = "yap.shared.onboarding.v1"
+        case renameNotice = "yap.shared.renameNotice.v1"
         case visualMoments = "yap.shared.visualMoments.v1"
         case formerPrivateCovers = "yap.shared.formerPrivateCovers.v1"
         case privateCoverDays = "yap.shared.privateCoverDays.v1"
@@ -133,6 +134,7 @@ public final class YapSharedStore: @unchecked Sendable {
         case meetingAnnotations = "yap.shared.meetingAnnotations.v1"
         case pendingMediaRemovals = "yap.shared.pendingMediaRemovals.v1"
         case playbackPlaces = "yap.shared.playbackPlaces.v1"
+        case meetingUploadCursors = "yap.shared.meetingUploadCursors.v1"
     }
 
     public let appGroupID: String
@@ -269,6 +271,8 @@ public final class YapSharedStore: @unchecked Sendable {
         let removed = loadTurns().map(\.id)
         saveTurns([])
         rememberDeletedTurns(removed)
+        // And from under the reels of the camera, but for the locked ones, which take a key.
+        forgetCameraSessionCaptions(ofTurns: nil, keys: nil)
     }
 
     /// Returns what `deleteTurns(ids:)` does.
@@ -302,6 +306,7 @@ public final class YapSharedStore: @unchecked Sendable {
             return kept
         })
         rememberDeletedTurns(ids + copies)
+        forgetCameraSessionCaptions(ofTurns: removing, keys: nil)
         return ids + copies
     }
 
@@ -1086,6 +1091,19 @@ public final class YapSharedStore: @unchecked Sendable {
         save(state, for: .syncState)
     }
 
+    public func loadMeetingUploadCursors() -> [String: [String: YapMeetingSyncCursor]] {
+        load([String: [String: YapMeetingSyncCursor]].self, for: .meetingUploadCursors) ?? [:]
+    }
+
+    public func saveMeetingUploadCursors(_ cursors: [String: YapMeetingSyncCursor]?, for macID: UUID) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !Task.isCancelled else { return }
+        var all = loadUnlocked([String: [String: YapMeetingSyncCursor]].self, for: .meetingUploadCursors) ?? [:]
+        all[macID.uuidString] = cursors
+        saveUnlocked(all, for: .meetingUploadCursors, mirrorToDefaults: false)
+    }
+
     // MARK: - Paired Macs & Compute
 
     /// The sync state with every paired Mac in `pairedMacs`. A pairing saved by a build
@@ -1160,6 +1178,29 @@ public final class YapSharedStore: @unchecked Sendable {
             hasPairedMac: !loadSyncState().macs.isEmpty,
             hasUsedKeyboard: loadKeyboardSetupStatus() != nil
         )
+    }
+
+    // MARK: - "Yap is now alo"
+
+    /// What is on file about the notice: nothing until a version called alo first runs.
+    public func loadRenameNoticeState() -> YapRenameNotice.State? {
+        load(YapRenameNotice.State.self, for: .renameNotice)
+    }
+
+    /// Decides at the first launch of a version called alo who is to see the notice: somebody who had
+    /// Yap, and never a new install, which by its second launch has data as well.
+    public func settleRenameNotice() {
+        guard loadRenameNoticeState() == nil else { return }
+        let hadYap = hasCompletedOnboarding || isExistingUserForOnboarding
+        save(hadYap ? YapRenameNotice.State.pending : .done, for: .renameNotice, mirrorToDefaults: false)
+    }
+
+    /// Whether the notice is to come up now: for somebody who had Yap, once, and not while Privacy
+    /// Lock is on or cannot be read. It waits for the lock then. True only once what makes it the
+    /// last time is on disk.
+    public func takeRenameNotice() -> Bool {
+        guard loadRenameNoticeState() == .pending, !loadPrivacyLockEnabled(), !isPrivacyLockOnOrUnknown else { return false }
+        return save(YapRenameNotice.State.done, for: .renameNotice, mirrorToDefaults: false)
     }
 
     /// For store extensions in other files: posts only where this store posts at all.

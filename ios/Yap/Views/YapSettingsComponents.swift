@@ -346,6 +346,6 @@ enum YapAppVersion {
 
     /// "Yap 0.1.87 (8)".
     static var display: String {
-        "Yap \(version) (\(build))"
+        "alo \(version) (\(build))"
     }
 }

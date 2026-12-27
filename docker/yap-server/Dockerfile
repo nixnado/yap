@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Yap Server alone: no model, and nothing that needs a compiler. Built from the root of the repository:
+# alo Server alone: no model, and nothing that needs a compiler. Built from the root of the repository:
 #   docker build -f docker/yap-server/Dockerfile -t yap-server .
 FROM node:22-alpine
 

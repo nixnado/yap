@@ -58,12 +58,12 @@ struct LocalLLMModelSection: View {
 
     private var engineNote: String {
         if SpeechRewriter.isMLXHelperAvailable {
-            return "Runs on Apple silicon with MLX, built into Yap. No extra installs."
+            return "Runs on Apple silicon with MLX, built into alo. No extra installs."
         }
         if SpeechRewriter.isLlamaServerInstalled {
-            return "The MLX helper isn't in this build, so Yap uses LFM 2.5 1.2B through llama-server."
+            return "The MLX helper isn't in this build, so alo uses LFM 2.5 1.2B through llama-server."
         }
-        return "The MLX helper isn't in this build. Reinstall Yap, or install llama.cpp for the legacy model."
+        return "The MLX helper isn't in this build. Reinstall alo, or install llama.cpp for the legacy model."
     }
 
     private func select(_ choice: LocalLLMModelChoice) {
@@ -244,7 +244,7 @@ struct LocalLLMChoiceRow: View {
         } else if cached {
             Button("Delete", action: onDelete)
                 .buttonStyle(MatteButtonStyle())
-                .help("Remove the downloaded weights. Yap downloads them again when needed.")
+                .help("Remove the downloaded weights. alo downloads them again when needed.")
         } else {
             Button("Download", action: onDownload)
                 .buttonStyle(MatteButtonStyle())

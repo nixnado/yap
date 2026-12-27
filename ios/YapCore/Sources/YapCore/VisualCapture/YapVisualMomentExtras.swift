@@ -65,9 +65,14 @@ public enum YapLockedCaptureCopy {
 public struct YapSnapContext: Codable, Equatable, Sendable {
     public var people: [String]
     public var topic: String?
+    /// The line of Ambient the caption was made of, when it was. Taken back there, it is no caption either.
+    public var captionTurnID: UUID?
 
-    public init(people: [String] = [], topic: String? = nil) {
+    public init(people: [String] = [], topic: String? = nil, captionTurnID: UUID? = nil) {
         self.people = people
         self.topic = topic
+        self.captionTurnID = captionTurnID
     }
+
+    public var isEmpty: Bool { people.isEmpty && topic == nil && captionTurnID == nil }
 }

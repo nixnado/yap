@@ -15,6 +15,8 @@ struct YapMomentInspector: View {
     @ObservedObject private var looks = YapLookSwitches.shared
     @State private var copied = false
     @State private var isSplittingReceipt = false
+    @State private var isDeveloping = false
+    @State private var isShowingReel = false
 
     private static let said = "said"
 
@@ -61,6 +63,16 @@ struct YapMomentInspector: View {
         .onChange(of: model.currentID) { _, _ in
             copied = false
             isSplittingReceipt = false
+            isDeveloping = false
+            isShowingReel = false
+        }
+        .sheet(isPresented: $isDeveloping) {
+            if let moment = model.moment, YapDevelopView.isOffered(for: moment) {
+                YapDevelopView(moment: moment) { model.say($0 ? "Developed" : "Couldn’t develop it") }
+            }
+        }
+        .sheet(isPresented: $isShowingReel) {
+            if let id = model.moment?.cameraSessionID { YapBehindTheShotView(sessionID: id).environmentObject(model.app) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("visual_detail_drawer")
@@ -85,6 +97,11 @@ struct YapMomentInspector: View {
                     model.jump(toMeeting: transcript.meetingId)
                 }
                 .id(Self.said)
+            }
+            if let session = moment.cameraSessionID.flatMap({ model.visual.cameraSessions[$0] }), session.hasReel {
+                YapDrawerCard {
+                    YapBehindTheShotRow(session: session, photoCount: model.visual.moments.filter { $0.cameraSessionID == session.id }.count) { isShowingReel = true }
+                }
             }
             YapCaptionCard(model: model, momentID: moment.id)
             if moment.kind.readsText { textCard(moment) }
@@ -125,6 +142,10 @@ struct YapMomentInspector: View {
                 Text(moment.capturedAt.formatted(.dateTime.weekday(.wide).day().month(.wide)))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+            }
+            if let sharedBy = moment.sharedBy {
+                Label("From \(sharedBy)", systemImage: "person.crop.circle.badge.checkmark").font(.subheadline.weight(.medium))
+                    .accessibilityIdentifier("visual_detail_from")
             }
             Button { model.jump(toMeeting: moment.meetingId) } label: {
                 HStack(spacing: 8) {
@@ -177,7 +198,8 @@ struct YapMomentInspector: View {
         if let video = moment.video {
             facts.append("\(video.durationLabel) · \(video.hasAudio ? "Sound" : "No sound")")
         }
-        if moment.isRedacted { facts.append("Redacted") }
+        if moment.isRedacted { facts.append(moment.isVideo ? "Covered" : "Redacted") }
+        if let black = YapVideoRedactionPlan.blackoutNotice(seconds: moment.videoRedaction?.blackoutSeconds ?? 0) { facts.append(black) }
         if moment.isVideo || moment.isLocked {
             // A clip stays on this iPhone.
             facts.append("Kept on this iPhone")
@@ -194,12 +216,21 @@ struct YapMomentInspector: View {
 
     private func actions(_ moment: YapVisualMoment) -> some View {
         VStack(spacing: 0) {
+            if YapDevelopView.isOffered(for: moment) {
+                row("Film, Shape & Border…", "camera.filters") { if !model.visual.isLockedNow() { isDeveloping = true } }
+                    .accessibilityIdentifier("visual_detail_develop")
+                Divider().padding(.leading, 46)
+            }
             row("Save to Photos", "square.and.arrow.down", action: model.saveToPhotos)
             Divider().padding(.leading, 46)
             row("Lock with \(YapMomentAuthenticator.name)", "lock", action: model.toggleLock)
             if !moment.isVideo, !moment.isLocked {
                 Divider().padding(.leading, 46)
                 row("Redact…", "rectangle.fill.on.rectangle.angled.fill") { model.startRedacting(moment) }
+            }
+            if moment.isVideo, !moment.isLocked {
+                Divider().padding(.leading, 46)
+                row("Cover It…", "rectangle.fill.on.rectangle.angled.fill") { model.startCovering(moment) }
             }
         }
         .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -290,9 +321,9 @@ struct YapMomentInspector: View {
         case .lockFailed:
             return "It couldn't be locked, so it stays here until you say otherwise."
         case .interrupted:
-            return "Yap closed while this was open, so it stays here until you say otherwise."
+            return "alo closed while this was open, so it stays here until you say otherwise."
         case .recordLost:
-            return "Yap lost track of which photos to keep here, so every photo that hadn't been sent stays until you say otherwise."
+            return "alo lost track of which photos to keep here, so every photo that hadn't been sent stays until you say otherwise."
         }
     }
 
@@ -303,7 +334,7 @@ struct YapMomentInspector: View {
 
     private var stuckCard: some View {
         YapDrawerCard("Kept on this iPhone") {
-            Text("Yap can't save which photos to keep here, so none are sent to your Mac or copied to Photos. This iPhone's storage may be full.")
+            Text("alo can't save which photos to keep here, so none are sent to your Mac or copied to Photos. This iPhone's storage may be full.")
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("visual_detail_stuck")
             Button {

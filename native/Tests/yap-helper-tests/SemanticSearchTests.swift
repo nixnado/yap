@@ -398,8 +398,8 @@ final class SemanticSearchTests: XCTestCase {
             XCTAssertTrue(line.contains("librarySearchRelated.shown(store.relatedGate)"), line)
         }
         let app = try source("App.swift")
-        XCTAssertEqual(app.components(separatedBy: "withholdRelated(").count, 3)
-        XCTAssertEqual(app.components(separatedBy: "releaseRelated(").count, 3)
+        XCTAssertEqual(app.components(separatedBy: "withholdRelated(").count, 4, "both ways to forget, and Strike That")
+        XCTAssertEqual(app.components(separatedBy: "releaseRelated(").count, 4, "each lets go again")
     }
 
     func testALockedMomentIsNotAmongTheRelatedOnes() throws {

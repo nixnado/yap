@@ -88,11 +88,11 @@ final class YapSyncVersionGateTests: XCTestCase {
     // MARK: 426
 
     func testOnlyA426AboutVersionsIsAboutVersions() throws {
-        let body = try JSONEncoder().encode(YapSyncUpdateRequired(error: "Update Yap on this phone", peer: mac))
+        let body = try JSONEncoder().encode(YapSyncUpdateRequired(error: "Update alo on this phone", peer: mac))
         XCTAssertThrowsError(try YapPeerSyncClient.check(YapHTTPResponse(status: 426, body: body))) {
             XCTAssertEqual($0 as? YapPeerSyncError, .updateRequired(self.mac))
         }
-        let other = Data(#"{"error":"Update Yap on your iPhone to sync with a Mac nearby."}"#.utf8)
+        let other = Data(#"{"error":"Update alo on your iPhone to sync with a Mac nearby."}"#.utf8)
         XCTAssertThrowsError(try YapPeerSyncClient.check(YapHTTPResponse(status: 426, body: other))) {
             XCTAssertEqual(($0 as? YapPeerSyncError)?.diagnosticCode, "http_426")
         }
@@ -492,7 +492,7 @@ final class YapSyncVersionGateTests: XCTestCase {
     private func fleet(_ macs: [YapPairedMac]) -> YapMacParityFleet {
         let all = YapMacParityCapabilities(
             neuralTTS: true, ttsEngines: ["phonon"], fluxImageGen: true, mlxEnrich: true, memoryAsk: true,
-            lylaRemote: true, openLoopClosure: true)
+            __KEEP_MAKIMA_REMOTE__: true, openLoopClosure: true)
         return YapMacParityFleet(route: YapComputeRoute(macs: macs), statuses: macs.map {
             YapMacParityStatus(macID: $0.id, macName: $0.macName, capabilities: all, isReachable: true, checkedAt: Date())
         })
@@ -538,9 +538,9 @@ final class YapSyncVersionGateTests: XCTestCase {
         for peer in [nil, oldMac, mac] {
             let wire = Wire(peer), mac = studio
             wire.answer = { _ in YapHTTPResponse(status: 200, body: Data(#"{"status":"done","summary":"Opened Safari."}"#.utf8)) }
-            let lyla = YapRemoteLylaClient(
+            let makima = YapRemoteMakimaClient(
                 api: YapMacParityAPI(transport: wire, versions: strictCheck()), privacy: { .unlocked })
-            let state = await lyla.send("open Safari", to: mac, fleet: fleet([mac]))
+            let state = await makima.send("open Safari", to: mac, fleet: fleet([mac]))
             if peer == self.mac {
                 XCTAssertEqual(wire.paths, ["/v1/ping", "/v1/update/status", "/v1/remote/lyla"])
             } else {
@@ -569,9 +569,9 @@ final class YapSyncVersionGateTests: XCTestCase {
         for looks in 0...3 {
             let wire = Wire(mac), lock = Lock(opensFor: looks)
             wire.answer = { _ in YapHTTPResponse(status: 200, body: Data(#"{"status":"done","summary":"Opened Safari."}"#.utf8)) }
-            let lyla = YapRemoteLylaClient(
+            let makima = YapRemoteMakimaClient(
                 api: YapMacParityAPI(transport: wire, versions: strictCheck()), privacy: { lock.look() })
-            let state = await lyla.send("open Safari", to: target, fleet: fleet([target]))
+            let state = await makima.send("open Safari", to: target, fleet: fleet([target]))
             XCTAssertEqual(state, looks < 3 ? .failed(.privacyLocked) : .done(summary: "Opened Safari."), "\(looks)")
             XCTAssertEqual(wire.payloads.count, looks < 3 ? 0 : 1, "\(looks)")
         }
@@ -579,7 +579,7 @@ final class YapSyncVersionGateTests: XCTestCase {
         let wire = Wire(mac), check = strictCheck()
         XCTAssertNil(check.note(mac, from: address, token: "t"))
         let answer = await YapMacParityAPI(transport: wire, versions: check).postOnce(
-            YapRemoteLylaClient.path, body: Something(), to: target, at: address,
+            YapRemoteMakimaClient.path, body: Something(), to: target, at: address,
             privacy: { YapMacParityPrivacy(isLocked: true) }, timeout: 5, maxResponseBytes: 1_000, as: Something.self)
         guard case .failure(.privacyLocked) = answer else { return XCTFail("\(answer)") }
         XCTAssertTrue(wire.paths.isEmpty)
@@ -653,7 +653,7 @@ final class YapSyncVersionGateTests: XCTestCase {
         XCTAssertFalse(old.canTriggerRemoteUpdate)
         XCTAssertTrue(old.detail(macName: "Mac Studio").contains("before 0.1.90"))
         let behind = YapPeerUpdateRequirement(side: .iPhone, currentVersion: "0.1.87 (20)", requiredVersion: "Build 31")
-        XCTAssertEqual(behind.title, "Update Yap on iPhone")
+        XCTAssertEqual(behind.title, "Update alo on iPhone")
         XCTAssertTrue(behind.detail(macName: "Mac Studio").contains("0.1.87 (20)"))
         XCTAssertTrue(behind.detail(macName: "Mac Studio").contains("Build 31"))
         XCTAssertNil(YapPeerUpdateRequirement(.compatible))

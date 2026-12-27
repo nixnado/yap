@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Yap</string>
+	<string>alo</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -26,6 +26,6 @@
 		<string>com.apple.securecapture</string>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>Yap uses the camera to snap whiteboards, slides and moments you choose to capture. Text in a photo is read on your iPhone, and photos sync only with your own paired Mac.</string>
+	<string>alo uses the camera to snap whiteboards, slides and moments you choose to capture. Text in a photo is read on your iPhone, and photos sync only with your own paired Mac.</string>
 </dict>
 </plist>

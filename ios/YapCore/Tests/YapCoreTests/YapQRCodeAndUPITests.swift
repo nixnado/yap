@@ -114,13 +114,22 @@ final class YapQRCodeAndUPITests: XCTestCase {
     }
 
     /// The pill would leave the amount out while the payment app is given it.
-    func testAnAmountThatIsNoneIsRefused() {
+    func testAnAmountThatIsNoneIsRefused() throws {
         for odd in [
-            "", "0", "0.00", "-5", "+5", "%2B5", "1e9", "1,000", "abc", "NaN", "nan", "inf", "Infinity", "0x10", "1.234", "1.2.3", "1..2",
+            "", "-5", "+5", "%2B5", "1e9", "1,000", "abc", "NaN", "nan", "inf", "Infinity", "0x10", "1.234", "1.2.3", "1..2",
             ".5", "5.", ".", "%20 5", "5%20", "5%0A", "\u{0661}", "%D9%A1", "5\u{301}", "99999999999", "₹5"
         ] {
             assertRefused("upi://pay?pa=a@b&am=\(odd)")
             assertRefused("upi://mandate?pa=a@b&am=\(odd)&cu=INR")
+        }
+        // Mandates must never accept zero, whereas bank static QRs commonly use am=0 / am=0.00 for open amount.
+        for zero in ["0", "0.00"] {
+            assertRefused("upi://mandate?pa=a@b&am=\(zero)&cu=INR")
+            let openPay = try payload("upi://pay?pa=a@b&am=\(zero)&cu=INR")
+            XCTAssertNil(openPay.amount, zero)
+            XCTAssertNil(openPay.amountLabel, zero)
+            let url = try XCTUnwrap(YapUPIApp.phonePe.url(for: openPay))
+            XCTAssertFalse(url.absoluteString.contains("am="), url.absoluteString)
         }
         assertRefused("upi://pay?pa=a@b&am")
     }
@@ -193,7 +202,10 @@ final class YapQRCodeAndUPITests: XCTestCase {
             XCTAssertEqual(code.payeeAddress, "cafe@okaxis")
             XCTAssertEqual(code.amount, 5)
             let escaped = accent.utf8.map { String(format: "%%%02X", $0) }.joined()
-            XCTAssertEqual(YapUPIApp.phonePe.url(for: code)?.absoluteString, "phonepe://pay?pa=cafe@okaxis&am=5&tr=\(escaped)2")
+            XCTAssertEqual(
+                YapUPIApp.phonePe.url(for: code)?.absoluteString,
+                "phonepe://pay?pa=cafe@okaxis&pn=cafe@okaxis&am=5&cu=INR&tr=\(escaped)2"
+            )
         }
     }
 
@@ -208,37 +220,67 @@ final class YapQRCodeAndUPITests: XCTestCase {
                 let url = try XCTUnwrap(app.url(for: code))
                 let query = try XCTUnwrap(url.absoluteString.components(separatedBy: "?").last)
                 XCTAssertTrue(url.absoluteString.utf8.allSatisfy { $0 > 0x20 && $0 < 0x7F }, text)
-                XCTAssertEqual(try payload("upi://pay?\(query)"), code, text)
+                let reparsed = try payload("upi://pay?\(query)")
+                XCTAssertEqual(reparsed.kind, code.kind, text)
+                XCTAssertEqual(reparsed.payeeAddress, code.payeeAddress, text)
+                XCTAssertEqual(reparsed.payeeLabel, code.payeeLabel, text)
+                XCTAssertEqual(reparsed.amount, code.amount, text)
+                XCTAssertEqual(reparsed.currency, code.currency, text)
+                XCTAssertEqual(reparsed.note, code.note, text)
                 let items = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
                 func value(_ name: String) -> [String?] { items.filter { $0.name.lowercased() == name }.map(\.value) }
                 XCTAssertEqual(value("pa"), [code.payeeAddress], text)
                 XCTAssertEqual(value("am").map { $0.flatMap { Decimal(string: $0) } }, code.amount.map { [$0] } ?? [], text)
-                XCTAssertEqual(value("cu").map { $0?.uppercased() }, value("cu").isEmpty ? [] : [code.currency], text)
+                XCTAssertEqual(value("cu").map { $0?.uppercased() }, [code.currency], text)
             }
         }
     }
 
     // MARK: - Into Each App
 
-    func testEveryAppGetsTheWholeCode() throws {
+    func testEveryAppGetsCleanNPCIIntentQuery() throws {
         let code = try payload(merchant)
-        let query = merchant.components(separatedBy: "?")[1]
+        let expectedQuery = "pa=cafe.coffee@okaxis&pn=Cafe%20Coffee&am=180.00&cu=INR&tn=Table%204&mc=5814&tr=ORD%2F42"
         let links: [YapUPIApp: String] = [
-            .googlePay: "tez://upi/pay?", .phonePe: "phonepe://pay?", .paytm: "paytmmp://pay?", .cred: "credpay://upi/pay?",
+            .googlePay: "tez://upi/pay?", .phonePe: "phonepe://pay?", .paytm: "paytmmp://upi/pay?", .cred: "credpay://upi/pay?",
             .bhim: "bhim://upi/pay?", .amazonPay: "amazonpay://upi/pay?", .systemUPI: "upi://pay?"
         ]
         XCTAssertEqual(Set(links.keys), Set(YapUPIApp.priority))
-        for (app, link) in links { XCTAssertEqual(app.url(for: code)?.absoluteString, link + query, app.rawValue) }
+        for (app, link) in links {
+            XCTAssertEqual(app.url(for: code)?.absoluteString, link + expectedQuery, app.rawValue)
+        }
         XCTAssertNil(YapUPIApp.automatic.url(for: code))
         XCTAssertEqual(Set(YapUPIApp.priority + [.automatic]), Set(YapUPIApp.allCases))
     }
 
+    /// Real-world Indian merchant & personal standee QRs carry QR-only tags (`mode=02`, `purpose=00`,
+    /// `orgid`, `sign`, `mc=0000`, `paytmqr`, `aid`, `ver`) that make PhonePe reject intent launches
+    /// with "Something is wrong with the QR". Those are stripped while valid intent fields stay intact.
+    func testQRStandeeOnlyTagsAreStrippedForAppIntentHandoff() throws {
+        let phonePeStandee = "upi://pay?pa=Q123456789@ybl&pn=PhonePeMerchant&mc=0000&mode=02&purpose=00&orgid=180001&sign=MEQC+a/b=="
+        let paytmStandee = "upi://pay?pa=paytmqr2810@paytm&pn=Chai+Point&mc=5812&mode=02&orgid=000000&paytmqr=2810&sign=MEUCIQDa+b/c=="
+        let gpayPersonal = "upi://pay?pa=raj@okaxis&pn=Raj%20Sharma&aid=uGICAgID123&ver=01&mode=01"
+
+        XCTAssertEqual(
+            YapUPIApp.phonePe.url(for: try payload(phonePeStandee))?.absoluteString,
+            "phonepe://pay?pa=Q123456789@ybl&pn=PhonePeMerchant&cu=INR"
+        )
+        XCTAssertEqual(
+            YapUPIApp.paytm.url(for: try payload(paytmStandee))?.absoluteString,
+            "paytmmp://upi/pay?pa=paytmqr2810@paytm&pn=Chai%20Point&cu=INR&mc=5812"
+        )
+        XCTAssertEqual(
+            YapUPIApp.phonePe.url(for: try payload(gpayPersonal))?.absoluteString,
+            "phonepe://pay?pa=raj@okaxis&pn=Raj%20Sharma&cu=INR"
+        )
+    }
+
     /// Only what cannot be in a link is escaped, and nothing is escaped twice or lost.
     func testABadlyWrittenCodeKeepsEverything() throws {
-        let code = try payload("upi://pay?pa=a@b&pn=Shop #4 100%&tr=x%2Fy&note=राज")
+        let code = try payload("upi://pay?pa=a@b&pn=Shop #4 100%&tr=x%2Fy&tn=राज")
         XCTAssertEqual(
             YapUPIApp.phonePe.url(for: code)?.absoluteString,
-            "phonepe://pay?pa=a@b&pn=Shop%20%234%20100%25&tr=x%2Fy&note=%E0%A4%B0%E0%A4%BE%E0%A4%9C"
+            "phonepe://pay?pa=a@b&pn=Shop%20%234%20100%25&cu=INR&tn=%E0%A4%B0%E0%A4%BE%E0%A4%9C&tr=x%2Fy"
         )
     }
 
@@ -266,7 +308,10 @@ final class YapQRCodeAndUPITests: XCTestCase {
         XCTAssertEqual(target(.cred, canOpen("bhim", "phonepe")), .phonePe, "gone: the first that is there")
         let last = try XCTUnwrap(YapUPIApp.targetURL(for: code, preferredApp: .cred, canOpen: { _ in false }))
         XCTAssertEqual(last.app, .systemUPI)
-        XCTAssertEqual(last.url.absoluteString, merchant)
+        XCTAssertEqual(
+            last.url.absoluteString,
+            "upi://pay?pa=cafe.coffee@okaxis&pn=Cafe%20Coffee&am=180.00&cu=INR&tn=Table%204&mc=5814&tr=ORD%2F42"
+        )
     }
 
     func testGooglePaysOtherSchemeIsUsedWhenOnlyThatIsThere() throws {
@@ -641,6 +686,7 @@ final class YapQRCodeAndUPITests: XCTestCase {
     func testSettingsFromBeforeKeepEverythingAndGetTheDefaults() throws {
         var settings = YapSettings(privacyLockEnabled: true)
         settings.cameraLiveQREnabled = false
+        settings.cameraAutoOpenUPIQR = false
         settings.defaultUPIApp = .phonePe
         let data = try JSONEncoder().encode(settings)
         XCTAssertEqual(try JSONDecoder().decode(YapSettings.self, from: data), settings)
@@ -652,14 +698,54 @@ final class YapQRCodeAndUPITests: XCTestCase {
         // An app from a later build, and a switch that is no switch.
         saved["defaultUPIApp"] = "someNewApp"
         saved["cameraLiveQREnabled"] = "yes"
+        saved["cameraAutoOpenUPIQR"] = "yes"
         for _ in 0..<2 {
             let read = try decoded()
             XCTAssertEqual(read.defaultUPIApp, .automatic)
             XCTAssertTrue(read.cameraLiveQREnabled)
+            XCTAssertTrue(read.cameraAutoOpenUPIQR)
             XCTAssertTrue(read.privacyLockEnabled)
             saved["defaultUPIApp"] = nil
             saved["cameraLiveQREnabled"] = nil
+            saved["cameraAutoOpenUPIQR"] = nil
         }
+    }
+
+    func testAutoOpenGateOnlyOpensUPIAndPreventsLoops() {
+        var gate = YapUPIAutoOpenGate()
+        let upiAction = YapQRCodeAction(scanned: merchant)
+        let webPayload = "https://alo.raj.how"
+        let wifiPayload = "WIFI:T:WPA;S:Cafe;P:latte123;;"
+        let telPayload = "tel:+919876543210"
+        let textPayload = "hello world"
+
+        // Strictly UPI-only: web, Wi-Fi, contact, and plain text never auto-open.
+        for payload in [webPayload, wifiPayload, telPayload, textPayload] {
+            XCTAssertFalse(
+                gate.shouldAutoOpen(action: YapQRCodeAction(scanned: payload), payload: payload, isEnabled: true, at: 10),
+                "non-UPI payload must never auto-open: \(payload)"
+            )
+        }
+
+        // Disabled setting never auto-opens even for UPI.
+        XCTAssertFalse(gate.shouldAutoOpen(action: upiAction, payload: merchant, isEnabled: false, at: 10))
+
+        // Enabled setting auto-opens a UPI QR code immediately.
+        XCTAssertTrue(gate.shouldAutoOpen(action: upiAction, payload: merchant, isEnabled: true, at: 10))
+        // Returning from the payment app while still pointing at the same standee must not loop.
+        XCTAssertFalse(gate.shouldAutoOpen(action: upiAction, payload: merchant, isEnabled: true, at: 10.5))
+        XCTAssertFalse(gate.shouldAutoOpen(action: upiAction, payload: merchant, isEnabled: true, at: 30))
+
+        // A different UPI code waits only the short switch cooldown.
+        let otherMerchant = "upi://pay?pa=bakery@okhdfcbank&pn=Bakery"
+        let otherAction = YapQRCodeAction(scanned: otherMerchant)
+        XCTAssertFalse(gate.shouldAutoOpen(action: otherAction, payload: otherMerchant, isEnabled: true, at: 11.0))
+        XCTAssertTrue(gate.shouldAutoOpen(action: otherAction, payload: otherMerchant, isEnabled: true, at: 12.0))
+
+        // Reset (camera closed or Privacy Lock) forgets the payload completely.
+        gate.reset()
+        XCTAssertFalse(String(reflecting: gate).contains("okhdfcbank"))
+        XCTAssertTrue(gate.shouldAutoOpen(action: upiAction, payload: merchant, isEnabled: true, at: 12.1))
     }
 
     func testSearchFindsBothRows() {
@@ -669,6 +755,8 @@ final class YapQRCodeAndUPITests: XCTestCase {
         }
         for query in ["QR", "qr code", "live qr"] { XCTAssertEqual(found(query).first, "vibes.liveQR", query) }
         XCTAssertTrue(found("QR").contains("vibes.defaultUPIApp"))
+        XCTAssertTrue(found("UPI").contains("vibes.autoOpenUPI"))
+        XCTAssertTrue(found("auto open").contains("vibes.autoOpenUPI"))
     }
 
     // MARK: - The App and Its Extensions
@@ -686,7 +774,8 @@ final class YapQRCodeAndUPITests: XCTestCase {
     func testTheAppMayAskAboutEverySchemeAndTheExtensionsAboutNone() throws {
         let info = try XCTUnwrap(PropertyListSerialization.propertyList(
             from: Data(source("Yap/Info.plist").utf8), format: nil) as? [String: Any])
-        XCTAssertEqual(Set(try XCTUnwrap(info["LSApplicationQueriesSchemes"] as? [String])), Set(YapUPIApp.queriedSchemes))
+        let expectedSchemes = Set(YapUPIApp.queriedSchemes).union(["snapchat", "bitmoji-sdk", "itms-apps"])
+        XCTAssertEqual(Set(try XCTUnwrap(info["LSApplicationQueriesSchemes"] as? [String])), expectedSchemes)
         for target in ["YapKeyboard", "YapLiveActivity", "YapLockedCameraCapture"] {
             XCTAssertFalse(try source("\(target)/Info.plist").contains("LSApplicationQueriesSchemes"), target)
         }
@@ -708,7 +797,7 @@ final class YapQRCodeAndUPITests: XCTestCase {
             XCTAssertFalse(files.isEmpty, folder)
             for file in files {
                 let text = try String(contentsOf: file, encoding: .utf8)
-                for name in ["YapQRCode", "YapUPI", "defaultUPIApp", "cameraLiveQREnabled"] {
+                for name in ["YapQRCode", "YapUPI", "defaultUPIApp", "cameraLiveQREnabled", "cameraAutoOpenUPIQR"] {
                     XCTAssertFalse(text.contains(name), "\(file.lastPathComponent): \(name)")
                 }
             }
@@ -744,6 +833,11 @@ final class YapQRCodeAndUPITests: XCTestCase {
         // The list of apps is the tracker's, and goes with everything else of a code.
         XCTAssertFalse(camera.contains("YapUPIPayload"))
         XCTAssertTrue(camera.contains("if locked { camera.codes.purge() }"))
+        XCTAssertTrue(camera.contains("if locked { upiAutoOpenGate.reset() }"))
+        let autoOpen = try XCTUnwrap(camera.components(separatedBy: "private func maybeAutoOpenUPI(").last?.components(separatedBy: "\n    }").first)
+        for part in ["isReadingCodes", "cameraAutoOpenUPIQR", "offer.action.kind == .upi", "!isLockedNow()", "upiAutoOpenGate.shouldAutoOpen("] {
+            XCTAssertTrue(autoOpen.contains(part), part)
+        }
         func body(of start: String, in text: String) throws -> String {
             try XCTUnwrap(text.components(separatedBy: start).dropFirst().first?.components(separatedBy: "\n    }").first, start)
         }

@@ -2,7 +2,7 @@ import SwiftUI
 import YapCore
 import YapMesh
 
-/// The Chats tab. There only for somebody with a Yapper ID, and nothing but the locked page under Privacy Lock.
+/// The Chats tab: Makima, and the people of somebody with a Yapper ID. Nothing but the locked page under Privacy Lock.
 struct YapChatsTabView: View {
     @ObservedObject var chats: YapChatsModel
     @EnvironmentObject private var model: YapAppModel
@@ -31,8 +31,8 @@ struct YapChatsTabView: View {
                         set: { model.chatsNavigation.path = Array(model.chatsNavigation.path.prefix(1)) + $0 }
                     )) {
                         Group {
-                            if let open {
-                                page(.thread(open)).id(open)
+                            if let first = model.chatsNavigation.path.first {
+                                page(first).id(first)
                             } else {
                                 ContentUnavailableView("No Chat Open", systemImage: "bubble.left.and.bubble.right").yapEditorialCanvas()
                             }
@@ -46,17 +46,19 @@ struct YapChatsTabView: View {
                 }
             }
         }
-        .onAppear { chats.wake() }
+        .onAppear { chats.tabOpened() }
     }
 
     @ViewBuilder private func page(_ route: YapChatsRoute) -> some View {
         switch route {
         case .thread(let id):
-            if let card = chats.card(id) { YapChatThreadView(thread: chats.thread(card), chats: chats, player: chats.player) } else { gone }
+            if let thread = chats.thread(id) { YapChatThreadView(thread: thread, chats: chats, player: chats.player) } else { gone }
         case .info(let id):
-            if let card = chats.card(id) { YapChatInfoView(thread: chats.thread(card), chats: chats, yapper: model.yapper) } else { gone }
+            if let thread = chats.thread(id) { YapChatInfoView(thread: thread, chats: chats, yapper: model.yapper) } else { gone }
         case .codes(let id):
             if let contact = chats.contact(id) { YapChatCodesView(yapper: model.yapper, contact: contact) } else { gone }
+        case .spaces: YapSpacesView(spaces: model.spaces)
+        case .space(let id): YapSpaceView(spaces: model.spaces, id: id).id(id)
         }
     }
 
@@ -71,6 +73,9 @@ struct YapChatShareHost: ViewModifier {
 
     func body(content: Content) -> some View {
         content.sheet(item: $chats.sharing) { YapChatShareSheet(chats: chats, draft: $0) }
+            .sheet(item: $chats.sharingMeeting) { entry in
+                YapChatSendToSheet(chats: chats, title: "Send Meeting") { await $0.draft(meeting: entry) }
+            }
     }
 }
 
@@ -81,15 +86,21 @@ struct YapChatShareSheet: View {
     @EnvironmentObject private var model: YapAppModel
     @Environment(\.dismiss) private var dismiss
     @State private var chosen: String?
+    @State private var isSent = false
 
     var body: some View {
         NavigationStack {
-            List(chats.sortedContacts(model.yapper.snapshot.book)) { contact in
-                Button { chosen = contact.id } label: { YapChatContactRow(contact: contact, isNearby: chats.status.linked.contains(contact.id)) }
-                    .buttonStyle(.plain)
-                    .listRowBackground(Color.clear)
-                    .accessibilityIdentifier("chat_share_contact")
+            List {
+                ForEach(chats.conversations.compactMap(\.group).filter { !$0.isOver }) { group in
+                    Button { chosen = group.key } label: { YapChatGroupRow(group: group, chats: chats) }
+                        .accessibilityIdentifier("chat_share_group")
+                }
+                ForEach(chats.sortedContacts(model.yapper.snapshot.book)) { contact in
+                    Button { chosen = contact.id } label: { YapChatContactRow(contact: contact, isNearby: chats.status.linked.contains(contact.id)) }
+                        .accessibilityIdentifier("chat_share_contact")
+                }
             }
+            .buttonStyle(.plain)
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .overlay {
@@ -102,17 +113,19 @@ struct YapChatShareSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .navigationDestination(item: $chosen) { id in
-                if let contact = chats.contact(id) {
-                    YapChatSendPreview(draft: draft, name: contact.name, media: chats.media) { finished in
+                if let thread = chats.thread(id) {
+                    YapChatSendPreview(draft: draft, name: chats.group(id)?.name ?? chats.contact(id)?.name ?? "", media: chats.media) { finished in
                         dismiss()
                         guard !model.yapperLock.isLocked else { return }
+                        isSent = true
                         chats.show(id)
-                        chats.thread(contact.card).confirm(finished)
+                        thread.confirm(finished)
                     }
                 }
             }
         }
         .onAppear { if !model.yapper.hasLoaded { model.yapper.reload() } }
+        .onDisappear { if !isSent { draft.discard() } }
     }
 }
 

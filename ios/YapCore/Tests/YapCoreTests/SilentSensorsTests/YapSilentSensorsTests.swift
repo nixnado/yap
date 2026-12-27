@@ -938,7 +938,7 @@ final class YapSilentSensorsTests: XCTestCase {
         let murmur = try XCTUnwrap(bridge.range(of: "if let onMurmur = context.onMurmur {", range: start.upperBound..<bridge.endIndex))
         let history = try XCTUnwrap(bridge.range(of: "store.appendDictation(item)", range: start.upperBound..<bridge.endIndex))
         XCTAssertLessThan(murmur.lowerBound, history.lowerBound)
-        XCTAssertTrue(bridge.contains("usesPairedMac: !isForNote && onMurmur == nil,"))
+        XCTAssertTrue(bridge.contains("usesPairedMac: !isForNote && onMurmur == nil && !isPrivateMode,"))
         let service = try source("Yap/Services/YapMurmurService.swift")
         for call in ["UIPasteboard", "setActive(", "setCategory(", "isProximityMonitoringEnabled"] {
             XCTAssertFalse(service.contains(call), call)

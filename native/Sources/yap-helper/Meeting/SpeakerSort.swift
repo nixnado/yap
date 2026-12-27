@@ -560,7 +560,7 @@ struct SpeakerSort {
         // Before anything else, so the answer does not depend on which speaker it was about.
         guard !isSelf else {
             throw Failure(.refused, "refused: neither an agent nor anybody else can say here that a voice is the user. "
-                + "That is confirmed in Yap.")
+                + "That is confirmed in alo.")
         }
         guard !MeetingSpeaker.isUnnamedLabel(person) else {
             throw Failure(.usage, "\"\(person)\" is a placeholder, not a person")
@@ -572,7 +572,7 @@ struct SpeakerSort {
             throw Failure(.refused, "\"Unknown\" is scattered fragments of several voices, not one person")
         }
         guard !speaker.isYou, speaker.id != "YOU" else {
-            throw Failure(.refused, "refused: \"\(found.doc.resolvedLabel(for: speaker.id))\" is the user. That is changed in Yap.")
+            throw Failure(.refused, "refused: \"\(found.doc.resolvedLabel(for: speaker.id))\" is the user. That is changed in alo.")
         }
         if actor.isAgent {
             guard !Self.isConfirmed(speaker.id, in: found.doc), !found.doc.isMarkedUnknown(speaker.id)
@@ -589,7 +589,7 @@ struct SpeakerSort {
             let changesVoices = enrollingVoice || creatingProfile
             let known = changesVoices ? try SpeakerVoiceprintStore.loadThrowing(root: root) : entries
             guard !Self.meansSelf(person, entries: known) else {
-                throw Failure(.refused, "refused: \"\(person)\" is the user. That is confirmed in Yap.")
+                throw Failure(.refused, "refused: \"\(person)\" is the user. That is confirmed in alo.")
             }
             var operation = SpeakerOperation(
                 operationId: newOperationId(found), kind: .assign, actor: actor, at: stamp(), sessionId: found.doc.id,
@@ -900,7 +900,7 @@ struct SpeakerSort {
         }
         if let later { throw Failure(.changed, "undo \"\(later.operationId)\" first: it changed the same speaker later") }
         if operation.kind == .assignSelf, !inApp {
-            throw Failure(.refused, "refused: \"\(operationId)\" said that a voice is the user. That is changed in Yap.")
+            throw Failure(.refused, "refused: \"\(operationId)\" said that a voice is the user. That is changed in alo.")
         }
         if operation.kind != .assignSelf, let earlier = operation.inverse?.transcript,
            let mine = found.doc.speakers.first(where: { speaker in
@@ -908,7 +908,7 @@ struct SpeakerSort {
                    && earlier.speakers.first { $0.id == speaker.id }?.isYou != true
            }) {
             throw Failure(.refused, "refused: \"\(found.doc.resolvedLabel(for: mine.id))\" was confirmed to be the user since. "
-                + "That is changed in Yap.")
+                + "That is changed in alo.")
         }
 
         return try changing(found) {

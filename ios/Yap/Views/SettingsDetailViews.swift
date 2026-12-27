@@ -29,7 +29,7 @@ struct AmbientAlertsView: View {
         Form {
             if alerts.needsNotifications, notifier.permission == .denied {
                 Section {
-                    Label("Notifications are turned off for Yap.", systemImage: "bell.slash")
+                    Label("Notifications are turned off for alo.", systemImage: "bell.slash")
                         .foregroundStyle(.secondary)
                     Button("Open Settings") {
                         if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
@@ -113,7 +113,7 @@ struct AmbientAlertsView: View {
 
     private var soundFooter: String {
         guard YapNeuralPipeline.isBundled(.soundTagger) else {
-            return "Sound detection isn't included in this build of Yap."
+            return "Sound detection isn't included in this build of alo."
         }
         return "Get a notification when one of these sounds is heard, even when nobody is talking."
     }
@@ -252,7 +252,7 @@ struct SnippetsSettingsView: View {
             } header: {
                 Text("New Snippet")
             } footer: {
-                Text("Say the phrase while dictating, or tap the snippet in Yap Keyboard.")
+                Text("Say the phrase while dictating, or tap the snippet in alo Keyboard.")
             }
 
             Section {
@@ -336,6 +336,7 @@ struct LearnedCorrectionsView: View {
                             } label: {
                                 Label("Forget", systemImage: "trash")
                             }
+                            .tint(.red)
                             .accessibilityIdentifier("learned_forget_button")
                         }
                 }
@@ -348,7 +349,7 @@ struct LearnedCorrectionsView: View {
 
     private var footer: String {
         let mac = sync.state.macName ?? "your Mac"
-        return "Yap learns these on \(mac) from the edits you make after dictating. Swipe one to forget it. It is then turned off on \(mac) too, and Yap won't learn it again by itself."
+        return "alo learns these on \(mac) from the edits you make after dictating. Swipe one to forget it. It is then turned off on \(mac) too, and alo won't learn it again by itself."
     }
 
     private var emptyState: some View {
@@ -356,8 +357,8 @@ struct LearnedCorrectionsView: View {
             Label("No Learned Corrections", systemImage: "wand.and.stars")
         } description: {
             Text(sync.isPaired
-                ? "When you fix a word after dictating on your Mac, Yap learns it and brings it here."
-                : "Yap for Mac learns from the words you fix after dictating. Pair your Mac to bring what it has learned to this iPhone.")
+                ? "When you fix a word after dictating on your Mac, alo learns it and brings it here."
+                : "alo for Mac learns from the words you fix after dictating. Pair your Mac to bring what it has learned to this iPhone.")
         } actions: {
             if !sync.isPaired {
                 NavigationLink {

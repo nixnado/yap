@@ -276,6 +276,20 @@ final class YapPeopleVoicesTests: XCTestCase {
         XCTAssertEqual(library.contents(now: now).people.first { $0.name == "Maya" }?.record, .init(answers: [false]))
     }
 
+    func testMeetingAssignmentTeachesOnlyTheSelectedVoiceWhenMerging() throws {
+        let library = try library()
+        let id = try meeting("One", day: 1, [("Priya", 60, axis(1)), ("Speaker 2", 60, axis(2))], into: library)
+        let selected = Set(store.loadTurns().filter { $0.speaker == "Speaker 2" }.map(\.id))
+        XCTAssertEqual(store.renameSpeaker(inMeetingID: YapMeetingLibrary.localID(id), from: "Speaker 2", to: "Priya"), 2)
+        try library.noteNamed(meeting: id, from: "Speaker 2", to: "Priya", turnIDs: selected, now: now)
+
+        let people = library.contents(now: now).people
+        XCTAssertEqual(people.map(\.name), ["Priya"])
+        XCTAssertEqual(people.first?.conversations.map(\.turnCount), [4])
+        let voices = try library.memory.load().voices
+        XCTAssertEqual(voices.filter { $0.taughtTo != nil }.map { Set($0.turnIDs) }, [selected])
+    }
+
     func testMergeSplitAndForget() throws {
         let library = try library()
         let one = try meeting("One", day: 3, [("Speaker 1", 60, axis(1))], into: library)

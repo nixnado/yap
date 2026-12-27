@@ -320,7 +320,9 @@ final class YapRaisePoseTests: XCTestCase {
         }
         XCTAssertEqual(players, [
             "Services/YapMeetingAudio.swift", "Services/YapEarTape.swift", "Services/YapSpeechService.swift",
-            "Views/YapWhisperBriefCard.swift", "Services/YapClipPlayback.swift", "Services/YapChatVoiceService.swift"
+            "Views/YapWhisperBriefCard.swift", "Services/YapClipPlayback.swift", "Services/YapChatVoiceService.swift",
+            "Services/YapPeopleModel.swift", "Views/YapChatFileViews.swift", "Services/YapSpacesModel.swift",
+            "Views/YapBehindTheShotView.swift"
         ])
         for file in handedOne {
             XCTAssertFalse(try source("Yap/\(file)").contains("AVPlayer("), file)
@@ -621,10 +623,10 @@ final class YapRaisePoseTests: XCTestCase {
         XCTAssertEqual(pause.update(event: nil, isFaceDown: false, in: ambient), false)
     }
 
-    /// A paired Mac reads these, and knows no others.
+    /// A paired Mac reads these, and knows no others. What a watch says stays in the gaps of this iPhone.
     func testNoReasonToPauseWasAdded() {
         XCTAssertEqual(
-            Set(YapRecordingPauseReason.allCases.map(\.rawValue)), ["user", "dictation", "interruption", "lidClosed"])
+            Set(YapRecordingPauseReason.allCases.filter { !$0.isFromWatch }.map(\.rawValue)), ["user", "dictation", "interruption", "lidClosed"])
     }
 
     // MARK: - The Sensors

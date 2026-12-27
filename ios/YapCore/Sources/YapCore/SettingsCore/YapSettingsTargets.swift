@@ -15,17 +15,20 @@ public enum YapSettingsScreen: String, CaseIterable, Sendable {
     case keyboard
     case keyboardSandbox = "keyboard-sandbox"
     case keyboardThemes = "keyboard-themes"
+    case keyboardStickers = "keyboard-stickers"
     case silentTyping = "silent-typing"
     case dictation
     case ambient
     case vibes
     case macSync = "mac-sync"
+    case pebble
     case compute
     case models
     case shortcuts
     case privacy
     case privacyLock = "privacy-lock"
     case yapperID = "yapper-id"
+    case watch
 
     // The pages without one.
     case alerts
@@ -112,10 +115,10 @@ public extension YapSettingsCatalog {
             "page.vibes": .init(.vibes),
             "page.privacy": .init(.privacy),
             "people.yapperID": .init(.yapperID),
+            "watch.page": .init(.watch),
 
             "look.deck": .init(.hub, "settings_deck_style_picker", section: appearance),
             "look.set": .init(.hub, "settings_hardware_set", section: appearance),
-            "camera.theme": .init(.camera),
             "sound.effects": .init(.hub, "settings_sound_effects", section: "Sound Effects"),
             "sound.pack": .init(.sounds),
 
@@ -182,7 +185,6 @@ public extension YapSettingsCatalog {
             "studio.fieldProfiles": studio(.studioVoice, "field_profiles"),
             "studio.rememberedFields": studio(.studioVoice, "remembered_fields"),
             "studio.meetingNotes": studio(.studioVoice, "meeting_notes"),
-            "studio.learningLamp": studio(.studioVoice, "learning_lamp"),
             "studio.darkroom": studio(.studioVoice, "darkroom"),
             "studio.voiceModifiers": studio(.studioVoice, "voice_modifiers"),
             "studio.speakToPick": studio(.studioVoice, "speak_to_pick"),
@@ -258,6 +260,7 @@ public extension YapSettingsCatalog {
             "keyboard.autoListen": key("auto_listen", layout),
             "keyboard.toolbarExtras": key("toolbar_extras", layout),
             "keyboard.autoReturn": key("auto_return", layout),
+            "keyboard.forgetRecent": .init(.keyboard, "keyboard_forget_recent", section: "Reset"),
             "keyboard.resetDictionary": .init(.keyboard, "keyboard_reset_dictionary", section: "Reset"),
             "keyboard.resetSettings": .init(.keyboard, "keyboard_reset_settings", section: "Reset"),
 
@@ -300,7 +303,9 @@ public extension YapSettingsCatalog {
             "vibes.saveToPhotos": .init(.vibes, "vibes_settings_save_to_photos", section: covers),
             "vibes.dayLook": .init(.vibes, "vibes_settings_day_look", section: snaps),
             "vibes.lookOffDocuments": .init(.vibes, "vibes_settings_look_off_documents", section: snaps),
+            "vibes.dayChord": .init(.vibes, "vibes_settings_day_chord", section: snaps),
             "vibes.liveQR": .init(.vibes, "vibes_settings_live_qr", section: codes),
+            "vibes.sessionReel": .init(.vibes, "vibes_settings_session_reel", section: "Camera"),
             "vibes.defaultUPIApp": .init(.vibes, "vibes_settings_default_upi_app", section: codes),
             "vibes.sounds": .init(.vibes, "vibes_settings_sound_tagging", section: audio),
             "vibes.moods": .init(.vibes, "vibes_settings_mood_analysis", section: audio),
@@ -308,7 +313,9 @@ public extension YapSettingsCatalog {
             "mac.autoSync": .init(.macSync, section: "Paired Computers & Sync"),
             "mac.pairing": .init(.macSync),
             "mac.unpair": .init(.macSync, section: "Paired Computers & Sync"),
+            "mac.pebble": .init(.pebble),
             "mac.compute": .init(.compute),
+            "mac.compute.makima": .init(.compute, "compute_makima", section: "Makima in Chats"),
             "mac.compute.server": .init(.compute, "compute_add_server", section: "Linux Servers"),
             "mac.compute.streaming": .init(.compute, "compute_thin_client_streaming", section: "Streaming Offload"),
             "mac.compute.eagerLoad": .init(.compute, "compute_skip_eager_load", section: "Streaming Offload"),

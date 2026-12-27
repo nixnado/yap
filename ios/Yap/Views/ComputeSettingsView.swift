@@ -1,5 +1,6 @@
 import SwiftUI
 import YapCore
+import YapMesh
 
 /// Settings → Compute & Streaming: where what you dictate is turned into text, and whether
 /// Ambient Listening and meetings are streamed to a paired Mac. A Mac can do the work with
@@ -12,6 +13,7 @@ struct ComputeSettingsView: View {
     @State private var isAddingServer = false
     @State private var showsTestResults = false
     @State private var editMode: EditMode = .inactive
+    @AppStorage(YapMakimaPriority.key) private var makimaPriority = YapMakimaPriority.standard
 
     private var macs: [YapPairedMac] {
         sync.pairedMacs
@@ -33,6 +35,7 @@ struct ComputeSettingsView: View {
         Form {
             modeSection
             streamingSection
+            makimaSection
             macsSection
             serversSection
             fallbackSection
@@ -143,7 +146,7 @@ struct ComputeSettingsView: View {
             }
             .accessibilityIdentifier("compute_mode_device")
         } header: {
-            Text("Where Yap Processes Voice")
+            Text("Where alo Processes Voice")
         } footer: {
             Text(modeFooter)
         }
@@ -206,7 +209,40 @@ struct ComputeSettingsView: View {
         guard !macs.isEmpty else {
             return "With a paired Mac, Ambient Listening and meetings can be streamed to it instead of loading speech models on this iPhone, saving memory and battery."
         }
-        return "Streams Ambient Listening and meetings to your reachable paired Mac instead of loading speech models on this iPhone, saving memory and battery. If your Mac goes out of reach, Yap loads its own models and carries on."
+        return "Streams Ambient Listening and meetings to your reachable paired Mac instead of loading speech models on this iPhone, saving memory and battery. If your Mac goes out of reach, alo loads its own models and carries on."
+    }
+
+    // MARK: - Makima
+
+    /// Who writes Makima's answers, and who when that one cannot. The same choice as in her chat.
+    private var makimaSection: some View {
+        let makima = model.chats.makima, chosen = makimaPriority.offered(mayUseCloud: YapMakimaAppleEngine.mayUseCloud)
+        return Section {
+            YapMakimaPriorityPicker(makima: makima.chat).pickerStyle(.menu).yapSettingRow("compute_makima")
+            ForEach(chosen.order, id: \.self) { one in
+                LabeledContent(makimaName(one)) { Text(makima.obstacle(one) ?? "Ready").multilineTextAlignment(.trailing) }
+                    .accessibilityIdentifier("compute_makima_\(one.rawValue)")
+            }
+        } header: {
+            Text("Makima in Chats")
+        } footer: {
+            Text(makimaFooter(chosen))
+        }
+    }
+
+    private func makimaName(_ one: YapMakimaBackend) -> String {
+        switch one {
+        case .mac: return model.chats.makima.computer ?? "Mac"
+        case .cloud: return YapMakimaPlace.cloudName
+        case .device: return "On-Device"
+        }
+    }
+
+    private func makimaFooter(_ chosen: YapMakimaPriority) -> String {
+        if chosen == .deviceOnly { return "Answers are written on this iPhone, and your Mac isn’t searched for them." }
+        return chosen.usesCloud
+            ? "Makima asks the first one, and the next when it can’t answer. Private Cloud Compute is Apple’s own servers: they get your question, what was said just before, and the lines that fit."
+            : "Makima asks the first one, and the next when it can’t answer. Each answer says who wrote it."
     }
 
     // MARK: - Paired Macs
@@ -282,9 +318,9 @@ struct ComputeSettingsView: View {
             Text(macs.count > 1 ? "Paired Macs (Compute Priority)" : "Paired Macs")
         } footer: {
             if macs.count > 1 {
-                Text("Yap asks these Macs in order, top first, and moves on when one is off, busy or out of reach. Tap Reorder to change the order.")
+                Text("alo asks these Macs in order, top first, and moves on when one is off, busy or out of reach. Tap Reorder to change the order.")
             } else if macs.count == 1 {
-                Text("Pair a second Mac, such as a Mac Studio at your desk and a MacBook on the go, and Yap uses whichever answers.")
+                Text("Pair a second Mac, such as a Mac Studio at your desk and a MacBook on the go, and alo uses whichever answers.")
             }
         }
     }
@@ -312,7 +348,7 @@ struct ComputeSettingsView: View {
         } header: {
             Text("Linux Servers")
         } footer: {
-            Text("Your own Linux machine, running yap server, can transcribe and title meetings too. It keeps nothing, and your history, notes, and photos are never sent to it.")
+            Text("Your own Linux machine, running yap server, can transcribe, title meetings, and write Makima’s answers too. For those it gets the lines that fit your question. It keeps nothing, and your photos and history are never sent to it.")
         }
     }
 
@@ -475,4 +511,9 @@ private struct ComputeMacRow: View {
         }
         return "Checking…"
     }
+}
+
+private extension String {
+    /// "on Raj’s Mac", in the middle of a sentence.
+    var lowercasedFirst: String { prefix(1).lowercased() + dropFirst() }
 }

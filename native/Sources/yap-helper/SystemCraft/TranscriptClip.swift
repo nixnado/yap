@@ -67,7 +67,7 @@ struct TranscriptClip: Equatable, Sendable {
     }
 
     /// Says when, and neither who nor what.
-    var fileName: String { "Yap \(clock.replacingOccurrences(of: ":", with: "-")).\(hasAudio ? "wav" : "md")" }
+    var fileName: String { "alo \(clock.replacingOccurrences(of: ":", with: "-")).\(hasAudio ? "wav" : "md")" }
 
     /// The same clip as it can be taken out: without its sound when nobody can say that all of what
     /// must not be in it was written down. Nil when the recording cannot be read safely.
@@ -192,7 +192,7 @@ struct TranscriptClip: Equatable, Sendable {
 
     /// 16 kHz mono samples, reading no more of the file than asked for: a frame that is only partly
     /// inside is left out.
-    private static func samples(of audio: AVAudioFile, from start: Double, to end: Double) throws -> [Float] {
+    static func samples(of audio: AVAudioFile, from start: Double, to end: Double) throws -> [Float] {
         let rate = audio.processingFormat.sampleRate
         let first = min(audio.length, max(0, AVAudioFramePosition((start * rate).rounded(.up))))
         let last = min(audio.length, max(first, AVAudioFramePosition((end * rate).rounded(.down))))

@@ -29,13 +29,13 @@ enum MenuBarIcon {
         image.isTemplate = true
         switch nearbyAmbient {
         case .none:
-            image.accessibilityDescription = "Yap"
+            image.accessibilityDescription = "alo"
         case .listening:
-            image.accessibilityDescription = "Yap — Someone nearby is listening in Ambient"
+            image.accessibilityDescription = "alo — Someone nearby is listening in Ambient"
         case .muted:
-            image.accessibilityDescription = "Yap — Muted from nearby Ambient"
+            image.accessibilityDescription = "alo — Muted from nearby Ambient"
         }
-        if hasUnread { image.accessibilityDescription = (image.accessibilityDescription ?? "Yap") + ", unread chats" }
+        if hasUnread { image.accessibilityDescription = (image.accessibilityDescription ?? "alo") + ", unread chats" }
         return image
     }
 

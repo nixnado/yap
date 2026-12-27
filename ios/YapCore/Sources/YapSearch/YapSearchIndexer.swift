@@ -73,8 +73,14 @@ public enum YapSearchIndexer {
         let brief = entry.brief
         // A brief read off the transcript here quotes it. Those lines have rows of their own.
         let quoted = entry.hasTranscript ? [] : (brief.decisions + brief.actions + brief.questions).map(\.text)
-        return joined([brief.summary, entry.vibes?.caption] + brief.keyPoints + quoted
-            + (entry.vibes?.highlights ?? []) + [entry.notes])
+        var parts: [String?] = [brief.summary, entry.vibes?.caption]
+        parts.append(contentsOf: brief.keyPoints)
+        parts.append(contentsOf: quoted)
+        if let highlights = entry.vibes?.highlights {
+            parts.append(contentsOf: highlights)
+        }
+        parts.append(entry.notes)
+        return joined(parts)
     }
 
     // MARK: Photos, Marks & What Was Shared
@@ -82,12 +88,18 @@ public enum YapSearchIndexer {
     /// What a photo from the locked camera is found by besides its own words.
     static let whileLockedWords = "Captured while locked · Taken on the lock screen · Lockscreen photo"
 
-    public static func visuals(_ moments: [YapVisualMoment], calendar: Calendar = .current) -> [YapSearchSource] {
-        one(moments.filter { !$0.isLocked }.map { moment in
+    /// - Parameter sessionWords: what was said while the camera was open, by session
+    ///   (`YapSharedStore.cameraSessionWords`).
+    public static func visuals(
+        _ moments: [YapVisualMoment], sessionWords: [UUID: [String]] = [:], calendar: Calendar = .current
+    ) -> [YapSearchSource] {
+        let said = YapCameraSessionGrouping.tags(moments, words: sessionWords)
+        return one(moments.filter { !$0.isLocked }.map { moment in
             YapSearchRecord(
                 uid: uid(visual: moment.id), kind: .visual, itemID: moment.id.uuidString,
                 day: day(of: moment.capturedAt, calendar), date: moment.capturedAt,
-                title: moment.trimmedCaption ?? "", body: moment.trimmedOCRText ?? "",
+                title: moment.trimmedCaption ?? "",
+                body: joined([moment.trimmedOCRText] + (said[YapAmbientTimelineItem.visual(moment).id] ?? [])),
                 subtitle: joined(
                     [moment.kind.displayLabel, moment.context?.topic] + (moment.context?.people ?? [])
                         + [moment.capturedWhileLocked ? whileLockedWords : nil]),

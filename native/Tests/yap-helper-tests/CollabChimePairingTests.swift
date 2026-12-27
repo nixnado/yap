@@ -508,9 +508,9 @@ final class CollabChimePairingTests: XCTestCase {
             channelSignature: try other.signingKey.signature(for: CollabHello.signedPayload(handshakeHash: h)))
         XCTAssertThrowsError(try CollabSecureChannel.validate(hello, handshakeHash: h, remoteStatic: Data(count: 32), localDeviceId: me.deviceId)) {
             XCTAssertEqual($0 as? CollabError, .unsupportedVersion(1))
-            XCTAssertTrue(($0 as? CollabError)?.errorDescription?.contains("older Yap") == true)
+            XCTAssertTrue(($0 as? CollabError)?.errorDescription?.contains("older alo") == true)
         }
-        XCTAssertTrue(CollabError.unsupportedVersion(3).errorDescription?.contains("newer Yap") == true)
+        XCTAssertTrue(CollabError.unsupportedVersion(3).errorDescription?.contains("newer alo") == true)
         XCTAssertFalse(NearbyPeer(id: "yap-old", status: .room, protocolVersion: 1, displayName: "Old").isCompatible)
         XCTAssertTrue(NearbyPeer(id: "yap-new", status: .room, protocolVersion: 2, displayName: "New").isCompatible)
     }

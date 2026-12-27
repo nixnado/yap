@@ -208,16 +208,21 @@ public extension YapPeerSyncClient {
 public enum YapComputeWork: Sendable {
     case dictation
     case meetingTitle
+    /// A question to Makima, with the lines that were found for it. Never under Privacy Lock.
+    case makima
 }
 
 public extension YapPairedMac {
     /// Whether it is worth asking. A server that was set up without a speech model, or without a
     /// language model, says so; one that has not said yet is asked.
     func does(_ work: YapComputeWork) -> Bool {
-        guard kind == .linuxServer, let capabilities else { return true }
+        guard let capabilities else { return true }
+        // A Mac from before it could says nothing about it.
+        if work == .makima { return capabilities.supportsChat == true }
+        guard kind == .linuxServer else { return true }
         switch work {
         case .dictation: return capabilities.asrModel?.isEmpty == false
-        case .meetingTitle: return capabilities.polishModel != nil
+        case .meetingTitle, .makima: return capabilities.polishModel != nil
         }
     }
 }
@@ -227,7 +232,7 @@ public extension YapComputeFailure {
     func summary(for kind: YapComputeNodeKind) -> String {
         guard kind == .linuxServer else { return summary }
         switch self {
-        case .unsupported: return "Update Yap Server"
+        case .unsupported: return "Update alo Server"
         case .unavailable: return "Speech model not answering"
         case .badResponse, .unauthorized: return "Not available. If it was unpaired there, pair it again."
         default: return summary

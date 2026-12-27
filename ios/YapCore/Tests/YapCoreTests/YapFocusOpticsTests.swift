@@ -250,10 +250,10 @@ final class YapFocusOpticsTests: XCTestCase {
         try assertInOrder(["!isLockedNow()", "assist.turnFocus(to: position)", "camera.setFocus(command)"], in: block("private func turnFocus(to position: Double) {", in: camera))
         XCTAssertTrue(try block("private var focusWheel: some View {", in: camera).contains("turn: turnFocus,"))
         try assertInOrder(["!isLockedNow()", "assist.forgetFocus()", "camera.flip()"], in: block("    private func flip() {", in: camera))
-        XCTAssertTrue(try block("private var craftStrip: some View {", in: camera).contains("isLockedNow: isLockedNow"))
+        XCTAssertTrue(try block("private var railActions: YapCameraRailActions {", in: camera).contains("isLockedNow: isLockedNow,"))
         try assertInOrder(
-            ["guard !isLockedNow() else { return }", "action()"],
-            in: block("private func key(_ title: String, isOn: Bool, action: @escaping () -> Void) -> some View {", in: code("Yap/Views/YapFocusViews.swift")))
+            ["guard !actions.isLockedNow() else { return }", "action()"],
+            in: block("private func chip(", in: code("Yap/Views/YapCameraControlRail.swift")))
     }
 
     /// What is drawn over the viewfinder stops by itself, whether or not its view is still there.
@@ -327,7 +327,11 @@ final class YapFocusOpticsTests: XCTestCase {
         XCTAssertTrue(try block("    func close() {", in: assist).contains("exposure = .off"))
         let camera = try code("Yap/Views/YapCameraCaptureView.swift")
         XCTAssertTrue(try block("private var assistPicture: some View {", in: camera).contains("if assist.picture.isAnything, let interval ="))
-        XCTAssertTrue(try block("private var craftStrip: some View {", in: camera).contains("YapCameraAssistStrip("), "with the row of the button at the top, and not without")
+        // Each has a key of its own, and none of them is behind another. A finger on the picture shows them while it is there.
+        let rail = try code("Yap/Views/YapCameraControlRail.swift")
+        for id in ["camera_manual_focus", "camera_peaking", "camera_loupe", "camera_zebras", "camera_exposure_off"] { XCTAssertTrue(rail.contains("\"\(id)\""), id) }
+        XCTAssertTrue(assist.contains("showsPeaks: showsPeaks || isTurningFocus, showsZebras: showsZebras || isTurningExposure"))
+        XCTAssertTrue(assist.contains("(isTurningFocus, isTurningExposure) = (false, false)"))
     }
 
     func testTheDrawingIsTheAppsAloneAndSaysNothingToTheLog() throws {

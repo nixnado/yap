@@ -1,5 +1,6 @@
 import SwiftUI
 import YapCore
+import YapMesh
 
 private struct YapTakesLinkedPlaceKey: EnvironmentKey {
     static let defaultValue = false
@@ -33,7 +34,9 @@ extension EnvironmentValues {
 /// field and menus, alerts and sheets, and the system's text styles.
 ///
 /// A meeting recorded here has its transcript, marks and photos. One from the Mac has what
-/// the Mac sent with its Vibes: the summary, the highlights and the moods.
+/// the Mac sent with its Vibes: the summary, the highlights and the moods. While the Mac is in
+/// reach, or once it was listened to here, it has its transcript and its sound too
+/// (`YapMacMeetingPage`).
 struct MeetingDetailView: View {
     let meetingID: String
     /// The line to open the transcript at, for one that was searched for.
@@ -75,7 +78,6 @@ struct MeetingDetailView: View {
     @State private var speakerFilter: String?
     /// The speaker being given a name, as they are called now.
     @State private var renamingSpeaker: String?
-    @State private var speakerNameDraft = ""
     @State private var isShowingCover = false
     /// The page has been at `focusTurn`. Coming back to it, it stays where it was left.
     @State private var hasShownFocusTurn = false
@@ -87,12 +89,18 @@ struct MeetingDetailView: View {
     /// The five seconds of a picked turn, at the ear.
     @StateObject private var earTape = YapEarTape()
     @State private var openedAt = Date()
-    /// On its way to the turn an answer of Ask the Tape led to.
+    /// On its way to the turn a card of Makima's led to.
     @State private var tapeJump: Task<Void, Never>?
     /// What a paired Mac does for this meeting.
     @StateObject private var studio = YapMacStudio()
     /// Offers this meeting, at the playhead, to the user's Mac (Handoff).
     @State private var handoff = YapPlaybackHandoffPublisher()
+    /// The sound and transcript of a meeting from the Mac.
+    @StateObject private var macPage = YapMacMeetingPage()
+    /// The deck is scrolled away, and the player is docked over the end of the page.
+    @State private var isDeckAway = false
+    /// The rows of the transcript on screen. Held, not observed.
+    @State private var onScreen = YapRowsOnScreen()
     /// The conversation has audio on this iPhone. Looked up when the page appears.
     @State private var hasAudio = false
     /// The title as it was when somebody began to edit it.
@@ -107,7 +115,7 @@ struct MeetingDetailView: View {
     }
 
     var body: some View {
-        let entry = library.entry(meetingID)
+        let entry = library.entry(meetingID).map { macPage.filled($0, isPrivacyLocked: isPrivacyLocked) }
         Group {
             if let entry, !entry.isLocked {
                 page(entry)
@@ -152,7 +160,7 @@ struct MeetingDetailView: View {
     /// transcript, or audio), it is not being recorded right now, and Privacy Lock is off.
     /// Under the lock nothing that was said is on the page, the playhead's turn included.
     private func showsDeck(_ entry: YapMeetingLibraryEntry) -> Bool {
-        !isPrivacyLocked && !entry.isRecording && (entry.hasTranscript || hasAudio)
+        !isPrivacyLocked && entry.canBePlayedBack(hasSound: hasAudio || macPage.hasSound(of: entry))
     }
 
     private func pageLayout(_ entry: YapMeetingLibraryEntry) -> some View {
@@ -173,6 +181,10 @@ struct MeetingDetailView: View {
                             .frame(maxWidth: .infinity)
                     } else {
                         hero(entry, palette: palette)
+                    }
+                    if !showsDeck, !isPrivacyLocked, YapMacMeetingPage.canStream(entry) {
+                        YapMacMeetingStatusLine(page: macPage, playback: playback)
+                            .frame(maxWidth: .infinity)
                     }
                     if !isPrivacyLocked {
                         speakersCard(entry, tints: tints, palette: palette, scroller: scroller)
@@ -213,7 +225,7 @@ struct MeetingDetailView: View {
             .scrollDismissesKeyboard(.interactively)
             }
             .onChange(of: model.tapeDestination, initial: true) { _, citation in
-                if citation?.documentID == entry.id { play(from: citation, of: entry, scroller: scroller) }
+                if citation?.session == entry.id { play(from: citation, of: entry, scroller: scroller) }
             }
             .task { await showFocusTurn(of: entry, scroller: scroller) }
         }
@@ -273,24 +285,26 @@ struct MeetingDetailView: View {
         } message: {
             Text("The meeting, its audio, transcript, marked moments and cover are removed from this iPhone. This can't be undone.")
         }
-        .alert("Rename Speaker", isPresented: isRenamingSpeaker) {
-            TextField("Name", text: $speakerNameDraft)
-                .textInputAutocapitalization(.words)
-                .autocorrectionDisabled()
-            Button("Cancel", role: .cancel) {
-                renamingSpeaker = nil
+        .sheet(isPresented: isRenamingSpeaker) {
+            if let speaker = renamingSpeaker {
+                YapAssignSpeakerSheet(
+                    currentSpeaker: speaker, shares: YapMeetingSpeakers.shares(turns: entry.turns),
+                    tints: YapSpeakerPalette.tints(for: entry.speakers), people: model.people
+                ) { name in
+                    commitSpeakerName(entry, as: name)
+                }
             }
-            Button("Save") {
-                commitSpeakerName(entry)
-            }
-        } message: {
-            Text("Every turn of \(renamingSpeaker ?? "this speaker") in this meeting gets the new name.")
         }
     }
 
     /// The page, kept in step with the meeting and with Privacy Lock.
     private func page(_ entry: YapMeetingLibraryEntry) -> some View {
         pageWithSheets(entry)
+        .safeAreaInset(edge: .bottom) {
+            if isDeckAway, tab == .transcript, !searchFocused, showsDeck(entry) {
+                dockedPlayer(entry)
+            }
+        }
         // Over the end of the page, where it is seen without scrolling past the deck.
         .safeAreaInset(edge: .bottom) {
             if !isPrivacyLocked, let session = entry.session {
@@ -314,6 +328,7 @@ struct MeetingDetailView: View {
             earTape.isMicrophoneInUse = { YapVisualCaptureService.shared.isMicrophoneInUse }
             earTape.releaseAudioSession = { [speech = model.speechService] in speech.releaseAudioSession($0) }
             offerHandoff(handoffID(entry))
+            macPage.open(entry, model)
             model.nameMeetingIfNeeded(id: entry.id)
         }
         .onChange(of: handoffID(entry)) { _, id in
@@ -352,6 +367,7 @@ struct MeetingDetailView: View {
                 tapeJump?.cancel()
                 playback.unload()
                 handoff.withdraw()
+                macPage.close()
                 earTape.letGo()
                 studio.cancel()
                 // What was typed a moment ago is saved before it is taken off the screen.
@@ -364,10 +380,20 @@ struct MeetingDetailView: View {
                 // Nor does anything else that names a speaker or quotes one stay up.
                 speakerFilter = nil
                 renamingSpeaker = nil
-                speakerNameDraft = ""
+                toast = nil
                 query = ""
                 focusedTurn = nil
                 viewing = nil
+            } else {
+                macPage.open(entry, model)
+            }
+        }
+        // The Mac locked or deleted it, or recorded over it: nothing of what was there plays on.
+        .onChange(of: macPage.recording) { _, recording in
+            if recording == nil {
+                if entry.source == .mac { playback.unload() }
+            } else if let stream = macPage.stream {
+                playback.load(stream: stream)
             }
         }
         .onChange(of: entry.notes) { _, _ in
@@ -387,6 +413,7 @@ struct MeetingDetailView: View {
             studio.cancel()
             handoff.withdraw()
             playback.stop()
+            macPage.close()
             // A page with nothing to play did not take it.
             if takesLinkedPlace, let place = model.linkedPlace, place.meetingID == entry.session?.id { model.linkedPlace = nil }
         }
@@ -400,7 +427,7 @@ struct MeetingDetailView: View {
     private func playbackDeck(
         _ entry: YapMeetingLibraryEntry, tints: [String: YapSpeakerTint], deck: YapDeck, width: CGFloat
     ) -> some View {
-        let data = YapPlaybackDeckData(entry: entry, tints: tints, visuals: photos(of: entry), marks: marks(of: entry))
+        let data = deckData(entry, tints: tints)
         // A meeting recorded here can be marked where the playhead is.
         let canMark = entry.session != nil && !entry.isRecording
         return YapPlaybackDeckView(
@@ -418,23 +445,48 @@ struct MeetingDetailView: View {
                 // The turn under the playhead gets the rail in the transcript below.
                 activeTurn: { focusedTurn = $0 }
             ),
-            width: width
+            width: width,
+            macPage: YapMacMeetingPage.canStream(entry) ? macPage : nil
         ) {
             deckHeader(entry, deck: deck)
         }
         .onAppear {
-            playback.load(meeting: entry.session?.id, startedAt: data.start, span: data.timeline.span)
+            isDeckAway = false
+            load(entry, data)
             playback.turns = data.timeline.turns
             goToLinkedPlace(entry)
         }
+        .onDisappear { isDeckAway = true }
         // The page was open already.
         .onChange(of: model.linkedPlace) { goToLinkedPlace(entry) }
         .onChange(of: data.timeline.turns) { _, turns in
             playback.turns = turns
         }
-        .onChange(of: data.timeline.span) { _, span in
-            playback.load(meeting: entry.session?.id, startedAt: data.start, span: span)
+        .onChange(of: data.timeline.span) { load(entry, data) }
+    }
+
+    private func deckData(_ entry: YapMeetingLibraryEntry, tints: [String: YapSpeakerTint]) -> YapPlaybackDeckData {
+        YapPlaybackDeckData(
+            entry: entry, tints: tints, visuals: photos(of: entry), marks: marks(of: entry),
+            ends: entry.source == .mac ? macPage.ends : [:])
+    }
+
+    /// Gets what plays ready: this iPhone's own recording, or the Mac's a piece at a time.
+    private func load(_ entry: YapMeetingLibraryEntry, _ data: YapPlaybackDeckData) {
+        if YapMacMeetingPage.canStream(entry), let stream = macPage.stream, macPage.recording != nil {
+            playback.load(stream: stream)
+        } else {
+            playback.load(meeting: entry.session?.id, startedAt: data.start, span: data.timeline.span)
         }
+    }
+
+    private func dockedPlayer(_ entry: YapMeetingLibraryEntry) -> some View {
+        YapDockedTrackPlayer(data: deckData(entry, tints: YapSpeakerPalette.tints(for: entry.speakers)), playback: playback) {
+            focusedTurn = $0
+        }
+            .padding(.horizontal, YapEditorialPalette.margin)
+            .padding(.bottom, 8)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
     /// Puts the playhead where a link asked for (`yap://meeting/<uuid>?t=<seconds>`). Only on the
@@ -480,6 +532,7 @@ struct MeetingDetailView: View {
         var parts = [entry.title.contains(time) ? day : "\(day), \(time)"]
         if entry.speakerCount > 0 { parts.append(YapEditorialFormat.count(entry.speakerCount, "speaker")) }
         if entry.source == .mac { parts.append("From Mac") }
+        if let sharedBy = entry.session?.sharedBy { parts.append("Shared by \(sharedBy)") }
         return parts.joined(separator: " · ")
     }
 
@@ -636,6 +689,11 @@ struct MeetingDetailView: View {
                 if entry.vibeMood != nil { Text("·").accessibilityHidden(true) }
                 Text("\(chill) Chill")
                     .accessibilityLabel("Chill score \(chill)")
+            }
+            if let sharedBy = entry.session?.sharedBy, !isPrivacyLocked {
+                Label("Shared by \(sharedBy)", systemImage: "person.crop.circle.badge.checkmark")
+                    .labelStyle(.titleAndIcon)
+                    .accessibilityIdentifier("meeting_detail_shared_by")
             }
             if entry.source == .mac {
                 if entry.vibeMood != nil || entry.vibes?.chillScore != nil { Text("·").accessibilityHidden(true) }
@@ -821,6 +879,10 @@ struct MeetingDetailView: View {
                         Label("Copy Brief", systemImage: "doc.on.doc")
                     }
                 }
+                if entry.hasTranscript, !entry.isRecording {
+                    // The question is still to be written: this only says what it is about.
+                    Button { model.askMakima(draft: "“\(entry.title)” ") } label: { Label("Ask Makima About This", systemImage: "bubble.left") }
+                }
                 if entry.hasTranscript {
                     Button {
                         model.copyToClipboard(entry.transcriptText)
@@ -832,6 +894,7 @@ struct MeetingDetailView: View {
                 if let text = shareText(entry) {
                     ShareLink(item: text)
                 }
+                YapSendMeetingInChatButton(entry: entry)
             }
             Button {
                 titleFocused = true
@@ -889,22 +952,18 @@ struct MeetingDetailView: View {
     }
 
     private func beginRenaming(_ speaker: String) {
-        // A name Yap gave is replaced; a name somebody gave is corrected.
-        speakerNameDraft = YapSpeakerLabel.isGenerated(speaker) ? "" : speaker
+        guard !model.isPrivacyLockOnOrUnknown, !model.people.isLocked else { return }
         renamingSpeaker = speaker
     }
 
-    private func commitSpeakerName(_ entry: YapMeetingLibraryEntry) {
-        defer {
-            renamingSpeaker = nil
-            speakerNameDraft = ""
-        }
-        guard let old = renamingSpeaker, let name = YapSpeakerLabel.cleaned(speakerNameDraft), name != old else { return }
-        model.renameSpeaker(inMeetingID: entry.id, from: old, to: name)
+    private func commitSpeakerName(_ entry: YapMeetingLibraryEntry, as name: String) {
+        defer { renamingSpeaker = nil }
+        guard let old = renamingSpeaker, !entry.isLocked,
+              model.renameSpeaker(inMeetingID: entry.id, from: old, to: name) else { return }
         if speakerFilter == YapSpeakerPalette.normalized(old) {
             speakerFilter = YapSpeakerPalette.normalized(name)
         }
-        show("Renamed to \(name)")
+        show("Assigned to \(name)")
     }
 
     /// Shows one speaker's turns alone, or everybody's again.
@@ -992,7 +1051,7 @@ struct MeetingDetailView: View {
                 Button {
                     beginRenaming(share.speaker)
                 } label: {
-                    Label("Rename Speaker…", systemImage: "pencil")
+                    Label("Assign Speaker…", systemImage: "person.crop.circle.badge.plus")
                 }
             }
             Button {
@@ -1013,7 +1072,7 @@ struct MeetingDetailView: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 if wantsName {
-                    Label("Name", systemImage: "pencil")
+                    Label("Assign", systemImage: "person.crop.circle.badge.plus")
                         .labelStyle(.titleAndIcon)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -1039,7 +1098,7 @@ struct MeetingDetailView: View {
             .accessibilityElement(children: .ignore)
         }
         .accessibilityLabel("\(share.speaker), \(share.percentLabel) of the talking")
-        .accessibilityHint(canRename ? "Renames this speaker, or shows only their turns" : "Shows only their turns")
+        .accessibilityHint(canRename ? "Assigns this speaker, or shows only their turns" : "Shows only their turns")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("meeting_detail_speaker_row")
     }
@@ -1193,7 +1252,7 @@ struct MeetingDetailView: View {
             let marked = Set(model.bookmarks
                 .filter { $0.sessionId != nil && $0.sessionId == entry.uuid }
                 .compactMap { YapMeetingLibrary.turn(for: $0, in: entry.turns)?.id })
-            let start = entry.session?.startedAt ?? entry.turns.first?.timestamp ?? entry.startedAt
+            let start = entry.clockStart
             let canRename = canRenameSpeakers(entry)
 
             VStack(alignment: .leading, spacing: 8) {
@@ -1260,17 +1319,37 @@ struct MeetingDetailView: View {
                             show("Copied")
                         },
                         onRenameSpeaker: canRename ? { beginRenaming(turn.speaker) } : nil,
+                        onSeek: showsDeck(entry) ? {
+                            YapHaptics.light()
+                            playback.seek(to: turn.timestamp.timeIntervalSince(start))
+                            focusedTurn = turn.id
+                        } : nil,
+                        onPlay: playback.hasAudio ? {
+                            playback.pause()
+                            playback.seek(to: turn.timestamp.timeIntervalSince(start))
+                            playback.play()
+                        } : nil,
                         inChat: { await $0.draft(meeting: entry, from: turn.id, to: turn.id) }
                     )
                     .id(turn.id)
+                    .onAppear { onScreen.ids.insert(turn.id) }
+                    .onDisappear { onScreen.ids.remove(turn.id) }
                 }
+            }
+            // While the transcript is read along, it goes on with the voice. Not under the deck, which
+            // would be pushed away, and not for somebody who has scrolled somewhere else.
+            .onChange(of: focusedTurn) { before, turn in
+                guard isDeckAway, playback.isPlaying, let before, let turn, onScreen.ids.contains(before) else { return }
+                withAnimation(.easeInOut(duration: 0.3)) { scroller.scrollTo(turn, anchor: .center) }
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("meeting_transcript")
         } else {
             VStack(alignment: .leading, spacing: 12) {
                 Label {
-                    Text(entry.source == .mac
+                    Text(macPage.hasSound(of: entry)
+                        ? "This recording has no transcript."
+                        : entry.source == .mac
                         ? "Full transcript lives on your Mac — showing synced summary, highlights & mood timeline."
                         : "This meeting's transcript is no longer on this iPhone. Its summary and moods are kept.")
                         .fixedSize(horizontal: false, vertical: true)
@@ -1376,16 +1455,16 @@ struct MeetingDetailView: View {
         }
     }
 
-    /// A line of an answer from Ask the Tape led here: the playhead goes to its turn, and plays from its
+    /// A card of Makima's led here: the playhead goes to its turn, and plays from its
     /// first word when the meeting's audio is on this iPhone.
-    private func play(from citation: YapTapeCitation?, of entry: YapMeetingLibraryEntry, scroller: ScrollViewProxy) {
+    private func play(from citation: YapMakimaSource?, of entry: YapMeetingLibraryEntry, scroller: ScrollViewProxy) {
         model.tapeDestination = nil
         tapeJump?.cancel()
         // Asked again after each wait, of the saved settings too: they may have been locked elsewhere.
         func mayPlay() -> Bool {
             !Task.isCancelled && !isPrivacyLocked && model.store.isPrivacyLockConfirmedOff() && library.entry(entry.id)?.isLocked == false
         }
-        guard mayPlay(), let citation, let id = citation.turnID,
+        guard mayPlay(), let citation, let id = UUID(uuidString: citation.item),
               let turn = entry.turns.first(where: { $0.id == id }) else { return }
         speakerFilter = nil
         query = ""
@@ -1399,7 +1478,7 @@ struct MeetingDetailView: View {
             // The deck gets the audio ready as it appears.
             try? await Task.sleep(for: .milliseconds(230))
             guard mayPlay() else { return }
-            let start = entry.session?.startedAt ?? entry.turns.first?.timestamp ?? entry.startedAt
+            let start = entry.clockStart
             playback.pause()
             playback.seek(to: turn.timestamp.timeIntervalSince(start))
             // Without audio the playhead is on the line all the same, and stands there.
@@ -2154,6 +2233,144 @@ private struct MeetingActionRow: View {
     }
 }
 
+// MARK: - Assign Speaker
+
+private struct YapAssignSpeakerSheet: View {
+    let currentSpeaker: String
+    let shares: [YapSpeakerTalkShare]
+    let tints: [String: YapSpeakerTint]
+    @ObservedObject var people: YapPeopleModel
+    let onAssign: (String) -> Void
+
+    @EnvironmentObject private var model: YapAppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+
+    private var locked: Bool { people.isLocked || model.isPrivacyLockOnOrUnknown }
+
+    var body: some View {
+        NavigationStack {
+            if locked {
+                Color.clear.onAppear { dismiss() }
+            } else {
+                choices(YapSpeakerAssignmentOptions(
+                    currentSpeaker: currentSpeaker, shares: shares, people: people.contents.people, query: query
+                ))
+                .navigationTitle("Assign Speaker")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { dismiss() }
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .onAppear {
+            if !locked { people.reload() }
+        }
+        .task {
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                if locked {
+                    query = ""
+                    dismiss()
+                    return
+                }
+            }
+        }
+    }
+
+    private func choices(_ options: YapSpeakerAssignmentOptions) -> some View {
+        List {
+            Section {
+                HStack {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Search or enter a name", text: $query)
+                        .textInputAutocapitalization(.words)
+                        .autocorrectionDisabled()
+                        .submitLabel(.done)
+                        .onSubmit { if let name = options.submittedName { onAssign(name) } }
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("meeting_assign_speaker_name")
+                    if !query.isEmpty {
+                        Button { query = "" } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                                .frame(width: 44, height: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear")
+                    }
+                }
+                if let name = options.customName {
+                    Button { onAssign(name) } label: {
+                        Label("Use “\(name)”", systemImage: "plus.circle").frame(minHeight: 44)
+                    }
+                }
+                if options.showYou {
+                    speakerButton(YapPeopleLibrary.selfName)
+                }
+            } header: {
+                speakerLabel(currentSpeaker)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .textCase(nil)
+                    .accessibilityElement(children: .combine)
+            }
+
+            if !options.inMeeting.isEmpty {
+                Section("In This Meeting") {
+                    ForEach(options.inMeeting) { share in speakerButton(share.speaker) }
+                }
+            }
+            if !options.people.isEmpty {
+                Section("People & Voices") {
+                    ForEach(options.people) { person in
+                        Button { onAssign(person.name) } label: {
+                            HStack(spacing: 12) {
+                                YapPersonInitials(name: person.name, size: 32)
+                                Text(person.name)
+                                Spacer()
+                                if person.profileID != nil {
+                                    Image(systemName: "waveform")
+                                        .foregroundStyle(.secondary)
+                                        .accessibilityLabel("Voice profile")
+                                }
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    private func speakerButton(_ name: String) -> some View {
+        Button { onAssign(name) } label: {
+            speakerLabel(name).frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func speakerLabel(_ name: String) -> some View {
+        HStack(spacing: 10) {
+            Circle().fill(YapSpeakerPalette.tint(for: name, in: tints).fillColor)
+                .frame(width: 12, height: 12)
+            Text(name)
+            Spacer()
+            if let share = shares.first(where: { $0.id == YapSpeakerPalette.normalized(name) }) {
+                Text(YapEditorialFormat.count(share.turns, "turn"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
 // MARK: - Transcript Turn
 
 /// One turn of a transcript: the speaker's dot and name in their color, when it was said,
@@ -2177,6 +2394,10 @@ struct MeetingTurnRow: View {
     var onCopy: (() -> Void)? = nil
     /// Gives the speaker of this turn a name: a tap on the name, where that can be done.
     var onRenameSpeaker: (() -> Void)? = nil
+    /// Moves the playhead to this turn: a tap on it.
+    var onSeek: (() -> Void)? = nil
+    /// The same, and plays from there.
+    var onPlay: (() -> Void)? = nil
     /// Makes this line ready for a chat.
     var inChat: ((YapChatMediaService) async -> YapChatDraft?)? = nil
 
@@ -2231,7 +2452,13 @@ struct MeetingTurnRow: View {
         }
         .background(rail == .focused ? Color(.tertiarySystemFill) : Color.clear)
         .contentShape(Rectangle())
+        .onTapGesture { onSeek?() }
         .contextMenu {
+            if let onPlay {
+                Button(action: onPlay) {
+                    Label("Play from Here", systemImage: "play")
+                }
+            }
             if let onCopy {
                 Button(action: onCopy) {
                     Label("Copy", systemImage: "doc.on.doc")
@@ -2239,7 +2466,7 @@ struct MeetingTurnRow: View {
             }
             if let onRenameSpeaker {
                 Button(action: onRenameSpeaker) {
-                    Label("Rename Speaker…", systemImage: "pencil")
+                    Label("Assign Speaker…", systemImage: "person.crop.circle.badge.plus")
                 }
             }
             ShareLink(item: "\(turn.speaker): \(turn.text)")
@@ -2248,8 +2475,10 @@ struct MeetingTurnRow: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(turn.speaker), \(stamp). \(turn.text)\(spokenSubtitle)")
         .accessibilityActions {
+            if let onSeek { Button("Move Playhead Here", action: onSeek) }
+            if let onPlay { Button("Play from Here", action: onPlay) }
             if let onRenameSpeaker {
-                Button("Rename Speaker", action: onRenameSpeaker)
+                Button("Assign Speaker", action: onRenameSpeaker)
             }
         }
         .accessibilityIdentifier("meeting_turn_row")
@@ -2274,6 +2503,11 @@ struct MeetingTurnRow: View {
         case nil: return tint.fillColor.opacity(0.4)
         }
     }
+}
+
+/// Which rows of a transcript are on screen.
+private final class YapRowsOnScreen {
+    var ids = Set<UUID>()
 }
 
 // MARK: - A Photo In A Meeting

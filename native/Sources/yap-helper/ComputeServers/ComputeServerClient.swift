@@ -49,13 +49,13 @@ enum ComputeServerFailure: Error, Equatable {
         switch self {
         case .invalidAddress: return "That address doesn’t look right."
         case .unreachable: return "Couldn’t reach the server. Check the address, that yap server is running, and its firewall."
-        case .notAServer: return "Yap Server isn’t running at that address."
+        case .notAServer: return "alo Server isn’t running at that address."
         case .wrongCode: return "That code didn’t match or has expired. Run “yap server pair” again for a new one."
         case .declined: return "Not paired. Say yes on both, and only if both show the same number."
         case .busy: return "The server is busy."
         case .unavailable: return "The server’s language model isn’t answering."
         case .notPaired: return "The server doesn’t know this Mac. Pair it again."
-        case .badAnswer: return "The server sent something Yap couldn’t read."
+        case .badAnswer: return "The server sent something alo couldn’t read."
         case .server(let status): return "The server answered with an error (\(status))."
         case .notSaved: return "The pairing could not be saved on this Mac."
         }

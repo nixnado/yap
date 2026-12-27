@@ -268,6 +268,40 @@ final class YapCameraLensAndSyncTests: XCTestCase {
         XCTAssertEqual(YapCameraZoomSetup.none.maxPinchRawFactor, 1)
     }
 
+    /// ARKit's camera has one lens on most iPhones, and its 1× is the first thing it can be set to.
+    func testSpacesZoomsWithinWhatItsCameraAndItsLimitAllow() {
+        let single = YapSpaceZoomRange(hasUltraWide: false, switchOverZoomFactors: [], minZoom: 1, maxZoom: 123, limit: 5)
+        XCTAssertEqual(single.stops, [1, 1.5, 2, 3])
+        XCTAssertEqual([single.unitFactor, single.minDisplay, single.maxDisplay], [1, 1, 5])
+        XCTAssertEqual(single.factor(for: 40), 5)
+        XCTAssertEqual(single.factor(for: 0.2), 1)
+        XCTAssertEqual(single.factor(for: .nan), 1)
+
+        // With an ultra-wide the device counts from that, and a scan goes no further than 3×.
+        let double = YapSpaceZoomRange(hasUltraWide: true, switchOverZoomFactors: [2, 6], minZoom: 1, maxZoom: 60, limit: 3)
+        XCTAssertEqual(double.stops, [0.5, 1, 2, 3])
+        XCTAssertEqual([double.unitFactor, double.minDisplay, double.maxDisplay], [2, 0.5, 3])
+        XCTAssertEqual(double.factor(for: 1), 2)
+        XCTAssertEqual(double.factor(for: 9), 6)
+
+        // A telephoto alone is no ultra-wide.
+        XCTAssertEqual(YapSpaceZoomRange(hasUltraWide: false, switchOverZoomFactors: [2], minZoom: 1, maxZoom: 10, limit: 5).unitFactor, 1)
+        // Only what can be reached is offered, and nothing where there is nothing to choose.
+        XCTAssertEqual(YapSpaceZoomRange(hasUltraWide: false, switchOverZoomFactors: [], minZoom: 1, maxZoom: 2, limit: 5).stops, [1, 1.5, 2])
+        XCTAssertFalse(YapSpaceZoomRange.none.canZoom)
+        XCTAssertFalse(YapSpaceZoomRange(hasUltraWide: false, switchOverZoomFactors: [], minZoom: .nan, maxZoom: .infinity, limit: 5).canZoom)
+    }
+
+    func testTheStopOfASpaceSaysTheZoomAsItIs() {
+        let range = YapSpaceZoomRange(hasUltraWide: false, switchOverZoomFactors: [], minZoom: 1, maxZoom: 16, limit: 5)
+        let titles = { (zoom: Double) in range.stops.map { range.title(for: $0, at: zoom) } }
+        XCTAssertEqual(titles(1), ["1×", "1.5×", "2×", "3×"])
+        XCTAssertEqual(titles(1.4), ["1.4×", "1.5×", "2×", "3×"])
+        XCTAssertEqual(titles(4.2), ["1×", "1.5×", "2×", "4.2×"])
+        XCTAssertEqual(range.activeStop(at: 1.4), 1)
+        XCTAssertEqual(range.activeStop(at: 1.5), 1.5)
+    }
+
     // MARK: - Taking a Photo Back From the Mac
 
     func testDeleteAsksTheMacForOnePhotoByItsID() async throws {
@@ -545,14 +579,14 @@ final class YapCameraLensAndSyncTests: XCTestCase {
         XCTAssertTrue(select.contains("try? device.lockForConfiguration()"))
         let pinch = block(in: camera, from: "func setPinchZoom(rawFactor: CGFloat) {")
         XCTAssertTrue(pinch.contains("min(max(rawFactor, minRawZoom), max(minRawZoom, maxPinchRawZoom))"))
-        XCTAssertTrue(camera.contains("addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:))))"))
-        XCTAssertTrue(camera.contains("onPinchZoom?(zoomAtPinchStart * pinch.scale)"))
+        XCTAssertTrue(camera.contains("setPinchZoom(rawFactor: start * scale)"))
+        XCTAssertTrue(camera.contains("camera.pinch(by: value.magnification)"))
 
         // The decks are given the back camera's stops and none for the front camera's, and
         // every housing puts each of them where it can be pressed.
         XCTAssertTrue(camera.contains("lenses: camera.position == .back ? camera.lensOptions : []"))
-        XCTAssertTrue(camera.contains("selectLens: { camera.selectLens($0) }"))
-        XCTAssertTrue(camera.contains("zoom: { camera.setPinchZoom(rawFactor: CGFloat($0)) }"))
+        XCTAssertTrue(camera.contains("selectLens: {\n                camera.selectLens($0)"))
+        XCTAssertTrue(camera.contains("zoom: { zoom(to: CGFloat($0)) }"))
         let decks = code(try source("Yap/Views/YapCameraDecks.swift"))
         XCTAssertTrue(decks.contains(".accessibilityIdentifier(\"camera_lens_dial\")"))
         XCTAssertEqual(decks.components(separatedBy: ".accessibilityIdentifier(\"camera_lens_picker\")").count - 1, 2)
@@ -560,7 +594,7 @@ final class YapCameraLensAndSyncTests: XCTestCase {
         // Those are Classic's. The themes have theirs from the two wrappers that name them.
         let kit = code(try source("Yap/Views/YapCameraThemeKit.swift"))
         XCTAssertEqual(kit.components(separatedBy: ".yapCameraLens(option, isActive:").count - 1, 2)
-        for housing in ["Plate", "LightMeter", "Grid", "Glass", "DataBack"] {
+        for housing in ["Plate", "LightMeter", "Grid", "Glass", "DataBack", "Heritage", "Reel"] {
             let deck = code(try source("Yap/Views/YapCamera\(housing)Deck.swift"))
             XCTAssertTrue(deck.contains("YapCameraZoomControl(") || deck.contains("YapCameraLensKey("), housing)
             XCTAssertFalse(deck.contains("actions.selectLens("), housing)
@@ -608,8 +642,8 @@ final class YapCameraLensAndSyncTests: XCTestCase {
             XCTAssertTrue(inUse.contains(listener), listener)
         }
         // A clip is the meeting's it was begun in.
-        XCTAssertTrue(camera.contains("let meetingId = model.activeMeeting?.id\n        YapHaptics.medium()"))
-        XCTAssertTrue(camera.contains("visual.capture(clip: clip, kind: kind, meetingId: meetingId, look: look, permit: permit)"))
+        XCTAssertTrue(camera.contains("let meetingId = model.activeMeeting?.id\n        YapHaptics.camera(feel.transport)"))
+        XCTAssertTrue(camera.contains("visual.capture(clip: clip, kind: kind, meetingId: meetingId, look: look, session: reel.session?.id, permit: permit)"))
     }
 
     func testTheShutterSavesAtOnceAndASmallPillOffersUndo() throws {
@@ -621,8 +655,9 @@ final class YapCameraLensAndSyncTests: XCTestCase {
         XCTAssertFalse(camera.contains("reviewID"))
 
         // Saved as the shutter is pressed, with where it went.
-        let save = block(in: camera, from: "private func save(_ photoData: Data, flattensPage: Bool, look: YapCaptureLook) {")
-        XCTAssertTrue(save.contains("photoData: photoData, kind: kind, flattensPage: flattensPage, look: look, undoFor: seconds"))
+        let save = block(in: camera, from: "private func save(_ taken: YapTakenPhoto, _ shot: Shot) {")
+        XCTAssertTrue(save.contains("photoData: taken.photo, kind: kind, flattensPage: shot.isPage, look: shot.look, original: taken.original, session: shot.session,"))
+        XCTAssertTrue(save.contains("locks: shot.shape.locksPhoto, checksPaper: shot.mayLock, undoFor: seconds"))
         XCTAssertTrue(save.contains("visual.captureDestinationLabel(for: kind)"))
         XCTAssertTrue(save.contains(".saved(id: moment.id, destination: destination)"))
 

@@ -1,5 +1,6 @@
 import CoreGraphics
 import CoreText
+import ImageIO
 import XCTest
 @testable import YapCore
 import YapVision
@@ -780,8 +781,8 @@ final class YapVisualCaptureTests: XCTestCase {
         let prepared = try XCTUnwrap(YapVisualImageProcessor.prepare(cgImage: board))
 
         XCTAssertEqual(max(prepared.pixelWidth, prepared.pixelHeight), YapVisualImageProcessor.maxLongEdge)
-        XCTAssertEqual(prepared.pixelWidth, 1_600)
-        XCTAssertEqual(prepared.pixelHeight, 1_200)
+        XCTAssertEqual(prepared.pixelWidth, 2_048)
+        XCTAssertEqual(prepared.pixelHeight, 1_536)
         XCTAssertLessThanOrEqual(prepared.jpegData.count, YapVisualImageProcessor.maxBytes)
         // A JPEG: FF D8 FF.
         XCTAssertEqual(Array(prepared.jpegData.prefix(3)), [0xFF, 0xD8, 0xFF])
@@ -789,8 +790,8 @@ final class YapVisualCaptureTests: XCTestCase {
         // From the file a camera would hand over, the result is the same size.
         let original = try XCTUnwrap(YapVisualImageProcessor.jpegData(board, quality: 0.95))
         let fromFile = try XCTUnwrap(YapVisualImageProcessor.prepare(imageData: original))
-        XCTAssertEqual(fromFile.pixelWidth, 1_600)
-        XCTAssertEqual(fromFile.pixelHeight, 1_200)
+        XCTAssertEqual(fromFile.pixelWidth, 2_048)
+        XCTAssertEqual(fromFile.pixelHeight, 1_536)
         XCTAssertLessThanOrEqual(fromFile.jpegData.count, YapVisualImageProcessor.maxBytes)
 
         // A small photo is not blown up.
@@ -802,6 +803,151 @@ final class YapVisualCaptureTests: XCTestCase {
         XCTAssertNil(YapVisualImageProcessor.prepare(imageData: Data("not an image".utf8)))
     }
 
+    func testFineLinesSurviveTheCameraFileAndAmbientJPEG() throws {
+        // Four source pixels per stripe become two pixels each on the Mac.
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: 4_096, height: 128, bitsPerComponent: 8, bytesPerRow: 0,
+            space: Self.srgb, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        context.setFillColor(Self.color(0.9, 0.9, 0.9))
+        context.fill(CGRect(x: 0, y: 0, width: 4_096, height: 128))
+        context.setFillColor(Self.color(0.1, 0.1, 0.1))
+        for x in stride(from: 0, to: 4_096, by: 8) {
+            context.fill(CGRect(x: x, y: 0, width: 4, height: 128))
+        }
+        let camera = try XCTUnwrap(YapVisualImageProcessor.jpegData(try XCTUnwrap(context.makeImage()), quality: 0.95))
+        let photo = try XCTUnwrap(YapVisualImageProcessor.prepare(imageData: camera))
+        let decoded = try XCTUnwrap(YapVisualImageProcessor.decode(photo.jpegData))
+        XCTAssertEqual(decoded.width, 2_048)
+        let gray = try XCTUnwrap(CGContext(
+            data: nil, width: 2_048, height: 64, bitsPerComponent: 8, bytesPerRow: 2_048,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        gray.draw(decoded, in: CGRect(x: 0, y: 0, width: 2_048, height: 64))
+        let row = try XCTUnwrap(gray.data).assumingMemoryBound(to: UInt8.self)
+        let contrast = stride(from: 0, to: 2_048, by: 4).reduce(0) { $0 + Int(row[$1 + 2]) - Int(row[$1]) }
+        XCTAssertGreaterThan(contrast / 512, 130)
+    }
+
+    func testWideGamutSurvivesRotationAndPrivateMetadataIsRemoved() throws {
+        let p3 = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: 3_072, height: 1_536, bitsPerComponent: 8, bytesPerRow: 0,
+            space: p3, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        context.setFillColor(red: 1, green: 0.2, blue: 0, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 3_072, height: 1_536))
+        let file = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(file, "public.jpeg" as CFString, 1, nil))
+        let properties: [CFString: Any] = [
+            kCGImagePropertyOrientation: 6,
+            kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFModel: "Synthetic camera"],
+            kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 1.0, kCGImagePropertyGPSLatitudeRef: "N"]
+        ]
+        CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), properties as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        let photo = try XCTUnwrap(YapVisualImageProcessor.prepare(imageData: file as Data))
+        XCTAssertEqual([photo.pixelWidth, photo.pixelHeight], [1_024, 2_048])
+        let decoded = try XCTUnwrap(YapVisualImageProcessor.decode(photo.jpegData))
+        XCTAssertEqual([decoded.width, decoded.height], [1_024, 2_048])
+        XCTAssertEqual(decoded.colorSpace?.name, CGColorSpace.displayP3)
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(photo.jpegData as CFData, nil))
+        let meta = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+        XCTAssertNil(meta[kCGImagePropertyGPSDictionary])
+        XCTAssertNil((meta[kCGImagePropertyTIFFDictionary] as? [CFString: Any])?[kCGImagePropertyTIFFModel])
+        XCTAssertEqual(meta[kCGImagePropertyOrientation] as? Int ?? 1, 1)
+    }
+
+    /// The corner that is red in the file is where each orientation puts it, mirrored ones too.
+    func testEveryOrientationComesOutUpright() throws {
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: 300, height: 200, bitsPerComponent: 8, bytesPerRow: 0,
+            space: Self.srgb, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        context.setFillColor(Self.color(1, 1, 1))
+        context.fill(CGRect(x: 0, y: 0, width: 300, height: 200))
+        context.setFillColor(Self.color(1, 0, 0))
+        context.fill(CGRect(x: 0, y: 100, width: 150, height: 100))
+        let image = try XCTUnwrap(context.makeImage())
+        // Right and bottom, as the red corner is seen.
+        let corners: [Int: (Bool, Bool)] = [
+            1: (false, false), 2: (true, false), 3: (true, true), 4: (false, true),
+            5: (false, false), 6: (true, false), 7: (true, true), 8: (false, true)
+        ]
+        for (orientation, corner) in corners {
+            let file = NSMutableData()
+            let destination = try XCTUnwrap(CGImageDestinationCreateWithData(file, "public.jpeg" as CFString, 1, nil))
+            CGImageDestinationAddImage(destination, image, [kCGImagePropertyOrientation: orientation] as CFDictionary)
+            XCTAssertTrue(CGImageDestinationFinalize(destination))
+            let photo = try XCTUnwrap(YapVisualImageProcessor.prepare(imageData: file as Data))
+            XCTAssertEqual([photo.pixelWidth, photo.pixelHeight], orientation < 5 ? [300, 200] : [200, 300], "\(orientation)")
+            let decoded = try XCTUnwrap(YapVisualImageProcessor.decode(photo.jpegData))
+            for right in [false, true] {
+                for bottom in [false, true] {
+                    let pixel = try Self.pixel(of: decoded, x: right ? 0.75 : 0.25, y: bottom ? 0.75 : 0.25)
+                    XCTAssertEqual(pixel[1] < 128, (right, bottom) == corner, "\(orientation)")
+                }
+            }
+        }
+    }
+
+    /// HDR, and a print drawn in extended range: Display P3 and not sRGB, whatever its size.
+    func testColorsBeyondAnOrdinaryJPEGAreKeptInDisplayP3() throws {
+        for (name, side) in [(CGColorSpace.extendedSRGB, 128), (CGColorSpace.extendedSRGB, 2_400), (CGColorSpace.itur_2100_HLG, 128)] {
+            let space = try XCTUnwrap(CGColorSpace(name: name)), p3 = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+            let context = try XCTUnwrap(CGContext(
+                data: nil, width: side, height: side, bitsPerComponent: 16, bytesPerRow: 0, space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.floatComponents.rawValue | CGBitmapInfo.byteOrder16Little.rawValue))
+            context.setFillColor(try XCTUnwrap(CGColor(colorSpace: p3, components: [0.9, 0.2, 0.1, 1])))
+            context.fill(CGRect(x: 0, y: 0, width: side, height: side))
+            let photo = try XCTUnwrap(YapVisualImageProcessor.prepare(cgImage: try XCTUnwrap(context.makeImage())))
+            XCTAssertEqual(photo.pixelWidth, min(side, 2_048))
+            let decoded = try XCTUnwrap(YapVisualImageProcessor.decode(photo.jpegData))
+            XCTAssertEqual(decoded.colorSpace?.name, CGColorSpace.displayP3)
+            if name == CGColorSpace.extendedSRGB {
+                // Cut to sRGB, blue would be 34.
+                XCTAssertLessThan(try Self.pixel(of: decoded, x: 0.5, y: 0.5, space: p3)[2], 31)
+            }
+        }
+    }
+
+    /// A drawing on nothing, brought in from the library: on white, at every size.
+    func testClearPixelsComeOutWhite() throws {
+        for side in [400, 3_000] {
+            let context = try XCTUnwrap(CGContext(
+                data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                space: Self.srgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.setFillColor(Self.color(0, 0, 0))
+            context.fill(CGRect(x: 0, y: 0, width: side / 2, height: side))
+            let file = NSMutableData()
+            let destination = try XCTUnwrap(CGImageDestinationCreateWithData(file, "public.png" as CFString, 1, nil))
+            CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), nil)
+            XCTAssertTrue(CGImageDestinationFinalize(destination))
+            let photo = try XCTUnwrap(YapVisualImageProcessor.prepare(imageData: file as Data))
+            let decoded = try XCTUnwrap(YapVisualImageProcessor.decode(photo.jpegData))
+            XCTAssertLessThan(try Self.pixel(of: decoded, x: 0.25, y: 0.5)[0], 10, "\(side)")
+            XCTAssertGreaterThan(try Self.pixel(of: decoded, x: 0.75, y: 0.5)[0], 245, "\(side)")
+        }
+    }
+
+    /// Red, green and blue at a place in the image, from its top left.
+    private static func pixel(of image: CGImage, x: Double, y: Double, space: CGColorSpace = srgb) throws -> [UInt8] {
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+            space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        let start = Int(Double(image.height) * y) * image.width * 4 + Int(Double(image.width) * x) * 4
+        return (0..<3).map { bytes[start + $0] }
+    }
+
+    func testJPEGQualityDropsBeforeDimensions() throws {
+        let noise = renderNoise(width: 1_104, height: 828)
+        let best = try XCTUnwrap(YapVisualImageProcessor.jpegData(noise, quality: 0.88))
+        XCTAssertGreaterThan(best.count, 1_000_000)
+        let photo = try XCTUnwrap(YapVisualImageProcessor.prepare(cgImage: noise))
+        XCTAssertEqual([photo.pixelWidth, photo.pixelHeight], [1_104, 828])
+        XCTAssertLessThanOrEqual(photo.jpegData.count, 1_000_000)
+        XCTAssertEqual(YapVisualImageProcessor.jpegQuality, 0.88)
+        XCTAssertEqual(YapVisualImageProcessor.maxBytes, 1_000_000)
+    }
+
     func testAPhotoThatCompressesBadlyStillFitsInAMegabyte() throws {
         let noise = renderNoise(width: 2_400, height: 1_800)
         // At full size and quality 0.80 this is well over the limit.
@@ -810,7 +956,7 @@ final class YapVisualCaptureTests: XCTestCase {
 
         let prepared = try XCTUnwrap(YapVisualImageProcessor.prepare(cgImage: noise))
         XCTAssertLessThanOrEqual(prepared.jpegData.count, YapVisualImageProcessor.maxBytes)
-        XCTAssertLessThanOrEqual(max(prepared.pixelWidth, prepared.pixelHeight), YapVisualImageProcessor.maxLongEdge)
+        XCTAssertLessThan(max(prepared.pixelWidth, prepared.pixelHeight), YapVisualImageProcessor.maxLongEdge)
 
         // And its Base64, with text, fits the Mac's request limit.
         let upload = YapMediaUploadRequest(

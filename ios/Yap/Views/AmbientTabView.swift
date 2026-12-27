@@ -4,12 +4,10 @@ import YapCore
 import YapSearch
 import YapSemantics
 
-/// What a link asked of the Ambient tab: a photo to open, a moment an answer of Ask the Tape comes
-/// from, and how many times the tab was asked for from its top (`YapTabNavigation.rootResetToken`).
+/// What a link asked of the Ambient tab: a photo to open, and how many times the tab was asked for from its top (`YapTabNavigation.rootResetToken`).
 private struct AmbientLinkRequest: Equatable {
     var destination: YapWidgetLink.Destination?
     var reset: Int
-    var tape: YapTapeCitation?
 }
 
 /// The Ambient tab: what is being heard right now, one day of what was heard, and the keys.
@@ -47,6 +45,7 @@ struct AmbientTabView: View {
 
     @State private var filter: YapAmbientFilter = .all
     @State private var expanded: Set<String> = []
+    @State private var expandedActivityGroups: Set<String> = []
     @State private var isSearching = false
     @FocusState private var searchFocused: Bool
     @State private var isConfirmingClear = false
@@ -61,6 +60,9 @@ struct AmbientTabView: View {
     /// Every photo there is, on a page of its own.
     @State private var isShowingAllPhotos = false
     @State private var isShowingMonth = false
+    /// The day whose sheet is open.
+    @State private var sheetDay: SheetDay?
+    @StateObject private var chords = YapDayChordModel()
     @StateObject private var selection = YapMomentSelection()
     @State private var toast: String?
     /// The line a search led to, while it is marked.
@@ -91,6 +93,10 @@ struct AmbientTabView: View {
                 for: YapVisualCaptureService.shared.moment(id)?.capturedAt ?? Date(), calendar: .current
             )
         }
+    }
+
+    private struct SheetDay: Identifiable {
+        let id: String
     }
 
     private struct OpenedSaved: Identifiable {
@@ -138,19 +144,8 @@ struct AmbientTabView: View {
                     // before the tab did. One handler for the link and for the tab being
                     // asked for from its top, so which comes first is never left to chance.
                     .onChange(of: AmbientLinkRequest(
-                        destination: model.widgetDestination, reset: model.ambientNavigation.rootResetToken, tape: model.tapeDestination
+                        destination: model.widgetDestination, reset: model.ambientNavigation.rootResetToken
                     ), initial: true) { before, request in
-                        if let citation = request.tape, citation.kind == .moment {
-                            model.tapeDestination = nil
-                            openedPhoto = nil
-                            openedSaved = nil
-                            guard !isPrivacyLocked else { return }
-                            // The day it is a row of, which for words said after midnight is the one before.
-                            let day = library.ambient.dayKey(ofItem: citation.documentID)
-                                ?? YapVibesDates.dayKey(for: citation.at, calendar: .current)
-                            show(YapAmbientReveal(day: day, itemID: citation.documentID, turnID: citation.turnID), scroller: scroller)
-                            return
-                        }
                         guard case .visualNotes(let id) = request.destination else {
                             // `yap://ambient`: the timeline, not a photo opened earlier.
                             if request.reset != before.reset {
@@ -318,6 +313,10 @@ struct AmbientTabView: View {
                             )
                             // Seven of them are as wide as the cards under them, with the numbers in line.
                             .padding(.horizontal, -4)
+                            if chords.day == dayKey, filter == .all, !isPrivacyLocked {
+                                AmbientDayChordRow(chord: chords.chord) { openSheet(dayKey) }
+                                    .padding(.top, -4)
+                            }
                         }
                         .padding(.top, 12)
                         // The day's cover, washed faintly behind the date and the week. It rises out of
@@ -469,6 +468,7 @@ struct AmbientTabView: View {
             if locked { selection.end() }
             if locked { filter = .all }
             if locked { isShowingMonth = false }
+            if locked { sheetDay = nil }
         }
         .onChange(of: filter) { _, _ in selection.end() }
         .onChange(of: dayKey) { _, _ in selection.end() }
@@ -479,6 +479,8 @@ struct AmbientTabView: View {
         .sheet(isPresented: $isShowingMonth) {
             AmbientMonthSheet(timeline: library.ambient, selected: dayKey, today: todayKey, onSelect: turn(to:))
         }
+        .sheet(item: $sheetDay) { YapDaySheetView(day: $0.id, app: model) }
+        .onAppear { chords.follow(model) }
         .sheet(isPresented: $model.isShowingCatchUpSheet) {
             QuickCatchUpSheetView()
                 .environmentObject(model)
@@ -501,6 +503,13 @@ struct AmbientTabView: View {
     private func openMonth() {
         guard !visual.isLockedNow() else { return visual.refreshPrivacyLock() }
         isShowingMonth = true
+    }
+
+    /// Everything on it is private: asked of the saved settings again.
+    private func openSheet(_ day: String) {
+        guard !visual.isLockedNow() else { return visual.refreshPrivacyLock() }
+        YapHaptics.light()
+        sheetDay = SheetDay(id: day)
     }
 
     /// What Vibes has of the day is private too.
@@ -779,28 +788,60 @@ struct AmbientTabView: View {
     // MARK: - Journal
 
     private func journal(_ blocks: [YapAmbientJournalBlock], on day: String, palette: YapVibesPalette?) -> some View {
-        LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(blocks) { block in
-                // One view a block whichever kind it is, so the lazy stack can count them without
-                // building them.
+        let entries = YapAmbientJournal.groupedEntries(blocks)
+        return LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(entries) { entry in
+                // One view per entry whichever kind it is, so the lazy stack can count them without
+                // building them. Consecutive Activity trace rows are collapsed by default.
                 VStack(alignment: .leading, spacing: 0) {
-                    row(block, context: block.item.flatMap { library.ambient.context(of: $0.id, on: day) }, palette: palette)
+                    switch entry {
+                    case .block(let block):
+                        row(
+                            block,
+                            context: block.item.flatMap { library.ambient.context(of: $0.id, on: day) },
+                            song: block.item.flatMap { library.ambient.songs(during: $0.id, on: day).last?.title },
+                            palette: palette
+                        )
+                    case .activityGroup(let group):
+                        AmbientTraceGroupView(
+                            group: group,
+                            isExpanded: !isPrivacyLocked && expandedActivityGroups.contains(group.id),
+                            isPrivacyLocked: isPrivacyLocked,
+                            onToggle: {
+                                guard !isPrivacyLocked else { return }
+                                withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .snappy(duration: 0.24)) {
+                                    if expandedActivityGroups.contains(group.id) {
+                                        expandedActivityGroups.remove(group.id)
+                                    } else {
+                                        expandedActivityGroups.insert(group.id)
+                                    }
+                                }
+                            }
+                        )
+                    }
                 }
-                .id(block.id)
+                .id(entry.id)
             }
+        }
+        .onChange(of: isPrivacyLocked) { _, locked in
+            if locked { expandedActivityGroups.removeAll() }
+        }
+        .onChange(of: day) { _, _ in
+            expandedActivityGroups.removeAll()
         }
         .environment(\.yapFoundTurn, foundTurn)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ambient_rail")
     }
 
-    private func row(_ block: YapAmbientJournalBlock, context: String?, palette: YapVibesPalette?) -> some View {
+    private func row(_ block: YapAmbientJournalBlock, context: String?, song: String? = nil, palette: YapVibesPalette?) -> some View {
         AmbientRailRow(
             block: block,
             isExpanded: expanded.contains(block.id),
             isPrivacyLocked: isPrivacyLocked,
             wash: palette?.dominant.color,
             context: context,
+            song: song,
             onToggle: {
                 withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .snappy(duration: 0.28)) {
                     if expanded.contains(block.id) {
@@ -826,7 +867,7 @@ struct AmbientTabView: View {
     private var searchPage: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             if !isPrivacyLocked, !timelineSearch.words.isEmpty {
-                YapAskTheTapeRow(question: timelineSearch.words)
+                YapAskMakimaRow(question: timelineSearch.words)
                     .padding(.bottom, 8)
             }
             if !timelineSearch.isAsking {
@@ -844,7 +885,7 @@ struct AmbientTabView: View {
     private func searchResults() -> some View {
         let related = isPrivacyLocked || ![.all, .ambient, .thisDay].contains(timelineSearch.scope) ? [] : search.relatedMoments
         if timelineSearch.isUnavailable {
-            YapSearchNote(title: "Search Isn’t Ready", detail: "Yap is still putting its index together. Try again in a moment.")
+            YapSearchNote(title: "Search Isn’t Ready", detail: "alo is still putting its index together. Try again in a moment.")
         } else if let results = timelineSearch.results {
             if results.isEmpty, related.isEmpty {
                 if timelineSearch.isAnswered {
@@ -971,7 +1012,7 @@ struct AmbientTabView: View {
                 Text(filter == .bookmarked ? "No Bookmarks" : "No Photos")
                     .font(YapJournalType.headline)
                 Text(filter == .bookmarked
-                    ? "Tap Mark while Yap is listening, or Bookmark on a moment."
+                    ? "Tap Mark while alo is listening, or Bookmark on a moment."
                     : "Snap a whiteboard or a slide and it sits here in the day.")
                     .font(YapJournalType.excerpt)
                     .foregroundStyle(YapEditorialPalette.ink2)
@@ -981,7 +1022,7 @@ struct AmbientTabView: View {
                     .font(YapJournalType.headline)
                 Text(isCapturePaused ? "Nothing is recorded while paused." : isCapturing
                     ? "What's said shows up here, a moment at a time."
-                    : "Tap Listen and leave the iPhone out. Yap keeps what is said as moments you can come back to.")
+                    : "Tap Listen and leave the iPhone out. alo keeps what is said as moments you can come back to.")
                     .font(YapJournalType.excerpt)
                     .foregroundStyle(YapEditorialPalette.ink2)
                     .multilineTextAlignment(.center)
@@ -1059,13 +1100,17 @@ struct AmbientTabView: View {
                     Label("Go to Today", systemImage: "calendar")
                 }
             }
-            if hasTimeline, !isPrivacyLocked, YapAskTheTapeRow.isOffered {
+            if !isPrivacyLocked, library.ambient.cardSource(on: dayKey)?.isEmpty == false {
                 Button {
-                    YapAskTheTapeService.shared.present()
+                    openSheet(dayKey)
                 } label: {
-                    Label("Ask the Tape", systemImage: "text.magnifyingglass")
+                    Label("Day Sheet", systemImage: "rectangle.grid.2x2")
                 }
-                .accessibilityIdentifier("ambient_ask_the_tape")
+                .accessibilityIdentifier("ambient_day_sheet")
+            }
+            if hasTimeline, !isPrivacyLocked {
+                Button { model.askMakima() } label: { Label("Ask Makima", systemImage: "bubble.left") }
+                    .accessibilityIdentifier("ambient_ask_makima")
             }
             Section {
                 Toggle(isOn: Binding(

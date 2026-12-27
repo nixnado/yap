@@ -96,7 +96,7 @@ struct AmbientTraceSettingsSection: View {
         }
         Toggle(isOn: binding(\.traceWebsiteNames)) {
             Text("Website names")
-            Text("Only the name, like github.com, and only in browsers whose private windows Yap can tell apart. There are none yet, so for now all that is noted of a browser, private window or not, is that it was in front.")
+            Text("Only the name, like github.com, and only in browsers whose private windows alo can tell apart. There are none yet, so for now all that is noted of a browser, private window or not, is that it was in front.")
         }
         LabeledContent {
             Menu("Add App") {
@@ -211,7 +211,7 @@ struct AmbientTraceSettingsSection: View {
             }
         }
         Picker(selection: binding(\.traceRetentionDays)) {
-            Text("Until Yap quits").tag(0)
+            Text("Until alo quits").tag(0)
             Text("7 days").tag(7)
             Text("30 days").tag(30)
         } label: {

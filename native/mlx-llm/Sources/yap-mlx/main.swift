@@ -316,7 +316,9 @@ let activity = ActivityTracker()
 let engine = MLXEngine(modelID: options.model, cacheDir: options.cacheDir)
 let musicEngine = SA3MusicEngine(cacheDir: options.musicCacheDir)
 let imageEngine = Flux2ImageEngine(cacheDir: options.imageCacheDir)
-let server = LoopbackServer(engine: engine, musicEngine: musicEngine, imageEngine: imageEngine, activity: activity)
+let server = LoopbackServer(
+    engine: engine, musicEngine: musicEngine, imageEngine: imageEngine, activity: activity,
+    media: .standard(extraRoots: options.mediaRoots))
 
 signal(SIGPIPE, SIG_IGN)
 for sig in [SIGTERM, SIGINT] {

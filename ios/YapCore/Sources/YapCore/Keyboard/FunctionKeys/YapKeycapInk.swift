@@ -61,10 +61,10 @@ public enum YapKeycapInk {
 
     // MARK: The live microphone
 
-    /// A key filled with Yap's orange, `#FF6B2C`, says that Yap is listening, and nothing else
+    /// A key filled with alo's cobalt blue, `#1561FE`, says that alo is listening, and nothing else
     /// may say it. Whether `fill` could be taken for it.
     public static func looksLive(_ fill: YapThemeColor) -> Bool {
-        let live = YapThemeColor(0xFF6B2C)
+        let live = YapThemeColor(0x1561FE)
         let (red, green, blue) = (fill.red - live.red, fill.green - live.green, fill.blue - live.blue)
         return (red * red + green * green + blue * blue).squareRoot() <= 0.25
     }

@@ -119,7 +119,7 @@ final class YapAmbientDeckDeviceTests: XCTestCase {
         board.note(YapRemoteMacPollResult(failures: [studioID: .unsupported]), now: now)
         let old = board.statuses(of: [macs[0]], sessions: [], privacyLocked: false)[0]
         XCTAssertEqual(old.stateLabel, "Needs Update")
-        XCTAssertEqual(old.placeholder, "Update Yap on Mac Studio first")
+        XCTAssertEqual(old.placeholder, "Update alo on Mac Studio first")
         let unpaired = board.statuses(of: [mac(bookID, "MacBook Pro", token: "")], sessions: [], privacyLocked: false)[0]
         XCTAssertEqual(unpaired.state, .offline)
         XCTAssertEqual(unpaired.stateLabel, "Not Paired")
@@ -245,7 +245,7 @@ final class YapAmbientDeckDeviceTests: XCTestCase {
         for old in [Transport(400, #"{"error":"Unknown action"}"#), Transport(404, #"{"error":"Not found"}"#)] {
             let result = await outcome(old)
             XCTAssertEqual(result, .unsupported)
-            XCTAssertEqual(result.toast(for: .startAmbient, macName: "MacBook Pro"), "Update Yap on MacBook Pro first")
+            XCTAssertEqual(result.toast(for: .startAmbient, macName: "MacBook Pro"), "Update alo on MacBook Pro first")
         }
         // A 400 to an action it has always had is something else.
         let odd = await outcome(Transport(400, "{}"), .markMoment)

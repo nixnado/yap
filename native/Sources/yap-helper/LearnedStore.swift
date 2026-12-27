@@ -409,8 +409,8 @@ struct LearnedStore: Codable, Equatable {
             switch self {
             case .missing: return "This correction is no longer available. Close the editor and try again."
             case .empty: return "Fill in both fields."
-            case .identical: return "Enter a different spelling or phrase for Yap to type."
-            case .unsupported: return "Use words separated by spaces for what Yap heard. For longer text, use Replacements."
+            case .identical: return "Enter a different spelling or phrase for alo to type."
+            case .unsupported: return "Use words separated by spaces for what alo heard. For longer text, use Replacements."
             case .duplicate: return "Another correction already matches those words. Edit that correction instead."
             }
         }

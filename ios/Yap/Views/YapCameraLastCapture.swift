@@ -40,6 +40,8 @@ struct YapCameraLastCapture<Shape: InsettableShape>: View {
                 .contentShape(touchOutset == EdgeInsets() ? AnyShape(shape) : AnyShape(Rectangle()))
             }
             .buttonStyle(YapDeckPressStyle())
+            // It may be from another day, and has a lock of its own then.
+            .yapReelPrivate("last")
             .padding(EdgeInsets(
                 top: -touchOutset.top, leading: -touchOutset.leading, bottom: -touchOutset.bottom, trailing: -touchOutset.trailing))
             .transition(.identity)

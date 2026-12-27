@@ -98,7 +98,7 @@ public struct YapCatchUpDigest: Equatable, Sendable {
     public func engineLabel(on device: String) -> String {
         switch engine {
         case .appleIntelligence: return "Apple Intelligence · on \(device)"
-        case .yapLocal: return "Yap Local" + (engineName.map { " · \($0)" } ?? "")
+        case .yapLocal: return "alo Local" + (engineName.map { " · \($0)" } ?? "")
         case .extractive: return card.isThin ? "What was said" : "Key highlights"
         }
     }

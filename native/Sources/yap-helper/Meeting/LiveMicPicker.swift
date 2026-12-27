@@ -280,7 +280,7 @@ struct LiveMicList: View {
             .padding(.bottom, 11)
             Divider()
             VStack(spacing: 1) {
-                row("Automatic", "Yap chooses, from the Mac’s input", "wand.and.stars", picked: state.pickedID == nil) {
+                row("Automatic", "alo chooses, from the Mac’s input", "wand.and.stars", picked: state.pickedID == nil) {
                     picker.pick(nil)
                 }
                 ForEach(state.inputs) { input in

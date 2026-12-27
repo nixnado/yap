@@ -1,4 +1,5 @@
 import XCTest
+@testable import YapChangelog
 @testable import YapCore
 
 /// Build 8 (0.1.87), put together: what joins the four branches.
@@ -1157,7 +1158,7 @@ final class YapBuild8IntegrationTests: XCTestCase {
         let said = stringLiterals(in: remote)
         XCTAssertEqual(said, [
             "Control Paired Computer Session",
-            "Sends a control to the session Yap is running on your paired computer, or hides its Live Activity.",
+            "Sends a control to the session alo is running on your paired computer, or hides its Live Activity.",
             "Control", "Computer", "Session"
         ])
         for literal in said {
@@ -2658,8 +2659,8 @@ final class YapBuild8IntegrationTests: XCTestCase {
         // Yap, Yap Keyboard, the widget extension, the tests, since Build 9 the locked camera
         // extension, and the share extension, Debug and Release.
         XCTAssertEqual(values(of: "MARKETING_VERSION"), Array(repeating: "0.1.88", count: 12))
-        XCTAssertEqual(values(of: "CURRENT_PROJECT_VERSION"), Array(repeating: "25", count: 12))
-        XCTAssertEqual(YapChangelog.latest?.label, "0.1.88 (25)")
+        XCTAssertEqual(values(of: "CURRENT_PROJECT_VERSION"), Array(repeating: "37", count: 12))
+        XCTAssertEqual(YapChangelog.latest?.label, "0.1.88 (37)")
 
         // Each target by its name, Debug and Release: none is left a build behind.
         for target in ["Yap", "YapKeyboard", "YapLiveActivity", "YapShareExtension", "YapLockedCameraCapture", "YapCoreTests"] {
@@ -2680,7 +2681,7 @@ final class YapBuild8IntegrationTests: XCTestCase {
                 let settings = String(project[start.upperBound..<close.lowerBound])
                 XCTAssertTrue(settings.contains("isa = XCBuildConfiguration;"), "\(target) \(id)")
                 XCTAssertTrue(settings.contains("MARKETING_VERSION = 0.1.88;"), "\(target) \(id)")
-                XCTAssertTrue(settings.contains("CURRENT_PROJECT_VERSION = 25;"), "\(target) \(id)")
+                XCTAssertTrue(settings.contains("CURRENT_PROJECT_VERSION = 37;"), "\(target) \(id)")
             }
         }
         XCTAssertFalse(project.contains("CURRENT_PROJECT_VERSION = 8;"))
@@ -2807,7 +2808,7 @@ final class YapBuild8IntegrationTests: XCTestCase {
         // Build 9 took "Yap" off the front of each: the system lists them under Yap already.
         XCTAssertEqual(names("controls"), ["Dictate", "Record Meeting", "Ambient", "Snap Whiteboard"])
         XCTAssertEqual(names("widgets"), [
-            "Yap Launchpad", "Quick Catch-Up", "Recent Dictations", "Today\u{2019}s Vibe", "Voice Rhythm",
+            "alo Launchpad", "Quick Catch-Up", "Recent Dictations", "Today\u{2019}s Vibe", "Voice Rhythm",
             "Visual Notes", "Compute & Sync"
         ])
         XCTAssertEqual(names("shortcuts"), [

@@ -50,6 +50,31 @@ let package = Package(
         .library(
             name: "YapMesh",
             targets: ["YapMesh"]
+        ),
+        // Draws the day cards: Glimpse, Postcard and Day Sheet. Linked by the Yap app only: an extension
+        // has no use for it, and the keyboard no room.
+        .library(
+            name: "YapCards",
+            targets: ["YapCards"]
+        ),
+        // Spaces, Dimensions and the Table Session. Linked by the Yap app only, like Chats, over whose links
+        // the table talks. What draws a Space (RealityKit, ARKit) is in the app and not in here.
+        .library(
+            name: "YapSpaces",
+            targets: ["YapSpaces"]
+        ),
+        // The user's Pebble with `alo os` on it: pairing, updates and watchfaces. Linked by the Yap app only: it
+        // holds the key of the watch, and no extension has any business with either. It imports no CoreBluetooth:
+        // the app has the one file that does.
+        .library(
+            name: "YapWatch",
+            targets: ["YapWatch"]
+        ),
+        // What's New release history: linked by the Yap app only so release changelog bumps
+        // never recompile YapCore or any extension target.
+        .library(
+            name: "YapChangelog",
+            targets: ["YapChangelog"]
         )
     ],
     targets: [
@@ -87,9 +112,34 @@ let package = Package(
             dependencies: ["YapCore"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
+        .target(
+            name: "YapCards",
+            dependencies: ["YapCore"],
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
+        .target(
+            name: "YapSpaces",
+            dependencies: ["YapCore", "YapMesh"],
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
+        .target(
+            name: "YapWatch",
+            dependencies: ["YapCore", "CSpeexDecoder"],
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
+        // Turns the watch's Speex into sound. Decoding only, and for YapWatch alone. Its README says where it is from.
+        .target(
+            name: "CSpeexDecoder",
+            exclude: ["README.md", "COPYING"],
+            cSettings: [.define("EXPORT", to: ""), .headerSearchPath("."), .headerSearchPath("libspeex")]
+        ),
+        .target(
+            name: "YapChangelog",
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
         .testTarget(
             name: "YapCoreTests",
-            dependencies: ["YapCore", "YapVision", "YapTelemetry", "YapSemantics", "YapTrace", "YapSearch", "YapMesh"],
+            dependencies: ["YapCore", "YapVision", "YapTelemetry", "YapSemantics", "YapTrace", "YapSearch", "YapMesh", "YapCards", "YapSpaces", "YapWatch", "YapChangelog"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         )
     ]

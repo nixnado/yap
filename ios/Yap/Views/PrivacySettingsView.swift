@@ -84,7 +84,7 @@ struct PrivacySettingsView: View {
         } header: {
             Text("Diagnostics")
         } footer: {
-            Text("The log holds timings and the health of each part of Yap. It never includes what you said, a transcript or audio. Resource usage goes to your Mac with it.")
+            Text("The log holds timings and the health of each part of alo. It never includes what you said, a transcript or audio. Resource usage goes to your Mac with it.")
         }
     }
 
@@ -94,7 +94,7 @@ struct PrivacySettingsView: View {
         Section {
             ShareLink(
                 item: YapHistoryExport(history: model.history, turns: model.turns),
-                preview: SharePreview("Yap History", image: Image(systemName: "doc.text"))
+                preview: SharePreview("alo History", image: Image(systemName: "doc.text"))
             ) {
                 Label("Export History & Transcripts", systemImage: "doc.text")
             }
@@ -166,11 +166,11 @@ struct YapHistoryExport: Transferable {
         DataRepresentation(exportedContentType: .plainText) { export in
             Data(export.markdown.utf8)
         }
-        .suggestedFileName("Yap History.md")
+        .suggestedFileName("alo History.md")
     }
 
     var markdown: String {
-        var lines: [String] = ["# Yap History", ""]
+        var lines: [String] = ["# alo History", ""]
         let stamp = Date.FormatStyle(date: .abbreviated, time: .shortened)
 
         lines.append("## Dictations")

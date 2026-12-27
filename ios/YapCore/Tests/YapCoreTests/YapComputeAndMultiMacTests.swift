@@ -1137,7 +1137,7 @@ final class YapComputeAndMultiMacTests: XCTestCase {
         }
         let unsupported = await YapMacComputeAPI(transport: old).probe(studio(), reachTimeout: 0.1)
         XCTAssertEqual(unsupported.failure, .unsupported)
-        XCTAssertEqual(unsupported.status, "Update Yap on this Mac")
+        XCTAssertEqual(unsupported.status, "Update alo on this Mac")
 
         // Without a token nothing is sent at all.
         let silent = HostTransport { _, _ in

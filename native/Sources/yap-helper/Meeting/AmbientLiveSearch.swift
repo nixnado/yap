@@ -119,7 +119,7 @@ struct AmbientLiveSearch {
         ("Plate tectonics", "Plate tectonics describes the motion of the rigid plates of Earth's outer shell."),
         ("Water cycle", "In the water cycle, evaporation turns liquid into vapor. Condensation forms droplets."),
     ].map { title, detail in
-        Passage(title + " " + detail, hit: Hit(title: title, detail: detail, source: "Yap offline reference"))
+        Passage(title + " " + detail, hit: Hit(title: title, detail: detail, source: "alo offline reference"))
     }
 
     /// The OS looks in installed dictionaries. Require an exact compound headword.

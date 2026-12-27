@@ -8,10 +8,8 @@ import Foundation
 //              was recorded. A meeting that was paused has a gap on the wall clock and none
 //              in its audio, and this is what puts a turn or a photo at its place in it.
 //
-// The audio never leaves this iPhone: it is not synced, not sent to a paired Mac and not
-// in any log. It goes when its meeting is deleted, when "Keep Meeting Audio" is switched
-// off for the meetings after that, and oldest first once the audio kept takes more room
-// than `byteBudget`.
+// Saved audio can sync to the primary Mac over sealed PhoneSync. The local copy goes
+// when the meeting is deleted, or oldest first once the audio kept takes more room than `byteBudget`.
 //
 // Nothing here touches the microphone or a file's contents, so all of it is unit tested.
 
@@ -234,7 +232,7 @@ public struct YapMeetingAudioStore: Sendable {
     }
 
     /// Makes the folder: protected, so that what is made in it is from its first byte, and
-    /// not in a backup, so that the audio stays on this iPhone.
+    /// excluded from backups.
     public func prepareDirectory() throws {
         try FileManager.default.createDirectory(
             at: directory, withIntermediateDirectories: true, attributes: [.protectionKey: Self.protection]

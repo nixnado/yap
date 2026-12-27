@@ -658,7 +658,7 @@ final class YapWidgetsVisualComputeTests: XCTestCase {
             XCTAssertEqual(count(of: ": AppIntentTimelineProvider {", in: file), 1, name)
             XCTAssertEqual(count(of: ": Widget {", in: file), 1, name)
             // What is said in place of what Privacy Lock hides comes from YapCore.
-            XCTAssertFalse(file.contains("\"Locked in Yap\""), name)
+            XCTAssertFalse(file.contains("\"Locked in alo\""), name)
             XCTAssertFalse(file.contains("loadSettings"), name)
         }
     }

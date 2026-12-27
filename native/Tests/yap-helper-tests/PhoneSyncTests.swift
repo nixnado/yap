@@ -98,6 +98,9 @@ final class PhoneSyncTests: XCTestCase {
             var transcribeJobs: [PhoneSyncTranscribeJob] = []
             var polishJobs: [PhoneSyncPolishJob] = []
             var titleJobs: [PhoneSyncMeetingTitleJob] = []
+            var chatJobs: [PhoneSyncChatJob] = []
+            /// What is written so far, one after the other.
+            var chatPieces: [String] = []
             var title: String?
             var output = PhoneSyncTranscribeOutput(
                 rawText: "um ship it on thursday", formattedText: "Ship it on Thursday.", asrModel: "Parakeet v3",
@@ -191,6 +194,15 @@ final class PhoneSyncTests: XCTestCase {
                     self.with { $0.titleJobs.append(job) }
                     try await self.work()
                     return self.with { PhoneSyncMeetingTitleOutput(title: $0.title, llmModel: $0.status.llmModel) }
+                },
+                chat: { job, onText in
+                    self.with { $0.chatJobs.append(job) }
+                    for piece in self.with({ $0.chatPieces }) {
+                        onText(piece)
+                        try await Task.sleep(for: .milliseconds(60))
+                    }
+                    try await self.work()
+                    return ("{}", self.with { $0.status.llmModel })
                 },
                 busyWait: busyWait,
                 temporaryDirectory: temporaryDirectory)
@@ -1870,12 +1882,12 @@ final class PhoneSyncTests: XCTestCase {
         for bundle in ["com.1password.1password", "com.1password.1password.helper", "com.agilebits.onepassword7",
                        "com.bitwarden.desktop", "com.apple.Passwords", "com.apple.keychainaccess",
                        "com.dashlane.Dashlane", "org.keepassxc.keepassxc", "COM.BITWARDEN.DESKTOP"] {
-            XCTAssertTrue(LylaControlPrivacy.isPasswordManager(bundleID: bundle), bundle)
+            XCTAssertTrue(MakimaControlPrivacy.isPasswordManager(bundleID: bundle), bundle)
         }
         for bundle in ["com.todesktop.230313mzl4w4u92", "com.apple.Notes", "com.1password.1passwordx", ""] {
-            XCTAssertFalse(LylaControlPrivacy.isPasswordManager(bundleID: bundle), bundle)
+            XCTAssertFalse(MakimaControlPrivacy.isPasswordManager(bundleID: bundle), bundle)
         }
-        XCTAssertFalse(LylaControlPrivacy.isPasswordManager(bundleID: nil))
+        XCTAssertFalse(MakimaControlPrivacy.isPasswordManager(bundleID: nil))
     }
 
     @MainActor
@@ -4136,7 +4148,7 @@ final class PhoneSyncTests: XCTestCase {
     private let capabilityKeys: Set<String> = [
         "enabled", "macName", "macModel", "asrModel", "asrReady", "formatterReady", "repairReady", "llmModel",
         "llmRunning", "llmInstalled", "llmEnabled", "supportsAudioFormats", "busy", "supportsStreaming",
-        "maxStreamDictationSeconds", "supportsRemoteSession",
+        "maxStreamDictationSeconds", "supportsRemoteSession", "supportsChat", "__KEEP_MAKIMA_REMOTE__",
     ]
     private let transcribeKeys: Set<String> = [
         "rawText", "formattedText", "macName", "asrModel", "llmModel", "polishApplied", "audioSeconds", "timingsMs",
@@ -5229,6 +5241,129 @@ final class PhoneSyncTests: XCTestCase {
         XCTAssertTrue(rig.engine.computeJobs.isIdle)
     }
 
+    /// The same request, sealed as an iPhone does it, and the answer opened.
+    private func sealed(_ rig: Rig, _ path: String, token: String, json: Any) async throws -> PhoneSyncHTTPResponse {
+        typealias E2EE = PhoneSyncE2EE
+        let keys = E2EE.Keys(token: token)
+        let header = E2EE.Header(
+            direction: .toMac, keys: keys, instance: rig.engine.sealedWindow.instance, sequence: 1,
+            timestamp: E2EE.milliseconds(rig.clock.now))
+        var context = E2EE.Context(method: "POST", target: path)
+        let frame = E2EE.Frame(headers: ["content-type": "application/json"], body: try JSONSerialization.data(withJSONObject: json))
+        let envelope = try E2EE.seal(frame, header: header, context: context, keys: keys)
+        context.requestSalt = header.salt
+        let response = await rig.engine.respond(
+            to: PhoneSyncHTTPRequest(
+                method: "POST", path: path, headers: ["authorization": E2EE.Header.authorization(envelope.header)], body: envelope.body),
+            connection: connection)
+        XCTAssertEqual(response.status, 200)
+        let answer = try E2EE.open(E2EE.envelope(inAnswer: response.body), direction: .toPhone, context: context, keys: keys)
+        XCTAssertEqual(answer.header.kind, .message)
+        return PhoneSyncHTTPResponse(status: answer.frame.status, body: answer.frame.body)
+    }
+
+    /// Neither what Ambient heard nor a command for this Mac is taken in the clear, from whomever it is paired with
+    /// and however long ago.
+    func testMakimaTakesNothingInTheClear() async throws {
+        let rig = makeRig(), token = try await pair(rig)
+        XCTAssertNil(rig.engine.devices.devices[0].e2eeVersion, "paired as it was done before there was a seal")
+        let bodies: [(String, [String: Any])] = [
+            (PhoneSyncComputeRoute.chat, ["messages": [["role": "user", "content": "T1 | van"]]]),
+            (PhoneSyncParityRoute.makima, ["command": "open Safari"]),
+            (PhoneSyncMakimaSearch.path, ["terms": ["van"], "people": [String]()]),
+            (PhoneSyncComputeRoute.chatProgress, ["streamId": UUID().uuidString, "have": 0]),
+        ]
+        for (path, body) in bodies {
+            XCTAssertTrue(PhoneSyncEngine.needsPairedDevice(path), path)
+            var asked = try request("POST", path, token: token, json: body)
+            asked.headers["content-type"] = "application/json"
+            let refused = await rig.engine.respond(to: asked, connection: connection)
+            XCTAssertEqual(refused.status, PhoneSyncEngine.needsEncryption.status, path)
+            XCTAssertEqual(refused.body, PhoneSyncEngine.needsEncryption.body, path)
+        }
+        XCTAssertEqual(rig.compute.with { $0.chatJobs.count }, 0)
+        // What a dictation needs is still given to such an iPhone.
+        let polished = try await polish(rig, token: token, ["text": "so the van is booked for friday"])
+        XCTAssertEqual(polished.status, 200)
+        let answer = try await sealed(rig, bodies[0].0, token: token, json: bodies[0].1)
+        XCTAssertEqual(answer.status, 200, String(decoding: answer.body, as: UTF8.self))
+        XCTAssertEqual(rig.compute.with { $0.chatJobs.count }, 1)
+        // Past the seal, and stopped by what is off on this Mac.
+        let command = try await sealed(rig, bodies[1].0, token: token, json: bodies[1].1)
+        XCTAssertEqual(command.status, 403)
+        // Nor is anything looked through before the app has said that nothing is locked.
+        let searched = try await sealed(rig, bodies[2].0, token: token, json: bodies[2].1)
+        XCTAssertEqual(searched.status, 403)
+    }
+
+    /// An iPhone sees an answer grow while it waits for all of it, and nothing of it is left afterwards.
+    func testAnAnswerOfMakimasIsSeenWhileItIsWritten() async throws {
+        let rig = makeRig(), token = try await pair(rig), id = UUID().uuidString
+        let words = (1...12).map { Array(repeating: "van", count: $0).joined(separator: " ") }
+        rig.compute.with { $0.chatPieces = words }
+        async let whole = sealed(rig, PhoneSyncComputeRoute.chat, token: token, json: ["messages": [["role": "user", "content": "van?"]], "streamId": id])
+        var seen: [String] = []
+        for _ in 0..<60 where seen.count < 3 {
+            let now = try await sealed(rig, PhoneSyncComputeRoute.chatProgress, token: token, json: ["streamId": id, "have": seen.last?.utf8.count ?? 0])
+            XCTAssertEqual(now.status, 200)
+            if let text = try object(now)["content"] as? String, !text.isEmpty { seen.append(text) } else { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        XCTAssertEqual(seen.count, 3)
+        XCTAssertTrue(seen.allSatisfy(words.contains))
+        XCTAssertEqual(seen, seen.sorted { $0.count < $1.count })
+        let answer = try await whole
+        XCTAssertEqual(answer.status, 200)
+        let after = try object(try await sealed(rig, PhoneSyncComputeRoute.chatProgress, token: token, json: ["streamId": id, "have": 0]))
+        XCTAssertEqual(after["isDone"] as? Bool, true)
+        XCTAssertEqual(after["content"] as? String, "")
+        rig.app.config.phoneSyncComputeEnabled = false
+        let off = try await sealed(rig, PhoneSyncComputeRoute.chatProgress, token: token, json: ["streamId": id, "have": 0])
+        XCTAssertEqual(off.status, 403)
+    }
+
+    /// The same request a Linux server takes, for a paired iPhone alone, and no archive of this Mac's in it.
+    func testMakimasQuestionIsAnsweredForAPairedIPhoneAlone() async throws {
+        let rig = makeRig(), token = try await pair(rig), path = PhoneSyncComputeRoute.chat
+        XCTAssertEqual(path, "/v1/compute/chat")
+        XCTAssertTrue(PhoneSyncComputeRoute.isWork(path) && PhoneSyncEngine.needsPairedDevice(path))
+        func ask(_ body: Any, _ token: String?) async throws -> PhoneSyncHTTPResponse {
+            if let token { return try await sealed(rig, path, token: token, json: body) }
+            return await rig.engine.respond(to: try request("POST", path, json: body), connection: connection)
+        }
+        let messages = [["role": "system", "content": "Answer."], ["role": "user", "content": "T1 | van"]]
+        let answer = try await ask(["messages": messages, "maxTokens": 9_000, "temperature": 0], token)
+        XCTAssertEqual(answer.status, 200, String(decoding: answer.body, as: UTF8.self))
+        XCTAssertEqual(try object(answer)["content"] as? String, "{}")
+        XCTAssertEqual(rig.compute.with { $0.chatJobs }, [PhoneSyncChatJob(messages: messages, maxTokens: PhoneSyncChatRequest.maxTokens, temperature: 0)])
+        let bad: [Any] = [
+            ["messages": [[String: String]]()], ["messages": [["role": "tool", "content": "x"]]], ["messages": [messages[0]]],
+            ["messages": [["role": "user", "content": String(repeating: "a", count: PhoneSyncChatRequest.maxTextBytes + 1_000)]]],
+        ]
+        for body in bad {
+            let refused = try await ask(body, token)
+            XCTAssertEqual(refused.status, 400)
+        }
+        let stranger = try await ask(["messages": messages], nil)
+        XCTAssertEqual(stranger.status, 401)
+        rig.app.config.phoneSyncComputeEnabled = false
+        let off = try await ask(["messages": messages], token)
+        XCTAssertEqual(off.status, 403)
+        XCTAssertEqual(rig.compute.with { $0.chatJobs.count }, 1)
+        XCTAssertFalse(((try? String(contentsOf: rig.logURL, encoding: .utf8)) ?? "").contains("van"))
+    }
+
+    /// Until the app has said that computer control is on and nothing is locked, she does nothing for an iPhone.
+    func testMakimaIsShutToAnIPhoneUntilTheAppOpensHer() async throws {
+        let rig = makeRig(), token = try await pair(rig), path = PhoneSyncParityRoute.makima
+        XCTAssertTrue(PhoneSyncEngine.needsPairedDevice(path))
+        let said = try object(await rig.engine.respond(to: try request("GET", PhoneSyncComputeRoute.capabilities, token: token), connection: connection))
+        XCTAssertEqual((said["__KEEP_MAKIMA_REMOTE__"] as? [String: Any])?["available"] as? Bool, false)
+        let refused = try await sealed(rig, path, token: token, json: ["command": "open Safari"])
+        XCTAssertEqual(refused.status, 403)
+        let stranger = await rig.engine.respond(to: try request("POST", path, json: ["command": "open Safari"]), connection: connection)
+        XCTAssertEqual(stranger.status, 401)
+    }
+
     private func meetingTitle(_ rig: Rig, token: String?, _ body: [String: Any]) async throws -> PhoneSyncHTTPResponse {
         await rig.engine.respond(
             to: try request("POST", PhoneSyncComputeRoute.meetingTitle, token: token, json: body), connection: connection)
@@ -6039,6 +6174,8 @@ final class PhoneSyncTests: XCTestCase {
     private func capturingLog(_ body: () async throws -> Void) async throws -> String {
         let url = tmp.appendingPathComponent("stderr-\(UUID().uuidString.prefix(6)).log")
         FileManager.default.createFile(atPath: url.path, contents: nil)
+        // What earlier tests logged goes where it belongs, and not in here.
+        Log.drain()
         fflush(stderr)
         let saved = dup(STDERR_FILENO)
         let descriptor = open(url.path, O_WRONLY | O_APPEND)
@@ -6092,6 +6229,7 @@ final class PhoneSyncTests: XCTestCase {
         }
         let lines = log.split(separator: "\n").filter { $0.contains("phone sync: compute") }.map(String.init)
         XCTAssertEqual(lines.count, 6, log)
+        guard lines.count == 6 else { return }
         XCTAssertTrue(
             lines[0].hasSuffix("phone sync: compute transcribe 1.0s audio → 7 words in "
                 + lines[0].components(separatedBy: " words in ").last!), lines[0])

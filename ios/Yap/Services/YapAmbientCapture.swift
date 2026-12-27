@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import Speech
 import YapCore
+import YapWatch
 
 // The audio-thread half of Ambient Listening and meeting recording on a real microphone.
 // Nothing here is tied to the main actor: the microphone calls in on the audio thread, the audio
@@ -303,6 +304,8 @@ struct YapCapturedUtterance: Sendable {
     /// The meeting that was being recorded when it was said; `nil` for Ambient Listening.
     /// Stamped here, as the audio comes in, and never looked up afterwards.
     var meetingId: UUID?
+    /// Heard by the user's watch, and how often Privacy Lock had come on by then. Nil for this iPhone's microphone.
+    var watchTurn: Int?
 }
 
 /// Receives every microphone buffer while Ambient Listening or a meeting recording is on,
@@ -332,6 +335,13 @@ final class YapAmbientCaptureBox: @unchecked Sendable {
     private var holds = YapAmbientHolds()
     /// What was heard and is not to be kept because of the last. Under `lock` as well.
     private var quarantine = YapGhostQuarantine()
+    /// Whoever reads the live window, and whether anybody wants it read. Under `lock` as well.
+    private var readLive: (@Sendable (YapLiveSpeechProbe) -> Void)?
+    private var wantsLive: @Sendable () -> Bool = { false }
+    /// What the user's watch hears while it listens in place of this iPhone. Under `lock` too.
+    private var watchEar: YapWatchEar?
+    private var watchMayListen = false
+    private var watchTurn = 0
 
     /// The box that is capturing. Mark asks it what was just being said.
     private final class Live: @unchecked Sendable {
@@ -371,6 +381,8 @@ final class YapAmbientCaptureBox: @unchecked Sendable {
 
     init(config: YapUtteranceSegmenterConfig = YapUtteranceSegmenterConfig()) {
         self.core = YapAmbientCaptureCore(config: config)
+        // Until it is known that Privacy Lock is off.
+        core.setLivePaused(true, for: .privacyLock)
         feed.start { [weak self] in
             guard let self else { return }
             self.lock.lock()
@@ -413,6 +425,39 @@ final class YapAmbientCaptureBox: @unchecked Sendable {
         return stream
     }
 
+    // MARK: The Live Window
+
+    /// Has the last moments of audio read while they are being said, past the queue of finished
+    /// utterances. `read` is called under the lock, on the feed's queue, with one window at a time.
+    ///
+    /// - Parameter isWanted: asked whenever audio comes in. While it says no, none is kept for this.
+    func onLiveWindow(
+        while isWanted: @escaping @Sendable () -> Bool, read: @escaping @Sendable (YapLiveSpeechProbe) -> Void
+    ) {
+        lock.withLock {
+            wantsLive = isWanted
+            readLive = read
+        }
+    }
+
+    /// Empties the live window there and then, and keeps it empty until every reason is gone.
+    func setLivePaused(_ isPaused: Bool, for reason: YapLiveSpeechScan.Pause) {
+        lock.withLock { core.setLivePaused(isPaused, for: reason) }
+    }
+
+    func clearLive() {
+        lock.withLock { core.clearLive() }
+    }
+
+    /// To be told of every window that was handed out, also when no words came of it.
+    func finishLive(_ probe: YapLiveSpeechProbe, text: String?, took seconds: TimeInterval) -> YapLiveSpeechWindowEvent? {
+        lock.withLock {
+            guard let event = core.finishLive(probe, text: text, took: seconds), !quarantine.contains(event.timestamp),
+                  !quarantine.contains(event.endedAt) else { return nil }
+            return event
+        }
+    }
+
     /// Stops segmenting and hands over whatever was being said.
     func end() {
         lock.lock()
@@ -420,6 +465,7 @@ final class YapAmbientCaptureBox: @unchecked Sendable {
         let last = core.end()
         updateFeed()
         let continuation = self.continuation
+        endWatchEar(isKept: true)
         self.continuation = nil
         deliver(last, to: continuation)
         lock.unlock()
@@ -474,6 +520,7 @@ final class YapAmbientCaptureBox: @unchecked Sendable {
         quarantine.open(from: cutoff, at: Date())
         // What came in up to now goes the way of the rest: to whoever drops it.
         drain()
+        watchEar?.drop()
         _ = core.setPaused(holds.setGhost(true), reason: .user, discarding: true)
         trail.reset()
         updateFeed()
@@ -488,6 +535,78 @@ final class YapAmbientCaptureBox: @unchecked Sendable {
         lock.unlock()
     }
 
+    /// The wearer of the user's watch walked away from this iPhone, fell asleep or asked for a pause, or no longer.
+    /// What is being said when that begins is not handed over. A meeting goes on.
+    ///
+    /// - Parameter watchListens: the watch may listen meanwhile, in place of this iPhone.
+    func setWatchPaused(_ paused: Bool, watchListens: Bool) {
+        lock.lock()
+        drain()
+        _ = core.setPaused(holds.setWatch(paused), reason: .user, discarding: paused)
+        updateFeed()
+        watchMayListen = paused && watchListens
+        // The wearer is back, and what they were saying goes on here. A pause is another matter.
+        if !watchMayListen { endWatchEar(isKept: !paused) }
+        lock.unlock()
+    }
+
+    /// The user talks into their watch, or is done: a dictation, and not said to anybody around. What was said before it is
+    /// handed over.
+    func setJotting(_ isJotting: Bool) {
+        lock.lock()
+        drain()
+        let last = core.setPaused(holds.setJot(isJotting), reason: .user)
+        updateFeed()
+        deliver(last, to: continuation)
+        lock.unlock()
+    }
+
+    // The watch's microphone. One of the two listens and never both, so nothing is heard twice. What comes of it goes the
+    // way of everything else that is said: the same reader, the same Ghost Mode, the same turns.
+
+    /// Somebody began to speak near the watch.
+    func watchBegan(at date: Date) {
+        lock.lock()
+        defer { lock.unlock() }
+        endWatchEar(isKept: true)
+        if takesWatch { watchEar = YapWatchEar(startedAt: date) }
+    }
+
+    func watchHeard(_ samples: [Float]) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard takesWatch else { return endWatchEar(isKept: false) }
+        watchEar?.append(samples).forEach(handOver)
+    }
+
+    func watchEnded(isKept: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        endWatchEar(isKept: isKept)
+    }
+
+    /// Privacy Lock came on: what the watch heard and nobody has read yet goes, also when the lock is off again by then.
+    func forgetWatch() {
+        lock.lock()
+        defer { lock.unlock() }
+        watchTurn += 1
+        endWatchEar(isKept: false)
+    }
+
+    /// Under the lock, like the three below it.
+    private var takesWatch: Bool { continuation != nil && watchMayListen && holds.isHeldByWatchAlone && core.gate.pauseReasons == [.user] }
+
+    private func endWatchEar(isKept: Bool) {
+        let last = watchEar?.finish()
+        watchEar = nil
+        if isKept, let last { handOver(last) }
+    }
+
+    private func handOver(_ said: (utterance: YapUtterance, startedAt: Date)) {
+        guard let continuation else { return }
+        handOver(YapCapturedUtterance(utterance: said.utterance, startedAt: said.startedAt, meetingId: nil, watchTurn: watchTurn), to: continuation)
+    }
+
     /// Whether what began being said at `date` is not to be kept.
     func isQuarantined(_ date: Date) -> Bool {
         lock.lock()
@@ -499,6 +618,8 @@ final class YapAmbientCaptureBox: @unchecked Sendable {
     func kept(of captured: YapCapturedUtterance) -> YapCapturedUtterance? {
         lock.lock()
         defer { lock.unlock() }
+        // The watch takes nothing down under Privacy Lock, and it is asked anew: one that cannot be read is on.
+        if let turn = captured.watchTurn, turn != watchTurn || YapSharedStore.shared.isPrivacyLockOnOrUnknown { return nil }
         guard let utterance = quarantine.kept(of: captured.utterance, startedAt: captured.startedAt) else { return nil }
         var kept = captured
         kept.utterance = utterance
@@ -560,6 +681,7 @@ final class YapAmbientCaptureBox: @unchecked Sendable {
         // Handed over once everything is in: what comes after an utterance can tell more
         // about when it was said.
         var finished: [YapAmbientCaptureCore.Captured] = []
+        core.setLivePaused(readLive == nil || !wantsLive(), for: .unheard)
         feed.drain { audio in
             guard core.admitsAudio, !audio.samples.isEmpty else { return }
             var sum: Double = 0
@@ -570,16 +692,21 @@ final class YapAmbientCaptureBox: @unchecked Sendable {
             timeline.note(
                 at: core.nextSampleTime, saidAt: audio.startUptime, noLaterThan: audio.latestStartUptime
             )
-            finished += core.append(audio.samples, level: level)
+            finished += core.append(
+                audio.samples, level: level,
+                endingAt: Date().addingTimeInterval(min(0, audio.arrivedAt - YapAudioTapQueue.now())))
             // What the capture took in for a meeting is that meeting's audio, when its audio
             // is being kept (`YapMeetingAudioRecorder`). Only copied here, never written.
             if let meeting = core.meetingId {
                 YapMeetingAudioRecorder.shared.append(audio.samples, meeting: meeting)
             }
+            // And of the camera's reel, while there is one that may have it.
+            YapSessionReelTap.shared.pass(audio.samples)
         }
         for captured in finished {
             deliver(captured, to: continuation)
         }
+        if let readLive, let probe = core.nextLiveProbe() { readLive(probe) }
     }
 
     /// Hands one utterance to whoever transcribes them, and counts it as on its way. Under the
@@ -691,7 +818,7 @@ enum YapUtteranceRecognizer {
             return await YapModernDictationRecognizer.transcribe(
                 samples: utterance.samples,
                 sampleRate: utterance.sampleRate,
-                contextualStrings: YapSpeechVocabulary.shared.strings
+                contextualStrings: YapSpeechVocabulary.shared.strings(isOnDevice: true)
             )
         }
         return nil
@@ -763,7 +890,7 @@ enum YapUtteranceRecognizer {
         // Recognized on this iPhone wherever it can be. Ambient and meeting audio is
         // skipped where it cannot (`requiresOnDevice`), and never leaves the iPhone.
         request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
-        request.contextualStrings = YapSpeechVocabulary.shared.strings
+        request.contextualStrings = YapSpeechVocabulary.shared.strings(isOnDevice: request.requiresOnDeviceRecognition)
         request.append(buffer)
         request.endAudio()
 
@@ -796,22 +923,30 @@ final class YapSpeechVocabulary: @unchecked Sendable {
 
     private let lock = NSLock()
     private var stored: [String] = []
+    private var storedWithTyped: [String] = []
 
     private init() {}
 
-    var strings: [String] {
+    /// - Parameter isOnDevice: the recognizer works on this iPhone and nowhere else. Only that one is
+    ///   told what the user types: nothing they type leaves the iPhone.
+    func strings(isOnDevice: Bool) -> [String] {
         lock.lock()
         defer { lock.unlock() }
-        return stored
+        return isOnDevice ? storedWithTyped : stored
     }
 
-    func set(_ strings: [String]) {
-        var seen = Set<String>()
-        let unique = strings
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+    /// - Parameter typed: names and terms the user types on Yap Keyboard.
+    func set(_ strings: [String], typed: [String]) {
+        func list(_ strings: [String]) -> [String] {
+            var seen = Set<String>()
+            let unique = strings
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+            return Array(unique.prefix(Self.limit))
+        }
+        let (taught, all) = (list(strings), list(strings + typed))
         lock.lock()
-        stored = Array(unique.prefix(Self.limit))
+        (stored, storedWithTyped) = (taught, all)
         lock.unlock()
     }
 }

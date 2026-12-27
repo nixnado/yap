@@ -7,6 +7,8 @@ import Foundation
 extension PhoneSyncParityHost {
     /// - Parameters:
     ///   - gate: read afresh for every request, and again before every answer.
+    ///   - isPrivacyLocked: what is saved on the disk, read afresh each time the gate is asked. Only settings
+    ///     that say it is off do not count as locked.
     ///   - compute: the engine's own compute host, for the recognizer and for whether this Mac is
     ///     dictating.
     ///   - allowedHookEvents: what the owner of this Mac lets an iPhone fire.
@@ -15,10 +17,15 @@ extension PhoneSyncParityHost {
         compute: PhoneSyncComputeHost,
         hookEngine: HookEngine,
         allowedHookEvents: @escaping () async -> Set<PhoneSyncHookEvent>,
+        isPrivacyLocked: @escaping @Sendable () -> Bool = { JournalCLI.isPersistedPrivacyLocked() },
         meetingsRoot root: URL = MeetingStore.rootDirectory
     ) -> PhoneSyncParityHost {
         var host = PhoneSyncParityHost()
-        host.gate = gate
+        host.gate = {
+            var now = await gate()
+            if isPrivacyLocked() { now.privacyLocked = true }
+            return now
+        }
         host.isDictating = { await MainActor.run { compute.isInteractiveDictationActive() } }
         host.isolateVoice = { try await PhoneSyncParityLive.isolate($0) }
         host.transcribe = { samples in
@@ -38,6 +45,7 @@ extension PhoneSyncParityHost {
             }, merge)
         }
         host.renderCover = { try await PhoneSyncParityLive.render($0) }
+        host.reconstructSpace = { try await PhoneSyncParityLive.reconstructSpace($0, isPrivacyLocked: isPrivacyLocked) }
         host.allowedHookEvents = allowedHookEvents
         host.fireHook = { PhoneSyncParityLive.fire($0, on: hookEngine) }
         host.panels = PhoneSyncParityLive.panels(root: root)
@@ -537,7 +545,7 @@ enum PhoneSyncParityLive {
         guard let event = hookEvent(for: trigger) else { return PhoneSyncHookCounts() }
         let snapshot = engine.currentSnapshot
         guard snapshot.document.enabled, !snapshot.failedClosed else { return PhoneSyncHookCounts() }
-        let listening = snapshot.document.hooks.filter { $0.events.contains(event.type) && $0.lyla == nil }
+        let listening = snapshot.document.hooks.filter { $0.events.contains(event.type) && $0.makima == nil }
         let ready = listening.filter {
             $0.enabled && $0.autoDisabledReason == nil && snapshot.approvals[$0.id]?.isApproved == true
                 && HookEngine.filterMatches($0.filter, context: event.context)

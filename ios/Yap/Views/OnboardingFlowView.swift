@@ -4,7 +4,7 @@ import SwiftUI
 import UIKit
 import YapCore
 
-/// The setup guide: four short steps from a fresh install to a first dictation. Shown at
+/// The setup guide: five short steps from a fresh install to a first dictation. Shown at
 /// launch until it has been answered, and any time from Settings → Run Setup Guide.
 ///
 /// It is answered in one of two ways, and both are recorded: going through to "Start Using
@@ -15,7 +15,8 @@ import YapCore
 ///   1. Welcome            what Yap is
 ///   2. Permissions        microphone, speech recognition, notifications
 ///   3. Your Mac           pairing, and where voice is processed
-///   4. Instant Triggers   Lock Screen control, Action Button, Yap Keyboard
+///   4. Your Yapper ID     a name and a card, or "Skip for Now". Left out while Privacy Lock is on
+///   5. Instant Triggers   Lock Screen control, Action Button, Yap Keyboard
 struct OnboardingFlowView: View {
     /// Opened from Settings: Close takes the place of Skip, and closing it records nothing.
     var isRerun = false
@@ -34,12 +35,28 @@ struct OnboardingFlowView: View {
     @State private var pairedFirstMacInGuide = false
     /// Yap was in use before this guide was ever answered: an update, not a fresh install.
     @State private var isUpgrade = false
+    /// What was typed and picked on the Yapper ID step. Kept here so it is still there after going back.
+    @State private var yapperName = ""
+    @State private var yapperColor = 0
+    @State private var yapperPhotoWork: Task<Void, Never>?
+    @State private var isMakingYapper = false
+    /// The Yapper ID step is left out: Privacy Lock is on, and nothing of the vault is read or shown.
+    @State private var hidesYapper = true
 
     enum Step: Int, CaseIterable {
         case welcome
         case permissions
         case mac
+        case yapper
         case triggers
+    }
+
+    /// The steps of this run, in their order.
+    private var steps: [Step] { Step.allCases.filter { $0 != .yapper || !hidesYapper } }
+
+    private func step(_ offset: Int) -> Step? {
+        guard let index = steps.firstIndex(of: step), steps.indices.contains(index + offset) else { return nil }
+        return steps[index + offset]
     }
 
     var body: some View {
@@ -59,6 +76,9 @@ struct OnboardingFlowView: View {
                             choice: $computeChoice,
                             pairedFirstMacInGuide: $pairedFirstMacInGuide
                         )
+                    case .yapper:
+                        OnboardingYapperStep(
+                            yapper: model.yapper, name: $yapperName, color: $yapperColor, photoWork: $yapperPhotoWork)
                     case .triggers:
                         OnboardingTriggersStep()
                     }
@@ -82,8 +102,22 @@ struct OnboardingFlowView: View {
         .tint(YapTheme.control)
         .toggleStyle(YapSwitchStyle())
         .interactiveDismissDisabled(!isRerun)
+        // Privacy Lock came on while the guide was open: the step goes, with what was typed on it.
+        .onChange(of: model.settings.privacyLockEnabled) { _, locked in
+            hidesYapper = locked || model.yapperLock.isLocked
+            guard locked else { return }
+            yapperName = ""
+            yapperPhotoWork?.cancel()
+            if step == .yapper { step = .triggers }
+        }
+        .onDisappear {
+            yapperPhotoWork?.cancel()
+            // A photo that was picked and never saved is not kept for the next page that edits the card.
+            model.yapper.dropDraft()
+        }
         .onAppear {
             isUpgrade = !isRerun && model.store.isExistingUserForOnboarding
+            hidesYapper = model.yapperLock.isLocked || model.settings.privacyLockEnabled
             yapLog(.app, "onboarding.shown", ["rerun": isRerun, "upgrade": isUpgrade])
         }
     }
@@ -93,7 +127,7 @@ struct OnboardingFlowView: View {
     private var topBar: some View {
         HStack {
             Button {
-                move(to: Step(rawValue: step.rawValue - 1) ?? .welcome)
+                move(to: step(-1) ?? .welcome)
             } label: {
                 Image(systemName: "chevron.backward")
                     .font(.body.weight(.semibold))
@@ -107,9 +141,9 @@ struct OnboardingFlowView: View {
 
             Spacer()
 
-            // Where in the guide this is: four short bars, the ones behind you filled in.
+            // Where in the guide this is: a short bar for each step, the ones behind you filled in.
             HStack(spacing: 6) {
-                ForEach(Step.allCases, id: \.self) { item in
+                ForEach(steps, id: \.self) { item in
                     Capsule()
                         .fill(item.rawValue <= step.rawValue ? YapTheme.textPrimary : YapTheme.textTertiary.opacity(0.5))
                         .frame(width: item == step ? 22 : 8, height: 4)
@@ -117,7 +151,7 @@ struct OnboardingFlowView: View {
             }
             .animation(.snappy(duration: 0.25), value: step)
             .accessibilityElement()
-            .accessibilityLabel("Step \(step.rawValue + 1) of \(Step.allCases.count)")
+            .accessibilityLabel("Step \((steps.firstIndex(of: step) ?? 0) + 1) of \(steps.count)")
 
             Spacer()
 
@@ -150,6 +184,7 @@ struct OnboardingFlowView: View {
                 advance()
             }
             .buttonStyle(YapPrimaryButtonStyle())
+            .disabled(isMakingYapper)
             .accessibilityIdentifier("onboarding_primary")
         }
         .padding(.horizontal, 24)
@@ -166,8 +201,11 @@ struct OnboardingFlowView: View {
             return "Continue"
         case .mac:
             return sync.pairedMacs.isEmpty ? "Skip for Now" : "Continue"
+        case .yapper:
+            // Somebody who has one, or typed a name, goes on. Anybody else says so by skipping.
+            return model.yapper.snapshot.card != nil || !YapperName.name(yapperName).isEmpty ? "Continue" : "Skip for Now"
         case .triggers:
-            return "Start Using Yap"
+            return "Start Using alo"
         }
     }
 
@@ -189,11 +227,30 @@ struct OnboardingFlowView: View {
             // not sent any audio until that is asked for.
             sync.settleOnboardingCompute(selection: computeSelection)
         }
-        guard let next = Step(rawValue: step.rawValue + 1) else {
+        if step == .yapper, makeYapperIfAsked() { return }
+        guard let next = step(1) else {
             finish()
             return
         }
         move(to: next)
+    }
+
+    /// "Continue" with a name typed makes the ID, and the guide goes on once it is there. Whether it is being
+    /// made: with no name, with one already, or under Privacy Lock there is nothing to wait for.
+    private func makeYapperIfAsked() -> Bool {
+        let yapper = model.yapper
+        guard !model.yapperLock.isLocked, yapper.isRead, yapper.snapshot.card == nil, !YapperName.name(yapperName).isEmpty
+        else { return false }
+        isMakingYapper = true
+        Task {
+            let made = await yapper.setUp(name: yapperName, color: yapperColor)
+            isMakingYapper = false
+            // What went wrong is said on the step, and "Skip for Now" is still there.
+            guard made else { return }
+            yapperName = ""
+            move(to: step(1) ?? .triggers)
+        }
+        return true
     }
 
     private func move(to next: Step) {
@@ -299,6 +356,46 @@ private struct OnboardingSymbol: View {
     }
 }
 
+// MARK: - Step 4: Your Yapper ID
+
+/// A name and a colour make the card. Nothing is made until "Continue", and nothing at all with no name.
+private struct OnboardingYapperStep: View {
+    @ObservedObject var yapper: YapperModel
+    @Binding var name: String
+    @Binding var color: Int
+    @Binding var photoWork: Task<Void, Never>?
+    @EnvironmentObject private var model: YapAppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            if let card = yapper.snapshot.card {
+                OnboardingHeader(
+                    title: "Your Yapper ID",
+                    subtitle: "You’re set. This is the card you hand to people you meet.")
+                YapYapperHero(yapper: yapper, card: card)
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(YapTheme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            } else {
+                OnboardingHeader(
+                    title: "Your Yapper ID",
+                    subtitle: "A card you hand to people you meet, so you can chat when you’re near each other. No account and no server: it is made on this iPhone.")
+                YapYapperSetupFields(
+                    yapper: yapper, name: $name, color: $color, photoWork: $photoWork,
+                    isLocked: { model.yapperLock.isLocked }, surface: YapTheme.surface)
+                if let problem = yapper.problem { YapPeopleProblem(text: problem) }
+                Text("Have one on your Mac? It comes here by itself once the two are paired.")
+                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .onAppear {
+            // Asked again: when the lock went off, saving that may have taken a second try.
+            model.setYapperLocked(model.settings.privacyLockEnabled)
+            yapper.reload()
+        }
+    }
+}
+
 // MARK: - Step 1: Welcome
 
 private struct OnboardingWelcomeStep: View {
@@ -313,7 +410,7 @@ private struct OnboardingWelcomeStep: View {
                 OnboardingHeader(
                     title: "Private voice, everywhere",
                     subtitle: isUpgrade
-                        ? "Yap has a setup guide now. It takes a minute, and you can tap Skip if you don’t need it."
+                        ? "alo has a setup guide now. It takes a minute, and you can tap Skip if you don’t need it."
                         : "Dictate into any app, and catch up on what was said. It runs on your own devices."
                 )
             }
@@ -487,7 +584,7 @@ private struct OnboardingPermissionsStep: View {
         VStack(alignment: .leading, spacing: 24) {
             OnboardingHeader(
                 title: "Permissions",
-                subtitle: "Yap asks for what it needs and nothing else. Audio is processed on your devices and never uploaded."
+                subtitle: "alo asks for what it needs and nothing else. Audio is processed on your devices and never uploaded."
             )
 
             OnboardingCard {
@@ -506,7 +603,7 @@ private struct OnboardingPermissionsStep: View {
                     symbol: "text.bubble",
                     title: "Speech Recognition",
                     tag: "On-device fallback",
-                    detail: "Lets iOS transcribe on this iPhone when Yap's own model isn't installed.",
+                    detail: "Lets iOS transcribe on this iPhone when alo's own model isn't installed.",
                     status: permissions.speech,
                     identifier: "onboarding_permission_speech"
                 ) {
@@ -525,7 +622,7 @@ private struct OnboardingPermissionsStep: View {
                 }
             }
 
-            Text("You can change any of these later in Settings → Yap.")
+            Text("You can change any of these later in Settings → alo.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 16)
@@ -745,7 +842,7 @@ private struct OnboardingMacStep: View {
                                 .tint(YapTheme.textSecondary)
                                 .frame(width: 30)
                         }
-                        Text(sync.browseError ?? (macs.isEmpty ? "Looking for Macs running Yap…" : "Looking for more Macs running Yap…"))
+                        Text(sync.browseError ?? (macs.isEmpty ? "Looking for Macs running alo…" : "Looking for more Macs running alo…"))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -805,7 +902,7 @@ private struct OnboardingMacStep: View {
                 .accessibilityIdentifier("onboarding_pair_by_address")
             }
 
-            Text(connectError ?? "On your Mac, open Yap → Settings → iPhone Sync and choose Pair iPhone to show a 6-digit PIN.")
+            Text(connectError ?? "On your Mac, open alo → Settings → iPhone Sync and choose Pair iPhone to show a 6-digit PIN.")
                 .font(.footnote)
                 .foregroundStyle(connectError == nil ? YapTheme.textSecondary : YapTheme.danger)
                 .padding(.horizontal, 16)
@@ -955,20 +1052,20 @@ private struct OnboardingTriggersStep: View {
                     number: 1,
                     symbol: "lock.iphone",
                     title: "Lock Screen Shortcut",
-                    detail: "Touch and hold the Lock Screen, tap Customize, and search for Yap, and put Dictate or Record Meeting in a corner. Each toggles like Flashlight."
+                    detail: "Touch and hold the Lock Screen, tap Customize, and search for alo, and put Dictate or Record Meeting in a corner. Each toggles like Flashlight."
                 )
                 OnboardingDivider()
                 TriggerRow(
                     number: 2,
                     symbol: "button.horizontal.top.press",
                     title: "Action Button",
-                    detail: "In Settings → Action Button, swipe to Controls, search for Yap and choose Dictate. Press to talk, press again to finish."
+                    detail: "In Settings → Action Button, swipe to Controls, search for alo and choose Dictate. Press to talk, press again to finish."
                 )
                 OnboardingDivider()
                 TriggerRow(
                     number: 3,
                     symbol: "keyboard",
-                    title: "Yap Keyboard",
+                    title: "alo Keyboard",
                     detail: keyboardDetail
                 ) {
                     keyboardStatus
@@ -994,11 +1091,11 @@ private struct OnboardingTriggersStep: View {
     private var keyboardDetail: String {
         switch model.keyboardSetup {
         case .ready:
-            return "Switch to Yap with the globe key in any app, then tap the microphone."
+            return "Switch to alo Keyboard with the globe key in any app, then tap the microphone."
         case .needsFullAccess:
-            return "Almost there: in Settings → Keyboards → Yap, turn on Allow Full Access so it can reach Yap's microphone."
+            return "Almost there: in Settings → Keyboards → alo Keyboard, turn on Allow Full Access so it can reach alo's microphone."
         case .notAdded:
-            return "In Settings → Keyboards, add Yap and turn on Allow Full Access. Then it dictates in any app."
+            return "In Settings → Keyboards, add alo Keyboard and turn on Allow Full Access. Then it dictates in any app."
         }
     }
 

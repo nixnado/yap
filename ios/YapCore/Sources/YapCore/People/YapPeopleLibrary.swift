@@ -387,11 +387,13 @@ public final class YapPeopleLibrary {
 
     /// The user named a speaker on the meeting's own page: that teaches as much as a card does.
     /// Called after the turns have the name.
-    public func noteNamed(meeting: UUID, from old: String, to name: String, now: Date = Date()) throws {
+    public func noteNamed(
+        meeting: UUID, from old: String, to name: String, turnIDs: Set<UUID>? = nil, now: Date = Date()
+    ) throws {
         guard !isLocked(), voiceprints.isOptedIn else { return }
         let turns = store.loadTurns().filter { $0.sessionId == meeting }
         let speaker = Speaker(meeting: meeting, label: name, turns: turns.filter {
-            YapSpeakerPalette.normalized($0.speaker) == YapSpeakerPalette.normalized(name)
+            (turnIDs?.contains($0.id) ?? true) && YapSpeakerPalette.normalized($0.speaker) == YapSpeakerPalette.normalized(name)
         })
         guard !speaker.turns.isEmpty, let heard = Self.heard(speaker, in: try memory.load().voices) else { return }
         if let known = heard.recognizedAs {
@@ -680,6 +682,32 @@ public final class YapPeopleLibrary {
         guard !isLocked() else { throw YapPeopleError.locked }
         guard let id = person.profileID else { throw YapPeopleError.changed }
         try voiceprints.link(id: id, toYapperID: yapperID, known: known)
+    }
+
+    /// Every id a person's voice goes by, their own first: what the contact book says of them.
+    public func linkIDs(of person: YapPersonSummary) -> [String] {
+        guard let id = person.profileID else { return [] }
+        return [id] + voiceIDs(of: person).subtracting([id]).sorted()
+    }
+
+    /// The voices as the contact book is held against them (`YapperBook.voiceLinks`). None while Privacy
+    /// Lock is on, or while voices are not remembered.
+    public func linkedVoices() -> [YapperLinkedVoice] {
+        guard !isLocked(), voiceprints.isOptedIn else { return [] }
+        return voiceprints.profiles(privacyLockEnabled: false).filter { !YapSpeakerPalette.isYou($0.displayName) }.map { profile in
+            YapperLinkedVoice(
+                key: profile.id, ids: [profile.id] + profile.origins.subtracting([profile.id]).sorted(), linked: profile.linkedYapperID)
+        }
+    }
+
+    /// Does what the contact book says of who is who. Whether anything was changed.
+    @discardableResult
+    public func apply(_ plan: YapperVoiceLinkPlan) throws -> Bool {
+        guard !isLocked() else { throw YapPeopleError.locked }
+        for id in plan.unlink.sorted() { try voiceprints.link(id: id, toYapperID: nil) }
+        // A contact is one person: whoever else was them no longer is.
+        for (id, contact) in plan.link.sorted(by: { $0.key < $1.key }) { try voiceprints.link(id: id, toYapperID: contact, known: [contact]) }
+        return !plan.unlink.isEmpty || !plan.link.isEmpty
     }
 
     /// Turns remembering voices on, or off: then every voice is deleted from this iPhone, and none

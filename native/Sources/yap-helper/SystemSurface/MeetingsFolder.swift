@@ -13,6 +13,7 @@ final class MeetingsFolder {
         var stamp: String
     }
 
+    /// Named before Yap was renamed alo. It is on people's disks, so it stays what it is.
     static let standard = Paths.home.appendingPathComponent("Yap Meetings", isDirectory: true)
 
     private static let markName = "com.yap-dictate.meeting"
@@ -267,7 +268,7 @@ final class MeetingsFolder {
         return shown.renderMarkdown() + "\n*Left out, being next to a dictation: \(missing)*\n"
     }
 
-    private static func reaches(_ turn: MeetingSegment, into excluded: [ClosedRange<Double>]) -> Bool {
+    static func reaches(_ turn: MeetingSegment, into excluded: [ClosedRange<Double>]) -> Bool {
         guard !excluded.isEmpty else { return false }
         let isHeard = !turn.words.isEmpty && turn.words.allSatisfy { $0.isTimed == true }
         let slack = isHeard ? 0 : MeetingASRRunner.longestPieceSeconds

@@ -46,7 +46,7 @@ public struct YapperCard: Equatable, Sendable {
     static let maxBytes = 400
     /// What `color` stands for, as RGB. The first is the caret's orange.
     public static let palette: [UInt32] = [
-        0xFF5A1F, 0xD9A21B, 0x4F9D5B, 0x2F9C95, 0x3B7DD8, 0x6B5BD2, 0xB4539A, 0x6E6A62
+        0x1561FE, 0xD9A21B, 0x4F9D5B, 0x2F9C95, 0xFF6B70, 0x6B5BD2, 0xB4539A, 0x6E6A62
     ]
     public static let colorCount = palette.count
 
@@ -81,6 +81,13 @@ public struct YapperCard: Equatable, Sendable {
         writer.short(clean)
         writer.short(YapperName.tagline(tagline))
         try self.init(data: writer.data + YapperID.sign(writer.data, with: key, for: "card"))
+    }
+
+    /// A face in a list for what is no person: Makima. There is no key in it and nobody signed it, so nothing that
+    /// checks a card takes it for one, and no contact can be mistaken for it.
+    public init(faceOf name: String, monogram: String, color: Int) {
+        (identityKey, discoveryKey, data) = (Data(), Data(), Data())
+        (revision, self.color, self.monogram, self.name, tagline) = (0, color, monogram, name, "")
     }
 
     /// Throws unless the holder of the key in it signed exactly these bytes, and they are written the
@@ -231,7 +238,10 @@ extension YapperMovedToCert: Codable {
 ///
 ///   the card, or "M" ‖ how many (1) ‖ the statements ‖ the card
 public struct YapperShare: Equatable, Sendable {
+    /// The site a link is made with: the one that is up, and that every version so far can open.
     public static let webHost = "yap.raj.how"
+    /// Every site whose `/id` links are Yapper IDs. alo was called Yap, so both names are read.
+    public static let webHosts: Set<String> = [webHost, "alo.raj.how"]
     public static let fileExtension = "yapper"
     public static let typeIdentifier = "com.yap-dictate.yapper"
     /// Somebody who has moved more often than this is found by those who heard of the last three.
@@ -292,11 +302,11 @@ public struct YapperShare: Equatable, Sendable {
     /// the site.
     public var webLink: URL { URL(string: "https://\(Self.webHost)/id#\(YapperBase64.encode(data))")! }
 
-    /// Whether a link is one of the two, whatever is in it: such a link is for nobody else to open.
+    /// Whether a link is one of the two, under either name, whatever is in it: such a link is for nobody else to open.
     public static func isLink(_ url: URL) -> Bool {
         switch url.scheme?.lowercased() {
-        case "yap": return url.host?.lowercased() == "id"
-        case "https": return url.host?.lowercased() == webHost && ["/id", "/id/"].contains(url.path)
+        case "yap", "alo": return url.host?.lowercased() == "id"
+        case "https": return webHosts.contains(url.host?.lowercased() ?? "") && ["/id", "/id/"].contains(url.path)
         default: return false
         }
     }
@@ -307,7 +317,7 @@ public struct YapperShare: Equatable, Sendable {
               parts.user == nil, parts.password == nil, parts.port == nil, parts.query == nil
         else { throw YapperID.Failure.malformed }
         let text: String
-        if parts.scheme?.lowercased() == "yap" {
+        if parts.scheme?.lowercased() != "https" {
             guard parts.fragment == nil, parts.percentEncodedPath.hasPrefix("/") else { throw YapperID.Failure.malformed }
             text = String(parts.percentEncodedPath.dropFirst())
         } else {

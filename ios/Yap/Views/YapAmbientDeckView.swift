@@ -391,7 +391,7 @@ struct YapAmbientDeckModel {
                 isEnabled: model.canMarkMoment,
                 accessibilityLabel: "Mark Moment",
                 accessibilityValue: data.marksToday == 0 ? "" : "\(data.marksToday) today",
-                accessibilityHint: model.canMarkMoment ? "" : "Available while Yap is listening",
+                accessibilityHint: model.canMarkMoment ? "" : "Available while alo is listening",
                 action: {
                     if model.markMoment() != nil {
                         onToast("Moment Marked")

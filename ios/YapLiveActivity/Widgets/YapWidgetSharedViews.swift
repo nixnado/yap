@@ -15,8 +15,8 @@ import YapCore
 // MARK: - Colors
 
 enum YapWidgetTheme {
-    /// Yap's orange, `#FF6B2C`. A selection mark and the arc of the main number, never a fill.
-    static let accent = Color(red: 1.0, green: 0.420, blue: 0.173)
+    /// alo cobalt blue, `#1561FE`. A selection mark and the arc of the main number, never a fill.
+    static let accent = Color(red: 0.082, green: 0.380, blue: 0.996)
     /// The microphone is being recorded. Used for nothing else.
     static let recording = Color.red
     /// How strongly the selected pill is filled with the accent.

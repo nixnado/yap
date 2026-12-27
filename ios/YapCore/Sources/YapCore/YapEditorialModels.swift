@@ -25,17 +25,17 @@ public struct YapSpeakerTint: Equatable, Hashable, Sendable {
     }
 }
 
-/// "You" is always the caret orange. Everyone else gets one of six tints that keep well
-/// away from it, so orange only ever means you.
+/// "You" is always alo cobalt blue. Everyone else gets one of six tints that keep well
+/// away from it, so alo blue only ever means you.
 public enum YapSpeakerPalette {
-    /// `#FF5A1F`, the caret orange of the app icon.
-    public static let youFill = YapVibesRGBColor(r: 1, g: 0.353, b: 0.122)
-    /// `#F7F3EA`.
-    public static let paper = YapVibesRGBColor(r: 0.969, g: 0.953, b: 0.918)
-    /// `#131315`.
-    public static let charcoal = YapVibesRGBColor(r: 0.075, g: 0.075, b: 0.082)
+    /// `#1561FE`, alo cobalt blue of the app icon.
+    public static let youFill = YapVibesRGBColor(r: 0.082, g: 0.380, b: 0.996)
+    /// `#F7F5FA`.
+    public static let paper = YapVibesRGBColor(r: 0.969, g: 0.961, b: 0.980)
+    /// `#121218`.
+    public static let charcoal = YapVibesRGBColor(r: 0.071, g: 0.071, b: 0.094)
 
-    /// No other speaker's hue comes closer to the orange than this, in degrees.
+    /// No other speaker's hue comes closer to the brand accent than this, in degrees.
     public static let reservedHueDegrees = 30.0
     /// What a speaker's name has to reach against its canvas: WCAG AA for small text.
     public static let textContrast = 4.5
@@ -43,7 +43,7 @@ public enum YapSpeakerPalette {
     public static let you = YapSpeakerTint(name: "You", fill: youFill)
 
     public static let others: [YapSpeakerTint] = [
-        YapSpeakerTint(name: "Cobalt", fill: YapVibesRGBColor(r: 0.28, g: 0.58, b: 0.96)),
+        YapSpeakerTint(name: "Coral", fill: YapVibesRGBColor(r: 0.94, g: 0.41, b: 0.36)),
         YapSpeakerTint(name: "Emerald", fill: YapVibesRGBColor(r: 0.22, g: 0.74, b: 0.50)),
         YapSpeakerTint(name: "Violet", fill: YapVibesRGBColor(r: 0.68, g: 0.46, b: 0.94)),
         YapSpeakerTint(name: "Amber", fill: YapVibesRGBColor(r: 0.90, g: 0.74, b: 0.10)),

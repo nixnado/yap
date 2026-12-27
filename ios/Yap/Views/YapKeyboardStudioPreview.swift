@@ -326,10 +326,10 @@ struct YapStudioPainter {
     private static let glideWord = ["v", "o", "i", "c", "e"]
     private static let glideDuration = 1.5
     private static let glideCycle = 2.6
-    /// The microphone's part of the bar, the drawers' key and the learning indicator's.
+    /// The microphone's part of the bar, the drawers' key and the Private Mode key's.
     private static let barMicWidth: CGFloat = 50
     private static let drawerKeyWidth: CGFloat = 36
-    private static let lampWidth = YapLearningLampView.width
+    private static let privateKeyWidth = YapPrivateModeKey.width(for: .normal)
 
     let look: YapStudioLook
     let variant: YapKeyboardThemeVariant
@@ -513,7 +513,7 @@ struct YapStudioPainter {
         }
     }
 
-    /// The smiling key and the learning indicator, which make way for a dictation. Returns where
+    /// The smiling key and the Private Mode key, which make way for a dictation. Returns where
     /// the rest of the bar begins.
     private func drawBarStart(in context: inout GraphicsContext, frame: CGRect, isListening: Bool) -> CGFloat {
         guard !isListening else { return frame.minX }
@@ -523,11 +523,9 @@ struct YapStudioPainter {
             symbol("face.smiling", at: drawers, size: 18, ink: bar.secondaryLabel, context: &context)
             x = drawers.maxX
         }
-        guard look.customization.fields.showsLearningLamp else { return x }
-        let lamp = CGRect(x: x + Self.lampWidth / 2 - 10, y: frame.midY - 10, width: 20, height: 20)
-        context.fill(Path(ellipseIn: lamp), with: .color(YapTheme.success.opacity(0.16)))
-        symbol(YapLearningLampView.symbolName, at: lamp, size: 11, weight: .semibold, ink: YapTheme.success, context: &context)
-        return x + Self.lampWidth
+        let key = CGRect(x: x, y: frame.minY, width: Self.privateKeyWidth, height: frame.height)
+        symbol(YapPrivateModeKey.offSymbol, at: key, size: 15, ink: bar.secondaryLabel, context: &context)
+        return key.maxX
     }
 
     private func drawMiddle(in rect: CGRect, context: inout GraphicsContext, moment: YapStudioMoment) {

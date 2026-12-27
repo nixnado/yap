@@ -157,7 +157,7 @@ struct NearbyRoomBanner: View {
         } else {
             switch check.stage {
             case .chiming:
-                RoomBannerText(title: "Playing the Yap chime…", detail: "So \(check.peerName)’s Mac can hear you’re in the room")
+                RoomBannerText(title: "Playing the alo chime…", detail: "So \(check.peerName)’s Mac can hear you’re in the room")
                 Spacer(minLength: 6)
                 ProgressView().controlSize(.small)
             case .sayWords:

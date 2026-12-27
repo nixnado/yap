@@ -250,6 +250,22 @@ public struct YapSyncAmbientTurn: Codable, Equatable, Sendable {
     }
 }
 
+public struct YapSyncMeeting: Codable, Equatable, Sendable {
+    public struct Turn: Codable, Equatable, Sendable { public var id: String; public var speaker: String; public var text: String; public var start: Double; public var end: Double }
+    public var id: String; public var title: String; public var createdAt: Double; public var endedAt: Double?; public var duration: Double
+    public var source: String; public var deviceId: String; public var revision: String; public var notes: String
+    public var summary: String?; public var keyPoints: [String]; public var actionItems: [String]; public var turns: [Turn]; public var marks: [Double]
+    public var audioHash: String?; public var audioBytes: Int?
+    public init(id: String, title: String, createdAt: Double, endedAt: Double?, duration: Double, source: String = "iphone", deviceId: String, revision: String, notes: String = "", summary: String? = nil, keyPoints: [String] = [], actionItems: [String] = [], turns: [Turn] = [], marks: [Double] = [], audioHash: String? = nil, audioBytes: Int? = nil) {
+        self.id=id; self.title=title; self.createdAt=createdAt; self.endedAt=endedAt; self.duration=duration; self.source=source; self.deviceId=deviceId; self.revision=revision; self.notes=notes; self.summary=summary; self.keyPoints=keyPoints; self.actionItems=actionItems; self.turns=turns; self.marks=marks; self.audioHash=audioHash; self.audioBytes=audioBytes
+    }
+}
+public enum YapSyncMeetingUpload {
+    public static let metadataPath = "/v1/meetings/upload"
+    public static let audioPrefix = "/v1/meetings/audio-upload/"
+    public static func audioPath(id: String, index: Int) -> String { "\(audioPrefix)\(id)/\(index)" }
+}
+
 /// One learned sound-alike correction as `/v1/sync` carries it in `learnedCorrections`.
 /// A removal has `deleted` set and leaves out the kind, the confidence and the count.
 public struct YapSyncLearnedCorrection: Codable, Equatable, Sendable {
@@ -370,6 +386,7 @@ public struct YapSyncPayload: Codable, Equatable, Sendable {
     /// user forgot here (`deleted`, which mutes it on the Mac). Sent as an empty list when
     /// there is nothing, so the Mac knows this build syncs them; `nil` leaves the key out.
     public var learnedCorrections: [YapSyncLearnedCorrection]?
+    public var meetings: [YapSyncMeeting]?
 
     public init(
         deviceId: String,
@@ -380,7 +397,7 @@ public struct YapSyncPayload: Codable, Equatable, Sendable {
         snippets: [YapSyncSnippet] = [],
         ambientTurns: [YapSyncAmbientTurn] = [],
         diagnosticLogs: [String] = [],
-        learnedCorrections: [YapSyncLearnedCorrection]? = nil
+        learnedCorrections: [YapSyncLearnedCorrection]? = nil, meetings: [YapSyncMeeting]? = nil
     ) {
         self.deviceId = deviceId
         self.deviceName = deviceName
@@ -391,11 +408,12 @@ public struct YapSyncPayload: Codable, Equatable, Sendable {
         self.ambientTurns = ambientTurns
         self.diagnosticLogs = diagnosticLogs
         self.learnedCorrections = learnedCorrections
+        self.meetings = meetings
     }
 
     private enum CodingKeys: String, CodingKey {
         case deviceId, deviceName, since, dictations, vocabulary, snippets, ambientTurns, diagnosticLogs
-        case learnedCorrections
+        case learnedCorrections, meetings
     }
 
     public init(from decoder: Decoder) throws {
@@ -409,6 +427,7 @@ public struct YapSyncPayload: Codable, Equatable, Sendable {
         ambientTurns = try c.decodeIfPresent([YapSyncAmbientTurn].self, forKey: .ambientTurns) ?? []
         diagnosticLogs = try c.decodeIfPresent([String].self, forKey: .diagnosticLogs) ?? []
         learnedCorrections = YapSyncLossy.list(c, .learnedCorrections)
+        meetings = YapSyncLossy.list(c, .meetings)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -424,6 +443,7 @@ public struct YapSyncPayload: Codable, Equatable, Sendable {
             try c.encode(diagnosticLogs, forKey: .diagnosticLogs)
         }
         try c.encodeIfPresent(learnedCorrections, forKey: .learnedCorrections)
+        try c.encodeIfPresent(meetings, forKey: .meetings)
     }
 }
 
@@ -685,7 +705,8 @@ public extension YapDictationSource {
     /// Value sent in `YapSyncDictation.source`.
     var syncValue: String {
         switch self {
-        case .app, .simulatorDemo: return "app"
+        // Said to this iPhone, as far as a Mac is concerned: one from before there were watches knows no other word.
+        case .app, .simulatorDemo, .watch: return "app"
         case .keyboard: return "keyboard"
         case .actionButton: return "actionButton"
         case .mac: return "mac"
@@ -1426,24 +1447,24 @@ public enum YapPeerSyncError: Error, Equatable, LocalizedError, Sendable {
         case .notPaired:
             return "Pair with your Mac first."
         case .unreachable:
-            return "Couldn't reach your Mac. Check that Yap is open on it, and that both are on the same network or close together with Wi-Fi and Bluetooth on."
+            return "Couldn't reach your Mac. Check that alo is open on it, and that both are on the same network or close together with Wi-Fi and Bluetooth on."
         case .timedOut:
             return "Your Mac didn't answer in time."
         case .badResponse:
-            return "Your Mac sent something Yap couldn't read."
+            return "Your Mac sent something alo couldn't read."
         case .notYap:
-            return "That address isn't running Yap Sync."
+            return "That address isn't running alo Sync."
         case .unauthorized:
             return "Your Mac didn't accept this iPhone. Pair again."
         case .unauthenticatedRefusal:
-            return "Yap couldn't confirm that this answer came from your Mac. If you unpaired this iPhone there, pair again."
+            return "alo couldn't confirm that this answer came from your Mac. If you unpaired this iPhone there, pair again."
         case .pairingNotActive:
-            return "Open Yap on your Mac and choose Pair iPhone to show a PIN."
+            return "Open alo on your Mac and choose Pair iPhone to show a PIN."
         case .server(let status, let message):
             if let message, !message.isEmpty { return message }
             return "Your Mac answered with an error (\(status))."
         case .updateRequired:
-            return "Yap needs an update before your iPhone and Mac can sync. See Paired Computers & Sync."
+            return "alo needs an update before your iPhone and Mac can sync. See Paired Computers & Sync."
         }
     }
 }

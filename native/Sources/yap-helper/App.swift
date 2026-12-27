@@ -98,10 +98,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             self.systemPacks.privacyClosed()
             self.catchUpPrivacyClosed()
             self.store?.mesh.privacyChanged()
+            MainActor.assumeIsolated { self.store?.ambientEvents.runtime?.privacyClosed() }
             self.fileTranscriber.cancel()
             self.hud.privacyClosed()
             self.store?.yapper.model.photoPrivacyChanged()
-            MainActor.assumeIsolated { self.ghost?.refresh() }
+            MainActor.assumeIsolated {
+                self.ghost?.refresh()
+                DayCardDesk.shared.privacyClosed()
+            }
         }
         if Thread.isMainThread { end() } else { DispatchQueue.main.async(execute: end) }
     }
@@ -134,8 +138,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private let speaker = Speaker()
     private let meetingController = MeetingController()
     private let ambientController = AmbientRecordingController()
-    private var lylaAssistant: LylaAssistant?
-    private var lylaControlEngine: LylaControlEngine?
+    private var makimaAssistant: MakimaAssistant?
+    private var makimaControlEngine: MakimaControlEngine?
     private var ambientSearch: AmbientSearchStream?
     private lazy var meetingSearch = MeetingQuestionSearch { [weak self] in
         guard let self, self.config.meetingQuestionSearch != .off, !self.config.paused,
@@ -166,8 +170,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private var ambientMarkCount = 0
     /// Local event hooks (`~/.config/yap/hooks.json`). Only this daemon emits hook events.
     private let hookEngine = HookEngine()
-    private let lylaEngine = HookEngine(
-        store: .lylaCommands,
+    private let makimaEngine = HookEngine(
+        store: .makimaCommands,
         history: HookRunHistory(url: Paths.support.appendingPathComponent("lyla-runs.jsonl")))
     /// Watches the open meeting's `agent_panels.json` while the window shows it.
     private var panelWatcher: MeetingPanelWatcher?
@@ -184,6 +188,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     /// Who a microphone sample is being recorded for.
     private enum VoiceSampleTarget {
         case profile(String)
+        /// A sound for Ambient Events.
+        case ambientSound((Result<[Float], AmbientEventStoreError>) -> Void)
         /// "Your Voice ID": the 10-second enrollment on Speaker Profiles.
         case selfVoiceID
     }
@@ -359,11 +365,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private var quickVoiceCheckLevelTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        Speaker.configureLylaLogging(environment: ProcessInfo.processInfo.environment, enabled: config.lylaEnabled)
-        Log.info("Yap starting (pid \(state.pid))")
+        Speaker.configureMakimaLogging(environment: ProcessInfo.processInfo.environment, enabled: config.lylaEnabled)
+        Log.info("alo starting (pid \(state.pid))")
         ResourceUsageMonitor.shared.start()
         CallAudioGuard.startWatching()
         DictationAudioStore.startRetention()
+        // Cards that were being shared when Yap crashed, whether or not a photo is looked at this time.
+        Task.detached(priority: .utility) { DayCardStaging.removeLeftovers() }
         NSApp.mainMenu = Self.makeMainMenu(target: self)
         installSignalHandlers()
         // Writing to a hook that already exited must never take the daemon down.
@@ -377,6 +385,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             postDefaultUpgradeNotification(polishUpgradeNotice)
         }
         SpeechRewriter.setPreferredModel(config.localLLMModel)
+        VoiceLearningPolicy.shared.whenLocked(self) { [weak self] in self?.purgePauseRead() }
 
         // A key set as the main one can still be listed in extraHotkeys; show it once.
         config.hotkeys = config.hotkeys
@@ -581,7 +590,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             guard let self else { return }
             self.quickRecapController.refreshSpeakingState(speaking)
             self.syncTTSSpan()
-            self.lylaAssistant?.playbackChanged()
+            self.makimaAssistant?.playbackChanged()
             self.syncAmbientDictationFlag()
             if speaking {
                 self.systemPacks.stopSpeaking()
@@ -620,9 +629,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
         setupStoreAndWindow()
         setupGhostMode()
+        setupAmbientEvents()
         setupTrace()
         setupHooksAndPanels()
         setupUpdater()
+        announceRename()
         tellAgentContextOfAmbientVault()
         VoiceLearningPolicy.shared.setVaultOn(config.ambientEncryptWithSecureEnclave)
         ambientController.applyConfig(config)
@@ -636,7 +647,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         runBackgroundDataMigrationsIfNeeded()
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.toolTip = "Yap"
+        statusItem.button?.toolTip = "alo"
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.delegate = self
@@ -680,7 +691,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             }
             DispatchQueue.main.async { [weak self] in
                 MainActor.assumeIsolated {
-                    self?.lylaAssistant?.reset()
+                    self?.makimaAssistant?.reset()
                     self?.ambientSearch?.reset()
                     self?.meetingSearch.reset()
                     self?.liveTyper.handleAppSwitch(toPID: newPID)
@@ -714,7 +725,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             forName: NSWorkspace.willSleepNotification, object: nil, queue: .main
         ) { [weak self] _ in
             guard let self else { return }
-            self.lylaAssistant?.reset()
+            self.makimaAssistant?.reset()
             self.ambientSearch?.reset()
             self.meetingSearch.reset()
             self.ambientController.handleSystemSleep()
@@ -778,7 +789,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     func applicationWillTerminate(_ notification: Notification) {
         ResourceUsageMonitor.shared.stop()
+        store?.spaces.stop()
         store?.mesh.stop()
+        MainActor.assumeIsolated { store?.ambientEvents.stop() }
         systemPacks.shutdown()
         fileTranscriber.cancel()
         BilingualSubtitles.engine.setTarget(nil)
@@ -791,7 +804,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         collab.shutdown()
         phoneSync?.shutdown()
         meetingIPCServer?.stop()
-        lylaAssistant?.reset()
+        makimaAssistant?.reset()
         ambientSearch?.stop()
         ambientController.stop()
         meetingController.stopForShutdown(
@@ -883,7 +896,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         // One at a time: each asks a question of its own.
         guard let url = urls.first else { return }
         guard store.yapper.open(url) else {
-            Log.info("links: one that Yap does not know was ignored")
+            Log.info("links: one that alo does not know was ignored")
             return
         }
         openSettings(tab: .people)
@@ -969,7 +982,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         center.getNotificationSettings { settings in
             guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
             let content = UNMutableNotificationContent()
-            content.title = "Yap upgraded your dictation"
+            content.title = "alo upgraded your dictation"
             content.body = body
             let request = UNNotificationRequest(
                 identifier: "yap.default-polish-upgrade-v1",
@@ -977,6 +990,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 trigger: nil
             )
             center.add(request)
+        }
+    }
+
+    /// "Yap is now alo", to somebody who had Yap: a notification where they are allowed, and a line on
+    /// Home where they are not. Never both, and never twice.
+    private func announceRename() {
+        DispatchQueue.global(qos: .utility).async { AppRename.tidyUp() }
+        guard Bundle.main.bundleURL.pathExtension == "app", RenameNotice.state() == .pending else { return }
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { [weak self] settings in
+            let isAllowed = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+            DispatchQueue.main.async {
+                guard RenameNotice.state() == .pending else { return }
+                guard isAllowed else {
+                    self?.store?.showsRenameNotice = true
+                    return
+                }
+                RenameNotice.finish()
+                let content = UNMutableNotificationContent()
+                content.title = RenameNotice.title
+                content.body = RenameNotice.body
+                center.add(UNNotificationRequest(identifier: RenameNotice.notificationIdentifier, content: content, trigger: nil))
+            }
         }
     }
 
@@ -1029,6 +1065,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
         store.yapper.onQuestion = { [weak self] in self?.openSettings(tab: .people) }
         store.yapper.onPresenceChanged = { [weak self] in self?.collab.presenceChanged() }
+        store.yapper.onBookChanged = { [weak store] in store?.reconcileYapperVoices() }
         store.yapper.isPrivacyMuted = { [weak ambientController] in ambientController?.isPrivacyMutedOrAboutToBe ?? true }
         store.yapper.start()
         setUpChats(store)
@@ -1037,13 +1074,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     /// Chats: what shuts them, and the microphone and the recognizer for voice notes.
     private func setUpChats(_ store: AppStore) {
         store.mesh.follow(mute: { [ambientController] in ambientController.isPrivacyMutedOrAboutToBe })
+        store.mesh.onSetUpIdentity = { [weak store] in
+            store?.selectedTab = .people
+            store?.yapper.wantsSetup = true
+        }
+        store.mesh.onOpenIdentity = { [weak store] in
+            store?.selectedTab = .people
+            store?.yapper.wantsPage = true
+        }
         chatsObservation = store.mesh.$unreadChats.removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.refresh() }
+        let writers = MakimaChatWriters.live(
+            keepsModelWarm: { [weak self] in self?.config.localPolish ?? false }, isOpen: { [weak desk = store.mesh] in desk?.isLockedNow == false })
+        let actions = MakimaChatActions(
+            commands: { [weak store] in store?.makimaCommands.activeMakimaCommands ?? [] },
+            run: { [weak self] in self?.makimaEngine.emitMakima($0, matching: $1, permit: MakimaRunPermit()) }, engine: { [weak self] in self?.makimaControlEngine })
+        var means = YapMakimaMeans(
+            known: { [weak store] in
+                guard let store, !store.mesh.isLockedNow else { return [] }
+                return Array(Set(store.meetingSessions.lazy.flatMap(\.speakerNames)).union(store.yapper.model.snapshot.book.contacts.map(\.name)))
+            },
+            gather: { await YapGlobalSearchIndex.shared.sources(for: $0).map { ($0, [:]) } }, writers: writers,
+            // On the main actor, where the lock comes on. It may have since somebody asked.
+            act: { [weak self, weak store] text in
+                guard let self, store?.mesh.isLockedNow == false else { return nil }
+                self.tellMakimaWhereYapIs()
+                return actions.act(text)
+            },
+            confirm: { [weak store] isYes in
+                guard store?.mesh.isLockedNow == false else { return .init("Nothing was done.") }
+                return actions.confirm(isYes)
+            })
+        means.isCommand = { actions.command($0) != nil }
+        means.priority = { YapMakimaPriority.saved() }
+        means.mac = { [weak self] in self?.makimaControlEngine == nil ? nil : "this Mac" }
+        means.journalEngine = { [weak desk = store.mesh] in
+            YapJournalEngine(
+                isLocked: { desk?.isLockedNow != false || JournalCLI.isPrivacyLocked() },
+                snapshot: { JournalCLI.loadSnapshot() }
+            )
+        }
+        means.agentStep = { [weak self, weak desk = store.mesh] backend in
+            MakimaChatWriters.agentStep(
+                for: backend,
+                keepsModelWarm: { self?.config.localPolish ?? false },
+                isOpen: { desk?.isLockedNow == false }
+            )
+        }
+        store.mesh.makima.means = means
         let voice = store.chats.voice
         voice.obstacle = { [weak self] in
-            guard let self else { return "Yap isn’t ready to record yet." }
+            guard let self else { return "alo isn’t ready to record yet." }
             if self.state.microphone != "granted" { return "Microphone access is off. Turn it on in System Settings." }
             if self.meetingController.isRecording { return "A meeting is being recorded. Voice notes are back when it ends." }
-            if !self.phase.isIdle || self.voiceSampleRecorder != nil { return "Yap is recording something else. Try again in a moment." }
+            if !self.phase.isIdle || self.voiceSampleRecorder != nil { return "alo is recording something else. Try again in a moment." }
             return nil
         }
         voice.transcribe = { [weak self] samples in
@@ -1053,6 +1136,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
         // As during a dictation: what is said into a note is not a moment of Ambient.
         voice.holdsMicrophone = { [weak self] _ in self?.syncAmbientDictationFlag() }
+        let table = store.spaces.voice
+        table.obstacle = { [weak self, weak voice] in
+            if voice?.isRecording == true { return "A voice note is being recorded." }
+            return voice?.obstacle() ?? (self == nil ? "alo isn’t ready to record yet." : nil)
+        }
+        table.holdsMicrophone = { [weak self] _ in self?.syncAmbientDictationFlag() }
+        store.spaces.isRecordingAlone = { [weak self] in self?.meetingController.isRecording ?? false }
+        store.spaces.follow { [weak voice] samples in await voice?.transcribe(samples)?.text }
+        // Opens nothing by itself: only a Mac that hosts has something to do before somebody looks.
+        store.spaces.settle()
     }
 
     /// `yap speakers`, `yap sync` and Sync History change files this app also keeps in memory.
@@ -1080,7 +1173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             self.store?.undoManager.registerUndo(withTarget: self) { target in
                 target.store?.onTogglePaused?(previous)
             }
-            self.store?.undoManager.setActionName(paused ? "Turn Yap Off" : "Turn Yap On")
+            self.store?.undoManager.setActionName(paused ? "Turn alo Off" : "Turn alo On")
             self.setPaused(paused)
         }
         store.onApplyConfig = { [weak self] next in self?.applyConfig(next) }
@@ -1088,7 +1181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             guard let self else { return }
             let sample = self.config.ttsEngine == TTSEngineID.caramel.rawValue
                 ? "Your meeting starts in five minutes. Want me to read the notes?"
-                : "Hey, Yap is running completely locally on your Mac. Everything sounds clear and natural."
+                : "Hey, alo is running completely locally on your Mac. Everything sounds clear and natural."
             let voice = SpeakOptions.fromConfig(self.config)
             self.speaker.speak(sample, mode: .verbatim, voice: voice)
         }
@@ -1468,7 +1561,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         configurePhoneSync(store: store)
 
         windowController = SettingsWindowController(store: store) { [weak self] isOpen in
-            // Yap stays an accessory app with its window open: see `FloatingOverlaySpaces`.
+            // Show Yap in Cmd+Tab and the Dock while its window is open; return to a background
+            // accessory app as soon as the window closes.
+            NSApp.setActivationPolicy(isOpen ? .regular : .accessory)
             if isOpen { self?.nearbyAmbientToast.dismiss() }
             self?.windowIsOpen = isOpen
             self?.updatePanelWatcher()
@@ -1505,9 +1600,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 guard let self else { return }
                 self.hud.flash(
                     symbol: "record.circle", notice,
-                    detail: "Yap will restart as soon as you finish.", for: 2.5)
+                    detail: "alo will restart as soon as you finish.", for: 2.5)
             }
-            updater.start(checkForUpdates: checks, autoUpdate: auto)
+            updater.start(checkForUpdates: checks, autoUpdate: auto, announcesUpdate: RenameNotice.state() != .pending)
         }
     }
 
@@ -1520,7 +1615,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     @objc private func showChangelog() {
         if changelogWindow == nil {
             let window = NSWindow(contentViewController: NSHostingController(rootView: ChangelogView()))
-            window.title = "Yap Changelog"
+            window.title = "alo Changelog"
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             window.setContentSize(NSSize(width: 540, height: 560))
             window.center()
@@ -1571,7 +1666,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "About Yap", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "About alo", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         let updatesItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
         updatesItem.target = target
         let changelogItem = NSMenuItem(title: "Changelog…", action: #selector(showChangelog), keyEquivalent: "")
@@ -1583,9 +1678,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         settingsItem.target = target
         appMenu.addItem(settingsItem)
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Hide Yap", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "Hide alo", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(.separator())
-        let quitItem = NSMenuItem(title: "Quit Yap", action: #selector(quit), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: "Quit alo", action: #selector(quit), keyEquivalent: "q")
         quitItem.target = target
         appMenu.addItem(quitItem)
         appItem.submenu = appMenu
@@ -1791,7 +1886,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         if previous.paused != normalized.paused || previous.ambientEnabled != normalized.ambientEnabled
             || previous.hooksEnabled != normalized.hooksEnabled
             || previous.screenContext != normalized.screenContext || previous.ambientExcludedApps != normalized.ambientExcludedApps {
-            lylaAssistant?.reset()
+            makimaAssistant?.reset()
         }
         if previous.meetingQuestionSearch != normalized.meetingQuestionSearch ||
             previous.ambientLocalAnswers != normalized.ambientLocalAnswers ||
@@ -1816,7 +1911,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             || previous.lylaComputerControlMode != normalized.lylaComputerControlMode
             || previous.ambientExcludedApps != normalized.ambientExcludedApps
         {
-            configureLyla()
+            configureMakima()
         }
         if persist { config.save() }
         systemPacks.configChanged(from: previous, to: normalized)
@@ -1824,8 +1919,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         if previous.meetingReminderSync != normalized.meetingReminderSync { configureReminderSync() }
         if previous.hooksEnabled != normalized.hooksEnabled || previous.history != normalized.history {
             hookEngine.updateSettings(hooksEnabled: normalized.hooksEnabled, historyEnabled: normalized.history)
-            lylaEngine.updateSettings(hooksEnabled: normalized.hooksEnabled, historyEnabled: normalized.history)
-            lylaEngine.reload()
+            makimaEngine.updateSettings(hooksEnabled: normalized.hooksEnabled, historyEnabled: normalized.history)
+            makimaEngine.reload()
         }
 
         if previous.collabEnabled != normalized.collabEnabled
@@ -1834,7 +1929,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             || previous.collabAutoAcceptTrusted != normalized.collabAutoAcceptTrusted
             || previous.collabShareSystemAudio != normalized.collabShareSystemAudio
             || previous.collabRequireSameRoom != normalized.collabRequireSameRoom
-            || previous.broadcastAmbientPresence != normalized.broadcastAmbientPresence
         {
             applyCollabConfig()
         }
@@ -1855,6 +1949,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             || previous.ambientDeferOnBatteryThermal != normalized.ambientDeferOnBatteryThermal
             || previous.ambientRoomAlerts != normalized.ambientRoomAlerts
             || previous.ambientAlertNames != normalized.ambientAlertNames
+            || previous.ambientNameAliases != normalized.ambientNameAliases
             || previous.ambientExtractOpenLoops != normalized.ambientExtractOpenLoops
             || previous.ambientAgentContext != normalized.ambientAgentContext
             || previous.ambientExcludedApps != normalized.ambientExcludedApps
@@ -2250,7 +2345,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             }
             timer.invalidate()
             self.permissionTimer = nil
-            Log.info("Accessibility granted; " + (self.config.paused ? "Yap is off" : "hotkey \(self.state.hotkey) is active"))
+            Log.info("Accessibility granted; " + (self.config.paused ? "alo is off" : "hotkey \(self.state.hotkey) is active"))
             self.state.accessibility = true
             self.state.hotkeyActive = !self.config.paused && !self.hotkeySuspended
             self.refresh()
@@ -2289,7 +2384,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             let next = Config.load()
             self.applyConfig(next, persist: false)
             self.hookEngine.reload()
-            self.lylaEngine.reload()
+            self.makimaEngine.reload()
             Log.info("config reloaded from disk (SIGHUP)")
         }
         reload.resume()
@@ -2309,7 +2404,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         state.paused = paused
         configureAmbientSearch()
         if paused {
-            lylaAssistant?.reset()
+            makimaAssistant?.reset()
             systemPacks.stopSpeaking()
             take += 1
             pendingHandsFreeStop = false
@@ -2549,13 +2644,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             },
             compute: phoneSyncComputeHost(),
             parity: phoneSyncParityHost(),
+            makima: phoneSyncMakimaHost(),
             remote: phoneSyncRemoteHost(),
+            meetingAudio: phoneSyncMeetingAudioHost(),
+            meetingUpload: phoneSyncMeetingUploadHost(),
             selectionEnvironment: .live(),
             trace: phoneSyncTraceHost(),
             yapperID: store.yapper.host,
+            watchKey: WatchKeyHost(
+                desk: { [weak store] in store?.watch }, isLocked: { [ambientController] in ambientController.isPrivacyMutedOrAboutToBe }),
             // Settings → Models shows an iPhone's samples as they come in.
             phoneTelemetryReceived: { _ in PhoneResourceTelemetryMonitor.shared.telemetryArrived() },
             versionGate: .strict,
+            wearables: wearableHost(),
             updates: PhoneSyncUpdateHost(
                 report: { [updater] in updater.report(peer: $0) }, checkAndInstall: { [updater] in updater.checkAndInstall(remotely: true) })
         )
@@ -2630,6 +2731,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             return environment
         }
         phoneSync = service
+        // Privacy Mute is not kept from one run to the next, and a lock from the wrist is.
+        if service.engine.wearables.store.isLocked { ambientController.setPrivacyMuted(true, durationSeconds: nil) }
+        Task { await service.engine.wearables.recordings.resume() }
         service.apply(enabled: config.phoneSyncEnabled)
         // Linux servers. The lock is read anew for every request, and what is allowed under it from the
         // file, which says no when it cannot be read.
@@ -2643,20 +2747,82 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     /// Voice isolation and cover art for a paired iPhone. The gate is read afresh for every
     /// request and again before its answer. The Ambient Vault and Privacy Mute hold back what reads
-    /// this Mac's own (`worksOnlyOnWhatWasSent`), never work on what the iPhone itself sent. No
-    /// hook may be fired: there is no switch for that.
+    /// this Mac's own (`worksOnlyOnWhatWasSent`), never work on what the iPhone itself sent, but for a
+    /// Space (`stopsForPrivacyLock`). No hook may be fired: there is no switch for that.
     private func phoneSyncParityHost() -> PhoneSyncParityHost {
-        let ambient = ambientController
+        let ambient = ambientController, vault = ambientVaultSwitch
         return .live(
             gate: { [weak self] in
                 guard let self else { return .closed }
                 let config = await MainActor.run { self.config }
+                // Asked several times a second while a Space is made: nothing here waits for Ambient's queue.
                 return PhoneSyncParityGate(
                     computeEnabled: config.phoneSyncComputeEnabled && !config.paused,
-                    vaultLocked: config.ambientEncryptWithSecureEnclave || ambient.liveRecapInput().isVaultLocked,
+                    vaultLocked: config.ambientEncryptWithSecureEnclave || vault.isOn,
                     privacyLocked: ambient.isPrivacyMutedOrAboutToBe, hooksPaused: true)
             },
             compute: phoneSyncComputeHost(), hookEngine: hookEngine, allowedHookEvents: { [] })
+    }
+
+    /// Saved meetings, for a paired iPhone to listen to. Not while the Ambient Vault or Privacy Mute is
+    /// on, or something is still being forgotten. A Mac whose screen is locked goes on: listening away
+    /// from it is what this is for.
+    private func phoneSyncMeetingAudioHost() -> PhoneSyncMeetingAudioHost {
+        let ambient = ambientController
+        return PhoneSyncMeetingAudioHost(gate: { [weak self] in
+            guard let self else { return PhoneSyncMeetingAudioGate() }
+            let config = await MainActor.run { self.config }
+            return PhoneSyncMeetingAudioGate(
+                vaultLocked: config.ambientEncryptWithSecureEnclave || ambient.liveRecapInput().isVaultLocked,
+                privacyLocked: ambient.isPrivacyMutedOrAboutToBe || ambient.isForgetting)
+        })
+    }
+
+    private func phoneSyncMeetingUploadHost() -> PhoneSyncMeetingUploadHost {
+        let ambient = ambientController, vault = ambientVaultSwitch
+        let gate: @Sendable () -> PhoneSyncMeetingAudioGate = {
+            PhoneSyncMeetingAudioGate(
+                vaultLocked: vault.isOn || ambient.liveRecapInput().isVaultLocked,
+                privacyLocked: ambient.isPrivacyMutedOrAboutToBe || ambient.isForgetting || JournalCLI.isPersistedPrivacyLocked())
+        }
+        return PhoneSyncMeetingUploadHost(gate: gate, onChanged: { [weak self] in
+            guard gate().refusal == nil else { return }
+            self?.store?.reloadMeetings()
+        })
+    }
+
+    /// What an iPhone may have Makima do here: what she may do when she is asked on this Mac, and only with
+    /// computer control on, the screen unlocked, and Privacy Mute and the Vault off. Her safety rules decide each
+    /// step, and what they want confirmed is confirmed on the iPhone.
+    private func phoneSyncMakimaHost() -> PhoneSyncMakimaHost {
+        let ambient = ambientController
+        var host = PhoneSyncMakimaHost.live(
+            state: { [weak self] in
+                guard let self else { return PhoneSyncParityState() }
+                return await MainActor.run {
+                    PhoneSyncParityState.make(
+                        config: self.config, liveVaultLocked: ambient.liveRecapInput().isVaultLocked,
+                        privacyMuted: ambient.isPrivacyMutedOrAboutToBe,
+                        session: CGSessionCopyCurrentDictionary() as? [String: Any], dictating: !self.phase.isIdle)
+                }
+            },
+            engine: { [weak self] in self?.makimaControlEngine },
+            mode: { [weak self] in self?.config.lylaComputerControlMode ?? .assist },
+            snapshot: { [weak self] in
+                self?.tellMakimaWhereYapIs()
+                return MakimaAXLiveCache.shared.snapshotFrontmost(excludedBundleIDs: self?.config.ambientExcludedApps ?? [])
+            })
+        host.search = { await PhoneSyncMakimaSearch.live($0) }
+        return host
+    }
+
+    /// Yap's own windows, which nothing of hers may click through.
+    private func tellMakimaWhereYapIs() {
+        let height = NSScreen.screens.first?.frame.height ?? 900
+        makimaControlEngine?.safetyGate.updateOverlayFrames(NSApp.windows.filter(\.isVisible).map { window in
+            let frame = window.frame
+            return MakimaScreenRect(x: frame.origin.x, y: height - frame.origin.y - frame.height, width: frame.width, height: frame.height)
+        })
     }
 
     /// This Mac's speech model and local LLM, as a paired iPhone may borrow them.
@@ -2703,6 +2869,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 // Without it the LLM is let go of again once the title is made.
                 let keepWarm = await MainActor.run { self.config.localPolish || self.speaker.isSpeaking }
                 return try await PhoneSyncComputePipeline.meetingTitle(job, keepServerWarm: keepWarm)
+            },
+            chat: { [weak self] job, onText in
+                guard let self else { throw PhoneSyncComputeFailure.unavailable }
+                let keepWarm = await MainActor.run { self.config.localPolish || self.speaker.isSpeaking }
+                return try await PhoneSyncComputePipeline.chat(job, keepServerWarm: keepWarm, onText: onText)
             },
             prewarmPolish: { [weak self] in
                 // A dictation begun here since the iPhone's first piece has this Mac to itself.
@@ -2899,7 +3070,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             },
             perform: { [weak self] action in
                 guard let self else {
-                    return PhoneSyncRemoteOutcome(ok: false, message: "Yap is shutting down.")
+                    return PhoneSyncRemoteOutcome(ok: false, message: "alo is shutting down.")
                 }
                 return await self.performPhoneSyncRemote(action)
             },
@@ -3083,6 +3254,153 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         return shutter.acceptResponse(ticket: ticket, value: told) ?? .locked
     }
 
+    // MARK: - Wearables
+
+    /// What a paired Pebble may see of this Mac and have it do. See `Wearables/`.
+    private func wearableHost() -> WearableHost {
+        let ambient = ambientController, vault = ambientVaultSwitch
+        return WearableHost(
+            facts: { [weak self] in
+                // Asked on Ambient's own queue, so a pause asked for a moment ago has taken effect.
+                let liveLocked = ambient.liveRecapInput().isVaultLocked
+                guard let self else { return WearableFacts() }
+                var facts = await MainActor.run { self.wearableFacts() }
+                facts.isLocked = WearableLock.isLocked() || vault.isOn || liveLocked
+                return facts
+            },
+            words: { [weak self] in
+                guard let self else { return (nil, 0) }
+                let told = await self.phoneSyncRemoteRecap(window: .five, depth: .live, summarizer: self.remoteRecapSummarizer)
+                return (told.recentLine, await MainActor.run { self.phoneSyncRemoteSession(liveLocked: false).markCount })
+            },
+            perform: { [weak self] action, date in await self?.performWearable(action, at: date) ?? .declined },
+            mute: { [weak self] in
+                guard let self else { return }
+                self.ambientController.setPrivacyMuted(true, durationSeconds: nil)
+                if self.meetingController.isRecording, !self.meetingController.isPaused { self.meetingController.togglePause() }
+            },
+            transcribe: { [weak self] samples in
+                guard let engine = self?.phoneSync?.engine else { throw PhoneSyncComputeFailure.unavailable }
+                return try await engine.transcribeForWearable(samples)
+            },
+            finalize: { [weak self] directory in
+                guard let self else { return }
+                self.store?.reloadMeetings()
+                self.meetingController.finalizeKept(directory, config: self.config)
+            },
+            today: { [weak self] in self?.wearableDaySpans() ?? [] },
+            meetingsRoot: MeetingStore.rootDirectory)
+    }
+
+    /// All but whether it is locked, which is left at yes.
+    @MainActor
+    private func wearableFacts() -> WearableFacts {
+        var facts = WearableFacts()
+        let snapshot = ambientController.snapshot
+        facts.isGhost = ghost?.isOn ?? false
+        if ambientController.isPrivacyMutedOrAboutToBe {
+            facts.ambient = .paused
+        } else if !snapshot.isEnabled || config.paused {
+            facts.ambient = .off
+        } else {
+            switch snapshot.phase {
+            case .idleListening, .capturingEpisode, .finalizing: facts.ambient = .listening
+            case .pausedForManualMeeting: facts.ambient = .meeting
+            case .privacyMuted: facts.ambient = .paused
+            case .off: facts.ambient = .off
+            case .pausedGhostNearby, .pausedClamshell, .sleeping: facts.ambient = .held
+            }
+        }
+        if meetingController.isRecording {
+            facts.meeting = meetingController.isPaused ? .paused : .recording
+            facts.elapsed = meetingController.currentSessionSeconds
+        } else if meetingController.isFinalizing {
+            facts.meeting = .finalizing
+        }
+        return facts
+    }
+
+    /// Nil when it was done.
+    @MainActor
+    private func performWearable(_ action: WearableAction, at date: Date) async -> WearableRefusal? {
+        switch action {
+        case .lock:
+            return .declined
+        case .pause:
+            ambientController.setPrivacyMuted(true, durationSeconds: nil)
+            return nil
+        case .resume:
+            return await startAmbientFromRemote().ok ? nil : .declined
+        case .meetingStart:
+            return await performPhoneSyncRemote(.startMeeting).ok ? nil : .declined
+        case .meetingStop:
+            guard meetingController.isRecording else { return nil }
+            return await performPhoneSyncRemote(.stopSession).ok ? nil : .declined
+        case .ghostOn, .ghostOff:
+            guard let ghost, ghost.isOffered, ghost.canSwitch else { return .noGhost }
+            ghost.set(action == .ghostOn)
+            return nil
+        case .strike:
+            // As `forgetAmbient`: nothing that already heard or read these words keeps them.
+            systemPrivacyEpoch.advance()
+            ambientSearch?.reset()
+            if config.meetingQuestionSearch != .off { meetingSearch.reset() }
+            catchUpPrivacyClosed()
+            store?.withholdRelated(nil)
+            meetingController.strike(from: date)
+            await withCheckedContinuation { done in ambientController.strike(from: date) { done.resume() } }
+            // Again, for a recap that was being written while the words were still there.
+            catchUpPrivacyClosed()
+            store?.releaseRelated(nil)
+            store?.reloadMeetings()
+            if config.hud, phase.isIdle, !speaker.isSpeaking { hud.flash(symbol: "eraser.fill", "Forgot the last minute", for: 1.8) }
+            return nil
+        case .mark:
+            return await markForWearable(date) ? nil : .nothingToMark
+        }
+    }
+
+    /// Marks a moment that may be long past, when the watch was out of reach.
+    @MainActor
+    private func markForWearable(_ date: Date) async -> Bool {
+        if let started = meetingController.liveSessionStartedAt, meetingController.isRecording, date >= started {
+            addMeetingMoment(openComposer: false, at: date)
+            return true
+        }
+        let ambient = ambientController.snapshot
+        if ambient.isEnabled, Date().timeIntervalSince(date) < 15 || ambient.activeEpisodeStartedAt.map({ $0 <= date }) == true {
+            return await withCheckedContinuation { done in pinAmbientNow { done.resume(returning: $0) } }
+        }
+        let found = MeetingStore.listSessions().first {
+            !$0.isEncrypted && $0.status != .recording && AmbientTimelineStore.span(of: $0).contains(date)
+        }
+        guard let found else { return false }
+        let directory = MeetingStore.sessionDirectory(id: found.id)
+        var moments = MeetingStore.loadMoments(in: directory)
+        MeetingStore.mergeOrAppendMoment(
+            timestamp: date.timeIntervalSince(AmbientTimelineStore.span(of: found).lowerBound), userNote: nil, into: &moments)
+        MeetingStore.saveMoments(moments, in: directory)
+        store?.reloadMeetings()
+        return true
+    }
+
+    @MainActor
+    private func wearableDaySpans() -> [WearableDay.Span] {
+        let midnight = Calendar.current.startOfDay(for: Date())
+        var spans = (store?.meetingSessions ?? []).filter { !$0.isEncrypted }.compactMap { record -> WearableDay.Span? in
+            let span = AmbientTimelineStore.span(of: record)
+            return span.upperBound < midnight
+                ? nil : WearableDay.Span(start: span.lowerBound, end: span.upperBound, isMeeting: !record.isAmbient)
+        }
+        if let started = meetingController.liveSessionStartedAt, meetingController.isRecording {
+            spans.append(.init(start: started, end: Date(), isMeeting: true))
+        }
+        if let started = ambientController.snapshot.activeEpisodeStartedAt {
+            spans.append(.init(start: started, end: Date(), isMeeting: false))
+        }
+        return spans
+    }
+
     private func toggleQuickRecapFromHotkey() {
         guard !config.paused else { return }
         if case .recording = phase { return }
@@ -3153,8 +3471,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private var dictationNames = IsolatedName(vocabulary: [], commands: [])
 
     private func beginRecording(click: Bool = true) {
-        // Dictation wins over a voice note in progress.
+        // Dictation wins over a voice note in progress, and over a table, which goes on when it is over.
         store?.chats.voice.giveWay()
+        store?.spaces.voice.giveWay()
         let sendStart = DictationSendClock.now()
         // The previous paste's watch ends here: one last read, then learn from whatever was fixed.
         editObserver.flush(reason: .nextTake)
@@ -3172,7 +3491,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         // Install live streaming chunk tap before starting the microphone so the very first
         // audio buffer is never dropped before the stream is attached.
         dictationNames = IsolatedName(vocabulary: config.vocabulary,
-            commands: config.lylaEnabled ? store?.lylaCommands.activeLylaCommands ?? [] : [])
+            commands: config.lylaEnabled ? store?.makimaCommands.activeMakimaCommands ?? [] : [])
         startLiveStreamingIfSupported()
         let started = Date()
         do {
@@ -3232,7 +3551,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     /// The last words heard, for the pill at the caret. Nothing here is ever pasted. The recognizer
     /// is asked only while the user is speaking: in a pause it belongs to the pass that is.
     private func capsuleWords() -> (@Sendable () async -> String?)? {
-        guard let transcriber, state.modelReady, let takeID = activeStreamingTakeID else { return nil }
+        guard let transcriber, state.modelReady, let takeID = activeStreamingTakeID,
+              // Read once in a pause, not all the time.
+              transcriber.model.pauseReading != .oncePerPause
+        else { return nil }
         // Words typed as they are spoken are already in the field.
         let liveTyper = liveTyper
         let typesLive: @Sendable () async -> Bool = { await MainActor.run { liveTyper.isSessionActive } }
@@ -3381,10 +3703,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
 
         let isStreamingModel = transcriber.model.isStreaming
-        let supportsOfflineSpeculation = transcriber.model == .fluidPro || transcriber.model == .fluidMini
-        // For evaluated fast offline models (`fluid-speech-pro` / `fluid-speech-mini`), attach a chunk tap when
-        // speculative pre-transcription is enabled so short/medium takes (<=15s) finish during held silence.
-        guard isStreamingModel || (Transcriber.labSpeculate && supportsOfflineSpeculation) else {
+        // For offline models that read in pauses, attach a chunk tap when speculative
+        // pre-transcription is enabled so short/medium takes (<=15s) finish during held silence.
+        guard isStreamingModel || (Transcriber.labSpeculate && transcriber.model.pauseReading != nil) else {
             if let previousTranscriber, let previousTakeID {
                 streamingFeedTask = Task.detached(priority: .userInitiated) {
                     await previousTask?.value
@@ -3422,6 +3743,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let polisher = self.polisher
         let screenBox = self.screenVocabBox
         let speculation = self.speculation
+        let readsOncePerPause = transcriber.model.pauseReading == .oncePerPause
+        speculation.begin(take: takeID, readsOncePerPause: readsOncePerPause)
+        let isLocked = isPauseReadLocked
         let names = dictationNames
         let cadence = pauseCadence
 
@@ -3438,6 +3762,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             }
             var fedEndSeconds: Double = 0
             var lastSpecLoudEnd: Double = -1
+            var spokenSeconds = 0.0
+            var spokenUntil = 0.0
             var preRoll = StreamingPreRoll()
             var pauses = MidThoughtPauseTracker()
             for await (mono, rate) in stream {
@@ -3453,11 +3779,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 }
                 guard Transcriber.labSpeculate else { continue }
                 let timeline = self.recorder.captureTimeline
+                if timeline.loudEndSeconds > spokenUntil {
+                    spokenUntil = timeline.loudEndSeconds
+                    spokenSeconds += seconds
+                }
                 guard timeline.heard, timeline.noiseFloorReady else { continue }
+                if readsOncePerPause, spokenSeconds <= PauseRead.minimumSpeech { continue }
                 let covered = isStreamingModel ? fedEndSeconds : timeline.totalSeconds
                 let captureLatency = self.recorder.isLowLatencyActive ? 0 : self.recorder.captureLatencySeconds
-                let triggerSilence = Self.speculateTriggerSilence + captureLatency
                 let stopSilence = Self.speculateAfterSilence + captureLatency
+                // The one read of a pause has to cover all the quiet that key-up asks for.
+                let triggerSilence = readsOncePerPause ? stopSilence : Self.speculateTriggerSilence + captureLatency
 
                 // Speech resumed: the take as it stood is stale, but clauses already finished in it
                 // go on being polished, so key-up has only the last one left to do.
@@ -3484,13 +3816,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 guard covered - timeline.loudEndSeconds >= triggerSilence else { continue }
                 let isLongOfflineTake = !isStreamingModel && covered > Self.offlineSpeculateMaxSeconds
                 if isLongOfflineTake {
-                    guard takeContext.localPolish, covered <= Self.offlineClauseMaxSeconds,
+                    guard !readsOncePerPause, takeContext.localPolish, covered <= Self.offlineClauseMaxSeconds,
                           covered - timeline.loudEndSeconds >= Self.offlineClauseSilence else { continue }
                 }
                 guard speculation.shouldAttempt(
                     take: takeID, loudEnd: timeline.loudEndSeconds, coveredEnd: covered,
-                    refreshInterval: isLongOfflineTake ? .infinity : Self.speculateRefreshInterval)
+                    refreshInterval: isLongOfflineTake || readsOncePerPause ? .infinity : Self.speculateRefreshInterval)
                 else { continue }
+                if readsOncePerPause, isLocked() {
+                    speculation.purge(take: takeID)
+                    continue
+                }
                 lastSpecLoudEnd = timeline.loudEndSeconds
 
                 let t0 = Date()
@@ -3512,10 +3848,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                         continue
                     }
                     let samples16k = SpeechOnset.trimmingLead(Recorder.resample(snap.segments))
-                    guard !samples16k.isEmpty,
-                        let transcript = try? await transcriber.transcribe(samples16k, plan: screenSnap.vocab?.plan, names: names)
-                    else {
+                    let read: @Sendable () async throws -> Transcriber.Transcript = {
+                        try await transcriber.transcribe(samples16k, plan: screenSnap.vocab?.plan, names: names)
+                    }
+                    let transcript: Transcriber.Transcript?
+                    if samples16k.isEmpty {
+                        transcript = nil
+                    } else if readsOncePerPause {
+                        let recorder = self.recorder, loudEnd = timeline.loudEndSeconds
+                        transcript = await PauseRead.whileQuiet(
+                            {
+                                recorder.captureTimeline.loudEndSeconds <= loudEnd + 1e-6
+                                    && !speculation.isPurged(take: takeID)
+                            }, read: read)
+                    } else {
+                        transcript = try? await read()
+                    }
+                    // Nothing heard where there was speech: all of the take is read again at key-up.
+                    guard let transcript, !(readsOncePerPause && transcript.text.isEmpty) else {
                         speculation.fail(take: takeID)
+                        continue
+                    }
+                    if readsOncePerPause, isLocked() {
+                        speculation.purge(take: takeID)
                         continue
                     }
                     raw = transcript.text
@@ -3593,6 +3948,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             // What is ready before key-up is what was said, not yet its translation.
             guard !self.liveTyper.isSessionActive, self.dictationTranslationPlan() == nil else { return }
             guard case .recording(_, handsFree: false) = self.phase,
+                // Its words stay where Privacy Lock can take them back.
+                !self.speculation.readsOncePerPause(take: takeID),
                 self.activeStreamingTakeID == takeID, let prepared = self.preparedDelivery
             else { return }
             let resolved = self.resolveDeliveryPayload(
@@ -3607,8 +3964,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
     }
 
+    /// Whether what a pause was read as may be kept or given out. The Mac has no switch called Privacy
+    /// Lock: Ambient's vault and Privacy Mute are what it has. The settings are read again from disk,
+    /// and count as locked when they cannot be.
+    private var isPauseReadLocked: @Sendable () -> Bool {
+        { [ambientVaultSwitch, ambientController] in
+            ambientVaultSwitch.isOn || ambientController.isPrivacyMutedOrAboutToBe || JournalCLI.isPrivacyLocked()
+        }
+    }
+
+    /// A lock came on. What a pause of this take was read as is gone before this returns.
+    private func purgePauseRead() {
+        guard let take = speculation.purgeForLock() else { return }
+        Task { [polisher] in await polisher.beginTake(take) }
+    }
+
+    /// Asked last, right before a pause's words are delivered.
+    private func mayDeliverPauseRead(take: UInt64) -> Bool {
+        guard speculation.readsOncePerPause(take: take), isPauseReadLocked() else { return true }
+        purgePauseRead()
+        return false
+    }
+
+    /// How much audio may have come in after `covered` for a read up to there to still be all of the
+    /// take. More than usual for a pause that is read once, if there is nothing but silence in it.
+    private func unreadAllowance(take: UInt64, covered: Double, timeline: Recorder.CaptureTimeline) -> TimeInterval {
+        let unread = timeline.totalSeconds - covered
+        guard unread > Self.maxSpeculationUncoveredSeconds, speculation.readsOncePerPause(take: take) else {
+            return Self.maxSpeculationUncoveredSeconds
+        }
+        let snap = recorder.snapshotRaw()
+        return PauseRead.isSilent(
+            snap.segments, endSeconds: snap.endSeconds, quietFrom: timeline.loudEndSeconds, readThrough: covered)
+            ? unread : Self.maxSpeculationUncoveredSeconds
+    }
+
     private func stopLiveStreaming(cancel: Bool) {
-        if let id = activeStreamingTakeID { speculation.seal(take: id) }
+        // The take is delivered, being read as a whole, or thrown away.
+        speculation.purge(take: streamingTakeID)
         recorder.setChunkHandler(nil)
         streamingContinuation?.finish()
         streamingContinuation = nil
@@ -3765,8 +4158,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 SpeculationBox.canDeliver(
                     spec: spec, take: takeID, timeline: timeline,
                     stopSilenceSeconds: requiredStopSilence,
-                    maxUncoveredSeconds: Self.maxSpeculationUncoveredSeconds,
-                    now: ProcessInfo.processInfo.systemUptime, maxCaptureAge: maxCaptureAge)
+                    maxUncoveredSeconds: unreadAllowance(take: takeID, covered: spec.coveredEndSeconds, timeline: timeline),
+                    now: ProcessInfo.processInfo.systemUptime, maxCaptureAge: maxCaptureAge),
+                mayDeliverPauseRead(take: takeID)
             {
                 speculation.seal(take: takeID)
                 deliverSpeculation(
@@ -3803,12 +4197,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             // computes the same focus-safe live suffix patch as a full decode.
             let liveTranscript = { [self] () -> Transcriber.Transcript? in
                 let timeline = recorder.captureTimeline
-                guard liveSessionActive, contextMatchesKeyDown, let id = capturedStreamTakeID,
+                guard contextMatchesKeyDown, let id = capturedStreamTakeID,
+                      liveSessionActive || (translationPlan == nil && speculation.readsOncePerPause(take: id)),
                       timeline.isCurrent(at: ProcessInfo.processInfo.systemUptime, maxAge: maxCaptureAge),
                       let transcript = speculation.coveredTranscript(
                         take: id, timeline: timeline, screenVersion: screenVocabBox.snapshot().version,
-                        stopSilenceSeconds: requiredStopSilence, maxUncoveredSeconds: Self.maxSpeculationUncoveredSeconds),
-                      currentFrontBundleID == NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+                        stopSilenceSeconds: requiredStopSilence,
+                        maxUncoveredSeconds: unreadAllowance(
+                            take: id, covered: speculation.recognizedThrough(take: id) ?? 0, timeline: timeline)),
+                      currentFrontBundleID == NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+                      mayDeliverPauseRead(take: id)
                 else { return nil }
                 return transcript
             }
@@ -3987,7 +4385,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                         }
                         var telemetry = HistoryTelemetry(
                             model: activeModelID,
-                            path: reusable != nil ? "live_speculative" :
+                            path: reusable != nil ? (liveSessionActive ? "live_speculative" : "speculative_join") :
                                 (liveSessionActive ? "live_typing" : (usedStreaming ? "streaming" : "offline")),
                             tailMs: tailMs,
                             asrMs: asrMs,
@@ -4108,9 +4506,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 usedStreaming || timeline.totalSeconds <= Self.offlineSpeculateMaxSeconds,
                 let anchorLoudEnd = speculation.joinableLoudEnd(take: takeID, timeline: timeline)
             {
+                let readsOncePerPause = speculation.readsOncePerPause(take: takeID)
                 let joinTimeout: TimeInterval = config.localPolish ? 0.22 : 0.12
                 Task { @MainActor [self] in
-                    let deadline = ProcessInfo.processInfo.systemUptime + joinTimeout
+                    let joinedAt = ProcessInfo.processInfo.systemUptime
+                    let deadline = joinedAt + (readsOncePerPause ? PauseRead.joinTimeout : joinTimeout)
                     while ProcessInfo.processInfo.systemUptime < deadline {
                         guard !self.config.paused, self.take == thisTake else {
                             self.speculation.seal(take: takeID)
@@ -4124,13 +4524,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                             return
                         }
                         let screenVer = self.screenVocabBox.snapshot().version
-                        if let spec = self.speculation.result(take: takeID),
+                        let result = self.speculation.result(take: takeID)
+                        let allowance = result.map {
+                            self.unreadAllowance(take: takeID, covered: $0.coveredEndSeconds, timeline: curTimeline)
+                        } ?? Self.maxSpeculationUncoveredSeconds
+                        if let spec = result,
                             spec.screenVersion == screenVer,
                             SpeculationBox.canDeliver(
                                 spec: spec, take: takeID, timeline: curTimeline,
                                 stopSilenceSeconds: requiredStopSilence,
-                                maxUncoveredSeconds: Self.maxSpeculationUncoveredSeconds,
-                                now: ProcessInfo.processInfo.systemUptime, maxCaptureAge: self.maxCaptureAge)
+                                maxUncoveredSeconds: allowance,
+                                now: ProcessInfo.processInfo.systemUptime, maxCaptureAge: self.maxCaptureAge),
+                            self.mayDeliverPauseRead(take: takeID)
                         {
                             self.speculation.seal(take: takeID)
                             self.deliverSpeculation(
@@ -4140,6 +4545,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                                 captureLagMs: captureLagMs, timeline: curTimeline,
                                 handsFree: wasHandsFree, lowLatencyAudio: lowLatencyAudio)
                             return
+                        }
+                        // A pause is not read a second time: when that read failed, was taken back, was
+                        // for another screen or has sound after it, there is nothing to wait for.
+                        if readsOncePerPause,
+                            self.speculation.joinableLoudEnd(take: takeID, timeline: curTimeline) == nil
+                                || result.map({
+                                    $0.screenVersion != screenVer
+                                        || curTimeline.totalSeconds - $0.coveredEndSeconds > allowance + 1e-6
+                                }) == true
+                                // Read, and still being polished: `normalPath` takes both from here.
+                                || (ProcessInfo.processInfo.systemUptime >= joinedAt + joinTimeout
+                                    && self.speculation.recognizedThrough(take: takeID) != nil)
+                        {
+                            break
                         }
                         try? await Task.sleep(nanoseconds: 2_000_000)
                     }
@@ -4578,7 +4997,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         guard let pid = targetFocus?.pid ?? front?.processIdentifier,
             let bundleID = targetFocus?.bundleID ?? front?.bundleIdentifier,
             bundleID != Bundle.main.bundleIdentifier,
-            !LylaControlPrivacy.isPasswordManager(bundleID: bundleID),
+            !MakimaControlPrivacy.isPasswordManager(bundleID: bundleID),
             // Void from the first lock on, so an edit watched before it is never learned after it.
             let permit = learningGate.permit()
         else { return }
@@ -4802,7 +5221,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         menu.removeAllItems()
 
         let toggle = NSMenuItem()
-        toggle.view = MenuSwitchRow(title: "Yap", isOn: !config.paused) { [weak self] isOn in
+        toggle.view = MenuSwitchRow(title: "alo", isOn: !config.paused) { [weak self] isOn in
             self?.setPaused(!isOn)
         }
         menu.addItem(toggle)
@@ -4956,7 +5375,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                     ? "Online Call · Mic + Call Audio"
                     : "Room Mic · Single Microphone"
             }
-            startMeeting.toolTip = "Start a meeting note with speaker diarization (change mode in Yap Home)"
+            startMeeting.toolTip = "Start a meeting note with speaker diarization (change mode in alo Home)"
             menu.addItem(startMeeting)
 
             if meetingController.isFinalizing {
@@ -5163,14 +5582,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         loginItem.state = LoginItem.isEnabled ? .on : .off
         menu.addItem(loginItem)
 
-        let openWindow = menuItem("Open Yap", symbol: "macwindow", action: #selector(openHomeTab))
+        let openWindow = menuItem("Open alo", symbol: "macwindow", action: #selector(openHomeTab))
         menu.addItem(openWindow)
         let settings = menuItem("Settings…", symbol: "slider.horizontal.3", action: #selector(openSettingsTab))
         settings.keyEquivalent = ","
         menu.addItem(settings)
         menu.addItem(menuItem("Changelog…", symbol: "list.bullet.rectangle", action: #selector(showChangelog)))
         menu.addItem(menuItem("Check for Updates…", symbol: "arrow.triangle.2.circlepath", action: #selector(checkForUpdates)))
-        let quit = menuItem("Quit Yap", symbol: "power", action: #selector(quit))
+        let quit = menuItem("Quit alo", symbol: "power", action: #selector(quit))
         quit.keyEquivalent = "q"
         menu.addItem(quit)
     }
@@ -5188,7 +5607,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         // One line, so the dot stays level with the status.
         let hint =
             config.paused
-            ? "\(key) works as usual until Yap is back on"
+            ? "\(key) works as usual until alo is back on"
             : config.mode == .hold
                 ? "Hold \(key) to dictate · Double-tap for hands-free"
                 : "\(config.mode == .hold ? "Hold" : "Press") \(key) to dictate"
@@ -5243,7 +5662,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     /// Text the user asked to hear, from the hotkey, the menu or a Service. Everything else that
-    /// speaks (LYLA, hooks, recaps, samples) goes to `speaker` itself.
+    /// speaks (MAKIMA, hooks, recaps, samples) goes to `speaker` itself.
     private func readAloud(_ text: String, mode: Speaker.Mode) {
         if systemPacks.readAloud(text) {
             if speaker.isSpeaking { speaker.stop() }
@@ -5574,6 +5993,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
         meetingController.onSessionFinalized = { [weak self] doc, reason in
             guard let self else { return }
+            try? self.phoneSync?.engine.wearables.store.setUnfinished(doc.id, false)
             let dir = MeetingStore.sessionDirectory(id: doc.id)
             let liveDraftNotes = self.store?.selectedMeetingId == doc.id ? (self.store?.selectedMeetingNotes ?? "") : ""
             // A room session stays even if this Mac heard nothing: the room's package upgrades it.
@@ -5652,8 +6072,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     /// Main thread: pushes dictation / TTS state into the ambient controller (thread-safe flag +
     /// `SIGSTOP`/`SIGCONT` of its finalizer worker) instead of letting it read `phase` off-main.
     private func syncAmbientDictationFlag() {
-        if !phase.isIdle { lylaAssistant?.reset() }
+        if !phase.isIdle { makimaAssistant?.reset() }
         let busy = !phase.isIdle || speaker.isSpeaking || readBackSpanStartUptime != nil || store?.chats.voice.isRecording == true
+            || store?.spaces.voice.isRecording == true || isJottingOnWatch
         if busy {
             ambientSearch?.reset()
             if config.meetingQuestionSearch != .off { meetingSearch.reset() }
@@ -5661,40 +6082,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         ambientController.setDictationOrTTSActive(busy)
     }
 
-    private func configureLyla() {
-        lylaAssistant?.reset()
-        lylaAssistant = nil
-        lylaControlEngine?.stop()
-        lylaControlEngine = nil
-        store?.lylaDiagnostics = nil
+    private func configureMakima() {
+        makimaAssistant?.reset()
+        makimaAssistant = nil
+        makimaControlEngine?.stop()
+        makimaControlEngine = nil
+        store?.makimaDiagnostics = nil
         guard config.lylaEnabled else {
             connectAmbientListeners()
             return
         }
-        Speaker.configureLylaLogging(environment: ProcessInfo.processInfo.environment, enabled: true)
+        Speaker.configureMakimaLogging(environment: ProcessInfo.processInfo.environment, enabled: true)
         if config.lylaComputerControlEnabled {
-            let engine = LylaControlEngine(
+            let engine = MakimaControlEngine(
                 mode: { [weak self] in self?.config.lylaComputerControlMode ?? .assist },
-                sessionUnlocked: { LylaFocus.unlocked },
+                sessionUnlocked: { MakimaFocus.unlocked },
                 snapshotProvider: { [weak self] in
                     let excluded = self?.config.ambientExcludedApps ?? []
-                    return LylaAXLiveCache.shared.snapshotFrontmost(excludedBundleIDs: excluded)
+                    return MakimaAXLiveCache.shared.snapshotFrontmost(excludedBundleIDs: excluded)
                 },
                 notify: { [weak self] message in self?.hud.flash(symbol: "cursorarrow.click.2", message, for: 3) }
             )
-            LylaAXLiveCache.shared.updateExcludedBundleIDs(config.ambientExcludedApps)
+            MakimaAXLiveCache.shared.updateExcludedBundleIDs(config.ambientExcludedApps)
             engine.safetyGate.updateExcludedBundleIDs(config.ambientExcludedApps)
             engine.start()
-            lylaControlEngine = engine
+            makimaControlEngine = engine
         }
-        let assistant = LylaAssistant(
+        let assistant = MakimaAssistant(
             speaker: speaker, allowSend: config.lylaAllowSend,
             focus: { [weak self] in
                 guard let self, self.config.lylaEnabled, self.config.ambientEnabled, !self.config.paused, self.phase.isIdle,
                       self.ambientController.snapshot.isActivelyListening,
                       self.ambientController.activeMutedPeers.isEmpty,
                       AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return nil }
-                return LylaFocus.capture(excluded: self.config.ambientExcludedApps)
+                return MakimaFocus.capture(excluded: self.config.ambientExcludedApps)
             },
             transcribe: { [weak self] pcm in
                 guard let self, self.state.modelReady else { return nil }
@@ -5703,35 +6124,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             canRead: { [weak self] in self?.config.screenContext == true },
             notify: { [weak self] message in self?.hud.flash(symbol: "mic", message, for: 3) }
         )
-        assistant.customCommands = { [weak self] in self?.store?.lylaCommands.activeLylaCommands ?? [] }
+        assistant.customCommands = { [weak self] in self?.store?.makimaCommands.activeMakimaCommands ?? [] }
         assistant.runCommand = { [weak self] hook, commands, permit in
-            self?.lylaEngine.emitLyla(hook, matching: commands, permit: permit)
+            self?.makimaEngine.emitMakima(hook, matching: commands, permit: permit)
         }
         assistant.authorizeNarration = { [weak self] hook, commands, permit, step in
-            await self?.lylaEngine.authorizeLylaNarration(hook, matching: commands, permit: permit, step: step) ?? false
+            await self?.makimaEngine.authorizeMakimaNarration(hook, matching: commands, permit: permit, step: step) ?? false
         }
-        if let engine = lylaControlEngine {
-            assistant.handleComputerControl = { [weak engine] transcript in
+        if let engine = makimaControlEngine {
+            assistant.handleComputerControl = { [weak self, weak engine] transcript in
                 guard let engine else { return false }
-                let mainHeight = NSScreen.screens.first?.frame.height ?? 900
-                let selfFrames = NSApp.windows.filter(\.isVisible).map { win in
-                    let f = win.frame
-                    return LylaScreenRect(
-                        x: f.origin.x,
-                        y: mainHeight - f.origin.y - f.height,
-                        width: f.width,
-                        height: f.height
-                    )
-                }
-                engine.safetyGate.updateOverlayFrames(selfFrames)
+                self?.tellMakimaWhereYapIs()
                 return engine.handleUtterance(transcript) != nil
             }
             assistant.onComputerControlReset = { [weak engine] in
                 engine?.safetyGate.resetTask()
             }
         }
-        lylaAssistant = assistant
-        store?.lylaDiagnostics = assistant.diagnostics
+        makimaAssistant = assistant
+        store?.makimaDiagnostics = assistant.diagnostics
         connectAmbientListeners()
     }
 
@@ -5765,7 +6176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     private func connectAmbientListeners() {
-        let assistant = lylaAssistant
+        let assistant = makimaAssistant
         let search = ambientSearch
         guard assistant != nil || search != nil else {
             ambientController.setAssistantCallbacks(mic: nil, reset: nil)
@@ -5786,6 +6197,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     private var ghost: GhostService?
 
+    /// This Mac takes down what its user says at a table.
+    private var isAtTable = false
+    /// Its user talks into their watch.
+    private var isJottingOnWatch = false
+
     /// Before Ambient is switched on, so that nothing is recorded that Ghost Mode has no say in.
     @MainActor
     private func setupGhostMode() {
@@ -5795,12 +6211,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             tokenHashes: { [pairedPhones] in pairedPhones.devices.map(\.tokenHash) })
         self.ghost = ghost
         store?.ghost = ghost
+        if let store, let radio = WatchDesk.makeRadio() {
+            let notebook = WatchNotebook(
+                isOpen: { [weak self] in self?.config.history ?? false },
+                read: { [weak voice = store.chats.voice] samples in await voice?.transcribe(samples)?.text },
+                changed: { [weak self] in if self?.windowController?.isVisible == true { self?.store?.reloadHistory() } })
+            store.watch = WatchDesk(
+                radio: radio, ambient: ambientController, meeting: meetingController, ghost: ghost, gate: store.peopleVoices.gate, notebook: notebook)
+            store.watch?.onJotting = { [weak self] in
+                self?.isJottingOnWatch = $0
+                self?.syncAmbientDictationFlag()
+            }
+        }
         store?.mesh.follow(ghost)
+        ghost.onTable = { [weak self] cutoff in self?.store?.spaces.somebodyNearbyIsOut(cutoff != nil, since: cutoff ?? Date()) }
+        store?.spaces.table.onListening = { [weak self] isListening in
+            self?.isAtTable = isListening
+            // A turn later, when whatever changed is done changing.
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.ghostRecordingChanged() } }
+        }
     }
 
     @MainActor
     private func ghostRecordingChanged() {
-        ghost?.recordingChanged(ambient: ambientController.snapshot, isMeetingRecording: meetingController.isRecording)
+        ghost?.recordingChanged(
+            ambient: ambientController.snapshot, isMeetingRecording: meetingController.isRecording, isAtTable: isAtTable)
     }
 
     @objc private func setGhostModeFromMenu(_ sender: NSMenuItem) {
@@ -5845,7 +6280,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private func setupAmbientController() {
         ambientController.onPrivacyClosing = { [weak self] in self?.systemPrivacyClosed() }
         syncAmbientDictationFlag()
-        configureLyla()
+        configureMakima()
         ambientController.onSnapshotChange = { [weak self] snapshot in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -5858,13 +6293,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                     self.editObserver.cancel()
                 }
                 if self.store?.ambientSnapshot != snapshot {
-                    let wasMuted = self.store?.ambientSnapshot.isPrivacyMuted
+                    let wasMuted = self.store?.ambientSnapshot.isPrivacyMuted, wasDeaf = self.store?.ambientSnapshot.isWithoutMicrophone
                     self.store?.ambientSnapshot = snapshot
                     if wasMuted != snapshot.isPrivacyMuted {
                         self.store?.trace.engine?.privacyChanged()
                         self.store?.yapper.model.photoPrivacyChanged()
                         if !snapshot.isPrivacyMuted { self.store?.yapper.ask() }
                         self.store?.mesh.privacyChanged()
+                    }
+                    if wasMuted != snapshot.isPrivacyMuted || wasDeaf != snapshot.isWithoutMicrophone {
+                        MainActor.assumeIsolated { self.store?.watch?.lockChanged() }
                     }
                 }
                 if self.store?.activeAmbientMutedPeers != snapshot.activeMutedPeerNames {
@@ -5906,6 +6344,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         ambientController.onAmbientAlert = { [weak self] event in
             DispatchQueue.main.async {
                 guard let self else { return }
+                self.phoneSync?.engine.wearables.heard(isName: event.kind == .nameCall)
                 if self.hookEngine.hasActiveSubscriber(for: .ambientAlert) {
                     self.hookEngine.emit(.ambientAlert(event))
                 }
@@ -6086,7 +6525,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let server = MeetingIPCServer { [weak self] req, reply in
             DispatchQueue.main.async {
                 guard let self else {
-                    reply(MeetingIPCResponse(ok: false, sessionId: nil, message: nil, error: "Yap daemon is shutting down."))
+                    reply(MeetingIPCResponse(ok: false, sessionId: nil, message: nil, error: "alo daemon is shutting down."))
                     return
                 }
                 switch req.command {
@@ -6161,11 +6600,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                     }
                     reply(MeetingIPCResponse(
                         ok: true, sessionId: loop.sessionId, message: "\(change.rawValue): \(loop.text)", error: nil))
-                case "lyla-status":
-                    let info = self.lylaAssistant?.diagnostics
+                case "makima-status":
+                    let info = self.makimaAssistant?.diagnostics
                     let snap = self.ambientController.snapshot
                     let status: String
-                    if info == nil { status = "LYLA is off" }
+                    if info == nil { status = "MAKIMA is off" }
                     else if self.config.paused || !snap.isActivelyListening { status = "Ambient is paused or off" }
                     else if !self.ambientController.activeMutedPeers.isEmpty { status = "Nearby privacy mute" }
                     else if !self.state.modelReady { status = "Loading speech model" }
@@ -6174,7 +6613,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                     else if !self.config.hooksEnabled { status = "Event Hooks are off" }
                     else { status = "Ambient microphone active" }
                     var result: [String: Any] = ["status": status,
-                        "activeCommands": self.store?.lylaCommands.activeLylaCommands.count ?? 0,
+                        "activeCommands": self.store?.makimaCommands.activeMakimaCommands.count ?? 0,
                         "counts": info?.counts ?? [:]]
                     if let info, let last = info.last, let at = info.lastAt {
                         result["last"] = last.rawValue
@@ -6249,17 +6688,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 ]))
             button.attributedTitle = attr
             button.toolTip = isPaused
-                ? "Yap — Meeting Paused (\(clock)). Click for controls."
-                : "Yap — Recording Meeting (\(clock)). Click for controls."
+                ? "alo — Meeting Paused (\(clock)). Click for controls."
+                : "alo — Recording Meeting (\(clock)). Click for controls."
         } else {
             statusItem.length = NSStatusItem.squareLength
             button.attributedTitle = NSAttributedString(string: "")
             button.title = ""
             button.toolTip = meetingController.isRecording
                 ? (meetingController.isPaused
-                    ? "Yap — Meeting Paused (\(MeetingFormatting.clock(meetingController.elapsedSeconds)))"
-                    : "Yap — Recording Meeting (\(MeetingFormatting.clock(meetingController.elapsedSeconds)))")
-                : "Yap"
+                    ? "alo — Meeting Paused (\(MeetingFormatting.clock(meetingController.elapsedSeconds)))"
+                    : "alo — Recording Meeting (\(MeetingFormatting.clock(meetingController.elapsedSeconds)))")
+                : "alo"
         }
     }
 
@@ -6409,7 +6848,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         fromExternalIPC: Bool = false,
         hookDepth: Int = 0
     ) -> Result<String, Error> {
+        // Whoever is in a meeting with contacts was told that only words are taken down. This would take their voices.
+        // Nor while they are being let into one.
+        if let session = store?.spaces.table.session, let obstacle = YapSpaceWords.recordingObstacle(session.phase) {
+            hud.flash(symbol: "person.2.fill", session.isSeated ? "End the meeting with contacts first" : "Still joining a meeting with contacts")
+            return .failure(NSError(domain: "Yap", code: 12, userInfo: [NSLocalizedDescriptionKey: obstacle]))
+        }
         store?.chats.voice.giveWay()
+        store?.spaces.voice.giveWay()
         // A meeting owns the microphone; an unfinished voice sample is dropped, never half-saved.
         if voiceSampleRecorder != nil {
             cancelVoiceSampleRecording(message: "Voice sample cancelled — a meeting started.")
@@ -6420,6 +6866,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 domain: "Yap", code: 11,
                 userInfo: [NSLocalizedDescriptionKey: "Microphone access is required before starting a meeting."]))
         }
+        // Nobody can let them in any more once this records. They can still join afterwards.
+        if let session = store?.spaces.table.session, session.phase == .unheard { session.leave() }
         let useAutoCapture = modeOverride == nil && config.meetingCaptureAuto
         let mode = modeOverride ?? (useAutoCapture ? .dualChannel : config.meetingCaptureMode)
         let lang = languageOverride ?? config.meetingLanguage
@@ -7000,12 +7448,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private func setupHooksAndPanels() {
         configureReminderSync()
         guard let store else { return }
-        lylaEngine.onSnapshot = { [weak store] snapshot in
-            if store?.lylaCommands != snapshot { store?.lylaCommands = snapshot }
+        makimaEngine.onSnapshot = { [weak store] snapshot in
+            if store?.makimaCommands != snapshot { store?.makimaCommands = snapshot }
         }
-        store.lylaDiagnostics = lylaAssistant?.diagnostics
-        store.reloadLylaCommands = { [weak self] in self?.lylaEngine.reload() }
-        lylaEngine.start(hooksEnabled: config.hooksEnabled, historyEnabled: config.history)
+        store.makimaDiagnostics = makimaAssistant?.diagnostics
+        store.reloadMakimaCommands = { [weak self] in self?.makimaEngine.reload() }
+        makimaEngine.start(hooksEnabled: config.hooksEnabled, historyEnabled: config.history)
         hookEngine.onSnapshot = { [weak self] snapshot in
             guard let store = self?.store, store.hooksSnapshot != snapshot else { return }
             store.hooksSnapshot = snapshot
@@ -7264,13 +7712,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     /// Pins the meeting clock. Instant bookmarks never take focus; with `openComposer` the
     /// Quick-Note composer opens on the pill, anchored to the same timestamp.
-    private func addMeetingMoment(openComposer: Bool) {
+    private func addMeetingMoment(openComposer: Bool, at date: Date = Date()) {
         guard meetingController.isRecording, let sessionId = meetingController.activeSessionID else { return }
         if meetingMomentsSessionId != sessionId {
             resetActiveMeetingMoments(
                 sessionId: sessionId, moments: MeetingStore.loadMoments(in: MeetingStore.sessionDirectory(id: sessionId)))
         }
-        let t = meetingController.currentSessionSeconds
+        let t = max(0, meetingController.currentSessionSeconds - max(0, Date().timeIntervalSince(date)))
         var moments = meetingMoments
         let moment: MeetingMoment
         let merged: Bool
@@ -7689,6 +8137,88 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         store?.selfVoiceEnrollment = .recording(startedAt: Date())
     }
 
+    // MARK: - Ambient Events
+
+    /// Before Ambient is switched on.
+    private func setupAmbientEvents() {
+        guard let store else { return }
+        let ambient = ambientController, ghostFile = Paths.support.appendingPathComponent("ghost.json")
+        var doing = MacAmbientEventDesk.Doing()
+        doing.banner = { [weak self] firing in
+            guard let self, self.phase.isIdle, !self.speaker.isSpeaking else { return }
+            self.hud.flash(symbol: "ear", firing.title, detail: firing.body, for: 5)
+        }
+        doing.whisper = { [weak self] firing in self?.whisperAmbientEvent(firing) }
+        doing.bookmark = { [weak self] firing in self?.bookmarkAmbientEvent(firing) }
+        doing.hook = { [weak self] firing in
+            guard let self, self.hookEngine.hasActiveSubscriber(for: .ambientEvent) else { return }
+            self.hookEngine.emit(.ambientEvent(firing))
+        }
+        doing.record = { [weak self] done in
+            guard let self else { return done(.failure(.init("Yap is closing."))) }
+            if self.state.microphone != "granted" { return done(.failure(.init("Yap needs access to the microphone for this."))) }
+            guard self.voiceSampleBlocker() == nil, self.voiceSampleRecorder == nil else {
+                return done(.failure(.init("Yap is recording something else. Finish that first.")))
+            }
+            _ = self.startVoiceSampleRecorder(for: .ambientSound(done), duration: 3.5)
+        }
+        doing.stopRecording = { [weak self] in
+            if case .ambientSound? = self?.voiceSampleTarget { self?.cancelVoiceSampleRecording(message: nil) }
+        }
+        MainActor.assumeIsolated {
+            let runtime = store.ambientEvents.start(
+                judge: MacAmbientEventModel.judge(isDictating: { [weak ambient] in ambient?.isDictationOrTTSActive ?? true }),
+                privacy: { [weak ambient] in
+                    // Read from the disk each time. What cannot be read is on.
+                    guard let ambient else { return .closed }
+                    return AmbientEventPrivacy(
+                        isLocked: JournalCLI.isPrivacyLocked(),
+                        isPaused: ambient.isPrivacyMutedOrAboutToBe || ambient.isForgetting || !ambient.activeMutedPeers.isEmpty
+                            || ambient.snapshot.phase == .pausedGhostNearby || MeshDesk.savedGhostMode(ghostFile) != false)
+                }, doing: doing, onLiveWordsWanted: { [weak self] isWanted in DispatchQueue.main.async { self?.readLiveForEvents(isWanted) } })
+            ambientController.onEventTurns = { [weak runtime] doc, since, isSealed, isWanted in
+                runtime?.hear(doc, since: since, isSealed: isSealed, isWanted: isWanted)
+            }
+            ambientController.onEventMicrophone = { [weak runtime] in runtime?.hearMicrophone($0) }
+        }
+    }
+
+    /// Ambient Events on the live window. The microphone is only read live while somebody subscribes.
+    private var liveEvents: LivePerceptionBus.Subscription?
+    private func readLiveForEvents(_ isWanted: Bool) {
+        guard isWanted != (liveEvents != nil) else { return }
+        if let liveEvents { ambientController.livePerception.unsubscribe(liveEvents) }
+        let runtime = MainActor.assumeIsolated { store?.ambientEvents.runtime }
+        liveEvents = !isWanted ? nil : ambientController.livePerception.subscribe { [weak runtime] event in
+            runtime?.hearLive(event.settledText, from: event.timestamp, lasting: event.duration)
+        }
+    }
+
+    /// Only for the one who wears them.
+    private func whisperAmbientEvent(_ firing: AmbientEventFiring) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let isPrivate = MacAmbientEventHeadphones.areOn() == true
+            DispatchQueue.main.async {
+                guard let self, isPrivate, self.phase.isIdle, !self.speaker.isSpeaking, !self.meetingController.isRecording,
+                      !self.ambientController.isPrivacyMutedOrAboutToBe else { return }
+                self.speaker.speak(firing.source ?? firing.body, mode: .verbatim, voice: SpeakOptions.fromConfig(self.config))
+            }
+        }
+    }
+
+    /// The same as the bookmark on a turn of the transcript. One that is there stays.
+    private func bookmarkAmbientEvent(_ firing: AmbientEventFiring) {
+        guard let session = firing.sessionID, let segment = firing.segmentID else { return }
+        notesIOQueue.async { [weak self] in
+            let dir = MeetingStore.sessionDirectory(id: session)
+            guard let doc = MeetingStore.loadTranscript(in: dir), let turn = doc.segments.first(where: { $0.id == segment }),
+                  !MeetingStore.loadMoments(in: dir).contains(where: { $0.segmentId == segment }) else { return }
+            self?.ambientController.toggleTurnBookmark(
+                sessionId: session, segmentId: segment, start: turn.start, end: turn.end, quote: turn.text,
+                speakerNames: [doc.resolvedLabel(for: turn.speakerId)])
+        }
+    }
+
     /// Why a voice sample cannot be recorded right now, if it can't.
     private func voiceSampleBlocker() -> String? {
         if state.microphone != "granted" { return "Microphone access is required to record a voice sample." }
@@ -7707,6 +8237,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             let message = "Could not start microphone: \(error.localizedDescription)"
             switch target {
             case .profile: store?.voiceSampleStatusMessage = message
+            case .ambientSound(let done): done(.failure(.init(message)))
             case .selfVoiceID: store?.selfVoiceEnrollment = .failed(message)
             }
             return false
@@ -7736,6 +8267,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         case .profile?:
             store?.isRecordingVoiceSample = false
             store?.voiceSampleStatusMessage = message
+        case .ambientSound(let done)?:
+            done(.failure(.init(message ?? "Stopped.")))
         case .selfVoiceID?:
             store?.selfVoiceEnrollment = message.map { .failed($0) } ?? .idle
         case nil:
@@ -7757,6 +8290,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let executable = Bundle.main.executablePath ?? CommandLine.arguments[0]
 
         switch target {
+        case .ambientSound(let done)?:
+            done(.success(samples16k))
+
         case .selfVoiceID?:
             if let issue = SelfVoiceEnrollment.evaluate(samples16k: samples16k) {
                 store?.selfVoiceEnrollment = .failed(issue.errorDescription ?? "Try again.")
@@ -7913,6 +8449,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
         actions.privacyEpoch = { [systemPrivacyEpoch] in systemPrivacyEpoch.count }
         let pass = actions.privacyPass
+        MainActor.assumeIsolated { DayCardDesk.shared.pass = pass }
         actions.transcribeFile = { [weak self] url in self?.transcribeFileForUser(url, pass: pass()) }
         actions.notify = { [weak self] symbol, title, detail in
             guard let self, self.config.hud, self.phase.isIdle else { return }
@@ -8273,6 +8810,10 @@ final class SpeculationBox: @unchecked Sendable {
     /// Sealed takes (after key-up or cancel) refuse any new speculative passes so the feed loop
     /// never launches wasted post-key-up work or contends with the normal path.
     private var sealedTake: UInt64 = 0
+    /// Nothing is kept of this take or any before it, however late it comes in.
+    private var purgedTake: UInt64 = 0
+    /// The take whose pauses are read once, if the latest is one.
+    private var onceTake: UInt64?
 
     /// Pure sample-clock acceptance invariant:
     /// 1) `spec.take == take`, speech was heard, and the ambient noise floor was established.
@@ -8337,6 +8878,49 @@ final class SpeculationBox: @unchecked Sendable {
             timeline.totalSeconds - end <= maxUncoveredSeconds + 1e-6
     }
 
+    func begin(take: UInt64, readsOncePerPause: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        onceTake = readsOncePerPause ? take : nil
+    }
+
+    func readsOncePerPause(take: UInt64) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return onceTake == take
+    }
+
+    func isPurged(take: UInt64) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return take <= purgedTake
+    }
+
+    /// How much of `take` the recognizer has read. `nil` before it has, polished or not.
+    func recognizedThrough(take: UInt64) -> Double? {
+        lock.lock(); defer { lock.unlock() }
+        return latestASR?.take == take ? latestASR?.coveredEnd : nil
+    }
+
+    /// What was read of `take` is gone before this returns, and nothing more is read or kept of it.
+    func purge(take: UInt64) {
+        lock.lock(); defer { lock.unlock() }
+        purgeLocked(take)
+    }
+
+    /// The same for the take in progress, when a lock comes on. Returns which one that was.
+    func purgeForLock() -> UInt64? {
+        lock.lock(); defer { lock.unlock() }
+        guard let onceTake, onceTake > purgedTake else { return nil }
+        purgeLocked(onceTake)
+        return onceTake
+    }
+
+    private func purgeLocked(_ take: UInt64) {
+        sealedTake = max(sealedTake, take)
+        purgedTake = max(purgedTake, take)
+        if let held = latest, held.take <= take { latest = nil }
+        if let held = latestASR, held.take <= take { latestASR = nil }
+        if let held = pending, held.take <= take { pending = nil }
+    }
+
     /// Prevents any further speculative passes from starting for `take` once key-up has occurred.
     func seal(take: UInt64) {
         lock.lock(); defer { lock.unlock() }
@@ -8397,6 +8981,7 @@ final class SpeculationBox: @unchecked Sendable {
         acoustic: [String: Float] = [:]
     ) {
         lock.lock(); defer { lock.unlock() }
+        guard take > purgedTake else { return }
         let evidenceChanged = latestASR?.acoustic != acoustic
         latestASR = PendingASR(
             take: take, loudEnd: loudEnd, coveredEnd: coveredEnd, raw: raw, screenVersion: screenVersion,
@@ -8416,6 +9001,7 @@ final class SpeculationBox: @unchecked Sendable {
         asrMs: Int = 0, trace: DictationTrace = .none, screenVersion: Int = 0, acoustic: [String: Float] = [:]
     ) {
         lock.lock(); defer { lock.unlock() }
+        guard take > purgedTake else { return }
         if let cur = latestASR, cur.take == take {
             guard cur.raw == raw, cur.acoustic == acoustic, cur.screenVersion == screenVersion, abs(cur.loudEnd - loudEnd) < 1e-6 else {
                 return
@@ -8439,6 +9025,7 @@ final class SpeculationBox: @unchecked Sendable {
         trace: DictationTrace = .none, screenVersion: Int = 0
     ) {
         lock.lock(); defer { lock.unlock() }
+        guard take > purgedTake else { return }
         latestASR = PendingASR(
             take: take, loudEnd: loudEnd, coveredEnd: coveredEnd, raw: raw, screenVersion: screenVersion)
         latest = Result(

@@ -1,14 +1,14 @@
 import SwiftUI
 import UIKit
 
-/// Yap's colors for the host app. Surfaces and text are the system's own adaptive colors,
+/// alo's colors for the host app. Surfaces and text are the system's own adaptive colors,
 /// so every page follows Light, Dark and Increased Contrast like a built-in app.
 ///
-/// Orange is an accent, never a fill: it marks the selected tab and the selected option
-/// in a list. Buttons, toolbars, progress and icons use `control`, which is the label color.
+/// Cobalt blue from the alo icon is the accent, never a heavy fill: it marks the selected tab
+/// and the selected option in a list. Buttons, toolbars, progress and icons use `control`, which is the label color.
 public enum YapTheme {
-    /// Signature warm orange `#FF6B2C`. Selection marks only.
-    public static let accent = Color(red: 1.0, green: 0.420, blue: 0.173)
+    /// Signature alo cobalt blue `#1561FE`. Selection marks only.
+    public static let accent = Color(red: 0.082, green: 0.380, blue: 0.996)
     /// Neutral tint for everything you can tap.
     public static let control = Color(uiColor: .label)
 

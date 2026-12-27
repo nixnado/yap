@@ -31,13 +31,31 @@ enum YapLookRenderer {
         return filter
     }
 
+    /// The look over the frames of the camera's reel. A filter of its own, for one queue.
+    static func reelStage(_ look: YapLookRecipe) -> ((CIImage) -> CIImage)? {
+        guard let filter = filter(look, CGColorSpace(name: CGColorSpace.sRGB)) else { return nil }
+        return { image in
+            filter.setValue(image, forKey: kCIInputImageKey)
+            defer { filter.setValue(nil, forKey: kCIInputImageKey) }
+            return filter.outputImage ?? image
+        }
+    }
+
     /// `image` in `look`, or as it is without one, and when it cannot be drawn.
-    static func image(_ image: CGImage, in look: YapLookRecipe?) -> CGImage {
+    ///
+    /// - Parameter subject: a mask as large as `image` (`YapObjectCutout.mask`). Only what it covers is
+    ///   in the look then, and the rest stays as it was taken.
+    static func image(_ image: CGImage, in look: YapLookRecipe?, onlyOn subject: CIImage? = nil) -> CGImage {
         guard let look, let space = space(of: image), let filter = filter(look, space) else { return image }
         let source = CIImage(cgImage: image)
         filter.setValue(source, forKey: kCIInputImageKey)
-        guard let output = filter.outputImage,
-              let drawn = context.createCGImage(output, from: source.extent, format: .RGBA8, colorSpace: space) else { return image }
+        guard var output = filter.outputImage else { return image }
+        if let subject {
+            output = output.applyingFilter("CIBlendWithRedMask", parameters: [
+                kCIInputBackgroundImageKey: source, kCIInputMaskImageKey: subject
+            ])
+        }
+        guard let drawn = context.createCGImage(output, from: source.extent, format: .RGBA8, colorSpace: space) else { return image }
         return drawn
     }
 

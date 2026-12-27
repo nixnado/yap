@@ -1,0 +1,373 @@
+import SwiftUI
+import YapCore
+
+// Everything the photographer can set, one tap away while they shoot: a row of small glass keys over the deck, each
+// of which says what it is set to, and over it the choices of the one that is open. Nothing else is on the picture.
+//
+// The camera decides nothing here that the user has set. What it makes of the scene is the shutter's to show, and
+// Mode takes that over.
+
+/// The keys of the rail.
+enum YapCameraRailKey: String, CaseIterable, Identifiable {
+    case mode, film, ratio, border, kits, focus, exposure, long, look, more
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .mode: return "Mode"
+        case .film: return "Film"
+        case .ratio: return "Shape"
+        case .border: return "Border"
+        case .kits: return "Kits"
+        case .focus: return "Focus"
+        case .exposure: return "Exposure"
+        case .long: return "Long Exposure"
+        case .look: return "Day Look"
+        case .more: return "More"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .mode: return "a.circle"
+        case .film: return "film"
+        case .ratio: return "aspectratio"
+        case .border: return "rectangle.inset.filled"
+        case .kits: return "camera.on.rectangle"
+        case .focus: return "scope"
+        case .exposure: return "plusminus"
+        case .long: return "timer"
+        case .look: return "circle.lefthalf.filled"
+        case .more: return "ellipsis"
+        }
+    }
+}
+
+/// What the camera does for the rail. Each of them reads the saved Privacy Lock again.
+struct YapCameraRailActions {
+    var isLockedNow: () -> Bool
+    var setMode: (YapCameraByHand.Mode) -> Void
+    var readText: () -> Void
+    var scanPages: () -> Void
+    var setBorder: (YapFilmRebateStyle) -> Void
+    var applyKit: (YapCameraKit) -> Void
+    var setEV: (Double) -> Void
+    var toggleFocus: () -> Void
+    var toggleLook: () -> Void
+    var chooseLook: () -> Void
+    var importPhotos: () -> Void
+    var craft: YapCameraCraftActions
+    var tuneFilm: () -> Void
+    /// Something was changed, for the reel.
+    var note: (YapCameraSessionActionEvent.Kind, String?) -> Void
+}
+
+struct YapCameraControlRail<Spaces: View>: View {
+    @Binding var open: YapCameraRailKey?
+    @ObservedObject var craft: YapCameraCraft
+    @ObservedObject var assist: YapCameraAssist
+    @ObservedObject var histogram: YapCameraHistogramWatcher
+    let mode: YapCameraByHand.Mode
+    let exposureBias: Double
+    let canFocus: Bool
+    let canScanPages: Bool
+    let hasLooks: Bool
+    let isLookOn: Bool
+    let isPrivacyLocked: Bool
+    let actions: YapCameraRailActions
+    @ViewBuilder let spaces: Spaces
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if let open, !isPrivacyLocked {
+                panel(open)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: 560)
+                    .background(Color.black.opacity(0.42), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .yapCameraGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .padding(.horizontal, 10)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 10)))
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("camera_panel_\(open.rawValue)")
+            }
+            keys
+        }
+        .disabled(isPrivacyLocked)
+        .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.28, dampingFraction: 0.88), value: open)
+    }
+
+    // MARK: The Row
+
+    private var shown: [YapCameraRailKey] { YapCameraRailKey.allCases.filter { $0 != .look || hasLooks } }
+
+    private var keys: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(shown) { button(for: $0) }
+            }
+            .padding(.horizontal, 14)
+        }
+        .frame(height: 44)
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Camera Controls")
+        .accessibilityIdentifier("camera_control_rail")
+    }
+
+    private func button(for key: YapCameraRailKey) -> some View {
+        let value: String? = isPrivacyLocked ? nil : value(of: key)
+        let isOpen: Bool = open == key
+        return Button {
+            guard !actions.isLockedNow() else { return }
+            YapHaptics.light()
+            open = isOpen ? nil : key
+        } label: {
+            face(of: key, value: value, isOpen: isOpen)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(key.title)
+        .accessibilityValue(value ?? "")
+        .accessibilityHint(isOpen ? "Closes it" : "Shows what there is")
+        .accessibilityAddTraits(isOpen ? .isSelected : [])
+        .accessibilityIdentifier("camera_rail_\(key.rawValue)")
+    }
+
+    private func face(of key: YapCameraRailKey, value: String?, isOpen: Bool) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: key.symbol).font(.system(size: 13, weight: .semibold))
+            if let value { Text(value).font(.system(size: 12, weight: .semibold).monospacedDigit()).lineLimit(1).fixedSize() }
+        }
+        .foregroundStyle(isOpen ? Color.black : Color.white)
+        .padding(.horizontal, value == nil ? 0 : 11)
+        .frame(minWidth: 40, minHeight: 34)
+        .background { if isOpen { Capsule().fill(.white) } }
+        .yapCameraGlass(in: Capsule())
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(Rectangle())
+    }
+
+    /// What a key is set to, once that is not what it is to begin with.
+    private func value(of key: YapCameraRailKey) -> String? {
+        switch key {
+        case .mode: return mode == .auto ? nil : mode.title
+        case .film:
+            let state = craft.state(showsName: true)
+            return state.recipeName ?? (state.isNatural ? YapNaturalOpticsPlan.label : nil)
+        case .ratio: return craft.ratio.label
+        case .border: return craft.rebate == .none ? nil : craft.rebate.label
+        case .kits: return nil
+        case .focus: return assist.focus.isManual ? YapFocusMode.manual.rawValue : assist.showsPeaks ? "Peaking" : nil
+        case .exposure: return exposureBias != 0 ? YapExposureCompensationPolicy.label(for: exposureBias) : assist.showsZebras ? "Zebras" : nil
+        case .long: return assist.exposure == .off ? nil : assist.exposure.label
+        case .look: return isLookOn ? "On" : nil
+        case .more: return nil
+        }
+    }
+
+    // MARK: What Is Open
+
+    @ViewBuilder
+    private func panel(_ key: YapCameraRailKey) -> some View {
+        switch key {
+        case .mode: modes
+        case .film:
+            VStack(spacing: 4) {
+                YapCameraFilmStrip(craft: craft, store: craft.store, isLockedNow: actions.isLockedNow, onOpenRecipes: actions.tuneFilm) { actions.note(.film, $0) }
+                strip {
+                    chip(YapNaturalOpticsPlan.label, isOn: craft.isNatural, id: "camera_natural", action: actions.craft.toggleNatural)
+                        .accessibilityHint("Less processing: softer sharpening and quieter colors")
+                }
+            }
+        case .ratio:
+            strip {
+                ForEach(YapCameraAspectRatio.allCases, id: \.self) { ratio in
+                    chip(YapFramelineMatte.name(ratio), isOn: craft.ratio == ratio, id: "camera_ratio_\(ratio.label)") { actions.craft.setRatio(ratio) }
+                        .accessibilityLabel(ratio.spoken)
+                }
+            }
+        case .border:
+            strip {
+                ForEach(YapFilmRebateStyle.allCases) { style in
+                    chip(style.label, symbol: style.symbol, isOn: craft.rebate == style, id: "camera_rebate_\(style.id)") { actions.setBorder(style) }
+                }
+            }
+        case .kits: kits
+        case .focus:
+            strip {
+                if canFocus {
+                    chip("Manual", isOn: assist.focus.isManual, id: "camera_manual_focus", action: actions.toggleFocus).accessibilityLabel("Manual Focus")
+                }
+                chip("Peaking", isOn: assist.showsPeaks, id: "camera_peaking") {
+                    assist.showsPeaks.toggle()
+                    actions.note(.assist, assist.showsPeaks ? "Peaking" : nil)
+                }
+                chip("Loupe", isOn: assist.usesLoupe, id: "camera_loupe") { assist.toggleLoupe() }
+                word("Tap to focus. Hold and slide to turn it.")
+            }
+        case .exposure:
+            VStack(spacing: 4) {
+                HStack(spacing: 10) {
+                    if histogram.isActive { YapCameraHistogramStrip(bins: histogram.bins) }
+                    Slider(value: Binding(get: { exposureBias }, set: actions.setEV), in: YapExposureCompensationPolicy.range)
+                        .tint(YapDeckInk.orange)
+                        .accessibilityLabel("Exposure")
+                        .accessibilityValue(YapExposureCompensationPolicy.label(for: exposureBias))
+                        .accessibilityIdentifier("camera_ev_slider")
+                }
+                .padding(.horizontal, 14)
+                strip {
+                    chip(YapExposureCompensationPolicy.label(for: exposureBias), isOn: exposureBias != 0, id: "camera_ev_reset_button") { actions.setEV(0) }
+                        .accessibilityLabel("Reset Exposure Compensation")
+                    chip("Zebras", isOn: assist.showsZebras, id: "camera_zebras") {
+                        assist.showsZebras.toggle()
+                        actions.note(.assist, assist.showsZebras ? "Zebras" : nil)
+                    }
+                }
+            }
+        case .long:
+            strip {
+                chip("Off", isOn: assist.exposure == .off, id: "camera_exposure_off") { set(.off) }
+                ForEach(YapLongExposureLength.choices, id: \.self) { length in
+                    chip(length.label, isOn: assist.exposure == length, id: "camera_exposure_\(length.label)") { set(length) }
+                        .accessibilityLabel("Long Exposure, \(length.spoken)")
+                }
+            }
+        case .look:
+            strip {
+                chip(isLookOn ? "Day Look On" : "Day Look Off", isOn: isLookOn, id: "camera_look", action: actions.toggleLook)
+                chip("Choose a Day", symbol: "calendar", isOn: false, id: "camera_look_days", action: actions.chooseLook)
+            }
+        case .more:
+            strip {
+                chip("Import", symbol: "photo.on.rectangle", isOn: false, id: "camera_import_photos", action: actions.importPhotos)
+                    .accessibilityLabel("Import Photos")
+                spaces
+            }
+        }
+    }
+
+    private func set(_ length: YapLongExposureLength) {
+        assist.exposure = length
+        actions.note(.longExposure, length == .off ? "Off" : length.label)
+    }
+
+    /// The shutter's shape is the camera's to choose in Auto, and the user's in the others.
+    private var modes: some View {
+        strip {
+            ForEach(YapCameraByHand.Mode.allCases, id: \.self) { one in
+                chip(one.title, isOn: mode == one, id: "camera_mode_\(one.rawValue)") { actions.setMode(one) }
+            }
+            mark
+            chip("Read Text", symbol: "text.viewfinder", isOn: false, id: "camera_surface_scan", action: actions.readText)
+                .accessibilityHint("Reads text and codes, and keeps nothing")
+            if canScanPages {
+                chip("Scan Pages", symbol: "doc.viewfinder", isOn: false, id: "camera_scan_pages", action: actions.scanPages)
+                    .accessibilityHint("Scans several pages of paper")
+            }
+        }
+    }
+
+    private var kits: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(YapCameraKit.all) { kit in
+                    let isOn = craft.has(kit)
+                    Button {
+                        guard !actions.isLockedNow() else { return }
+                        YapHaptics.light()
+                        actions.applyKit(kit)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(kit.name).font(.caption.weight(.semibold)).foregroundStyle(isOn ? .black : .white)
+                            Text(kit.subtitle).font(.caption2.weight(.medium)).foregroundStyle(isOn ? .black.opacity(0.72) : .white.opacity(0.7))
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 44)
+                        .background(isOn ? Color.white : Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isOn ? .isSelected : [])
+                    .accessibilityIdentifier("camera_kit_\(kit.id)")
+                }
+            }
+            .padding(.horizontal, 12)
+        }
+    }
+
+    // MARK: Pieces
+
+    private func strip<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4, content: content).padding(.horizontal, 8)
+        }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .frame(height: 44)
+    }
+
+    private var mark: some View { Rectangle().fill(Color.white.opacity(0.2)).frame(width: 1, height: 18).accessibilityHidden(true) }
+
+    private func word(_ text: String) -> some View {
+        Text(text).font(.caption).foregroundStyle(.white.opacity(0.7)).fixedSize().padding(.horizontal, 8)
+    }
+
+    private func chip(_ title: String, symbol: String? = nil, isOn: Bool, id: String, action: @escaping () -> Void) -> some View {
+        Button {
+            guard !actions.isLockedNow() else { return }
+            YapHaptics.light()
+            action()
+        } label: {
+            HStack(spacing: 5) {
+                if let symbol { Image(systemName: symbol).imageScale(.small) }
+                Text(title).lineLimit(1).fixedSize()
+            }
+            .font(.footnote.weight(.semibold).monospacedDigit())
+            .foregroundStyle(isOn ? Color.black : .white.opacity(0.9))
+            .padding(.horizontal, 11)
+            .frame(height: 34)
+            .background(isOn ? Color.white : Color.white.opacity(0.1), in: Capsule())
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .accessibilityIdentifier(id)
+    }
+}
+
+/// The light of the camera's reel, beside Close for as long as it rolls. A tap stops it, and nothing of it is kept.
+struct YapReelLight: View {
+    @ObservedObject var recorder: YapCameraSessionReelRecorder
+    let stop: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            if recorder.isRolling {
+                Button(action: stop) {
+                    HStack(spacing: 6) {
+                        Circle().fill(YapDeckInk.red).frame(width: 8, height: 8)
+                            .phaseAnimator(reduceMotion ? [1.0] : [1.0, 0.4]) { view, opacity in view.opacity(opacity) } animation: { _ in .easeInOut(duration: 0.9) }
+                        Text(YapSessionReelPolicy.indicator).font(.footnote.weight(.semibold))
+                        if recorder.hasSound { Image(systemName: "waveform").font(.system(size: 10, weight: .bold)) }
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 34)
+                    .yapCameraGlass(in: Capsule())
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .transition(.opacity)
+                .accessibilityLabel(recorder.hasSound ? "Filming a behind-the-shot reel, with sound" : "Filming a behind-the-shot reel")
+                .accessibilityHint("Stops it and deletes what was filmed")
+                .accessibilityIdentifier("camera_reel_light")
+            }
+        }
+        .animation(.easeOut(duration: 0.18), value: recorder.isRolling)
+    }
+}

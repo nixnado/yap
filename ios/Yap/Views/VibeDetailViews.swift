@@ -246,7 +246,7 @@ struct VibeRhythmDetailView: View {
 
             VibeTitledCard(title: "Start to Send") {
                 if insights.startToSend.last30Days.sampleCount == 0 {
-                    Text("Dictate a message with Yap Keyboard and send it. How long that took shows up here.")
+                    Text("Dictate a message with alo Keyboard and send it. How long that took shows up here.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

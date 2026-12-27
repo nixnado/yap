@@ -261,6 +261,12 @@ final class SessionFolder {
         }
     }
 
+    /// Publish a streamed file only after the caller has verified its length and digest.
+    func publish(_ staged: String, as name: String) throws {
+        guard Self.isSafeName(staged), Self.isSafeName(name) else { throw Failure.unsafeName }
+        guard renameat(fd, staged, fd, name) == 0 else { throw Failure.io(errno) }
+    }
+
     /// Adds `data` to the end of `name` in a single `write`, which the kernel positions as one, so
     /// several queues can add lines to the same file without a lock.
     func append(_ data: Data, to name: String, sync: Bool) throws {

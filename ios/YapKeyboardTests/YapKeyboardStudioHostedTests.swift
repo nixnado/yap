@@ -267,7 +267,7 @@ final class YapKeyboardStudioHostedTests: XCTestCase {
                 XCTAssertTrue(layout.stripFrame.contains(layout.letterFrames[index].insetBy(dx: 0.01, dy: 0.01)), "\(letter)")
             }
             // Nothing on the bar is over anything else, the microphone among it.
-            let bar = [layout.lampFrame] + layout.candidateFrames + [host.session.reed.micFrame, layout.deleteFrame]
+            let bar = [layout.lampFrame, host.session.reed.privateFrame] + layout.candidateFrames + [host.session.reed.micFrame, layout.deleteFrame]
             for (left, right) in zip(bar, bar.dropFirst()) { XCTAssertEqual(left.maxX, right.minX, accuracy: 0.01) }
             XCTAssertEqual(bar.last?.maxX ?? 0, width, accuracy: 0.01)
             // The strip is Reed's to touch and the microphone is not.
@@ -792,8 +792,11 @@ final class YapKeyboardStudioHostedTests: XCTestCase {
         field.selected = "loud"
         host.controller.selectionDidChange(nil)
         XCTAssertEqual(studio.selection, "loud")
+        XCTAssertFalse(studio.isShowingSelectionTools, "word suggestions show by default; edit pills stay collapsed")
+        studio.isShowingSelectionTools = true
         try save(picture: host, "state-pills", when: true)
         studio.perform(.bold)
+        XCTAssertFalse(studio.isShowingSelectionTools, "performing an edit collapses the pills again")
         XCTAssertEqual(field.text, "12*3=36**loud**")
         host.controller.selectionDidChange(nil)
         XCTAssertNil(studio.selection)
@@ -802,6 +805,7 @@ final class YapKeyboardStudioHostedTests: XCTestCase {
         field.selected = "loud"
         plain.controller.selectionDidChange(nil)
         XCTAssertNil(plain.session.studio.selection)
+        XCTAssertEqual(plain.session.selectedText, "loud", "typing session tracks selected word for replacement suggestions")
     }
 
     // MARK: - Gestures
@@ -2808,37 +2812,142 @@ final class YapKeyboardStudioHostedTests: XCTestCase {
         XCTAssertLessThan(try left(at: 2, live: true), usual)
     }
 
-    // MARK: - Build 15: The Learning Indicator
+    // MARK: - Private Mode
 
-    func testTheLearningIndicatorSaysWhatItIsAndCanBeHidden() throws {
-        XCTAssertNotNil(UIImage(systemName: YapLearningLampView.symbolName))
-        let host = showKeyboard { $0.customization.fields.showsLearningLamp = true }
+    func testPrivateModeIsPlainToSeeOnTheDeckAndInReed() throws {
+        for (name, blend) in [("deck", nil), ("reed", 0.5)] as [(String, Double?)] {
+            let host = showKeyboard { $0.customization.fusion.blend = blend }
+            clearTheBar(host)
+            let usual = host.deck.palette, isReed = blend != nil
+            XCTAssertEqual(host.deck.isShowingReed, isReed)
+            XCTAssertEqual(host.session.privacyState, .normal)
+            try save(picture: host, "private-\(name)-off", when: true)
+
+            host.session.togglePrivateMode()
+            host.layOut()
+            XCTAssertTrue(host.session.isPrivateMode)
+            XCTAssertEqual(host.deck.palette.theme, YapKeyboardTheme.privateMode)
+            XCTAssertEqual(host.deck.palette.tray.color, YapKeyboardTheme.privateMode.trayBackdrop, "all of it")
+            XCTAssertNotEqual(host.deck.palette, usual)
+            if isReed {
+                let layout = try XCTUnwrap(host.session.reed.layout), strip = try XCTUnwrap(host.deck.reedView)
+                let key = host.session.reed.privateFrame
+                XCTAssertEqual(key.width, YapPrivateModeKey.width(for: .privateMode))
+                XCTAssertEqual(key.minX, layout.lampFrame.maxX)
+                XCTAssertEqual(layout.candidateFrames[0].minX, key.maxX)
+                XCTAssertLessThanOrEqual(layout.candidateFrames[2].maxX, host.session.reed.micFrame.minX + 0.5)
+                XCTAssertFalse(strip.claims(CGPoint(x: key.midX, y: key.midY)), "the tap is the key's")
+                XCTAssertTrue(strip.claims(CGPoint(x: layout.candidateFrames[0].midX, y: key.midY)))
+            } else {
+                let space = try XCTUnwrap(host.deck.accessibilityElements?.compactMap { $0 as? UIAccessibilityElement }
+                    .first { $0.accessibilityLabel == "Space" })
+                XCTAssertEqual(space.accessibilityValue, "Private Mode")
+            }
+            clearTheBar(host)
+            try save(picture: host, "private-\(name)-on", when: true)
+            host.viewModel.phase = .listening(hold: false)
+            host.viewModel.liveText = "nothing of this is kept"
+            pump(0.05)
+            try save(picture: host, "private-\(name)-dictating", when: true)
+            clearTheBar(host)
+
+            // It stays as it is in a password's field, where the key says that something stricter holds.
+            moveTo(host) { $0.isSecureTextEntry = true }
+            XCTAssertEqual(host.session.privacyState, .sensitiveField)
+            host.session.togglePrivateMode()
+            XCTAssertTrue(host.session.isPrivateMode, "there is nothing to tap")
+            try save(picture: host, "private-\(name)-password", when: true)
+            moveTo(host) { _ in }
+            host.session.togglePrivateMode()
+            host.layOut()
+            XCTAssertEqual(host.deck.palette, usual, "as it was")
+        }
+    }
+
+    func testPrivateModeOutlastsTheKeyboardButNotTenMinutes() throws {
+        let first = showKeyboard()
+        first.session.togglePrivateMode()
+        first.controller.viewWillDisappear(false)
+        let mode = YapKeyboardPrivateModeStore(store: store)
+        XCTAssertTrue(mode.isEnabled, "putting it away does not turn it off")
+        let next = Host(store: store)
+        next.controller.viewWillAppear(false)
+        next.layOut()
+        XCTAssertTrue(next.session.isPrivateMode, "and another app's keyboard has it")
+        XCTAssertEqual(next.deck.palette.theme, YapKeyboardTheme.privateMode)
+        next.controller.viewWillDisappear(false)
+        mode.setEnabled(true, now: Date(timeIntervalSinceNow: 1))
+        mode.keyboardDismissed(now: Date(timeIntervalSinceNow: -601))
+        next.controller.viewWillAppear(false)
+        next.layOut()
+        XCTAssertFalse(next.session.isPrivateMode)
+        XCTAssertNotEqual(next.deck.palette.theme, YapKeyboardTheme.privateMode)
+        XCTAssertTrue(next.session.recentWriting.isLearningEnabled || next.session.isPrivacyLocked)
+    }
+
+    func testNeitherWordsNorWearNorWhereReedsTapsLandAreKeptInPrivateMode() throws {
+        let host = showKeyboard { $0.customization.craft.patinaEnabled = true }
+        host.session.drawers.hasStorage = true
+        wait("the lock is known") { !host.session.isPrivacyLocked }
+        host.session.togglePrivateMode()
+        XCTAssertEqual(host.session.studio.profile?.learning, .paused)
+        XCTAssertEqual(host.session.studio.learningHeading, "Learning Paused · Private Mode")
+        XCTAssertFalse(host.session.sentenceEngine.isLearningEnabled)
+        try tap(host.deck, typing: "zorb zorb zorb ")
+        host.controller.viewWillDisappear(false)
+        pump(0.3)
+        XCTAssertEqual(host.session.recentWriting.counts.unigrams, 0)
+        XCTAssertFalse(host.session.learning.journal.hasPending)
+        XCTAssertEqual(store.loadKeycapWear(), YapKeycapWear())
+
+        host.controller.viewWillAppear(false)
+        // As it appears it is told that there is no Full Access.
+        host.session.drawers.hasStorage = true
+        wait("the lock is known") { !host.session.isPrivacyLocked }
+        host.session.togglePrivateMode()
+        try tap(host.deck, typing: "zorb zorb zorb ")
+        host.controller.viewWillDisappear(false)
+        wait("the keys are worn") { self.store.loadKeycapWear() != YapKeycapWear() }
+        host.controller.viewWillAppear(false)
+        wait("and the words are there still") { host.session.recentWriting.frequentWords(limit: 5) == ["zorb"] }
+
+        field = TextField()
+        let reed = showKeyboard { $0.customization.fusion.blend = 0.5 }
+        wait("the lock is known") { !reed.session.isPrivacyLocked }
+        func word() throws {
+            let letters = try XCTUnwrap(reed.session.reed.layout).letterFrames
+            for letter in "the".unicodeScalars {
+                let frame = letters[Int(letter.value) - 97]
+                drag(reed.deck, through: [CGPoint(x: frame.midX + 2, y: frame.midY)])
+            }
+            let strip = try XCTUnwrap(reed.session.reed.layout).stripFrame
+            flick(reed.deck, from: CGPoint(x: strip.midX, y: strip.midY), dx: 120)
+        }
+        reed.session.togglePrivateMode()
+        for _ in 0..<3 { try word() }
+        XCTAssertFalse(field.text.isEmpty, "the taps are read all the same")
+        XCTAssertTrue(reed.session.reed.touchModel.isNeutral)
+        reed.session.togglePrivateMode()
+        for _ in 0..<3 { try word() }
+        XCTAssertFalse(reed.session.reed.touchModel.isNeutral)
+    }
+
+    func testAWordHeldOnTheBarIsForgotten() throws {
+        let host = showKeyboard()
         clearTheBar(host)
-        let studio = host.session.studio
-        try save(picture: host, "b15-indicator-on", when: true)
-        XCTAssertEqual(studio.learningHeading, "Learning On · Writing")
-        moveTo(host) { $0.returnKeyType = .send }
-        XCTAssertEqual(studio.learningHeading, "Learning On · Chat")
-        studio.toggle(.fieldProfile)
-        try save(picture: host, "b15-indicator-panel", when: true)
-        studio.toggleLearning()
-        XCTAssertEqual(studio.learningHeading, "Learning Paused · Chat")
-        XCTAssertFalse(host.session.sentenceEngine.isLearningEnabled, "no sentence is learned here either")
-        studio.panel = nil
-        try save(picture: host, "b15-indicator-paused", when: true)
-        moveTo(host) { $0.isSecureTextEntry = true }
-        XCTAssertEqual(studio.learningHeading, "Learning Off · Private field")
-        try save(picture: host, "b15-indicator-off", when: true)
-
-        moveTo(host) { _ in }
-        studio.toggle(.fieldProfile)
-        studio.hideLearningIndicator()
-        XCTAssertNil(studio.panel)
-        XCTAssertFalse(host.session.settings.customization.fields.showsLearningLamp, "at once")
-        wait("and for good") { !self.store.loadKeyboardPreferences().customization.fields.showsLearningLamp }
-        pump(0.2)
-        XCTAssertFalse(host.session.settings.customization.fields.showsLearningLamp)
-        XCTAssertEqual(studio.profile?.learning, .active, "only the indicator went")
+        wait("the lock is known") { !host.session.isPrivacyLocked }
+        try tap(host.deck, typing: "zorblatt zorblatt zorblatt zorb")
+        wait("it is offered") { host.session.quickType.slots.contains { $0?.text == "zorblatt" } }
+        let word = try XCTUnwrap(host.session.quickType.slots.compactMap { $0 }.first { $0.text == "zorblatt" })
+        XCTAssertTrue(host.session.canForget(word))
+        XCTAssertFalse(host.session.canForget(YapQuickTypeCandidate(text: "hello", kind: .completion)), "nobody taught it that")
+        host.session.togglePrivateMode()
+        XCTAssertFalse(host.session.canForget(word), "it says nothing of what is known")
+        host.session.togglePrivateMode()
+        host.session.forget(word)
+        wait("it is gone") { !host.session.recentWriting.knows("zorblatt") }
+        wait("from the bar too") { !host.session.quickType.slots.contains { $0?.text == "zorblatt" } }
+        wait("and it says so") { host.viewModel.note == "Forgot “zorblatt”" }
     }
 
     // MARK: - Build 16: Hold-Space Lens and Drag Animations

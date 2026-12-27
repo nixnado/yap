@@ -5,6 +5,7 @@ import UIKit
 import UniformTypeIdentifiers
 import WidgetKit
 import YapCore
+import YapMesh
 import YapSearch
 import YapTelemetry
 
@@ -15,7 +16,7 @@ import YapTelemetry
 enum YapTab: Int, Hashable, CaseIterable {
     case meetings = 0
     case ambient = 1
-    /// Only for somebody with a Yapper ID (`YapChatsModel.isTabShown`).
+    /// Makima, and the people of somebody with a Yapper ID (`YapChatsModel.hasIdentity`).
     case chats = 5
     case vibes = 4
     case settings = 3
@@ -31,6 +32,10 @@ enum YapMeetingsSegment: String, Hashable, CaseIterable {
 enum YapMeetingsRoute: Hashable {
     /// The workspace of the meeting being recorded.
     case live
+    /// The meeting with contacts that goes on (`YapTableView`).
+    case together
+    /// One of those that are over, by its id.
+    case togetherRecord(UUID)
     /// One meeting, by its id in the library.
     case meeting(String)
     /// The wall of notes, opened from Dictation or by `yap://notes`.
@@ -39,17 +44,21 @@ enum YapMeetingsRoute: Hashable {
     case note(UUID)
     /// One meeting, open at one line of its transcript.
     case meetingTurn(String, UUID)
-    /// People & Voices.
+    /// Contacts: the user's own card, the people whose card they have, and the way to the voices.
     case people
+    /// People & Voices: everybody Yap has heard, Quick Sort, Sync History and Remember Voices.
+    case voices
     /// One person, by their id there.
     case person(String)
+    /// One contact, by their Yapper ID.
+    case contact(String)
     case syncHistory
 
     /// A page of Dictation's, and not of the meetings.
     var isNotes: Bool {
         switch self {
         case .notes, .note: return true
-        case .live, .meeting, .meetingTurn, .people, .person, .syncHistory: return false
+        case .live, .together, .togetherRecord, .meeting, .meetingTurn, .people, .voices, .person, .contact, .syncHistory: return false
         }
     }
 }
@@ -70,10 +79,14 @@ enum YapSettingsRoute: String, Hashable, CaseIterable {
     case keyboardSandbox = "keyboard-sandbox"
     /// The keyboard's themes. Reached through `keyboard`.
     case keyboardThemes = "keyboard-themes"
+    /// Saved stickers & iOS sticker importer for Yap Keyboard. Reached through `keyboard`.
+    case keyboardStickers = "keyboard-stickers"
     /// Silent & Fast Typing. Reached through `keyboard`.
     case silentTyping = "silent-typing"
     case vibes
     case macSync = "mac-sync"
+    /// alo and alo Ink: installing them, and pairing a watch with the Mac.
+    case pebble
     case compute
     case models
     case shortcuts
@@ -85,11 +98,14 @@ enum YapSettingsRoute: String, Hashable, CaseIterable {
     case camera
     /// My Yapper ID, contacts and teams.
     case yapperID = "yapper-id"
+    /// The user's Pebble with `alo os`.
+    case watch
 
     /// The pages on the way to this one, ending with it.
     var path: [YapSettingsRoute] {
         switch self {
         case .keyboardSandbox, .keyboardThemes: return [.keyboard, self]
+        case .keyboardStickers: return [.keyboard, self]
         case .silentTyping: return [.keyboard, self]
         case .privacyLock: return [.privacy, self]
         default: return [self]
@@ -103,8 +119,10 @@ enum YapSettingsRoute: String, Hashable, CaseIterable {
         case "dictate": self = .dictation
         case "sandbox", "keyboard_sandbox": self = .keyboardSandbox
         case "themes", "keyboard_themes", "keyboard-theme": self = .keyboardThemes
+        case "stickers", "keyboard_stickers", "import-stickers": self = .keyboardStickers
         case "silent", "silent_typing", "shorthand": self = .silentTyping
         case "sync", "macsync", "mac_sync": self = .macSync
+        case "watch": self = .pebble
         case "speech-models", "storage": self = .models
         case "widgets", "controls", "action-button": self = .shortcuts
         case "sound-effects", "sound-pack": self = .sounds
@@ -163,6 +181,8 @@ final class YapAppModel: ObservableObject {
     @Published var settingsPath: [YapSettingsRoute] = []
     /// A QR code of `yap server pair` was opened: Compute & Streaming shows what it says.
     @Published var serverPairing: YapServerPairingLink?
+    /// `yap://pebble/pair` was opened, and the user is to be asked.
+    @Published var asksToPairPebble = false
     @Published var history: [YapDictationItem] = []
     @Published var turns: [YapTranscriptTurn] = []
     @Published var meetings: [YapMeetingSession] = []
@@ -303,13 +323,24 @@ final class YapAppModel: ObservableObject {
     })
     private var flipObservation: AnyCancellable?
     /// Ambient Listening is on and nothing is being heard: iOS took the microphone, the iPhone
-    /// lies face down, or somebody nearby is in Ghost Mode. A meeting is never paused by the second.
+    /// lies face down, the user's watch says that they are not here, or somebody nearby is in Ghost
+    /// Mode. A meeting is never paused by the second and the third.
     var isAmbientPaused: Bool {
-        speechService.isAmbientCapturePaused || isGhostPaused || (isAmbientFlipPaused && activeMeeting == nil)
+        isAmbientHeldHere || (watchHold != nil && activeMeeting == nil)
     }
+    /// For a reason that has nothing to do with where the user's watch is.
+    var isAmbientHeldHere: Bool { speechService.isAmbientCapturePaused || isGhostPaused || (isAmbientFlipPaused && activeMeeting == nil) }
+    /// Why the user's watch has Ambient Listening paused, if it does (`YapWatchService`).
+    @Published private(set) var watchHold: YapRecordingPauseReason?
+    /// The user's Pebble. Bluetooth is not touched before one was paired.
+    private(set) lazy var watch = YapWatchService(app: self)
     /// Somebody nearby is in Ghost Mode, and neither Ambient Listening nor a meeting records.
     /// Only for the screen: what is saved and sent says "paused", as for the Pause button.
     @Published private(set) var isGhostPaused = false
+    /// The camera is up, and whether its clips are to have sound. A clip, and the reel of the camera, are held to
+    /// Ghost Mode as Ambient Listening is.
+    @Published var isCameraUp = false
+    @Published var cameraWantsSound = false
     /// Nothing said is taken into the meeting, whoever paused it.
     var isMeetingHeld: Bool { isMeetingPaused || isGhostPaused }
     private(set) lazy var ghost = YapGhostService(
@@ -338,8 +369,8 @@ final class YapAppModel: ObservableObject {
     // Widgets
     /// The place a widget's link asked for, until the tab that shows it has taken it.
     @Published var widgetDestination: YapWidgetLink.Destination? = nil
-    /// The place on the tape a line of an answer leads to, until the page that shows it has taken it.
-    @Published var tapeDestination: YapTapeCitation? = nil
+    /// The place in a meeting a card of Makima's leads to, until the page that shows it has taken it.
+    @Published var tapeDestination: YapMakimaSource? = nil
     /// The place in a meeting a link asked for, until that meeting's page has taken it.
     @Published var linkedPlace: YapSpotlightLink.Destination? = nil
     /// The row of the Ambient timeline a link asked for, until the tab has taken it.
@@ -393,6 +424,11 @@ final class YapAppModel: ObservableObject {
     private let moodAnalyzer = YapMoodAnalyzer()
     /// Remembers when each Ambient Alert rule last fired.
     private var alertEngine = YapAmbientAlertEngine()
+    /// Mention Alerts on the live window, and what switches them on and off.
+    private var liveMentions: YapLivePerceptionBus.Subscription?
+    /// Ambient Events on the live window.
+    private var liveEvents: YapLivePerceptionBus.Subscription?
+    private var liveMentionObservation: AnyCancellable?
 
     /// The dictation, or the meeting, being recorded began with a sound, so it ends with one.
     private var dictationStartWasHeard = false
@@ -418,6 +454,8 @@ final class YapAppModel: ObservableObject {
         var endedAt: Date?
         /// Started in Yap, which was then left for another app: Yap Keyboard can finish it there.
         var isHandedToKeyboard = false
+        /// Taken in the keyboard's Private Mode: its words go to the keyboard and nowhere else.
+        var isPrivateMode = false
 
         /// `text` as it is typed, copied or sent. History keeps it as it was said.
         func textForDelivery(_ text: String) -> String {
@@ -462,6 +500,10 @@ final class YapAppModel: ObservableObject {
         var visualRevision: Int
     }
 
+    /// The names and terms the user types on Yap Keyboard. In memory only.
+    private var keyboardHints: [String] = []
+    /// Goes up with each time they are asked for, so that an older answer is dropped.
+    private var keyboardHintsRequest = 0
     private var context: DictationContext?
     /// The dictation whose text is still going through the pipeline, and the work doing it.
     private var finishing: FinishingDictation?
@@ -549,8 +591,18 @@ final class YapAppModel: ObservableObject {
     let yapperLock: YapYapperLock
     /// Keeps it the same on the paired Macs.
     let yapperSync: YapperAutoSync
+    /// The setup of a Yapper ID is open: one sheet, whichever page asked for it.
+    @Published var isSettingUpYapperID = false
+    /// What the setup asked for on its way out, done once its sheet is gone.
+    var afterYapperSetup: (() -> Void)?
+    /// Holds the people of People & Voices to what the contact book says of them.
+    var yapperLinks: AnyCancellable?
     /// Chats with devices nearby. Opens nothing before somebody comes to the tab, or has left Nearby on.
     private(set) lazy var chats = YapChatsModel(app: self)
+    /// Spaces, their Dimensions and the table. Nothing is looked for before somebody opens them.
+    private(set) lazy var spaces = YapSpacesModel(app: self)
+    /// This iPhone takes down what its owner says at a table.
+    @Published var isAtTable = false
     /// The meetings a title is being worked out for.
     @Published private(set) var namingMeetingIDs: Set<UUID> = []
     /// Meetings Yap has tried to name by itself since it was opened. Once each.
@@ -677,6 +729,15 @@ final class YapAppModel: ObservableObject {
             .sink { [weak self] mode in
                 self?.meetingStem.setMode(mode)
             }
+        // The microphone is only read live while there is a word to listen for and a notification to show.
+        liveMentionObservation = $settings.map(\.ambientAlerts.watchesMentions)
+            .combineLatest(notifier.$permission.map { $0 == .allowed })
+            .map { $0 && $1 }
+            .removeDuplicates()
+            .sink { [weak self] isWanted in
+                self?.setLiveMentions(isWanted)
+            }
+        notes.onForgotten = { [weak self] in self?.chats.makima.forget(item: $0) }
         notes.onDictationLost = { [weak self] in
             self?.cancelNoteDictation()
         }
@@ -702,6 +763,7 @@ final class YapAppModel: ObservableObject {
         speechService.onInterruptionEnded = { [weak self] systemAllowsResume in
             self?.microphoneCameBack(systemAllowsResume: systemAllowsResume) ?? systemAllowsResume
         }
+        sync.finishingMeetingID = { [weak self] in self?.finishingMeeting?.id }
         sync.isAutoSyncEnabled = { [weak self] in
             self?.settings.autoSyncEnabled ?? true
         }
@@ -768,6 +830,8 @@ final class YapAppModel: ObservableObject {
         setupLiveActivity()
         setupFlipToPause()
         setupGhostMode()
+        // The user's watch, if there is one.
+        _ = watch
         setupRemoteMacSessions()
         refreshKeyboardSetup()
         refreshSpeechVocabulary()
@@ -776,6 +840,8 @@ final class YapAppModel: ObservableObject {
         publishMeetingActivity(false)
         publishAmbientActivity(false)
         notifier.activate()
+        YapAmbientEventService.shared.attach(to: self)
+        YapAmbientEventService.shared.onLiveWordsWanted = { [weak self] in self?.readLiveForEvents($0) }
         vibes.attach(to: self)
         YapVisualCaptureService.shared.attach(to: self)
         YapDeckMeter.shared.attach(to: self)
@@ -796,7 +862,6 @@ final class YapAppModel: ObservableObject {
         search.attach(to: self)
         library.attach(to: self)
         YapShelfTaggerService.shared.attach(to: self)
-        YapAskTheTapeService.shared.attach(to: self)
         YapHeadphoneMotionService.shared.attach(to: self)
         // After the library, whose meetings it goes by.
         YapSpotlightService.shared.attach(to: self)
@@ -886,8 +951,10 @@ final class YapAppModel: ObservableObject {
         reloadFromStore()
         // Yap may have been suspended while its keyboard wrote in them.
         notes.refresh()
+        exchangeWordsWithKeyboard()
         reviveMicrophoneIfLost()
         ghost.refresh()
+        watch.appCameForward()
         sync.requestAutoSync(after: 0.4)
         // What the paired Macs are doing right now: their card, and their Live Activity.
         followRemoteMacSessions()
@@ -1059,9 +1126,39 @@ final class YapAppModel: ObservableObject {
 
     /// Hands Apple's recognizers the words the user taught Yap, as hints.
     private func refreshSpeechVocabulary() {
+        let keepsHintsOut = context?.isPrivateMode == true || isPrivacyLockOnOrUnknown
         YapSpeechVocabulary.shared.set(
-            settings.activeVocabulary.map(\.replacement) + learnedCorrections.map(\.intended)
+            settings.activeVocabulary.map(\.replacement) + learnedCorrections.map(\.intended),
+            typed: keepsHintsOut ? [] : keyboardHints
         )
+    }
+
+    /// What Yap and Yap Keyboard know of the user's names and terms, each to the other: the ones Yap has
+    /// heard can be typed and swiped, and the ones the user types help the recognizers here. All of it
+    /// on this iPhone: the hints are in no sync and are handed to no Mac.
+    ///
+    /// Nothing goes either way under Privacy Lock, and no hints come in the keyboard's Private Mode.
+    private func exchangeWordsWithKeyboard() {
+        guard !isPrivacyLockOnOrUnknown else {
+            keyboardHintsRequest += 1
+            keyboardHints = []
+            return refreshSpeechVocabulary()
+        }
+        keyboardHintsRequest += 1
+        let request = keyboardHintsRequest, store = store
+        // The switch the user has for the keyboard drawing on what Yap has heard.
+        let isOptedIn = keyboardPreferences.useAmbientContextForPredictions
+        let names = people.isLocked ? [] : people.contents.people.map(\.name)
+        Task.detached(priority: .utility) {
+            store.shareVocabularyWithKeyboard(people: names, isOptedIn: isOptedIn)
+            let hints = store.keyboardDictationHints()
+            await MainActor.run { [weak self] in
+                // Privacy Lock may have come on meanwhile.
+                guard let self, self.keyboardHintsRequest == request, !self.isPrivacyLockOnOrUnknown else { return }
+                self.keyboardHints = hints
+                self.refreshSpeechVocabulary()
+            }
+        }
     }
 
     /// Tells the Yap Dictate control whether an Action Button dictation is running, and
@@ -1331,11 +1428,13 @@ final class YapAppModel: ObservableObject {
     // `yap://vibes`, `yap://history`, `yap://ambient` and `yap://compute`, which name a
     // place in Yap (`YapWidgetLink.destination(for:)`). And `yap://notes`, the wall of notes.
     // `yap://id/…`, the same card as `https://yap.raj.how/id#…`, and a `.yapper` file are somebody's
-    // Yapper ID (`openYapperID`).
+    // Yapper ID (`openYapperID`). `alo://` in place of `yap://` is the same link (`YapWidgetLink.canonical`).
+    // `yap://pebble/pair` comes from alo's settings in the Pebble app, and leads to Settings → Pebble.
     // `yap://pair-server?…` is the QR code of `yap server pair`: it fills in Add Linux Server.
     // From Spotlight: `yap://meeting/<uuid>?t=<seconds>`, and `yap://moment/<uuid>`.
 
     func handleIncomingURL(_ url: URL) {
+        let url = YapWidgetLink.canonical(url)
         if openYapperID(url) { return }
         guard url.scheme?.lowercased() == "yap" else { return }
         let host = url.host?.lowercased() ?? ""
@@ -1408,6 +1507,11 @@ final class YapAppModel: ObservableObject {
             guard let link = YapServerPairingLink(url) else { break }
             openSettings(.compute)
             serverPairing = link
+        case YapPebbleSetup.linkHost:
+            // Anybody can make this link. It has nothing in it that is used, and nothing is paired
+            // before the user says so.
+            openSettings(.pebble)
+            asksToPairPebble = YapPebbleSetup.isPairLink(url)
         case "camera":
             YapVisualCaptureService.shared.openCamera(from: .link)
         case YapLipReadLink.host:
@@ -1494,18 +1598,6 @@ final class YapAppModel: ObservableObject {
         selectedTab = .meetings
         meetingsSegment = segment
         meetingsNavigation.show(route)
-    }
-
-    /// Goes to the moment a line of an answer comes from: the meeting's page, which plays it from
-    /// there when its audio was kept, or the moment in its day. Ambient Listening keeps no audio.
-    func openTape(at citation: YapTapeCitation) {
-        guard !settings.privacyLockEnabled, store.isPrivacyLockConfirmedOff() else { return }
-        isShowingCatchUpSheet = false
-        tapeDestination = citation
-        switch citation.kind {
-        case .meeting: showMeetingsTab(.meetings, route: .meeting(citation.documentID))
-        case .moment: showAmbientTab()
-        }
     }
 
     /// The wall of notes, over Dictation, whatever was open on the tab.
@@ -1638,12 +1730,16 @@ final class YapAppModel: ObservableObject {
         autoStops: Bool = true,
         startedAt: Date? = nil,
         touchDownUptime: TimeInterval? = nil,
+        isPrivateMode: Bool = false,
         note: YapNoteDictation? = nil,
         keyboardNote: YapNoteSpeech? = nil,
         onMurmur: (@MainActor (String?) -> Void)? = nil
     ) {
         // Wherever this one was begun, the one before it cannot be had back any more.
         forgetCancelledDictation()
+        // Whoever asked for it may not have said so.
+        let isPrivateMode = source == .keyboard
+            && store.isPrivateKeyboardDictation(requestId: requestId, isMarked: isPrivateMode)
         // What is said into a note is in that note and nowhere else.
         let isForNote = note != nil || keyboardNote != nil
         if isDictating {
@@ -1673,8 +1769,11 @@ final class YapAppModel: ObservableObject {
             isIsland: isIsland,
             note: note,
             keyboardNote: keyboardNote,
-            onMurmur: onMurmur
+            onMurmur: onMurmur,
+            isPrivateMode: isPrivateMode
         )
+        // What the user types is no help to a private dictation.
+        if !keyboardHints.isEmpty { refreshSpeechVocabulary() }
         finishCountdown = nil
         dictationStartWasHeard = false
         isDictating = true
@@ -1694,7 +1793,7 @@ final class YapAppModel: ObservableObject {
         // none of that is waited for when they stop. Not while a paired Mac is taking the
         // dictation as a stream and "Skip Eager iPhone Model Load" is on: the Mac cleans
         // it up, and these are loaded only if it lets go.
-        if isForNote || onMurmur != nil {
+        if isForNote || onMurmur != nil || isPrivateMode {
             // Never on a Mac: this iPhone will be the one to clean it up.
             YapNeuralPipeline.prewarmForDictation(settings: settings)
         } else if sync.skipsEagerLocalModelLoad {
@@ -1745,8 +1844,8 @@ final class YapAppModel: ObservableObject {
             livePartials: !isIsland,
             // What is said into a note stays on this iPhone, whatever Settings → Compute says.
             // Audio that was on its way to a Mac would still get there after Privacy Lock came on.
-            // Nor does a Murmur leave it.
-            usesPairedMac: !isForNote && onMurmur == nil,
+            // Nor does a Murmur leave it, or anything said in the keyboard's Private Mode.
+            usesPairedMac: !isForNote && onMurmur == nil && !isPrivateMode,
             touchDownUptime: touchDownUptime,
             onCaptureStarted: { [weak self] in
                 guard let self else { return }
@@ -2088,7 +2187,12 @@ final class YapAppModel: ObservableObject {
             return
         }
 
-        if !context.isSandbox {
+        // Decided once, right before anything is kept: the keyboard may have gone private since it was
+        // begun.
+        let isPrivate = context.source == .keyboard
+            && store.isPrivateKeyboardDictation(requestId: context.requestId, isMarked: context.isPrivateMode)
+
+        if !context.isSandbox, !isPrivate {
             currentRawText = rawText
             currentFormattedText = formatted
         }
@@ -2101,14 +2205,18 @@ final class YapAppModel: ObservableObject {
             source: context.source,
             processedBy: processedBy ?? YapProcessedBy.onDevice(engine: usedEngine)
         )
-        store.appendDictation(item)
+        if !isPrivate {
+            store.appendDictation(item)
+        }
         // "Tomorrow" is another day by now if midnight came in between. Only where the text
         // goes: what was stored just now is what was said.
         let delivered = context.textForDelivery(formatted)
         var outgoing = item
         outgoing.formattedText = delivered
-        history = store.loadHistory()
-        YapWidgetReloader.shared.note(.dictationsChanged)
+        if !isPrivate {
+            history = store.loadHistory()
+            YapWidgetReloader.shared.note(.dictationsChanged)
+        }
 
         if let requestId = context.requestId, keyboardIsWaiting {
             keyboardSession = YapKeyboardSessionState(
@@ -2121,6 +2229,13 @@ final class YapAppModel: ObservableObject {
             store.saveKeyboardSession(keyboardSession)
             endFinishing()
             extendVoiceBridge()
+        }
+
+        // The keyboard has it. No clipboard, no Mac, and nothing here that shows it.
+        if isPrivate {
+            context.onSandboxResult?(delivered)
+            YapHaptics.success()
+            return
         }
 
         switch context.source {
@@ -2854,8 +2969,20 @@ final class YapAppModel: ObservableObject {
         return .listening(hold: activeTrigger == .hold)
     }
 
-    func sandboxStart(trigger: YapDictationTrigger, onResult: @escaping (String) -> Void) {
-        startDictation(source: .keyboard, trigger: trigger, isSandbox: true, onSandboxResult: onResult)
+    func sandboxStart(trigger: YapDictationTrigger, isPrivateMode: Bool = false, onResult: @escaping (String) -> Void) {
+        startDictation(
+            source: .keyboard, trigger: trigger, isSandbox: true, onSandboxResult: onResult, isPrivateMode: isPrivateMode
+        )
+    }
+
+    /// The keyboard says that the dictation being taken is a private one. It is from here on, and what
+    /// a Mac has of it that Mac drops.
+    private func adoptPrivateMode(of command: YapKeyboardCommand) {
+        guard command.isPrivateMode == true, isDictating, let requestId = command.requestId,
+              context?.requestId == requestId, context?.isPrivateMode == false else { return }
+        context?.isPrivateMode = true
+        speechService.keepDictationOnThisIPhone()
+        yapLog(.app, "dictation.private", ["request": requestId])
     }
 
     // MARK: - Notes
@@ -3097,7 +3224,7 @@ final class YapAppModel: ObservableObject {
                 self.bridgeWarmUntil = nil
                 self.bridgeStartedAt = nil
                 self.store.clearBridgeStatus()
-                let message = "Yap needs microphone access to dictate from the keyboard."
+                let message = "alo needs microphone access to dictate from the keyboard."
                 self.dictationStatusBanner = message
                 self.voiceBridgeMessage = message
                 yapLog(.app, "bridge.start_failed")
@@ -3366,6 +3493,14 @@ final class YapAppModel: ObservableObject {
     @discardableResult
     private func beginMeetingRecording() -> Bool {
         guard activeMeeting == nil else { return false }
+        // Whoever is in a meeting with contacts was told that only words are taken down. This would take their voices.
+        // Nor while they are being let into one.
+        if let obstacle = spaces.recordingObstacle {
+            ambientStatusMessage = obstacle
+            publishMeetingActivity(false, forcesReload: true)
+            YapHaptics.warning()
+            return false
+        }
         let start = YapMicrophoneOwnership.meetingStart(
             isDictating: isDictating || islandStart.isStarting,
             isSavingMeeting: finishingMeeting != nil
@@ -3381,6 +3516,8 @@ final class YapAppModel: ObservableObject {
             YapHaptics.warning()
             return false
         }
+        // Nobody can let them in any more once this records. They can still join afterwards.
+        if spaces.table.session.phase == .unheard { spaces.table.session.leave() }
         yapLog(.app, "meeting.toggle", ["on": true])
         let now = Date()
         let meeting = YapMeetingSession(
@@ -3644,20 +3781,28 @@ final class YapAppModel: ObservableObject {
     /// Calls one speaker of a meeting recorded here something else: "Speaker 1" becomes
     /// "Raj" in every turn of theirs, at once and for good. In a meeting still being
     /// recorded, what they say from here on is under the new name too.
-    func renameSpeaker(inMeetingID id: String, from old: String, to new: String) {
-        guard let name = YapSpeakerLabel.cleaned(new),
-              let uuid = YapMeetingLibrary.sessionID(fromLocalID: id) else { return }
-        speakerSessions[uuid]?.rename(from: old, to: name)
+    func renameSpeaker(inMeetingID id: String, from old: String, to new: String) -> Bool {
+        guard !isPrivacyLockOnOrUnknown, !people.isLocked, let name = YapSpeakerLabel.cleaned(new),
+              let uuid = YapMeetingLibrary.sessionID(fromLocalID: id) else { return false }
         let changed = store.renameSpeaker(inMeetingID: id, from: old, to: name)
         yapLog(.app, "meeting.speaker_renamed", ["turns": changed])
-        guard changed > 0 else { return }
-        if activeMeeting?.id != uuid { people.noteNamed(meeting: uuid, from: old, to: name) }
+        guard changed > 0, !isPrivacyLockOnOrUnknown else { return false }
+        speakerSessions[uuid]?.rename(from: old, to: name)
+        if activeMeeting?.id != uuid {
+            // After a merge the destination also has turns. Learn only from the speaker just selected.
+            let key = YapSpeakerPalette.normalized(old)
+            let ids = Set(turns.lazy.filter {
+                $0.sessionId == uuid && $0.origin != .mac && YapSpeakerPalette.normalized($0.speaker) == key
+            }.map(\.id))
+            people.noteNamed(meeting: uuid, from: old, to: name, turnIDs: ids)
+        }
         turns = store.loadTurns()
         recapEngine.clearCache()
         refreshCatchUp()
         YapWidgetReloader.shared.note(.turnPersisted)
         YapHaptics.light()
         sync.requestAutoSync(after: 6)
+        return true
     }
 
     // MARK: - A Meeting's Cover
@@ -3767,14 +3912,15 @@ final class YapAppModel: ObservableObject {
             self?.sync.settleTime = isWatching ? YapGhostQuarantine.settleTime : 0
             self?.speechService.keepsAmbientAudioForGhost = isWatching
         }
-        ghostObservation = Publishers.CombineLatest(
-            $isAmbientListening.removeDuplicates(), $activeMeeting.map { $0 != nil }.removeDuplicates()
+        ghostObservation = Publishers.CombineLatest3(
+            $isAmbientListening.removeDuplicates(), $activeMeeting.map { $0 != nil }.removeDuplicates(), $isAtTable.removeDuplicates()
         )
-        .map { $0 || $1 }
+        .map { $0 || $1 || $2 }
+        .combineLatest($isCameraUp, $cameraWantsSound) { [$0 || $1, $0 || ($1 && $2)] }
         .removeDuplicates()
         // A turn later, when whatever changed is done changing.
         .receive(on: DispatchQueue.main)
-        .sink { [weak self] in self?.ghost.setCapturing($0) }
+        .sink { [weak self] in self?.ghost.setCapturing($0[0], hearsPeople: $0[1]) }
     }
 
     /// The meeting's clock stands still for Ghost Mode as for the Pause button. Without a line in
@@ -3798,6 +3944,7 @@ final class YapAppModel: ObservableObject {
         if speechService.isAmbientCapturePaused { reasons.insert(.interruption) }
         // "Paused", like the Pause button's: a paired Mac knows no other word for it.
         if isAmbientFlipPaused, activeMeeting == nil { reasons.insert(.user) }
+        if let watchHold, activeMeeting == nil { reasons.insert(watchHold) }
         if isGhostPaused { reasons.insert(.user) }
         let ended = gapRecorder.update(
             isCapturing: activeMeeting != nil || isAmbientListening,
@@ -3815,6 +3962,7 @@ final class YapAppModel: ObservableObject {
     /// Every gap goes, and so does what has gone by of one that still holds: it would
     /// otherwise be written down whole once it is over.
     private func forgetTimelineGaps() {
+        watch.forgetDays()
         store.clearTimelineGaps()
         timelineGaps = []
         gapRecorder.restart(at: Date())
@@ -3971,6 +4119,7 @@ final class YapAppModel: ObservableObject {
         if let uuid = YapMeetingLibrary.sessionID(fromLocalID: id),
            !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             stopNamingMeeting(uuid)
+            sync.requestAutoSync()
         }
     }
 
@@ -4061,6 +4210,7 @@ final class YapAppModel: ObservableObject {
                   YapMeetingTitle.apply(title, to: id, in: &all, replacing: version, isAsked: isAsked) else { return false }
             self.meetings = all
             self.store.saveMeetings(all)
+            self.sync.requestAutoSync()
             YapWidgetReloader.shared.note(.sessionChanged)
             // Where it came from and how long it is. Never the title: it says what was said.
             yapLog(.app, "meeting.auto_title", ["source": source.rawValue, "chars": title.count])
@@ -4128,6 +4278,7 @@ final class YapAppModel: ObservableObject {
             return
         }
         meetingAnnotations = store.setMeetingNotes(id: id, notes)
+        if YapMeetingLibrary.sessionID(fromLocalID: id) != nil { sync.requestAutoSync() }
         meetings = store.loadMeetings()
     }
 
@@ -4148,6 +4299,7 @@ final class YapAppModel: ObservableObject {
         guard isListChanged else { return }
         meetings = all
         store.saveMeetings(all)
+        if active?.id != id { sync.requestAutoSync() }
     }
 
     /// "+ 12:34" in the live workspace: a line in the notes that starts with where the
@@ -4201,6 +4353,7 @@ final class YapAppModel: ObservableObject {
         // Its audio, out of any player that has it open and then off the disk.
         YapMeetingPlaybackGate.shared.unloadAll()
         deleteTurns(turns.filter { $0.sessionId == uuid })
+        YapEditorialLibraryModel.keptMeetings.remove(uuid)
         YapMeetingAudioRecorder.shared.remove(meeting: uuid)
         store.forgetPlaybackPlace(of: uuid)
         // And the cover composed for it, last and at once: by now nothing lists the
@@ -4324,7 +4477,7 @@ final class YapAppModel: ObservableObject {
             onSound: { [weak self] sounds, heardAt in
                 // Heard with nobody talking: nothing for the timeline, but maybe an alert.
                 guard let self, !self.speechService.isQuarantined(heardAt) else { return }
-                self.fireAmbientAlerts(text: "", soundTags: sounds.map(\.tag))
+                self.fireAmbientAlerts(text: "", soundTags: sounds.map(\.tag), saidAt: heardAt)
             }
         )
         if failure == nil, !isAmbientListening, activeMeeting == nil {
@@ -4485,6 +4638,7 @@ final class YapAppModel: ObservableObject {
         // The store keeps a rolling window of the most recent turns.
         store.appendTurn(turn)
         turns = store.loadTurns()
+        YapAmbientEventService.shared.hear(turn, voiceprint: acoustics.voiceprint)
         YapWidgetReloader.shared.note(.turnPersisted)
         // What was detected, never what was said.
         yapLog(.app, "turn.recorded", [
@@ -4493,19 +4647,59 @@ final class YapAppModel: ObservableObject {
             "mood": mood?.mood.rawValue,
             "mood_conf": mood.map { Int(($0.confidence * 100).rounded()) }
         ])
-        fireAmbientAlerts(text: formatted, soundTags: heard)
+        fireAmbientAlerts(text: formatted, soundTags: heard, saidAt: saidAt)
         return turn
     }
 
     /// Posts a notification for each alert rule the turn (or a sound on its own) sets off.
-    private func fireAmbientAlerts(text: String, soundTags: [YapSoundTag]) {
+    private func fireAmbientAlerts(text: String, soundTags: [YapSoundTag], saidAt: Date) {
         guard settings.ambientAlerts.needsNotifications else { return }
+        // What is saved, read again for this one notification: it stays on the Lock Screen for
+        // anybody to read, and `settings` may not know of the lock yet.
         let alerts = alertEngine.alerts(
             text: text,
             soundTags: soundTags,
             settings: settings.ambientAlerts,
-            privacyLockEnabled: settings.privacyLockEnabled
+            privacyLockEnabled: isPrivacyLockOnOrUnknown,
+            saidAt: saidAt
         )
+        for alert in alerts {
+            notifier.post(alert)
+        }
+    }
+
+    private func readLiveForEvents(_ isWanted: Bool) {
+        if let liveEvents { speechService.livePerception.unsubscribe(liveEvents) }
+        // Published on the main thread, by the speech service.
+        liveEvents = !isWanted ? nil : speechService.livePerception.subscribe { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self, self.isAmbientListening || self.activeMeeting != nil, !self.isGhostPaused, !self.isDictating,
+                      !self.speechService.isQuarantined(event.timestamp) else { return }
+                YapAmbientEventService.shared.hearLive(event.settledText, from: event.timestamp, lasting: event.duration)
+            }
+        }
+    }
+
+    private func setLiveMentions(_ isWanted: Bool) {
+        if let liveMentions { speechService.livePerception.unsubscribe(liveMentions) }
+        liveMentions = nil
+        guard isWanted else { return }
+        // Published on the main thread, by the speech service.
+        liveMentions = speechService.livePerception.subscribe { [weak self] event in
+            MainActor.assumeIsolated { self?.fireLiveMentions(in: event) }
+        }
+    }
+
+    /// A watched word that is being said right now. Its turn comes later, and is not told of again.
+    private func fireLiveMentions(in event: YapLiveSpeechWindowEvent) {
+        guard isAmbientListening || activeMeeting != nil, !isGhostPaused, !isDictating,
+              !speechService.isQuarantined(event.timestamp),
+              !settings.ambientAlerts.mentionedWords(in: event.settledText).isEmpty else { return }
+        // As above. Locked, it says that a word was heard, and not which.
+        let isLocked = isPrivacyLockOnOrUnknown
+        // By what is saved, and not known here yet: what is in memory goes at once.
+        if isLocked { speechService.clearLiveWindow() }
+        let alerts = alertEngine.liveAlerts(for: event, settings: settings.ambientAlerts, privacyLockEnabled: isLocked)
         for alert in alerts {
             notifier.post(alert)
         }
@@ -4568,6 +4762,7 @@ final class YapAppModel: ObservableObject {
 
     func clearAmbientTurns() {
         store.clearTurns()
+        YapVisualCaptureService.shared.forgetAllCaptions()
         // The photos, notes and dictations that stay are handed to it again.
         search.forgetEverything()
         forgetAmbientVoices()
@@ -4596,6 +4791,7 @@ final class YapAppModel: ObservableObject {
         gone.forEach { ambientSpeakers.remove(turnID: $0) }
         YapOfflineTranslationService.shared.forget(turns: gone)
         YapShareInboxCoordinator.shared.forget(turns: gone)
+        YapVisualCaptureService.shared.forgetCaptions(ofTurns: Set(gone))
         search.forget(YapSearchForgotten(items: Set(gone.map(\.uuidString))))
         turns = store.loadTurns()
         recapEngine.clearCache()
@@ -4609,6 +4805,7 @@ final class YapAppModel: ObservableObject {
         gone.forEach { ambientSpeakers.remove(turnID: $0) }
         YapOfflineTranslationService.shared.forget(turns: gone)
         YapShareInboxCoordinator.shared.forget(turns: gone)
+        YapVisualCaptureService.shared.forgetCaptions(ofTurns: Set(gone))
         search.forget(YapSearchForgotten(items: Set(gone.map(\.uuidString))))
         turns = store.loadTurns()
         // Ambient Listening keeps no audio. Any that is filed under what is forgotten, and
@@ -4623,6 +4820,7 @@ final class YapAppModel: ObservableObject {
 
     func deleteBookmark(_ bookmark: YapMomentBookmark) {
         store.deleteBookmark(id: bookmark.id)
+        if bookmark.source == .meeting { sync.requestAutoSync() }
         search.forget(YapSearchForgotten(uids: [YapSearchIndexer.uid(bookmark: bookmark.id)]))
         bookmarks = store.loadBookmarks()
         YapWidgetReloader.shared.note(.bookmarksChanged)
@@ -4701,6 +4899,18 @@ final class YapAppModel: ObservableObject {
         return true
     }
 
+    /// Bookmarks a turn because an Ambient Event says so. Once, and not under Privacy Lock.
+    func markTurn(_ id: UUID) {
+        guard !settings.privacyLockEnabled, store.isPrivacyLockConfirmedOff(), let turn = turns.first(where: { $0.id == id }),
+              !bookmarks.contains(where: { abs($0.timestamp.timeIntervalSince(turn.timestamp)) < 1 }) else { return }
+        let meeting = turn.sessionId.flatMap { id in meetings.first { $0.id == id } }
+        store.appendBookmark(YapMomentBookmark(
+            timestamp: turn.timestamp, source: meeting == nil ? .ambient : .meeting, sessionId: meeting?.id,
+            offsetSeconds: meeting.map { max(0, turn.timestamp.timeIntervalSince($0.startedAt)) } ?? 0))
+        bookmarks = store.loadBookmarks()
+        YapWidgetReloader.shared.note(.bookmarksChanged)
+    }
+
     var canMarkMoment: Bool {
         activeMeeting != nil || isAmbientListening
     }
@@ -4723,6 +4933,7 @@ final class YapAppModel: ObservableObject {
             offsetSeconds: offset
         )
         store.appendBookmark(bookmark)
+        sync.requestAutoSync()
         bookmarks = store.loadBookmarks()
         YapWidgetReloader.shared.note(.bookmarksChanged)
         YapHaptics.light()
@@ -4740,23 +4951,6 @@ final class YapAppModel: ObservableObject {
         yapLog(.app, "deck.style", ["style": style.rawValue])
     }
 
-    /// What the camera's controls are drawn as. The camera follows at once, open or not.
-    func setCameraTheme(_ theme: YapCameraThemeID) {
-        guard settings.cameraTheme != theme else { return }
-        // Something else could not be saved, and it may be Privacy Lock: that is not put off.
-        let isUrgent = settingsSaveRetry != nil && !isThemeSavePutOff
-        settings.cameraTheme = theme
-        if isUrgent {
-            saveSettings()
-        } else {
-            // Themes are swiped through. Saving has the whole store read again on the main thread, and
-            // nothing else in Yap goes by the theme: it is done once, when the swiping is over.
-            retrySettingsSave(unless: false, putOffFor: Self.themeSaveWait)
-            isThemeSavePutOff = true
-        }
-        yapLog(.app, "camera.theme", ["theme": theme.rawValue])
-    }
-
     // MARK: - Sound Effects
 
     /// Chooses the sounds Yap makes, and auditions its crisp Press → Release signature cadence
@@ -4772,7 +4966,7 @@ final class YapAppModel: ObservableObject {
             yapLog(.app, "sound.pack", ["pack": pack.rawValue])
         }
         previewSoundSequence(
-            [(.press, .zero), (.release, .milliseconds(185))],
+            [(.press, .zero), (.release, pack.previewGap(after: .press, usually: 185))],
             in: pack,
             onCue: onCue,
             onComplete: onComplete
@@ -5701,6 +5895,8 @@ final class YapAppModel: ObservableObject {
         }
         // My Yapper ID, my contacts and whatever is being handed over.
         setYapperLocked(settings.privacyLockEnabled)
+        // The watch locks and opens with this iPhone.
+        watch.lockChanged()
         // Nor does a transcript stay on its way to a Mac: this iPhone names the meeting.
         if settings.privacyLockEnabled {
             macTitleRequests.values.forEach { $0.cancel() }
@@ -5742,29 +5938,21 @@ final class YapAppModel: ObservableObject {
     /// The store saves nothing while Yap Keyboard is in the middle of saving. What the user
     /// chose here, Privacy Lock above all, is saved a moment later then, and is not replaced
     /// by the stored settings before that (`adoptStoredSettings`).
-    ///
-    /// - Parameter putOffFor: nothing has failed, and the first try is only made after this long.
-    private func retrySettingsSave(unless isSaved: Bool, putOffFor wait: TimeInterval? = nil) {
+    private func retrySettingsSave(unless isSaved: Bool) {
         settingsSaveRetry?.cancel()
         settingsSaveRetry = nil
-        isThemeSavePutOff = false
         guard !isSaved else {
             settingsWereSaved()
             return
         }
-        if wait == nil { yapLog(.app, "settings.save_retry") }
+        yapLog(.app, "settings.save_retry")
         settingsSaveRetry = Task { @MainActor [weak self] in
-            await YapSaveRetry.run(firstWait: wait ?? 0.5) {
+            await YapSaveRetry.run {
                 guard let self else { return true }
                 return self.saveWaitingSettings()
             }
         }
     }
-
-    /// How long a theme waits to be saved after the last one was chosen.
-    private static let themeSaveWait: TimeInterval = 1.5
-    /// All that waits to be saved is a theme.
-    private var isThemeSavePutOff = false
 
     /// Saves what waits to be saved. True once nothing does.
     @discardableResult
@@ -5775,7 +5963,6 @@ final class YapAppModel: ObservableObject {
         guard store.saveSettings(settings, explicitUnlock: self.unlockWaitsToBeSaved) else { return false }
         settingsSaveRetry?.cancel()
         settingsSaveRetry = nil
-        isThemeSavePutOff = false
         settingsWereSaved()
         return true
     }
@@ -5810,12 +5997,17 @@ final class YapAppModel: ObservableObject {
     func resetKeyboardLearning() {
         adoptKeyboardPreferences(keyboardPreferences.resettingDictionary())
         yapLog(.app, "keyboard.dictionary_reset", ["generation": keyboardPreferences.dictionaryResetGeneration])
-        // The sentences and the favourite and recent emoji are in files of the keyboard's, which may not come
+        keyboardHintsRequest += 1
+        keyboardHints = []
+        refreshSpeechVocabulary()
+        // The words, the sentences and the favourite and recent emoji are in files of the keyboard's, which may not come
         // up again for days. It may be writing to them just now, so this can wait a moment, and not
         // on the main thread. A keyboard that has not heard of the reset forgets them too when it
         // is next up.
         let store = store
         Task.detached(priority: .userInitiated) {
+            let areWordsComplete = store.resetTypingIntelligence()
+            yapLog(.app, "keyboard.words_reset", ["complete": areWordsComplete])
             let sentences = store.makeUnloadedSentencePredictionEngine(isLearningEnabled: false)
             let isComplete = sentences.resetAllLearnedData()
             yapLog(.app, "keyboard.sentences_reset", ["complete": isComplete])
@@ -5826,6 +6018,18 @@ final class YapAppModel: ObservableObject {
             let isRecentComplete = (try? YapEmojiRecentsStore(store: store).clear()) != nil
             yapLog(.app, "keyboard.emoji_recents_reset", ["complete": isRecentComplete])
         }
+    }
+
+    /// "Forget Last 15 Minutes": what the keyboard learned since then goes, and nothing else. Returns
+    /// whether it is gone.
+    func forgetRecentTyping() async -> Bool {
+        let store = store
+        let isComplete = await Task.detached(priority: .userInitiated) { store.forgetRecentTyping() }.value
+        yapLog(.app, "keyboard.recent_forgotten", ["complete": isComplete])
+        // A keyboard that is up reads its words again.
+        YapDarwinNotifier.shared.post(.keyboardPreferencesChanged)
+        exchangeWordsWithKeyboard()
+        return isComplete
     }
 
     /// "Reset Keyboard Settings": every keyboard setting back to its default.
@@ -5988,6 +6192,7 @@ final class YapAppModel: ObservableObject {
             "request": command.requestId,
             "age_ms": Int(Date().timeIntervalSince(command.timestamp) * 1000)
         ])
+        adoptPrivateMode(of: command)
         switch command.action {
         case .startDictation:
             forgetCancelledDictation()
@@ -6010,6 +6215,7 @@ final class YapAppModel: ObservableObject {
                 requestId: command.requestId ?? UUID(),
                 trigger: command.trigger ?? .tap,
                 touchDownUptime: command.touchDownUptime,
+                isPrivateMode: command.isPrivateMode == true,
                 keyboardNote: speech
             )
         case .stopDictation:
@@ -6111,20 +6317,25 @@ extension YapAppModel: YapGhostCapture {
     /// Whatever is about to be read, sent or settled waits (`YapGhostGate`).
     func holdWindow() {
         speechService.ambientWindow.set(true)
+        speechService.setLiveWindowHeld(true)
     }
 
     func releaseWindow() {
         speechService.ambientWindow.set(false)
+        speechService.setLiveWindowHeld(false)
     }
 
     /// Takes back what this iPhone recorded from `cutoff` on, whoever said it, and stops. By time
     /// and nothing else: what was said before stays as it is, and so does everybody the user knows.
     func dropWindow(from cutoff: Date) {
         let now = Date()
+        // A table goes on for those who sit at it, and is only more careful whose words it takes.
+        if isAtTable { spaces.somebodyNearbyIsOut(true, since: cutoff) }
         isGhostPaused = true
         // Nothing more comes in, nor out of what came in since.
         let heard = Set(speechService.dropAmbientWindow(from: cutoff))
         YapMeetingAudioRecorder.shared.dropWindow(from: cutoff)
+        YapVisualCaptureService.shared.somebodyNearbyIsOut(since: cutoff)
         holdMeetingClockForGhost(true, at: now)
         noteTimelineGap(at: now)
 
@@ -6136,11 +6347,15 @@ extension YapAppModel: YapGhostCapture {
         for turn in gone {
             if let meeting = turn.sessionId { speakerSessions[meeting]?.remove(turnID: turn.id) }
         }
+        watch.takeBack(since: cutoff)
         // And what is being made of it right now.
         privacyShutter.reset()
         summaryTickets.invalidate()
         liveActivityCatchUp = nil
         notifier.withdraw(since: cutoff)
+        YapAmbientEventService.shared.dropPending()
+        // A caption that was made of one of them as well.
+        YapVisualCaptureService.shared.dropCaptions(madeOf: Set(gone.map(\.id)))
         if !gone.isEmpty { deleteTurns(gone) }
         refreshLiveActivity()
         YapWidgetReloader.shared.note(.sessionChanged)
@@ -6148,10 +6363,92 @@ extension YapAppModel: YapGhostCapture {
 
     func endWindow() {
         let now = Date()
+        if isAtTable { spaces.somebodyNearbyIsOut(false, since: now) }
         speechService.endAmbientWindow()
         isGhostPaused = false
         holdMeetingClockForGhost(false, at: now)
         noteTimelineGap(at: now)
+        refreshLiveActivity()
+        YapWidgetReloader.shared.note(.sessionChanged)
+    }
+}
+
+// MARK: - The User's Watch
+
+extension YapAppModel {
+    /// The watch has Ambient Listening pause here, or no longer. A meeting goes on either way.
+    ///
+    /// - Parameter watchMayListen: the watch may listen in place of this iPhone, whose microphone stays shut.
+    /// - Parameter isHeard: it does, so Ambient Listening is not paused at all.
+    func setWatchHold(_ hold: YapRecordingPauseReason?, watchMayListen: Bool = false, isHeard: Bool = false) {
+        speechService.setAmbientWatchPaused(hold != nil, watchListens: watchMayListen)
+        let hold = isHeard ? nil : hold
+        guard hold != watchHold else { return }
+        watchHold = hold
+        noteTimelineGap()
+        refreshLiveActivity()
+        YapWidgetReloader.shared.note(.sessionChanged)
+    }
+
+    /// Keeps a moment that was marked on the watch, now or while it was out of reach. Returns whether it is kept.
+    func markFromWatch(at date: Date, isLate: Bool) -> Bool {
+        guard !isPrivacyLockOnOrUnknown else { return false }
+        if isAtTable { spaces.table.session.mark(at: date) }
+        if !isLate, abs(date.timeIntervalSinceNow) < 5, canMarkMoment { return markMoment() != nil }
+        // By its own time. There may be nothing said around it: then it stands on its own.
+        store.appendBookmark(YapMomentBookmark(timestamp: date, source: .ambient))
+        bookmarks = store.loadBookmarks()
+        YapWidgetReloader.shared.note(.bookmarksChanged)
+        return true
+    }
+
+    /// What the user said into their watch goes among their dictations, with the time it was said at. It is not put on the
+    /// clipboard: the iPhone may be in somebody else's hands.
+    func keepJot(_ words: String, said: DateInterval) {
+        guard !isPrivacyLockOnOrUnknown else { return }
+        let text = formatter.format(
+            words, config: settings.formatting, vocabulary: settings.activeVocabulary, snippets: settings.activeSnippets,
+            learned: store.loadLearnedCorrections())
+        guard !text.isEmpty else { return }
+        store.appendDictation(YapDictationItem(
+            rawText: words, formattedText: text, createdAt: said.start, durationSeconds: YapDictationDuration.saved(said.duration),
+            engineUsed: settings.speechEngine, source: .watch))
+        history = store.loadHistory()
+        YapWidgetReloader.shared.note(.dictationsChanged)
+        sync.requestAutoSync()
+    }
+
+    func forgetJots(from start: Date, to end: Date) {
+        for jot in store.loadHistory() where jot.source == .watch && jot.createdAt <= end && jot.createdAt.addingTimeInterval(jot.durationSeconds) >= start {
+            deleteHistoryItem(jot)
+        }
+    }
+
+    /// Forgets what this iPhone heard from `start` to `end`: struck by the wearer, or heard after they had left. What
+    /// began before it and went on into it goes as a whole. Also under Privacy Lock: it only takes away.
+    func strike(from start: Date, to end: Date) {
+        let now = Date()
+        // Still being said, or on its way to be read.
+        if end > now.addingTimeInterval(-YapGhostQuarantine.settleTime) {
+            _ = speechService.dropAmbientWindow(from: start)
+            if !isGhostPaused { speechService.endAmbientWindow() }
+        }
+        YapMeetingAudioRecorder.shared.strike(
+            from: start, to: end, in: meetings.filter { $0.startedAt < end && ($0.endedAt ?? now) > start }.map(\.id))
+        let gone = store.loadTurns().filter { turn in
+            guard turn.origin == nil, turn.timestamp <= end else { return false }
+            let words = Double(turn.text.split(whereSeparator: \.isWhitespace).count)
+            return turn.timestamp.addingTimeInterval(max(1, words / 2)) > start
+        }
+        for turn in gone {
+            if let meeting = turn.sessionId { speakerSessions[meeting]?.remove(turnID: turn.id) }
+        }
+        privacyShutter.reset()
+        summaryTickets.invalidate()
+        liveActivityCatchUp = nil
+        notifier.withdraw(since: start)
+        for bookmark in bookmarks where bookmark.timestamp >= start && bookmark.timestamp <= end { deleteBookmark(bookmark) }
+        if !gone.isEmpty { deleteTurns(gone) }
         refreshLiveActivity()
         YapWidgetReloader.shared.note(.sessionChanged)
     }

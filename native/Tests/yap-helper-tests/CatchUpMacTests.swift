@@ -318,7 +318,7 @@ final class CatchUpMacTests: XCTestCase {
         XCTAssertNil(summarizer.cachedSummary(for: snapshot.cacheKey, now: now), "opened again, the model is asked again")
         guard case .ready(let second) = await summarizer.summarize(snapshot, now: now).state else { return XCTFail("a summary") }
         XCTAssertEqual(second.digest.engine, .yapLocal)
-        XCTAssertEqual(second.digest.engineLabel(on: "this Mac"), "Yap Local · Gemma 4 E2B")
+        XCTAssertEqual(second.digest.engineLabel(on: "this Mac"), "alo Local · Gemma 4 E2B")
         XCTAssertNotNil(summarizer.cachedSummary(for: snapshot.cacheKey, now: now))
         summarizer.clearCache()
         XCTAssertNil(summarizer.cachedSummary(for: snapshot.cacheKey, now: now))
@@ -469,7 +469,7 @@ final class CatchUpMacTests: XCTestCase {
     /// Every way to lock or forget goes through the one function that empties Catch-Up.
     func testEveryLockAndForgetReachesCatchUp() throws {
         let app = try source("App.swift")
-        XCTAssertEqual(app.components(separatedBy: "catchUpPrivacyClosed()").count - 1, 6, "the function, the locks, and both ways to forget, before and after")
+        XCTAssertEqual(app.components(separatedBy: "catchUpPrivacyClosed()").count - 1, 8, "the function, the locks, and all three ways to forget, before and after")
         for cleared in ["quickRecapLiveTail?.clearCache()", "remoteRecapSummarizer.clearCache()", "quickRecapController.privacyClosed()"] {
             XCTAssertTrue(app.contains(cleared), cleared)
         }
@@ -593,7 +593,7 @@ final class CatchUpMacTests: XCTestCase {
                     // The vault stays off: it is not what keeps this back.
                     await PhoneSyncRemoteRecapEngine.full(snapshot, summarizer: summarizer, vaultLocked: { false })
                 }
-                let what = "\(name), \(asksApple ? "Apple's" : "Yap's own")"
+                let what = "\(name), \(asksApple ? "Apple's" : "alo's own")"
                 XCTAssertEqual(local.total, asksApple ? 0 : 1, what)
                 guard act != nil else {
                     XCTAssertNotNil(recap.catchUp, what)

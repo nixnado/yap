@@ -1,8 +1,10 @@
-# Releasing Yap
+# Releasing alo
 
-This guide covers the complete end-to-end release workflow for Yap on Apple Silicon macOS: pre-release verification, packaging `Yap.app` and `Yap-<version>-arm64.dmg`, Developer ID signing, Apple notarization and stapling, publishing the GitHub Release, and reinstalling `/Applications/Yap.app` locally.
+This guide covers the complete end-to-end release workflow for alo on Apple Silicon macOS: pre-release verification, packaging `alo.app` and `alo-<version>-arm64.dmg`, Developer ID signing, Apple notarization and stapling, publishing the GitHub Release, and reinstalling `/Applications/alo.app` locally.
 
-Yap is distributed via signed and Apple-notarized GitHub Release DMGs (and direct source installs via `npm install -g github:xrehpicx/yap`). It is not published to the public npm registry.
+The app was called Yap until 0.1.102. Its bundle identifier, Team ID, executable (`Contents/MacOS/Yap`), the `-arm64.dmg` ending and `SHA256SUMS.txt` must stay as they are: they are how an installed Yap finds and accepts alo.
+
+alo is distributed via signed and Apple-notarized GitHub Release DMGs (and direct source installs via `npm install -g github:xrehpicx/alo`). It is not published to the public npm registry.
 
 ---
 
@@ -12,7 +14,7 @@ Yap is distributed via signed and Apple-notarized GitHub Release DMGs (and direc
 - macOS 14+ on Apple Silicon (`arm64`)
 - Node.js 20.11+
 - Xcode Command Line Tools (`swift`, `codesign`, `hdiutil`, `ditto`, `xcrun notarytool`, `xcrun stapler`, `spctl`)
-- GitHub CLI (`gh`) authenticated to `xrehpicx/yap` (`gh auth status`)
+- GitHub CLI (`gh`) authenticated to `xrehpicx/alo` (`gh auth status`)
 
 ### Developer ID Application certificate
 Install your **Developer ID Application** certificate and private key in your macOS login Keychain and verify it is visible to `codesign`:
@@ -23,10 +25,10 @@ security find-identity -v -p codesigning
 
 You should see an entry matching `Developer ID Application: <Name> (<TEAM_ID>)`.
 - `scripts/build-native.mjs` and `scripts/build-dmg.mjs` automatically pick the first `Developer ID Application` identity (override with `YAP_CODESIGN_IDENTITY="..."`).
-- Using a real Developer ID certificate with Hardened Runtime (`--options runtime --timestamp`) is required for Apple notarization, Gatekeeper acceptance, preserving Microphone/Accessibility permissions across updates, and Yap's built-in auto-updater Team ID check.
+- Using a real Developer ID certificate with Hardened Runtime (`--options runtime --timestamp`) is required for Apple notarization, Gatekeeper acceptance, preserving Microphone/Accessibility permissions across updates, and alo's built-in auto-updater Team ID check.
 
 ### Bundled Core ML models
-Production builds (`YAP_REQUIRE_SIGNING=1` or `--notarize`) set `YAP_REQUIRE_MODELS=1` by default and embed two local Core ML models inside `Yap.app/Contents/Resources/` so fresh DMG installs work out of the box:
+Production builds (`YAP_REQUIRE_SIGNING=1` or `--notarize`) set `YAP_REQUIRE_MODELS=1` by default and embed two local Core ML models inside `alo.app/Contents/Resources/` so fresh DMG installs work out of the box:
 
 - `~/Library/Application Support/FluidAudio/Models/yap-formatter-65m-coreml/` (`YapFormatter.mlmodelc`, `vocab.txt`)
 - `~/Library/Application Support/FluidAudio/Models/yap-repair-22m-coreml/` (`YapRepair.mlmodelc`, `vocab.txt`)
@@ -34,9 +36,10 @@ Production builds (`YAP_REQUIRE_SIGNING=1` or `--notarize`) set `YAP_REQUIRE_MOD
 Confirm both directories exist before packaging; otherwise `build-native.mjs` will exit with an error.
 
 ### Bundled MLX language model helper (`yap-mlx`)
-`build-native.mjs` also builds the standalone `native/mlx-llm` package with `xcodebuild` and ships it as `Yap.app/Contents/MacOS/yap-mlx`, with its Metal library in `Contents/Resources/mlx-swift_Cmlx.bundle` (MLX finds it through the app bundle; a bare `mlx.metallib` inside `Contents/MacOS` fails `codesign --verify --strict`). `yap-mlx` is signed first, with Hardened Runtime and a timestamp, before the app.
+`build-native.mjs` also builds the standalone `native/mlx-llm` package with `xcodebuild` and ships it as `alo.app/Contents/MacOS/yap-mlx`, with its Metal library in `Contents/Resources/mlx-swift_Cmlx.bundle` (MLX finds it through the app bundle; a bare `mlx.metallib` inside `Contents/MacOS` fails `codesign --verify --strict`). `yap-mlx` is signed first, with Hardened Runtime and a timestamp, before the app.
 
 - The build is cached in `~/Library/Caches/yap/mlx-build/`, keyed by a SHA-256 of `native/mlx-llm/Package.swift`, `Package.resolved`, and `Sources/**`, so it only rebuilds when `native/mlx-llm` changes (the first build takes a few minutes).
+- It needs Xcode 26.4 or later (Swift 6.3), because `mlx-swift` 0.33 does. Xcode 26.3 cannot read the package.
 - It needs Xcode's Metal Toolchain once per machine: `xcodebuild -downloadComponent MetalToolchain`.
 - `YAP_REQUIRE_MODELS=1` (production) also requires `yap-mlx`; set `YAP_REQUIRE_MLX=0` to override. Dev builds warn and fall back to `llama-server` if it fails, and `YAP_SKIP_MLX=1` skips it entirely.
 
@@ -77,8 +80,8 @@ xcrun notarytool history --keychain-profile yap-notary
 1. Ensure `main` is up to date and clean (`git status --short`).
 2. Bump the version in:
    - `package.json` (`"version": "X.Y.Z"`)
-   - `CHANGELOG.md` (add a `## X.Y.Z · Dec 12, 2026` heading with the actual release date and short bullets at the top). Yap bundles this file for its offline Changelog window.
-   - `README.md` (update the latest DMG filename `Yap-X.Y.Z-arm64.dmg`)
+   - `CHANGELOG.md` (add a `## X.Y.Z · Dec 12, 2026` heading with the actual release date and short bullets at the top). alo bundles this file for its offline Changelog window.
+   - `README.md` (update the latest DMG filename `alo-X.Y.Z-arm64.dmg`)
 3. Run the full test and syntax checks:
 
 ```sh
@@ -97,7 +100,7 @@ git push origin main
 5. Create and push the annotated release tag:
 
 ```sh
-git tag -a vX.Y.Z -m "Yap vX.Y.Z"
+git tag -a vX.Y.Z -m "alo vX.Y.Z"
 git push origin vX.Y.Z
 ```
 
@@ -116,33 +119,33 @@ YAP_REQUIRE_SIGNING=1 node scripts/build-dmg.mjs --notarize
 ```
 
 What this executes automatically:
-1. Calls `scripts/build-native.mjs` with `YAP_REQUIRE_MODELS=1` to compile `yap-helper` (`swift build -c release --arch arm64`), strip debug symbols, bundle `AppIcon.icns` + both Core ML models, write `Info.plist`, sign `dist/Yap.app` with Hardened Runtime + timestamp + `native/Resources/Yap.entitlements`, and verify with `codesign --verify --deep --strict`.
-2. Stages `dist/Yap.app` via `ditto` (preserving extended attributes and signatures) alongside an `/Applications` symlink and creates a compressed UDZO image at `dist/Yap-X.Y.Z-arm64.dmg`.
-3. Signs `dist/Yap-X.Y.Z-arm64.dmg` with Developer ID + `--timestamp` and verifies the signature.
+1. Calls `scripts/build-native.mjs` with `YAP_REQUIRE_MODELS=1` to compile `yap-helper` (`swift build -c release --arch arm64`), strip debug symbols, bundle `AppIcon.icns` + both Core ML models, write `Info.plist`, sign `dist/alo.app` with Hardened Runtime + timestamp + `native/Resources/Yap.entitlements`, and verify with `codesign --verify --deep --strict`.
+2. Stages `dist/alo.app` via `ditto` (preserving extended attributes and signatures) alongside an `/Applications` symlink and creates a compressed UDZO image at `dist/alo-X.Y.Z-arm64.dmg`.
+3. Signs `dist/alo-X.Y.Z-arm64.dmg` with Developer ID + `--timestamp` and verifies the signature.
 4. Submits the DMG to Apple's notary service via `xcrun notarytool submit ... --keychain-profile yap-notary --wait`.
 5. Staples and validates the notarization ticket with `xcrun stapler staple` and `xcrun stapler validate`.
-6. Computes `dist/SHA256SUMS.txt` **after stapling** (critical: stapling modifies the DMG bytes, and Yap's auto-updater validates downloads strictly against `SHA256SUMS.txt`).
+6. Computes `dist/SHA256SUMS.txt` **after stapling** (critical: stapling modifies the DMG bytes, and alo's auto-updater validates downloads strictly against `SHA256SUMS.txt`).
 
 > If you ever notarize and staple a DMG manually outside `build-dmg.mjs`, always recompute the checksum **after** stapling:
 > ```sh
-> cd dist && shasum -a 256 Yap-X.Y.Z-arm64.dmg > SHA256SUMS.txt
+> cd dist && shasum -a 256 alo-X.Y.Z-arm64.dmg > SHA256SUMS.txt
 > ```
 
 ### Verify signatures, staple, and Gatekeeper
 
 ```sh
 VERSION="$(node -p "require('./package.json').version")"
-codesign --verify --deep --strict --verbose=2 dist/Yap.app
-codesign --verify --verbose=2 "dist/Yap-${VERSION}-arm64.dmg"
-xcrun stapler validate "dist/Yap-${VERSION}-arm64.dmg"
-spctl -a -t open --context context:primary-signature -v "dist/Yap-${VERSION}-arm64.dmg"
+codesign --verify --deep --strict --verbose=2 dist/alo.app
+codesign --verify --verbose=2 "dist/alo-${VERSION}-arm64.dmg"
+xcrun stapler validate "dist/alo-${VERSION}-arm64.dmg"
+spctl -a -t open --context context:primary-signature -v "dist/alo-${VERSION}-arm64.dmg"
 cat dist/SHA256SUMS.txt
 ```
 
 Confirm `spctl` outputs:
 
 ```text
-dist/Yap-X.Y.Z-arm64.dmg: accepted
+dist/alo-X.Y.Z-arm64.dmg: accepted
 source=Notarized Developer ID
 ```
 
@@ -150,16 +153,18 @@ source=Notarized Developer ID
 
 ## 4. Publish the GitHub Release
 
-Upload **both** `dist/Yap-X.Y.Z-arm64.dmg` and `dist/SHA256SUMS.txt` (Yap's built-in auto-updater expects both exact asset names on the latest GitHub Release):
+Upload **both** `dist/alo-X.Y.Z-arm64.dmg` and `dist/SHA256SUMS.txt` (alo's built-in auto-updater expects both exact asset names on the latest GitHub Release), and the two Pebble apps, `native/Resources/alo-pebble.pbw` and `native/Resources/alo-ink-watchface.pbw`:
 
 ```sh
 VERSION="$(node -p "require('./package.json').version")"
 TAG="v${VERSION}"
 
 gh release create "$TAG" \
-  "dist/Yap-${VERSION}-arm64.dmg" \
+  "dist/alo-${VERSION}-arm64.dmg" \
   dist/SHA256SUMS.txt \
-  --title "Yap ${TAG}" \
+  native/Resources/alo-pebble.pbw \
+  native/Resources/alo-ink-watchface.pbw \
+  --title "alo ${TAG}" \
   --latest \
   --notes-file - <<'EOF'
 ## Highlights
@@ -176,34 +181,46 @@ gh release view "$TAG" --json url,tagName,name,isDraft,isPrerelease,publishedAt,
   --jq '{url, tagName, name, isDraft, isPrerelease, publishedAt, assets: [.assets[] | {name, size}]}'
 ```
 
-*(If a release already exists and you need to replace assets, use `gh release upload "$TAG" "dist/Yap-${VERSION}-arm64.dmg" dist/SHA256SUMS.txt --clobber`.)*
+*(If a release already exists and you need to replace assets, use `gh release upload "$TAG" "dist/alo-${VERSION}-arm64.dmg" dist/SHA256SUMS.txt --clobber`.)*
 
 ---
 
-## 5. Reinstall & Restart `/Applications/Yap.app` Locally
+## 5. Reinstall & Restart `/Applications/alo.app` Locally
 
-After publishing, install the freshly signed build into `/Applications/Yap.app` and restart the live menu bar app:
+After publishing, install the freshly signed build into `/Applications/alo.app` and restart the live menu bar app:
 
 ```sh
 yap stop || pkill -x Yap || true
 YAP_REQUIRE_SIGNING=1 YAP_REQUIRE_MODELS=1 node scripts/build-native.mjs --install
-open -a /Applications/Yap.app
+open -a /Applications/alo.app
 ```
 
-`scripts/build-native.mjs --install` reuses Swift's incremental build cache (`~/Library/Caches/yap/build`), swaps `/Applications/Yap.app` atomically, and updates `~/Library/Application Support/yap/build.json` so the `yap` CLI recognizes the installed build.
+`scripts/build-native.mjs --install` reuses Swift's incremental build cache (`~/Library/Caches/yap/build`), swaps `/Applications/alo.app` atomically, and updates `~/Library/Application Support/yap/build.json` so the `yap` CLI recognizes the installed build.
 
 Verify the running local install:
 
 ```sh
-defaults read /Applications/Yap.app/Contents/Info.plist CFBundleShortVersionString
-codesign --verify --deep --strict /Applications/Yap.app
+defaults read /Applications/alo.app/Contents/Info.plist CFBundleShortVersionString
+codesign --verify --deep --strict /Applications/alo.app
 yap status
 yap doctor
 ```
 
 ---
 
-## 6. Troubleshooting
+## 6. The First Release Called alo
+
+Once, for the release after 0.1.102:
+
+1. Rename the repository on GitHub from `xrehpicx/yap` to `xrehpicx/alo`, and never make a new `xrehpicx/yap`: GitHub forwards the old name only while nothing has it. alo asks for the new name first and the old one after a 404, and an installed Yap follows the redirect, so the order of renaming and releasing does not matter.
+2. Update your remote: `git remote set-url origin git@github.com:xrehpicx/alo.git`.
+3. Before publishing, take a Mac with a notarized Yap 0.1.102 in `/Applications`, with Start at login on, through the update. Afterwards there should be `alo.app` and no `Yap.app`, the hotkey and microphone should work without being asked again, Start at login should still be on, and "Yap is now alo" should come up once.
+
+What happens on that Mac: Yap's own updater puts alo at `/Applications/Yap.app`, where Yap was. alo then renames itself to `alo.app` and restarts, once (`AppRename.swift`). Updates after that go straight to `alo.app`.
+
+---
+
+## 7. Troubleshooting
 
 - **Notarization returned `Invalid`:** Inspect Apple's detailed JSON log using the Submission ID printed by `notarytool`:
   ```sh

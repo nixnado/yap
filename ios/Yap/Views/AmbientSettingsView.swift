@@ -11,6 +11,7 @@ struct AmbientSettingsView: View {
     @ObservedObject private var translation = YapOfflineTranslationService.shared
     @ObservedObject private var trace = YapTraceService.shared
     @ObservedObject private var headMotion = YapHeadphoneMotionService.shared
+    @ObservedObject private var events = YapAmbientEventService.shared
 
     var body: some View {
         Form {
@@ -60,7 +61,7 @@ struct AmbientSettingsView: View {
         } header: {
             Text("Capture & Catch-Up")
         } footer: {
-            Text("Quick Catch-Up sums up the last 5, 10 or 15 minutes, here, in Yap Keyboard and in the Live Activity. With Apple Intelligence it is written on this iPhone, and nothing leaves it; without, it quotes what was said. Ambient Listening waits while you dictate and carries on when you are done. Flip to Pause pauses it while your iPhone lies face down, and never pauses a meeting. With Privacy Lock on, it stays paused until you turn the lock off.")
+            Text("Quick Catch-Up sums up the last 5, 10 or 15 minutes, here, in alo Keyboard and in the Live Activity. With Apple Intelligence it is written on this iPhone, and nothing leaves it; without, it quotes what was said. Ambient Listening waits while you dictate and carries on when you are done. Flip to Pause pauses it while your iPhone lies face down, and never pauses a meeting. With Privacy Lock on, it stays paused until you turn the lock off.")
         }
     }
 
@@ -139,10 +140,24 @@ struct AmbientSettingsView: View {
                 }
             }
             .accessibilityIdentifier("settings_ambient_alerts")
+            NavigationLink {
+                AmbientEventsView()
+            } label: {
+                LabeledContent {
+                    if !events.content.waiting.isEmpty {
+                        Text("Review").foregroundStyle(YapTheme.accent)
+                    } else if !events.content.active.isEmpty, !model.settings.privacyLockEnabled {
+                        Text("\(events.content.active.count)")
+                    }
+                } label: {
+                    YapRowLabel("Ambient Events", systemImage: "ear")
+                }
+            }
+            .accessibilityIdentifier("settings_ambient_events")
         } header: {
             Text("Alerts & Mentions")
         } footer: {
-            Text("A notification when your name or a sound like the doorbell is heard while Yap is listening.")
+            Text("A notification when your name or a sound like the doorbell is heard while alo is listening. Ambient Events listen for whatever you write, like “When Pooja talks about chocolates”.")
         }
     }
 
@@ -167,7 +182,7 @@ struct AmbientSettingsView: View {
         } header: {
             Text("Meeting Playback")
         } footer: {
-            Text("Lets a meeting be played back from its page. Audio stays on this iPhone, out of sync and backups, and is deleted with its meeting. Off, new meetings keep only their transcript.")
+            Text("Play meetings back on this iPhone. Mac Sync also sends saved audio to your primary Mac with end-to-end encryption. Turn this off to keep only transcripts for new meetings.")
                 .accessibilityIdentifier("ambient_settings_keep_meeting_audio_footer")
         }
     }
@@ -209,7 +224,7 @@ struct AmbientSettingsView: View {
                 if pinch.isEnabled { Text(pinch.mode.explanation) }
                 Text(YapNodToKeep.explanation)
                 if model.settings.nodToKeepEnabled, headMotion.isDenied {
-                    Text("Head motion is off for Yap. Turn on Motion & Fitness for Yap in the iPhone’s Settings.")
+                    Text("Head motion is off for alo. Turn on Motion & Fitness for alo in the iPhone’s Settings.")
                         .foregroundStyle(YapTheme.danger)
                 }
             }

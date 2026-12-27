@@ -32,7 +32,7 @@ final class YapShareViewController: UIViewController {
     private let cancelButton = UIButton(type: .system)
     private let saveButton = UIButton(type: .system)
 
-    private static let accent = UIColor(red: 1, green: 0.42, blue: 0.173, alpha: 1)
+    private static let accent = UIColor(red: 0.082, green: 0.380, blue: 0.996, alpha: 1)
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -189,7 +189,7 @@ final class YapShareViewController: UIViewController {
     }
 
     private var detail: String {
-        guard phase != .failed else { return "Yap takes photos, web links, text and PDFs." }
+        guard phase != .failed else { return "alo takes photos, web links, text and PDFs." }
         var lines: [String] = []
         if let staged, staged.tooLarge > 0 {
             let megabytes = 1_024 * 1_024
@@ -205,7 +205,7 @@ final class YapShareViewController: UIViewController {
             // Asked again each time: the lock can go on while this is open.
             lines.append(YapSharedStore.shared.isPrivacyLockConfirmedOff()
                 ? "Goes into your Ambient timeline"
-                : "Stays hidden in Yap while Privacy Lock is on")
+                : "Stays hidden in alo while Privacy Lock is on")
         }
         return lines.joined(separator: " ")
     }

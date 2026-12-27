@@ -21,7 +21,10 @@ import YapCore
 //   Stem       `YapMeetingStem` makes a squeeze of an AirPods stem mute the meeting being
 //              recorded, or mark the moment. Only when "AirPods Stem Pinch" is on.
 //
-// The audio never leaves this iPhone. Nothing here logs a title, a file name or a word.
+// A meeting from the paired Mac is played by the same player, a piece at a time
+// (`YapMacMeetingStream`).
+//
+// Saved audio can sync to the primary Mac. Nothing here logs a title, a file name or a word.
 
 // MARK: - Recorder
 
@@ -52,6 +55,8 @@ final class YapMeetingAudioRecorder: @unchecked Sendable {
     private var unsavedSeconds: Double = 0
     private var delay: YapMeetingAudioDelay
     private var isWriteScheduled = false
+    /// What is to be silent in the file that is being written.
+    private var strikes: [DateInterval] = []
     /// The meeting whose file was closed last, and when: Ghost Mode may reach back into it.
     private var closed: (meeting: UUID, at: Date)?
     private let format = AVAudioFormat(
@@ -177,6 +182,19 @@ final class YapMeetingAudioRecorder: @unchecked Sendable {
         }
     }
 
+    /// The wearer of the user's watch struck what was said from `start` to `end`. It is silence from then on, and as long
+    /// as it was, so that every turn, mark and photo stays in its place. In the meeting that is being recorded that is
+    /// done when its file is closed, before anybody can listen to it.
+    ///
+    /// - Parameter meetings: those that were going on then.
+    func strike(from start: Date, to end: Date, in meetings: [UUID]) {
+        guard start < end else { return }
+        queue.async { [self] in
+            if fileMeeting != nil { strikes.append(DateInterval(start: start, end: end)) }
+            for meeting in meetings where meeting != fileMeeting { silence([DateInterval(start: start, end: end)], in: meeting) }
+        }
+    }
+
     /// Deletes the audio of one meeting.
     func remove(meeting: UUID) {
         giveUp(meeting)
@@ -261,6 +279,7 @@ final class YapMeetingAudioRecorder: @unchecked Sendable {
             fileMeeting = meeting
             timeline = YapMeetingAudioTimeline()
             unsavedSeconds = 0
+            strikes = []
             delay.removeAll()
         } catch {
             store.remove(meeting: meeting)
@@ -274,16 +293,29 @@ final class YapMeetingAudioRecorder: @unchecked Sendable {
     /// Writes a closed file again without what was recorded from `cutoff` on. When that cannot be
     /// done the meeting is left without audio, and not with audio that was not to be kept.
     private func shorten(_ meeting: UUID, to cutoff: Date) {
-        guard let store = store(), let format, let stored = store.stored(for: meeting) else { return }
+        guard let store = store(), let stored = store.stored(for: meeting) else { return }
         var timeline = stored.timeline
         let kept = timeline.cut(from: cutoff)
         guard kept < stored.timeline.duration else { return }
         guard kept > 0 else { return store.remove(meeting: meeting) }
+        rewrite(meeting, seconds: kept, silent: [], timeline)
+    }
+
+    private func silence(_ stretches: [DateInterval], in meeting: UUID) {
+        guard let timeline = store()?.stored(for: meeting)?.timeline else { return }
+        let silent = stretches.map { timeline.audioTime(for: $0.start)..<timeline.audioTime(for: $0.end) }.filter { !$0.isEmpty }
+        if !silent.isEmpty { rewrite(meeting, seconds: timeline.duration, silent: silent, timeline) }
+    }
+
+    private func rewrite(_ meeting: UUID, seconds: Double, silent: [Range<Double>], _ timeline: YapMeetingAudioTimeline) {
+        guard let store = store(), let format, let stored = store.stored(for: meeting) else { return }
         let copy = store.directory.appendingPathComponent("shortened-\(UUID().uuidString).tmp.m4a")
         defer { try? FileManager.default.removeItem(at: copy) }
         do {
             let source = try AVAudioFile(forReading: stored.url, commonFormat: format.commonFormat, interleaved: false)
-            var left = AVAudioFramePosition(kept * source.processingFormat.sampleRate)
+            let rate = source.processingFormat.sampleRate, all = AVAudioFramePosition(seconds * rate)
+            let gone = silent.map { AVAudioFramePosition($0.lowerBound * rate)..<AVAudioFramePosition(($0.upperBound * rate).rounded(.up)) }
+            var left = all
             guard let buffer = AVAudioPCMBuffer(pcmFormat: source.processingFormat, frameCapacity: 16_384) else {
                 return store.remove(meeting: meeting)
             }
@@ -293,6 +325,11 @@ final class YapMeetingAudioRecorder: @unchecked Sendable {
                 while left > 0 {
                     try source.read(into: buffer, frameCount: AVAudioFrameCount(min(left, 16_384)))
                     guard buffer.frameLength > 0 else { break }
+                    let from = all - left, here = from..<(from + AVAudioFramePosition(buffer.frameLength))
+                    for stretch in gone where stretch.overlaps(here) {
+                        let part = stretch.clamped(to: here)
+                        buffer.floatChannelData?[0].advanced(by: Int(part.lowerBound - from)).update(repeating: 0, count: part.count)
+                    }
                     try target.write(from: buffer)
                     left -= AVAudioFramePosition(buffer.frameLength)
                 }
@@ -352,6 +389,9 @@ final class YapMeetingAudioRecorder: @unchecked Sendable {
             // Nothing was recorded: a meeting stopped at once, or one that was all pause.
             store()?.remove(meeting: meeting)
         }
+        let struck = strikes
+        strikes = []
+        if seconds > 0, !struck.isEmpty { silence(struck, in: meeting) }
         yapLog(.app, "meeting.audio_kept", ["seconds": Int(seconds)])
         return true
     }
@@ -403,6 +443,10 @@ struct YapProximitySensor {
 /// in, and further back after a longer pause. The place is kept between launches. Held to the
 /// ear, the iPhone plays through its earpiece, and headphones taken out pause it.
 ///
+/// A meeting from the Mac comes in pieces of half a minute (`load(stream:)`). Each has a player of
+/// its own, which is ready before the one before it ends. While a piece is still on its way the
+/// playhead waits (`isBuffering`). When the Mac locks the meeting, it stops here too.
+///
 /// It plays nothing, and holds no audio, while Privacy Lock is on: the gate stops and
 /// unloads it the moment the lock comes on, and is asked again before every load and play.
 @MainActor
@@ -414,8 +458,30 @@ final class YapMeetingPlayback: NSObject, ObservableObject, AVAudioPlayerDelegat
     @Published private(set) var hasAudio = false
     /// How long the meeting is: once round the platter.
     @Published private(set) var duration: Double = 0
+    /// Playing, with the next piece still on its way from the Mac.
+    @Published private(set) var isBuffering = false
+    /// How fast: one of `YapPlaybackRate.all`.
+    @Published private(set) var rate: Double = 1
 
     private var player: AVAudioPlayer?
+    /// The Mac's meeting that is loaded. `nil` for one of this iPhone's.
+    private var stream: YapMacMeetingStream?
+    private var streamRevision: String?
+    /// The piece `player` plays, or that is waited for.
+    private var pieceIndex = 0
+    private var next: (index: Int, player: AVAudioPlayer, isScheduled: Bool)?
+    /// When what is saved about Privacy Lock was last read, while a Mac's meeting plays.
+    private var lockCheckedAt = Date.distantPast
+    /// When the playhead was last put somewhere else, or a piece last looked for.
+    private var lookedAt = Date.distantPast
+    /// How long the Mac may stay away with somebody waiting for a piece. The audio session is held
+    /// for it, and nothing is heard.
+    private static let longestWait: TimeInterval = 30
+    private static let lockCheckInterval: TimeInterval = 1
+    private var waitsSince: Date?
+    private var isStreaming: Bool { stream != nil && hasAudio }
+    /// There is something to be heard, whether or not a piece of it is here.
+    private var hasSound: Bool { player != nil || isStreaming }
     private var timeline = YapMeetingAudioTimeline()
     private var startedAt = Date()
     private var loaded: UUID?
@@ -548,14 +614,15 @@ final class YapMeetingPlayback: NSObject, ObservableObject, AVAudioPlayerDelegat
             return
         }
         let span = span.isFinite ? max(0, span) : 0
-        guard loaded != meeting || abs(duration - span) > 0.5 || self.startedAt != startedAt else { return }
-        let isSame = loaded == meeting
+        guard loaded != meeting || abs(duration - span) > 0.5 || self.startedAt != startedAt || stream != nil else { return }
+        let isSame = loaded == meeting && stream == nil
         if !isSame {
             stop()
             position = 0
             pausedAt = nil
             hasMoved = false
         }
+        leaveStream()
         loaded = meeting
         self.startedAt = startedAt
         duration = span
@@ -568,15 +635,44 @@ final class YapMeetingPlayback: NSObject, ObservableObject, AVAudioPlayerDelegat
         }
     }
 
+    /// Gets a meeting from the Mac ready, or takes in what has changed about it. Nothing of its sound
+    /// is asked for before Play.
+    func load(stream: YapMacMeetingStream) {
+        guard !gate.isLocked, let recording = stream.recording else {
+            unload()
+            return
+        }
+        guard self.stream !== stream || streamRevision != recording.audioRevision || duration != recording.duration else { return }
+        if self.stream !== stream || streamRevision != recording.audioRevision {
+            let place = self.stream === stream ? min(position, recording.duration) : 0
+            stop()
+            player = nil
+            loaded = nil
+            position = place
+            pausedAt = nil
+            hasMoved = false
+        }
+        self.stream = stream
+        streamRevision = recording.audioRevision
+        duration = recording.duration
+        hasAudio = recording.hasSound
+    }
+
+    private func leaveStream() {
+        dropNext()
+        stream?.rest()
+        stream = nil
+        streamRevision = nil
+        pieceIndex = 0
+    }
+
     private func loadAudio(of meeting: UUID?) {
         player = nil
         hasAudio = false
         timeline = YapMeetingAudioTimeline()
         guard let meeting, YapMeetingAudioRecorder.shared.recordingMeeting != meeting,
               let stored = YapMeetingAudioRecorder.stored(for: meeting),
-              let player = try? AVAudioPlayer(contentsOf: stored.url) else { return }
-        player.delegate = self
-        player.prepareToPlay()
+              let player = makePlayer(stored.url) else { return }
         self.player = player
         timeline = stored.timeline
         hasAudio = true
@@ -584,6 +680,25 @@ final class YapMeetingPlayback: NSObject, ObservableObject, AVAudioPlayerDelegat
         if let end = stored.timeline.date(forAudioTime: stored.timeline.duration) {
             duration = max(duration, end.timeIntervalSince(startedAt))
         }
+    }
+
+    private func makePlayer(_ url: URL) -> AVAudioPlayer? {
+        guard let player = try? AVAudioPlayer(contentsOf: url) else { return nil }
+        player.delegate = self
+        // Only heeded when it is said before the player is got ready.
+        player.enableRate = true
+        player.rate = Float(rate)
+        player.prepareToPlay()
+        return player
+    }
+
+    /// Changes how fast it plays, at once.
+    func setRate(_ rate: Double) {
+        self.rate = YapPlaybackRate.valid(rate)
+        player?.rate = Float(self.rate)
+        // It was to begin when the piece before it would have ended.
+        dropNext()
+        YapMeetingNowPlaying.shared.update(self)
     }
 
     func toggle() {
@@ -600,11 +715,18 @@ final class YapMeetingPlayback: NSObject, ObservableObject, AVAudioPlayerDelegat
             start = YapPlaybackThread.resume(
                 from: position, pausedFor: Date().timeIntervalSince(pausedAt), turns: turns, duration: duration
             )
-            if !turns.contains(where: { $0.start == start }) {
+            if !isStreaming, !turns.contains(where: { $0.start == start }) {
                 start = quietPlace(near: start, notAfter: position)
             }
         }
-        if let player {
+        if isStreaming {
+            // As it is saved, too: the lock may have come on somewhere else.
+            guard !store.loadPrivacyLockEnabled() else {
+                unload()
+                return
+            }
+            guard activateSession(atEar: isAtEar) else { return }
+        } else if let player {
             // Locked, nothing says whether the iPhone is still at the ear: a meeting that was
             // paused there goes on there, and is settled once Yap is back.
             guard activateSession(atEar: isAtEar) else { return }
@@ -633,6 +755,7 @@ final class YapMeetingPlayback: NSObject, ObservableObject, AVAudioPlayerDelegat
         RunLoop.main.add(ticker, forMode: .common)
         self.ticker = ticker
         startWatchingOutputs()
+        if isStreaming, !isWaitingForSession { playPiece() }
         YapMeetingNowPlaying.shared.show(self)
     }
 
@@ -648,6 +771,10 @@ final class YapMeetingPlayback: NSObject, ObservableObject, AVAudioPlayerDelegat
     /// What pausing and coming to the end have in common.
     private func halt() {
         isPlaying = false
+        isBuffering = false
+        waitsSince = nil
+        dropNext()
+        stream?.rest()
         ticker?.invalidate()
         ticker = nil
         stopWatchingOutputs()
@@ -667,6 +794,7 @@ final class YapMeetingPlayback: NSObject, ObservableObject, AVAudioPlayerDelegat
     /// is being deleted. `load` gets it ready again.
     func unload() {
         stop()
+        leaveStream()
         player = nil
         loaded = nil
         timeline = YapMeetingAudioTimeline()
@@ -681,6 +809,7 @@ final class YapMeetingPlayback: NSObject, ObservableObject, AVAudioPlayerDelegat
     /// Moves the playhead to `seconds` into the meeting.
     func seek(to seconds: Double) {
         scrub(to: seconds)
+        if isPlaying, isBuffering { playPiece() }
         YapMeetingNowPlaying.shared.update(self)
     }
 
@@ -692,9 +821,152 @@ final class YapMeetingPlayback: NSObject, ObservableObject, AVAudioPlayerDelegat
         pausedAt = nil
         hasMoved = true
         lastTick = Date()
-        if let player {
+        if isStreaming {
+            movePiece(to: target)
+        } else if let player {
             player.currentTime = audioTime(for: target)
         }
+    }
+
+    // MARK: Pieces
+
+    /// Puts the playhead in another piece. Nothing is asked for while a finger goes over them:
+    /// `seek` does that, or `tick` when the finger has stopped.
+    private func movePiece(to seconds: Double) {
+        dropNext()
+        lookedAt = Date()
+        guard let recording = stream?.recording else { return }
+        let index = recording.piece(at: seconds)
+        if index == pieceIndex, let player {
+            player.currentTime = min(max(0, seconds - recording.start(ofPiece: index)), max(0, player.duration - 0.01))
+            return
+        }
+        player?.stop()
+        player = nil
+        pieceIndex = index
+        isBuffering = isPlaying
+    }
+
+    /// Plays the piece the playhead is in, or waits for it.
+    private func playPiece() {
+        guard isPlaying, !isWaitingForSession, let stream, let recording = stream.recording else { return }
+        guard !gate.isLocked, !store.loadPrivacyLockEnabled() else {
+            unload()
+            return
+        }
+        // The Lock Screen counts on by itself: it is told when the sound begins, when it has to wait,
+        // and when a silence is gone past. Pausing and ending tell it themselves.
+        let (wasBuffering, place) = (isBuffering, position)
+        defer {
+            if isPlaying, isBuffering != wasBuffering || position != place { YapMeetingNowPlaying.shared.update(self) }
+        }
+        lookedAt = Date()
+        if let end = recording.endOfSilence(at: position) {
+            guard end < duration - 0.05 else { return finished() }
+            position = end
+        }
+        pieceIndex = recording.piece(at: position)
+        stream.want(from: pieceIndex)
+        player = nil
+        guard let url = stream.piece(pieceIndex) else {
+            isBuffering = true
+            return
+        }
+        guard let made = makePlayer(url) else {
+            stream.reject(pieceIndex)
+            isBuffering = true
+            return
+        }
+        made.currentTime = min(max(0, position - recording.start(ofPiece: pieceIndex)), max(0, made.duration - 0.01))
+        player = made
+        guard made.play() else {
+            pause()
+            return
+        }
+        isBuffering = false
+        lastTick = Date()
+    }
+
+    private func dropNext() {
+        next?.player.stop()
+        next = nil
+    }
+
+    /// Has the piece after this one ready, and begins it to the moment this one ends.
+    private func prepareNext(after player: AVAudioPlayer, in stream: YapMacMeetingStream, _ recording: YapMacMeetingRecording) {
+        let index = pieceIndex + 1
+        let left = (player.duration - player.currentTime) / rate
+        guard left < 6, index < recording.pieceCount else { return }
+        if next == nil {
+            guard Date().timeIntervalSince(lookedAt) > 0.3 else { return }
+            lookedAt = Date()
+            guard let url = stream.piece(index), let made = makePlayer(url) else { return }
+            next = (index, made, false)
+        }
+        guard let next, !next.isScheduled, left < 0.6 else { return }
+        // It would begin by itself.
+        guard !unloadIfLocked() else { return }
+        self.next?.isScheduled = next.player.play(atTime: next.player.deviceCurrentTime + max(0, left))
+    }
+
+    /// Asks the gate, and what is saved: the lock may have come on in another process, which tells
+    /// nobody here.
+    private func unloadIfLocked() -> Bool {
+        lockCheckedAt = Date()
+        guard gate.isLocked || store.loadPrivacyLockEnabled() else { return false }
+        unload()
+        return true
+    }
+
+    /// A piece has been heard to its end.
+    private func advance() {
+        guard isPlaying, let stream, let recording = stream.recording, !unloadIfLocked() else { return }
+        let index = pieceIndex + 1
+        guard index < recording.pieceCount else { return finished() }
+        pieceIndex = index
+        position = min(recording.start(ofPiece: index), duration)
+        guard let next, next.index == index, next.isScheduled || next.player.play() else {
+            dropNext()
+            playPiece()
+            return
+        }
+        player = next.player
+        self.next = nil
+        stream.want(from: index)
+    }
+
+    private func tickPiece(_ now: Date) {
+        guard let stream, let recording = stream.recording, recording.audioRevision == streamRevision else {
+            // Locked or deleted on the Mac, or it is another recording now.
+            unload()
+            return
+        }
+        // Not at every tick: that would read the settings file twenty times a second.
+        if gate.isLocked || now.timeIntervalSince(lockCheckedAt) >= Self.lockCheckInterval, unloadIfLocked() { return }
+        stream.isPlaying()
+        guard !isBuffering else {
+            let since = waitsSince ?? now
+            waitsSince = since
+            if stream.status == .unreadable || (stream.status == .offline && now.timeIntervalSince(since) > Self.longestWait) {
+                pause()
+            } else if now.timeIntervalSince(lookedAt) > 0.2 {
+                playPiece()
+            }
+            return
+        }
+        waitsSince = nil
+        guard let player else { return }
+        guard player.isPlaying else {
+            // As below: something else has the sound. At its end `advance` goes on.
+            if player.currentTime > 0 { pause() }
+            return
+        }
+        position = min(max(recording.start(ofPiece: pieceIndex) + player.currentTime, 0), duration)
+        if let end = recording.endOfSilence(at: position) {
+            if end >= duration - 0.05 { finished() } else { seek(to: end) }
+            return
+        }
+        prepareNext(after: player, in: stream, recording)
     }
 
     /// The platter has been let go of at `seconds`: it settles on the start of a turn that
@@ -757,7 +1029,9 @@ final class YapMeetingPlayback: NSObject, ObservableObject, AVAudioPlayerDelegat
             lastTick = now
             return
         }
-        if let player {
+        if isStreaming {
+            tickPiece(now)
+        } else if let player {
             guard player.isPlaying else {
                 // A call, or another app, has taken the sound: the playhead stops with it.
                 // At the end `audioPlayerDidFinishPlaying` says so instead.
@@ -774,7 +1048,7 @@ final class YapMeetingPlayback: NSObject, ObservableObject, AVAudioPlayerDelegat
                 }
             }
         } else {
-            position = min(duration, position + now.timeIntervalSince(lastTick))
+            position = min(duration, position + now.timeIntervalSince(lastTick) * rate)
             if position >= duration {
                 finished()
             }
@@ -802,7 +1076,7 @@ final class YapMeetingPlayback: NSObject, ObservableObject, AVAudioPlayerDelegat
         Task { @MainActor [weak self] in
             // Not the audio of a meeting that has been unloaded since.
             guard let self, let current = self.player, ObjectIdentifier(current) == ended else { return }
-            self.finished()
+            self.isStreaming ? self.advance() : self.finished()
         }
     }
 
@@ -824,7 +1098,7 @@ final class YapMeetingPlayback: NSObject, ObservableObject, AVAudioPlayerDelegat
     // MARK: Ear & Headphones
 
     private func startWatchingOutputs() {
-        guard player != nil, observers.isEmpty else { return }
+        guard hasSound, observers.isEmpty else { return }
         let center = NotificationCenter.default
         observers = [
             center.addObserver(
@@ -876,7 +1150,7 @@ final class YapMeetingPlayback: NSObject, ObservableObject, AVAudioPlayerDelegat
     /// When the session is the recorder's, which prefers the speaker, a meeting at the ear only
     /// goes on for as long as nobody else hears it. Otherwise it is paused.
     private func settleOutput() {
-        if isPlaying, isAtEar, player != nil, !ownsSession || isMicrophoneInUse() {
+        if isPlaying, isAtEar, hasSound, !ownsSession || isMicrophoneInUse() {
             watchesProximity = false
             hasLostSession = ownsSession
             if !YapPlaybackEar.isPrivate(outputs: Self.outputs()) {
@@ -891,7 +1165,7 @@ final class YapMeetingPlayback: NSObject, ObservableObject, AVAudioPlayerDelegat
         } else {
             watchesProximity = YapPlaybackEar.watchesProximity(
                 isPlaying: isPlaying,
-                hasAudio: player != nil,
+                hasAudio: hasSound,
                 ownsSession: ownsSession,
                 isMicrophoneInUse: isMicrophoneInUse(),
                 outputs: Self.outputs()
@@ -967,7 +1241,7 @@ final class YapMeetingPlayback: NSObject, ObservableObject, AVAudioPlayerDelegat
     /// The switching off that Play was pressed in the middle of is over: the sound begins.
     private func sessionWasSwitchedOff(before claim: YapAudioSessionClaims.Claim) {
         // Paused since, and perhaps played again.
-        guard isWaitingForSession, claim == audioSessionClaim, let player else { return }
+        guard isWaitingForSession, claim == audioSessionClaim, hasSound else { return }
         isWaitingForSession = false
         ownsSession = false
         guard YapAudioSessionClaims.shared.isCurrent(claim) else {
@@ -977,9 +1251,13 @@ final class YapMeetingPlayback: NSObject, ObservableObject, AVAudioPlayerDelegat
         }
         // With the microphone on by now, it goes through the recorder's session.
         let isReady = isMicrophoneInUse() ? activateSession(atEar: isAtEar) : switchSessionOn(atEar: isAtEar)
-        guard isReady, player.play() else {
-            pause()
-            return
+        if isReady, isStreaming {
+            playPiece()
+        } else {
+            guard isReady, player?.play() == true else {
+                pause()
+                return
+            }
         }
         settleOutput()
         YapMeetingNowPlaying.shared.update(self)
@@ -1080,8 +1358,9 @@ final class YapMeetingNowPlaying {
             MPMediaItemPropertyTitle: YapNowPlaying.title,
             MPMediaItemPropertyPlaybackDuration: card.duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: card.elapsed,
-            MPNowPlayingInfoPropertyPlaybackRate: card.rate,
-            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+            // The Lock Screen counts on by itself: not at all while a piece is waited for.
+            MPNowPlayingInfoPropertyPlaybackRate: player.isBuffering ? 0.0 : card.rate * player.rate,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: player.rate,
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue
         ]
     }

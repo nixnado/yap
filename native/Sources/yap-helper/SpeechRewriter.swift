@@ -12,6 +12,10 @@ import os
 /// the same OpenAI-style loopback API, and `yap-mlx` exits on its own when idle so its unified memory
 /// goes back to macOS.
 ///
+/// Compute split (see `docs/models.md`): local LLMs intentionally stay on MLX/GPU (and never call external
+/// cloud APIs) so interactive token generation stays ~2× faster than ANE and the Apple Neural Engine remains
+/// dedicated to latency-critical live dictation (`Parakeet`) and audio models without contention.
+///
 /// Falls back cleanly to deterministic `SpeechFormatter` when no engine is available.
 actor SpeechRewriter {
     /// One shared engine so every feature reuses one warmed model instead of spawning several.
@@ -408,6 +412,97 @@ actor SpeechRewriter {
         } catch {
             return .failure((error as? URLError)?.code == .timedOut ? .timeout : .connection)
         }
+    }
+
+    /// The `yap-mlx` process that was found to hear, or not to, by its port.
+    private var hearing: (port: UInt16, canHear: Bool)?
+
+    /// An answer about 16 kHz audio, from Gemma 4 E2B. The audio goes along in the request and is never
+    /// written to a file. Nil while the engine is not running, is another model, or cannot hear.
+    func completeHearing(
+        _ samples: [Float], instructions: String, prompt: String, maxTokens: Int, timeoutSeconds: Double = 12
+    ) async -> String? {
+        guard isRunning, serverPort != 0, case .mlx(.gemma4_e2b, _)? = runningBackend, !samples.isEmpty else { return nil }
+        let port = serverPort
+        if hearing?.port != port {
+            // A `yap-mlx` from before it could hear leaves out what it does not know and answers all the
+            // same. This part is broken on purpose: one that can hear complains about it, and only it.
+            guard let probe = await post(Self.hearingBody(instructions: "", prompt: "Hi", wav: nil, maxTokens: 1), port: port, seconds: timeoutSeconds)
+            else { return nil }
+            hearing = (port, probe.status == 400)
+        }
+        guard hearing?.canHear == true else { return nil }
+        let wav = WAVFile.data(samples: samples, sampleRate: 16_000)
+        let body = Self.hearingBody(instructions: instructions, prompt: prompt, wav: wav, maxTokens: maxTokens)
+        // 423 is Privacy Lock, 400 a model without ears: no answer, either way.
+        guard let answer = await post(body, port: port, seconds: timeoutSeconds), answer.status == 200,
+              let json = try? JSONSerialization.jsonObject(with: answer.data) as? [String: Any],
+              let message = (json["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any] else { return nil }
+        return message["content"] as? String
+    }
+
+    /// - Parameter wav: nil for a part without its data, which no `yap-mlx` that knows the part accepts.
+    static func hearingBody(instructions: String, prompt: String, wav: Data?, maxTokens: Int) -> [String: Any] {
+        var body = requestBody(
+            messages: [], maxTokens: maxTokens, temperature: 0, stream: false, backend: .mlx(model: .gemma4_e2b, binary: URL(fileURLWithPath: "/")),
+            priority: "low")
+        var audio = ["format": "wav"]
+        audio["data"] = wav?.base64EncodedString()
+        let heard: [[String: Any]] = [["type": "input_audio", "input_audio": audio], ["type": "text", "text": prompt]]
+        body["messages"] = [["role": "system", "content": instructions], ["role": "user", "content": heard]] as [[String: Any]]
+        return body
+    }
+
+    private func post(_ body: [String: Any], port: UInt16, seconds: Double) async -> (status: Int, data: Data)? {
+        guard let url = URL(string: "http://127.0.0.1:\(port)/v1/chat/completions"), let data = try? JSONSerialization.data(withJSONObject: body)
+        else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = seconds
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = data
+        guard let (answer, response) = try? await Self.cancellableData(for: request, session: Self.loopbackSession),
+              let status = (response as? HTTPURLResponse)?.statusCode else { return nil }
+        return (status, answer)
+    }
+
+    /// `complete`, told what is written so far while it is being written. Hangs up on the engine, which then stops,
+    /// when the caller is cancelled. Nil when the engine is not ready or breaks off.
+    func completeStreaming(
+        messages: [[String: String]], maxTokens: Int, temperature: Double = 0.0, timeoutSeconds: Double = 30, priority: String? = nil,
+        onText: @escaping @Sendable (String) -> Void
+    ) async -> String? {
+        guard serverReady, serverPort != 0, let url = URL(string: "http://127.0.0.1:\(serverPort)/v1/chat/completions") else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = timeoutSeconds
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: Self.requestBody(
+            messages: messages, maxTokens: maxTokens, temperature: temperature, stream: true, backend: runningBackend, priority: priority))
+        let activityToken = ResourceUsageMonitor.shared.beginActivity(.mlxLLM)
+        defer { ResourceUsageMonitor.shared.endActivity(activityToken) }
+        do {
+            let (bytes, response) = try await Self.loopbackSession.bytes(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
+            var written = ""
+            for try await line in bytes.lines {
+                try Task.checkCancellation()
+                guard line.hasPrefix("data: ") else { continue }
+                let payload = line.dropFirst(6)
+                if payload == "[DONE]" { break }
+                guard let piece = Self.streamedPiece(String(payload)), !piece.isEmpty else { continue }
+                written += piece
+                onText(written)
+            }
+            return written.isEmpty ? nil : written
+        } catch { return nil }
+    }
+
+    /// The words in one event of a streamed completion.
+    static func streamedPiece(_ payload: String) -> String? {
+        guard let json = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any],
+              let choices = json["choices"] as? [[String: Any]], let delta = choices.first?["delta"] as? [String: Any] else { return nil }
+        return delta["content"] as? String
     }
 
     /// The request in flight for one `cancellableData` call, so cancelling the caller can reach

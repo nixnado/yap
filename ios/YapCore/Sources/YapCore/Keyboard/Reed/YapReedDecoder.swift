@@ -168,9 +168,7 @@ public struct YapReedDecoder: Sendable {
         touchModel: YapReedTouchModel = .neutral
     ) -> YapReedDecoder {
         var own = terms.filter { YapGlideLexicon.shouldKeepUserTerm($0) }
-        for word in model?.frequentWords(limit: YapGlideDecoder.maximumPersonalWords) ?? [] where !language.contains(word) {
-            own.append(word)
-        }
+        own += model?.frequentWords(limit: YapGlideDecoder.maximumPersonalWords) { !language.contains($0) } ?? []
         return YapReedDecoder(
             geometry: geometry, indexes: [language, YapReedLexiconIndex(userWords: own)],
             touchModel: touchModel, personalization: model

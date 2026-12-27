@@ -148,7 +148,7 @@ struct YapKeyboardFocusFilter: SetFocusFilterIntent {
         if hushKeySounds { parts.append("Key Sounds Hushed") }
         if silentTypingEnabled { parts.append("Silent & Fast Typing") }
         let summary = parts.isEmpty ? "No Changes" : parts.joined(separator: ", ")
-        return DisplayRepresentation(title: "Yap Keyboard", subtitle: "\(summary)")
+        return DisplayRepresentation(title: "alo Keyboard", subtitle: "\(summary)")
     }
 
     func perform() async throws -> some IntentResult {

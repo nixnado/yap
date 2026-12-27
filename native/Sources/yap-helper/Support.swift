@@ -2,7 +2,16 @@ import Foundation
 import ServiceManagement
 
 enum Paths {
-    static let home = FileManager.default.homeDirectoryForCurrentUser
+    /// Respects `YAP_HOME_DIR` when set to an absolute path so CLI evaluations and fixtures run in complete isolation
+    /// from the user's real `~/.config/yap` and `~/Library/Application Support/yap`.
+    static let home: URL = {
+        if let raw = ProcessInfo.processInfo.environment["YAP_HOME_DIR"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty, raw.hasPrefix("/")
+        {
+            return URL(fileURLWithPath: raw, isDirectory: true)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+    }()
 
     static let config = home.appendingPathComponent(".config/yap/config.json")
     static let support = home.appendingPathComponent("Library/Application Support/yap", isDirectory: true)
@@ -15,6 +24,8 @@ enum Paths {
     static let hooks = home.appendingPathComponent(".config/yap/hooks.json")
     /// Non-unlinked sidecar `flock` file that serializes every `hooks.json` writer.
     static let hooksLock = home.appendingPathComponent(".config/yap/.hooks.lock")
+    /// What Ambient Events listen for (`yap event`), sealed like the hooks.
+    static let ambientEvents = home.appendingPathComponent(".config/yap/ambient-events.json")
     /// Append-only JSONL log of hook runs (rotated at 2 MB).
     static let hookHistory = support.appendingPathComponent("hooks-history.jsonl")
     /// Append-only daily JSONL resource usage telemetry (`YYYY-MM-DD.jsonl`, 7-day retention).
@@ -85,9 +96,11 @@ enum TestDataGuard {
 
     /// True when `url` is the real Yap support directory or anything inside it.
     static func isInsideRealSupportDirectory(_ url: URL) -> Bool {
-        let support = Paths.support.standardizedFileURL.resolvingSymlinksInPath().path
+        let realSupport = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/yap", isDirectory: true)
+            .standardizedFileURL.resolvingSymlinksInPath().path
         let path = url.standardizedFileURL.resolvingSymlinksInPath().path
-        return path == support || path.hasPrefix(support + "/")
+        return path == realSupport || path.hasPrefix(realSupport + "/")
     }
 
     /// Whether maintenance (crash sweep, clock repair, recovery) must refuse to touch `url`.
@@ -148,6 +161,9 @@ enum Log {
             appendToLogFile(data)
         }
     }
+
+    /// Waits for what was logged so far to be written. Tests only.
+    static func drain() { queue.sync {} }
 
     private static func appendToLogFile(_ data: Data) {
         let fm = FileManager.default
@@ -370,7 +386,7 @@ struct Config: Codable, Equatable {
     var narrationMusic = false
     /// Perceived background music loudness relative to voice: "subtle" (-15.0 dB, default), "balanced" (-11.0 dB), or "present" (-7.5 dB).
     var narrationMusicLevel: String = NarrationMusicLevel.default.rawValue
-    /// Stored TTSEngineID for Read Aloud. Caramel also applies to private LYLA narration.
+    /// Stored TTSEngineID for Read Aloud. Caramel also applies to private MAKIMA narration.
     var ttsEngine = TTSEngineID.default.rawValue
     var caramelAutomaticDelivery = true
     /// NeuTTS-2E emotion ("neutral", "happy", "sad", "angry", "surprised", "fearful", "disgusted").
@@ -421,10 +437,10 @@ struct Config: Codable, Equatable {
         }
     }
     var lylaAllowSend = false
-    /// Opt-in fast zero-LLM local computer control for LYLA (T0–T2 + deterministic SafetyGate).
+    /// Opt-in fast zero-LLM local computer control for MAKIMA (T0–T2 + deterministic SafetyGate).
     var lylaComputerControlEnabled = false
-    /// Delegation mode for LYLA Computer Control (defaults to `.assist`: safe nav/scroll/tile/open run immediately; clicks/typing confirm).
-    var lylaComputerControlMode: LylaControlMode = .assist
+    /// Delegation mode for MAKIMA Computer Control (defaults to `.assist`: safe nav/scroll/tile/open run immediately; clicks/typing confirm).
+    var lylaComputerControlMode: MakimaControlMode = .assist
     /// Defer background ambient finalization when on battery below 30% or macOS thermal state >= serious.
     var ambientDeferOnBatteryThermal = true
     /// Headphones-On Awareness: spot door knocks, alarms, phone rings, and someone calling your name while Ambient is on.
@@ -442,6 +458,8 @@ struct Config: Codable, Equatable {
     var ambientWebEngine: AmbientWebEngine = .duckDuckGo
     /// Optional extra comma-separated wake names for Ambient name-call alerts (in addition to your Voice ID name).
     var ambientAlertNames = ""
+    /// How this Mac's recognizer misspells the names above, learned from hearing each said three times.
+    var ambientNameAliases = NamePhoneticAliases()
     /// Automatically extract spoken commitments ("I'll send…", "Remind me to…") into Home → Open Loops.
     var ambientExtractOpenLoops = true
     /// Opt-in rolling 15-minute local transcript at `~/.yap/ambient/recent.md` for coding agents (scrubbed on Privacy Mute / Forget).
@@ -474,9 +492,6 @@ struct Config: Codable, Equatable {
     var traceDeskLabel = ""
     /// Seconds since 1970. Outlives a relaunch, or quitting Yap would end a pause.
     var tracePausedUntil: Double = 0
-    /// Broadcast a lightweight Bonjour/AWDL presence flag (`amb=1`) while Ambient is actively
-    /// listening so nearby Yap users know and can self-mute without pairing.
-    var broadcastAmbientPresence = true
     /// Total disk budget (GB) for stored meeting & ambient audio. Oldest unpinned audio is evicted first;
     /// transcripts, notes, moments, and waveforms are always preserved.
     var meetingStorageBudgetGB: Double = 2.0
@@ -619,7 +634,7 @@ struct Config: Codable, Equatable {
         lylaEnabled = decode(Bool.self, forKey: .lylaEnabled, default: false)
         lylaAllowSend = lylaEnabled && decode(Bool.self, forKey: .lylaAllowSend, default: false)
         lylaComputerControlEnabled = lylaEnabled && decode(Bool.self, forKey: .lylaComputerControlEnabled, default: false)
-        lylaComputerControlMode = decode(LylaControlMode.self, forKey: .lylaComputerControlMode, default: .assist)
+        lylaComputerControlMode = decode(MakimaControlMode.self, forKey: .lylaComputerControlMode, default: .assist)
         ambientDeferOnBatteryThermal = decode(
             Bool.self, forKey: .ambientDeferOnBatteryThermal, default: ambientDeferOnBatteryThermal)
         ambientSearchTopics = decode(Bool.self, forKey: .ambientSearchTopics, default: false)
@@ -634,6 +649,7 @@ struct Config: Codable, Equatable {
         ambientAlertNames = String(
             decode(String.self, forKey: .ambientAlertNames, default: ambientAlertNames)
                 .trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
+        ambientNameAliases = decode(NamePhoneticAliases.self, forKey: .ambientNameAliases, default: ambientNameAliases)
         ambientExtractOpenLoops = decode(
             Bool.self, forKey: .ambientExtractOpenLoops, default: ambientExtractOpenLoops)
         ambientAgentContext = decode(
@@ -654,8 +670,6 @@ struct Config: Codable, Equatable {
         tracePhoneEvents = decode(Bool.self, forKey: .tracePhoneEvents, default: true)
         traceDeskLabel = String(decode(String.self, forKey: .traceDeskLabel, default: "").prefix(48))
         tracePausedUntil = decode(Double.self, forKey: .tracePausedUntil, default: 0)
-        broadcastAmbientPresence = decode(
-            Bool.self, forKey: .broadcastAmbientPresence, default: broadcastAmbientPresence)
         let decodedBudget = decode(Double.self, forKey: .meetingStorageBudgetGB, default: meetingStorageBudgetGB)
         meetingStorageBudgetGB = max(0.5, min(100.0, decodedBudget))
         let decodedRetention = decode(Int.self, forKey: .meetingAudioRetentionDays, default: meetingAudioRetentionDays)
@@ -867,11 +881,11 @@ struct Config: Codable, Equatable {
         guard let data = try? Data(contentsOf: url), StrictJSON.hasOneReading(data),
               let saved = try? JSONDecoder().decode(Switches.self, from: data)
         else {
-            return "Yap's settings file is missing, damaged or incomplete, so it does not say whether "
-                + "Ambient is locked (changing any setting in the Yap app writes it again)"
+            return "alo's settings file is missing, damaged or incomplete, so it does not say whether "
+                + "Ambient is locked (changing any setting in the alo app writes it again)"
         }
         if !saved.history { return "dictation history is off" }
-        if saved.isMuted { return "Yap's settings file has a Privacy Mute in it that is not off" }
+        if saved.isMuted { return "alo's settings file has a Privacy Mute in it that is not off" }
         return saved.ambientEncryptWithSecureEnclave ? "Ambient is locked with Touch ID" : nil
     }
 }
@@ -1314,23 +1328,24 @@ enum History {
     /// `raw` is the model's output, recorded only when formatting changed it. `rawBeforePolish` is the
     /// formatted text local AI polish rewrote, recorded only when it is given and differs from `text`.
     /// `audioFile` names the dictation's clip in `DictationAudioStore`; an unsafe name is dropped.
+    /// `date` is when it was said, for one that was not said just now.
     @discardableResult
     static func append(
-        text: String, raw: String?, audioSeconds: Double, transcribeMs: Double, delivery: String,
+        text: String, raw: String?, audioSeconds: Double, transcribeMs: Double?, delivery: String,
         telemetry: HistoryTelemetry? = nil, rawBeforePolish: String? = nil, audioFile: String? = nil,
-        to url: URL = Paths.history
+        at date: Date = Date(), to url: URL = Paths.history
     ) -> String {
         timestampLock.lock()
-        let at = timestampFormatter.string(from: Date())
+        let at = timestampFormatter.string(from: date)
         timestampLock.unlock()
         let round1: (Double) -> Double = { ($0 * 10).rounded() / 10 }
         var entry: [String: Any] = [
             "at": at,
             "text": text,
             "audioSeconds": (audioSeconds * 100).rounded() / 100,
-            "transcribeMs": transcribeMs.rounded(),
             "delivery": delivery,
         ]
+        if let transcribeMs { entry["transcribeMs"] = transcribeMs.rounded() }
         if let raw, raw != text { entry["raw"] = raw }
         if let rawBeforePolish, !rawBeforePolish.isEmpty, rawBeforePolish != text {
             entry["rawBeforePolish"] = rawBeforePolish

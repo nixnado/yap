@@ -133,7 +133,7 @@ enum MeetingPackage {
         :root { color-scheme: light dark; }
         body { font: 14px/1.55 -apple-system, sans-serif; max-width: 44em; margin: 2em auto; padding: 0 1.5em; }
         h1 { font-size: 1.6em; } h2 { font-size: 1.15em; margin-top: 1.8em; }
-        ul { padding-left: 1.2em; opacity: .75; } code { font-size: .92em; } strong { color: #FF5A1F; }
+        ul { padding-left: 1.2em; opacity: .75; } code { font-size: .92em; } strong { color: #1561FE; }
         </style></head><body>
 
         """

@@ -196,6 +196,20 @@ final class YapperIDTests: XCTestCase {
         XCTAssertEqual(YapperShare(card: try person("../a:b").card).fileName, "---a-b.yapper")
     }
 
+    /// Links are made with the address every version can read, and read under both names.
+    func testLinksAreReadUnderBothNames() throws {
+        let share = YapperShare(card: try person("Maya Rao").card), code = YapperBase64.encode(share.data)
+        for text in [
+            "yap://id/\(code)", "alo://id/\(code)", "ALO://ID/\(code)", "https://yap.raj.how/id#\(code)", "https://alo.raj.how/id#\(code)",
+            "https://alo.raj.how/id/#\(code)", "https://ALO.raj.how/id#\(code)",
+        ] {
+            XCTAssertTrue(YapperShare.isLink(try XCTUnwrap(URL(string: text))), text)
+            XCTAssertEqual(try YapperShare(text: text), share, text)
+        }
+        XCTAssertEqual(share.webLink.host, "yap.raj.how")
+        XCTAssertEqual(share.link.scheme, "yap")
+    }
+
     func testOtherLinksAreNotTaken() throws {
         let share = YapperShare(card: try person("Maya").card), code = YapperBase64.encode(share.data)
         for text in [
@@ -203,6 +217,8 @@ final class YapperIDTests: XCTestCase {
             "yap://id/%\(code)", "https://yap.raj.how/id", "https://yap.raj.how/id#", "https://yap.raj.how/id?c=\(code)",
             "https://yap.raj.how/id?x=1#\(code)", "https://u:p@yap.raj.how/id#\(code)", "https://yap.raj.how:8443/id#\(code)",
             "https://yap.raj.how.example.org/id#\(code)", "http://yap.raj.how/id#\(code)", "https://yap.raj.how/other#\(code)",
+            "https://alo.raj.how.example.org/id#\(code)", "http://alo.raj.how/id#\(code)", "https://alo.raj.how/other#\(code)",
+            "https://raj.how/id#\(code)", "https://xalo.raj.how/id#\(code)", "https://alo.raj.how/id?c=\(code)", "alo://settings/\(code)",
             "yap://settings/\(code)", "", code, "yap://id/" + String(repeating: "A", count: 5_000),
         ] { XCTAssertThrowsError(try YapperShare(text: text), text) }
         XCTAssertFalse(YapperShare.isLink(try XCTUnwrap(URL(string: "yap://settings"))))
@@ -285,15 +301,14 @@ final class YapperIDTests: XCTestCase {
 
     // MARK: - Being seen
 
-    func testVisibilityIsContactsOnlyAndPublicEndsByItself() {
-        XCTAssertEqual(YapperVisibility().mode(), .contactsOnly)
+    func testVisibilityDefaultsToEveryoneAndStaysPublic() {
+        XCTAssertEqual(YapperVisibility().mode(), .everyone)
         let open = YapperVisibility(.everyone, at: clock)
         XCTAssertEqual(open.mode(at: clock.addingTimeInterval(599)), .everyone)
-        XCTAssertEqual(open.publicUntil(now: clock), clock.addingTimeInterval(600))
-        XCTAssertEqual(open.mode(at: clock.addingTimeInterval(600)), .contactsOnly)
-        XCTAssertNil(open.publicUntil(now: clock.addingTimeInterval(600)))
-        // The clock was set back: it is over, and not longer.
-        XCTAssertEqual(open.mode(at: clock.addingTimeInterval(-1)), .contactsOnly)
+        XCTAssertNil(open.publicUntil(now: clock))
+        XCTAssertEqual(open.mode(at: clock.addingTimeInterval(600)), .everyone)
+        XCTAssertEqual(open.mode(at: .distantFuture), .everyone)
+        XCTAssertEqual(YapperVisibility(.contactsOnly, at: clock).mode(at: .distantFuture), .contactsOnly)
         XCTAssertEqual(YapperVisibility(.ghost, at: clock).mode(at: .distantFuture), .ghost)
     }
 
@@ -308,7 +323,9 @@ final class YapperIDTests: XCTestCase {
         let ghost = YapperVisibility(.ghost, at: clock)
         XCTAssertEqual(ghost.broadcast(isPrivacyLocked: false, isAmbientRecording: false, now: clock), .nothing)
         XCTAssertEqual(ghost.broadcast(isPrivacyLocked: false, isAmbientRecording: true, now: clock), .listeningOnly)
-        XCTAssertEqual(YapperVisibility().broadcast(isPrivacyLocked: false, isAmbientRecording: true, now: clock), .contacts)
+        XCTAssertEqual(YapperVisibility().broadcast(isPrivacyLocked: false, isAmbientRecording: true, now: clock), .everyone)
+        XCTAssertEqual(
+            YapperVisibility(.contactsOnly, at: clock).broadcast(isPrivacyLocked: false, isAmbientRecording: true, now: clock), .contacts)
         XCTAssertEqual(
             YapperVisibility(.everyone, at: clock).broadcast(isPrivacyLocked: false, isAmbientRecording: false, now: clock), .everyone)
     }

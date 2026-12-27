@@ -425,7 +425,7 @@ final class YapKeyboardUnifiedTests: XCTestCase {
             for increaseContrast in [false, true] {
                 XCTAssertEqual(
                     YapKeyboardTheme.variant(.systemGlass, isDark: isDark).glideTrail(increaseContrast: increaseContrast),
-                    YapThemeColor(0xFF6B2C, alpha: 0.72)
+                    YapThemeColor(0x1561FE, alpha: 0.72)
                 )
             }
         }

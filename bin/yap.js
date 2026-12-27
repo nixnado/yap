@@ -7,17 +7,30 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { sourceHash } from '../scripts/source-hash.mjs'
 
 const root = path.resolve(import.meta.dirname, '..')
-const support = path.join(homedir(), 'Library', 'Application Support', 'yap')
-const app = process.env.YAP_APP_PATH ?? '/Applications/Yap.app'
-const helper = path.join(app, 'Contents', 'MacOS', 'Yap')
+const homeDir = process.env.YAP_HOME_DIR && path.isAbsolute(process.env.YAP_HOME_DIR)
+  ? process.env.YAP_HOME_DIR
+  : homedir()
+const support = path.join(homeDir, 'Library', 'Application Support', 'yap')
+const BUNDLE_ID = 'com.yap-dictate.app'
+// alo was called Yap, and an app that has not updated since still is. By identifier and not by name:
+// disks that ignore case take another app's ALO.app for alo.app.
+const APP_PATHS = ['/Applications/alo.app', '/Applications/Yap.app']
+const app = process.env.YAP_APP_PATH ?? APP_PATHS.find(isOurApp) ?? APP_PATHS[0]
+const helper = process.env.YAP_HELPER_PATH ?? path.join(app, 'Contents', 'MacOS', 'Yap')
 const buildInfoPath = path.join(support, 'build.json')
 
-const BUNDLE_ID = 'com.yap-dictate.app'
-const configPath = path.join(homedir(), '.config', 'yap', 'config.json')
+const configPath = path.join(homeDir, '.config', 'yap', 'config.json')
 const statePath = path.join(support, 'state.json')
 const historyPath = path.join(support, 'history.jsonl')
-const logPath = path.join(homedir(), 'Library', 'Logs', 'yap', 'yap.log')
-const agentPath = path.join(homedir(), 'Library', 'LaunchAgents', `${BUNDLE_ID}.plist`)
+const logPath = path.join(homeDir, 'Library', 'Logs', 'yap', 'yap.log')
+const agentPath = path.join(homeDir, 'Library', 'LaunchAgents', `${BUNDLE_ID}.plist`)
+
+function isOurApp(candidate) {
+  const read = spawnSync('plutil', ['-extract', 'CFBundleIdentifier', 'raw', path.join(candidate, 'Contents', 'Info.plist')], {
+    encoding: 'utf8',
+  })
+  return read.status === 0 && read.stdout.trim() === BUNDLE_ID
+}
 
 const MAX_HOTKEYS = 5
 const DEFAULTS = {
@@ -76,7 +89,10 @@ const DEFAULTS = {
 const CHOICES = {
   mode: ['hold', 'toggle'],
   paste: ['auto', 'always', 'clipboard'],
-  soundPack: ['classic', 'shutter', 'walnut', 'detent', 'transport', 'frost-tap', 'felt-halo'],
+  soundPack: [
+    'classic', 'shutter', 'walnut', 'detent', 'transport', 'frost-tap', 'felt-halo', 'ceramic', 'brass',
+    'ribbon', 'typewriter', 'marimba', 'pencil', 'droplet', 'singing-bowl', 'split-flap', 'pixel',
+  ],
   meetingCaptureMode: ['dual-channel', 'single-mic'],
   meetingLanguage: ['auto', 'en', 'multilingual'],
   meetingASRModel: ['fluid-speech-pro', 'parakeet-v2', 'parakeet-v3', 'parakeet-ultra', 'nemotron-lite', 'mlx-qwen3-asr'],
@@ -86,9 +102,9 @@ const CHOICES = {
   ttsEmotion: ['', 'neutral', 'happy', 'sad', 'angry', 'surprised', 'fearful', 'disgusted'],
 }
 
-const USAGE = `yap — hold a key, talk, and the text lands where you are typing. Fully local.
+const USAGE = `alo — hold a key, talk, and the text lands where you are typing. Fully local.
 
-Usage: yap <command>
+Usage: alo <command>
 
   start                    Start dictation in the background
   stop                     Stop it
@@ -101,8 +117,8 @@ Usage: yap <command>
 
   hotkey [keys]            Show the dictation hotkeys, or set the main one, e.g. fn, right_option, ctrl+opt+space
   hotkey add|remove <keys> Add or remove another hotkey that also starts a dictation (up to ${MAX_HOTKEYS} in all)
-  send                     List apps where Yap presses Return after pasting
-  send add|remove <app>    Turn that on or off for an app, e.g. yap send add Slack
+  send                     List apps where alo presses Return after pasting
+  send add|remove <app>    Turn that on or off for an app, e.g. alo send add Slack
   send all|off             Turn it on for every app, or off everywhere
   model [id]               List speech models, or switch to one (canary-1b-v2, lfm3-audio-2b are experimental)
   config                   Print the config and where it lives
@@ -115,20 +131,23 @@ Usage: yap <command>
   speak [text]             Read text aloud locally (stdin when no text; --tts-engine, --emotion, --speaker,
                            --lang, --output <file.wav>, --no-play, --json; --engines lists them)
   server <subcommand>      Let this Linux machine transcribe and polish for your paired devices
-                           (init | start | pair | status | revoke; yap server help)
-  ambient search <terms>   Search saved Ambient speech (yap ambient search --help)
+                           (init | start | pair | status | revoke; alo server help)
+  ambient search <terms>   Search saved Ambient speech (alo ambient search --help)
+  journal <subcommand>     Read-only structured journal tools (day | search | meetings | meeting | ambient | people | loops | notes | photos | dictations | chats)
   meeting <subcommand>     Record, list, show, rename, recover, or diarize long meetings
                            (start | stop | status | list | show <id> | transcribe <file> | rename | recover | panel)
-  lyla <subcommand>        Manage hands-free commands and dry-run a spoken sentence (yap lyla help)
-  hook <subcommand>        Run local commands when meetings and dictations happen (approved in Yap)
+  makima <subcommand>        Manage hands-free commands and dry-run a spoken sentence (alo makima help)
+  hook <subcommand>        Run local commands when meetings and dictations happen (approved in alo)
                            (list | add | remove | enable | disable | on | off | test | logs)
+  event <subcommand>       Be told, or wait, when something is said or heard in Ambient (alo event help)
+                           (add "when Pooja talks about chocolates" | list | approve | reject | remove | wait <id>)
   loops [list|complete|reopen|dismiss <id>]
-                           List the open loops Yap heard you commit to, or check one off
-  speakers <subcommand>    Sort out who is who in saved transcripts (yap speakers help)
+                           List the open loops alo heard you commit to, or check one off
+  speakers <subcommand>    Sort out who is who in saved transcripts (alo speakers help)
                            (pending | queue | show | samples | assign | merge | skip | undo)
-  sync <subcommand>        See what other devices changed on this Mac, and keep or revert it (yap sync help)
+  sync <subcommand>        See what other devices changed on this Mac, and keep or revert it (alo sync help)
                            (history | show | keep | revert)
-  skill <subcommand>       Install or inspect the Yap SKILL.md across detected coding agents
+  skill <subcommand>       Install or inspect the alo SKILL.md across detected coding agents
                            (status | install [--agent <id>] [--force] | uninstall [--agent <id>])
   download [model]         Download a model ahead of time
   history [n]              Show the last n dictations (default 10)
@@ -140,7 +159,7 @@ Usage: yap <command>
 // ---------------------------------------------------------------- helpers
 
 function die(message) {
-  console.error(`yap: ${message}`)
+  console.error(`alo: ${message}`)
   process.exit(1)
 }
 
@@ -197,8 +216,8 @@ function requireHelper() {
   }
   console.error(
     existsSync(helper)
-      ? 'yap: Yap was updated; rebuilding the app…'
-      : 'yap: building the Yap app. This takes a few minutes the first time.',
+      ? 'alo: rebuilding the updated app…'
+      : 'alo: building the app. This takes a few minutes the first time.',
   )
   const build = spawnSync(process.execPath, [path.join(root, 'scripts', 'build-native.mjs'), '--install'], {
     stdio: 'inherit',
@@ -237,7 +256,7 @@ function helperJSON(args, { quiet = false, stdin = 'ignore' } = {}) {
   })
   if (result.error) die(result.error.message)
   if (result.status !== 0) {
-    if (quiet && result.stderr) console.error(result.stderr.trim().replace(/^yap-helper:/gm, 'yap:'))
+    if (quiet && result.stderr) console.error(result.stderr.trim().replace(/^yap-helper:/gm, 'alo:'))
     process.exit(result.status ?? 1)
   }
   return JSON.parse(result.stdout)
@@ -254,7 +273,7 @@ function forward(command, args) {
     stdio: ['inherit', 'inherit', 'pipe'],
     maxBuffer: 64 * 1024 * 1024,
   })
-  if (result.stderr) process.stderr.write(result.stderr.replace(/^yap-helper:/gm, 'yap:'))
+  if (result.stderr) process.stderr.write(result.stderr.replace(/^yap-helper:/gm, 'alo:'))
   if (result.error) die(result.error.message)
   // Set rather than called, so that nothing still being written to a pipe is lost.
   process.exitCode = result.status ?? 1
@@ -272,13 +291,13 @@ function daemonPids() {
       process.kill(statePid, 0)
       const ps = spawnSync('ps', ['-p', String(statePid), '-o', 'uid=,command='], { encoding: 'utf8' })
       const line = (ps.stdout ?? '').trim()
-      if (line.startsWith(`${uid} `) && /Yap\.app\/Contents\/MacOS\/Yap(?: daemon| --background)?$/.test(line)) {
+      if (line.startsWith(`${uid} `) && /(?:alo|Yap)\.app\/Contents\/MacOS\/Yap(?: daemon| --background)?$/.test(line)) {
         pids.add(statePid)
       }
     } catch {}
   }
 
-  const result = spawnSync('pgrep', ['-u', String(uid), '-f', 'Yap\\.app/Contents/MacOS/Yap( daemon| --background)?$'], {
+  const result = spawnSync('pgrep', ['-u', String(uid), '-f', '(alo|Yap)\\.app/Contents/MacOS/Yap( daemon| --background)?$'], {
     encoding: 'utf8',
   })
   for (const raw of (result.stdout ?? '').split('\n')) {
@@ -303,7 +322,7 @@ async function start() {
   const rebuilt = requireHelper()
   if (daemonPids().length > 0) {
     if (!rebuilt) {
-      console.log('Yap is already running.')
+      console.log('alo is already running.')
       return printStatus()
     }
     await stop({ quiet: true })
@@ -315,11 +334,11 @@ async function start() {
   for (let attempt = 1; ; attempt++) {
     const opened = spawnSync('open', ['-g', app, '--args', '--background'], { encoding: 'utf8' })
     if (opened.status === 0) break
-    if (attempt === 10) die(`could not launch Yap: ${opened.stderr.trim()}`)
+    if (attempt === 10) die(`could not launch alo: ${opened.stderr.trim()}`)
     await sleep(300)
   }
   if (!(await waitFor(() => existsSync(statePath), 8000))) {
-    die(`Yap did not start. See ${logPath}`)
+    die(`alo did not start. See ${logPath}`)
   }
   await sleep(300)
   printStatus()
@@ -328,7 +347,7 @@ async function start() {
 async function stop({ quiet = false } = {}) {
   const pids = daemonPids()
   if (pids.length === 0) {
-    if (!quiet) console.log('Yap is not running.')
+    if (!quiet) console.log('alo is not running.')
     return true
   }
   for (const pid of pids) {
@@ -338,9 +357,9 @@ async function stop({ quiet = false } = {}) {
   }
   const stopped = await waitFor(() => daemonPids().length === 0, 5000)
   if (!stopped) {
-    die('Yap did not stop within 5 seconds. Try quitting it from the menu bar.')
+    die('alo did not stop within 5 seconds. Try quitting it from the menu bar.')
   }
-  if (!quiet) console.log('Stopped Yap.')
+  if (!quiet) console.log('Stopped alo.')
   return true
 }
 
@@ -359,7 +378,7 @@ async function reloadOrRestartIfRunning() {
 function printStatus() {
   const pids = daemonPids()
   if (pids.length === 0) {
-    console.log('Yap is not running. Start it with `yap start`.')
+    console.log('alo is not running. Start it with `yap start`.')
     return false
   }
   const state = readJSON(statePath, {})
@@ -378,10 +397,10 @@ function printStatus() {
   }
   const settings = 'System Settings → Privacy & Security'
   if (!state.accessibility) {
-    console.log(`\nThe hotkey and pasting need Accessibility. Enable "Yap" under ${settings} → Accessibility.`)
+    console.log(`\nThe hotkey and pasting need Accessibility. Enable "alo" under ${settings} → Accessibility.`)
   }
   if (state.microphone === 'denied') {
-    console.log(`\nMicrophone access was denied. Enable "Yap" under ${settings} → Microphone.`)
+    console.log(`\nMicrophone access was denied. Enable "alo" under ${settings} → Microphone.`)
   }
   if (state.error) console.log(`\nLast error: ${state.error}`)
   return true
@@ -395,7 +414,7 @@ async function setSwitch(on) {
     if (on) delete config.paused
     else config.paused = true
     writeConfig(config)
-    console.log(`Yap is not running. It will start switched ${on ? 'on' : 'off'}; run \`yap start\`.`)
+    console.log(`alo is not running. It will start switched ${on ? 'on' : 'off'}; run \`yap start\`.`)
     return
   }
   process.kill(pids[0], on ? 'SIGUSR2' : 'SIGUSR1')
@@ -405,7 +424,7 @@ async function setSwitch(on) {
 
 function run() {
   requireHelper()
-  if (daemonPids().length > 0) die('Yap is already running in the background. Run `yap stop` first.')
+  if (daemonPids().length > 0) die('alo is already running in the background. Run `yap stop` first.')
   const child = spawn(helper, [], { stdio: 'inherit' })
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal))
   child.on('exit', (code) => process.exit(code ?? 0))
@@ -425,8 +444,8 @@ function install() {
   const result = helperJSON(['login-item', 'on'], { quiet: true })
   console.log(
     result.enabled
-      ? 'Yap will now start at login.'
-      : `Login item registered (${result.status}). Approve Yap in System Settings → General → Login Items if prompted.`,
+      ? 'alo will now start at login.'
+      : `Login item registered (${result.status}). Approve alo in System Settings → General → Login Items if prompted.`,
   )
 }
 
@@ -435,7 +454,7 @@ function uninstall() {
   if (existsSync(helper)) {
     helperJSON(['login-item', 'off'], { quiet: true })
   }
-  console.log('Yap will no longer start at login. It keeps running until you `yap stop`.')
+  console.log('alo will no longer start at login. It keeps running until you `yap stop`.')
 }
 
 // ---------------------------------------------------------------- config
@@ -529,7 +548,7 @@ async function hotkey(args) {
     const all = [config.hotkey, ...config.extraHotkeys].map(checkHotkey)
     if (action === 'add') {
       if (all.includes(key)) return console.log(`${key} is already a hotkey.`)
-      if (all.length >= MAX_HOTKEYS) die(`Yap listens for at most ${MAX_HOTKEYS} hotkeys. Remove one first.`)
+      if (all.length >= MAX_HOTKEYS) die(`alo listens for at most ${MAX_HOTKEYS} hotkeys. Remove one first.`)
       return setConfig('extraHotkeys', JSON.stringify([...config.extraHotkeys, key]))
     }
     const index = all.indexOf(key)
@@ -567,12 +586,12 @@ async function send(args) {
   const current = { ...DEFAULTS, ...readConfig() }.sendApps
   if (!action) {
     const apps = current.filter((id) => id !== '*')
-    if (current.includes('*')) console.log('Yap presses Return after pasting in every app.')
+    if (current.includes('*')) console.log('alo presses Return after pasting in every app.')
     else if (apps.length === 0) {
       return console.log('Auto-send is off. Turn it on for an app with `yap send add <app>`, or from the menu bar.')
     }
     if (apps.length > 0) {
-      console.log(current.includes('*') ? 'Apps kept for when that is turned off:' : 'Yap presses Return after pasting in:')
+      console.log(current.includes('*') ? 'Apps kept for when that is turned off:' : 'alo presses Return after pasting in:')
       for (const id of apps) console.log(`  ${appName(id).padEnd(20)} ${id}`)
     }
     return
@@ -709,13 +728,13 @@ async function meeting(args) {
 
   switch (sub) {
     case 'start': {
-      if (daemonPids().length === 0) die('Yap is not running. Start it with `yap start` first.')
+      if (daemonPids().length === 0) die('alo is not running. Start it with `yap start` first.')
       const result = helperJSON(['meeting', 'start', ...rest], { quiet: false })
       console.log(result.message ?? 'Meeting recording started.')
       break
     }
     case 'stop': {
-      if (daemonPids().length === 0) die('Yap is not running.')
+      if (daemonPids().length === 0) die('alo is not running.')
       const result = helperJSON(['meeting', 'stop'], { quiet: false })
       console.log(result.message ?? 'Meeting recording stopped; finalizing transcript…')
       break
@@ -890,12 +909,12 @@ const USAGE_HOOK = `Usage: yap hook <subcommand>
 
 Events: meeting.started, meeting.stopped, meeting.finalized, meeting.moment_added,
         meeting.notes_updated, ambient.episode_finalized, dictation.completed, meeting.todo_toggled,
-        open_loop.changed, ambient.alert, voice.command, dictation.analyzed, privacy.forgotten
+        open_loop.changed, ambient.alert, ambient.event, voice.command, dictation.analyzed, privacy.forgotten
 
 Hooks with --action may answer with one stdout line {"yap": 1, "notify": {…}, "hud": {…}, "speak": "…",
-"annotate": {"contextSummary": "…"}, "open": "https://…"}; Yap applies only the approved actions.
+"annotate": {"contextSummary": "…"}, "open": "https://…"}; alo applies only the approved actions.
 
-New hooks never run until you approve them in Yap → Settings → Agents → Event Hooks.`
+New hooks never run until you approve them in alo → Settings → Agents → Event Hooks.`
 
 /** `yap hook …`: local commands Yap runs on meeting and dictation events. */
 async function hook(args) {
@@ -924,13 +943,13 @@ async function hook(args) {
         console.log(`      ${h.command}`)
       }
       if (hooks.some((h) => h.approvalStatus !== 'approved')) {
-        console.log('\nApprove pending hooks in Yap → Settings → Agents → Event Hooks.')
+        console.log('\nApprove pending hooks in alo → Settings → Agents → Event Hooks.')
       }
       break
     }
     case 'add':
       console.log(`Added hook "${result.hook?.id}" (${(result.hook?.events ?? []).join(', ')}).`)
-      console.log('It is pending: approve it in Yap → Settings → Agents → Event Hooks before it runs.')
+      console.log('It is pending: approve it in alo → Settings → Agents → Event Hooks before it runs.')
       console.log(`Try it now with: yap hook test ${result.hook?.id}`)
       break
     case 'remove':
@@ -958,7 +977,7 @@ async function hook(args) {
         console.log(`\nResponse asked for ${result.response.requested.join(', ')}; a real run would apply ${applied}.`)
       }
       if (result.approvalStatus !== 'approved') {
-        console.log('\nNote: this hook is not approved yet, so Yap will not run it on real events.')
+        console.log('\nNote: this hook is not approved yet, so alo will not run it on real events.')
       }
       if (result.status !== 'succeeded') process.exitCode = 1
       break
@@ -979,7 +998,7 @@ async function hook(args) {
 
 const USAGE_LOOPS = `Usage: yap loops <subcommand>
 
-  list [--all] [--limit <n>] [--json]   Open loops (commitments Yap heard you make); --all adds done ones
+  list [--all] [--limit <n>] [--json]   Open loops (commitments alo heard you make); --all adds done ones
   complete <id>                         Check one off (an unambiguous id prefix is enough)
   reopen <id>                           Mark it open again
   dismiss <id>                          Remove it for good (never re-added)`
@@ -1068,26 +1087,26 @@ function doctor() {
 
   check(process.platform === 'darwin' && process.arch === 'arm64', 'macOS on Apple Silicon')
   const built = existsSync(helper)
-  check(built, 'The Yap app is built', 'Run `yap start`, which builds it (a few minutes the first time)')
+  check(built, 'The alo app is built', 'Run `yap start`, which builds it (a few minutes the first time)')
   if (!built) return process.exit(1)
-  check(isCurrent(), 'The Yap app matches the installed version', 'Run `yap restart` to rebuild it')
+  check(isCurrent(), 'The alo app matches the installed version', 'Run `yap restart` to rebuild it')
 
   const signature = spawnSync('codesign', ['-dvv', app], { encoding: 'utf8' }).stderr ?? ''
   const authority = signature.match(/^Authority=(.+)$/m)?.[1]
   check(true, `Signed: ${authority ?? 'ad-hoc (permissions are asked again after every rebuild)'}`)
 
   const running = daemonPids().length > 0
-  check(running, 'Yap is running', 'Run `yap start`')
+  check(running, 'alo is running', 'Run `yap start`')
   const state = running ? readJSON(statePath, {}) : {}
   const settings = 'System Settings → Privacy & Security'
   if (running) {
-    check(state.accessibility === true, 'Accessibility permission', `Enable "Yap" under ${settings} → Accessibility`)
-    check(state.paused !== true, 'Yap is switched on', 'Switch it on from the menu bar or with `yap on`')
+    check(state.accessibility === true, 'Accessibility permission', `Enable "alo" under ${settings} → Accessibility`)
+    check(state.paused !== true, 'alo is switched on', 'Switch it on from the menu bar or with `yap on`')
     if (state.paused !== true) {
       const keys = hotkeysOf(state, { ...DEFAULTS, ...readConfig() })
       check(state.hotkeyActive === true, `${keys.length > 1 ? 'Hotkeys' : 'Hotkey'} ${keys.map((key) => `"${key}"`).join(', ')} ${keys.length > 1 ? 'are' : 'is'} active`, 'Needs the Accessibility permission')
     }
-    check(state.microphone === 'granted', 'Microphone permission', `Enable "Yap" under ${settings} → Microphone`)
+    check(state.microphone === 'granted', 'Microphone permission', `Enable "alo" under ${settings} → Microphone`)
     check(state.modelReady === true, `Model ${state.model} is loaded`, `Currently: ${state.phase}. See \`yap logs\``)
   }
 
@@ -1098,7 +1117,7 @@ function doctor() {
     const value = usage.status === 0 ? usage.stdout.trim() : '0'
     check(
       value === '0',
-      'The fn/🌐 key is free for Yap',
+      'The fn/🌐 key is free for alo',
       'System Settings → Keyboard → "Press 🌐 key to" → Do Nothing, or pick another key: `yap hotkey right_option`',
     )
   }
@@ -1119,8 +1138,9 @@ function doctor() {
 
 const [command, ...args] = process.argv.slice(2)
 
-if (process.platform === 'linux' && command && !['server', 'help', '--help', '-h', '--version', '-v'].includes(command)) {
-  die('dictation needs a Mac. On Linux, Yap is a compute server for your devices: `yap server help`.')
+const skillHelp = ['skill', 'skills'].includes(command) && ['help', '--help', '-h'].includes(args[0])
+if (process.platform === 'linux' && command && !skillHelp && !['server', 'help', '--help', '-h', '--version', '-v'].includes(command)) {
+  die('dictation needs a Mac. On Linux, alo is a compute server for your devices: `alo server help`.')
 }
 
 switch (command) {
@@ -1223,9 +1243,16 @@ switch (command) {
     }
     break
   }
+  case 'makima':
   case 'lyla': {
     requireHelper()
-    const result = spawnSync(helper, ['lyla', ...args], { stdio: 'inherit' })
+    const result = spawnSync(helper, ['makima', ...args], { stdio: 'inherit' })
+    process.exit(result.status ?? 1)
+    break
+  }
+  case 'journal': {
+    requireHelper()
+    const result = spawnSync(helper, ['journal', ...args], { stdio: 'inherit' })
     process.exit(result.status ?? 1)
     break
   }
@@ -1233,6 +1260,13 @@ switch (command) {
   case 'hooks':
     await hook(args)
     break
+  case 'event':
+  case 'events': {
+    requireHelper()
+    const result = spawnSync(helper, ['event', ...args], { stdio: 'inherit' })
+    process.exit(result.status ?? 1)
+    break
+  }
   case 'loops':
   case 'loop':
     await loops(args)
@@ -1240,12 +1274,12 @@ switch (command) {
   case 'skill':
   case 'skills': {
     const [sub = 'status', ...rest] = args
-    if (sub === 'help' || sub === '--help' || sub === '-h') {
-      console.log(`Usage: yap skill <subcommand>
+    if (skillHelp) {
+      console.log(`Usage: alo skill <subcommand>
 
-  status [--json]                     Show detected coding agents and Yap skill install state
-  install [--agent <id>] [--force]    Install Yap SKILL.md globally across detected coding agents
-  uninstall [--agent <id>]            Remove Yap SKILL.md from installed coding agents`)
+  status [--json]                     Show detected coding agents and alo skill install state
+  install [--agent <id>] [--force]    Install alo SKILL.md globally across detected coding agents
+  uninstall [--agent <id>]            Remove alo SKILL.md from installed coding agents`)
       break
     }
     const json = rest.includes('--json')
@@ -1258,9 +1292,9 @@ switch (command) {
     if (sub === 'status' || sub === 'list') {
       const agents = result.agents ?? []
       const targeted = agents.filter((a) => a.isTargeted || a.installState !== 'notInstalled')
-      console.log(`Yap skill v${result.skillVersion} (${result.installMethod} · ${result.canonicalDir}: ${result.canonicalState})`)
+      console.log(`alo skill v${result.skillVersion} (${result.installMethod} · ${result.canonicalDir}: ${result.canonicalState})`)
       if (targeted.length === 0) {
-        console.log('No coding agents detected automatically. Run `yap skill install` to install to the universal root.')
+        console.log('No coding agents detected automatically. Run `alo skill install` to install to the universal root.')
       } else {
         for (const a of targeted) {
           const mark = a.installState === 'installed' ? '✓' : a.installState === 'outdated' ? '↻' : '·'
@@ -1269,12 +1303,12 @@ switch (command) {
         }
       }
     } else if (sub === 'install') {
-      console.log(`Installed Yap skill for ${result.installedCount ?? 0} target(s).`)
+      console.log(`Installed alo skill for ${result.installedCount ?? 0} target(s).`)
       for (const e of result.entries ?? []) {
         console.log(`  · ${e.agentName}: ${e.outcome} (${e.targetPath})`)
       }
     } else if (sub === 'uninstall') {
-      console.log(`Removed Yap skill from ${result.removedCount ?? 0} target(s).`)
+      console.log(`Removed alo skill from ${result.removedCount ?? 0} target(s).`)
     }
     break
   }
@@ -1304,7 +1338,7 @@ switch (command) {
     console.log(readJSON(path.join(root, 'package.json'), {}).version)
     break
   default:
-    console.error(`yap: unknown command "${command}"\n`)
+    console.error(`alo: unknown command "${command}"\n`)
     console.log(USAGE)
     process.exit(1)
 }

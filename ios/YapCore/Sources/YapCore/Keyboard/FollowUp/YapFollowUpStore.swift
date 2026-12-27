@@ -46,6 +46,8 @@ public final class YapFollowUpStore: @unchecked Sendable {
 
     /// How long to wait for another process that is using the file. Set before this is shared.
     var fileLockTimeout: TimeInterval = 2
+    /// Says what was learned lately, so that it can be taken back. Set before this is shared.
+    var journal: YapKeyboardLearningJournal?
 
     /// Reads nothing: `refresh` does.
     ///
@@ -111,7 +113,9 @@ public final class YapFollowUpStore: @unchecked Sendable {
     func record(_ next: YapFollowUpMessage, after first: YapFollowUpMessage) -> Bool {
         // The same again is one that did not go through.
         guard next.canBeOffered, next.id != first.id else { return false }
-        return learn(next, after: first) { pair, part in pair.use(in: part) }
+        guard learn(next, after: first, { pair, part in pair.use(in: part) }) else { return false }
+        journal?.note(.followUp(first: first.id, next: next.id))
+        return true
     }
 
     /// The user picked `next` after `first`, and took it straight back out.
@@ -247,6 +251,52 @@ public final class YapFollowUpStore: @unchecked Sendable {
         forgetForReset()
         guard storageURL != nil else { return true }
         return (try? withFile { url in try reset(url) }) != nil
+    }
+
+    /// Takes back what was learned lately, as often as it was, here and on the disk. The file has
+    /// another reset in it afterwards: a process that still has it does not write it back.
+    ///
+    /// - Returns: whether it holds on the disk too.
+    @discardableResult
+    func unlearn(_ counts: [YapFollowUpPair.Key: Int]) -> Bool {
+        guard !counts.isEmpty else { return true }
+        diskLock.lock()
+        defer { diskLock.unlock() }
+        func changed() -> [YapFollowUpPair] {
+            lock.withLock {
+                for (key, count) in counts {
+                    guard var pair = pairs[key] else { continue }
+                    var left = count
+                    // Which part of the day it was is not written down: from the fullest.
+                    while left > 0, let part = pair.uses.indices.max(by: { pair.uses[$0] < pair.uses[$1] }), pair.uses[part] > 0 {
+                        pair.uses[part] -= 1
+                        left -= 1
+                    }
+                    pairs[key] = pair.total > 0 ? pair : nil
+                }
+                return Array(pairs.values)
+            }
+        }
+        guard storageURL != nil else {
+            _ = changed()
+            return true
+        }
+        do {
+            return try withFile { url in
+                try catchUp(url)
+                guard confirmsUnlocked(), !lock.withLock({ privacyLocked || wasWipedByLock }) else { return false }
+                let next = changed(), id = UUID()
+                try save(File(resetID: id, pairs: next.map(Self.entry).sorted {
+                    ($0.lastUsed, $0.text, $0.after) > ($1.lastUsed, $1.text, $1.after)
+                }), to: url)
+                resetID = id
+                lock.withLock { hasUnsavedChanges = false }
+                return true
+            } ?? false
+        } catch {
+            _ = changed()
+            return false
+        }
     }
 
     /// Forgets everything in memory at once, and has the next that uses the file reset it first. Safe

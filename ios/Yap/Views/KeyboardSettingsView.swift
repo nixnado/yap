@@ -29,6 +29,9 @@ struct KeyboardSettingsView: View {
     @YapSettingsMotionReader private var motion
 
     @State private var isConfirmingDictionaryReset = false
+    @State private var recentForgetting = RecentForgetting.idle
+
+    private enum RecentForgetting { case idle, running, done, failed }
     @State private var isConfirmingSettingsReset = false
     /// The trail's shape and the canvas, in words: they are kept beside the preferences.
     @State private var canvasAndTrail = ""
@@ -107,7 +110,7 @@ struct KeyboardSettingsView: View {
                     }
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Yap Keyboard")
+                        Text("alo Keyboard")
                         Text("Full Access enabled")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
@@ -141,13 +144,13 @@ struct KeyboardSettingsView: View {
             } header: {
                 Text("Set Up")
             } footer: {
-                Text("Allow Full Access lets Yap Keyboard reach Yap for on-device dictation and these settings. Nothing you type leaves this iPhone.")
+                Text("Allow Full Access lets alo Keyboard reach alo for on-device dictation and these settings. Nothing you type leaves this iPhone.")
             }
         }
     }
 
     private var setupTitle: String {
-        model.keyboardSetup == .needsFullAccess ? "Full Access Is Off" : "Yap Keyboard Isn’t Added Yet"
+        model.keyboardSetup == .needsFullAccess ? "Full Access Is Off" : "alo Keyboard Isn’t Added Yet"
     }
 
     /// Matches where "Open iOS Settings" lands: Yap's own page in Settings, which has a
@@ -155,9 +158,9 @@ struct KeyboardSettingsView: View {
     private var setupInstruction: String {
         switch model.keyboardSetup {
         case .notAdded, .ready:
-            return "Open Settings → Keyboards → turn on Yap Keyboard and Allow Full Access."
+            return "Open Settings → Keyboards → turn on alo Keyboard and Allow Full Access."
         case .needsFullAccess:
-            return "Open Settings → Keyboards → turn on Allow Full Access, then switch to Yap Keyboard with the Globe key."
+            return "Open Settings → Keyboards → turn on Allow Full Access, then switch to alo Keyboard with the Globe key."
         }
     }
 
@@ -186,6 +189,22 @@ struct KeyboardSettingsView: View {
                 .padding(.vertical, 2)
             }
             .accessibilityIdentifier("keyboard_try_sandbox")
+
+            NavigationLink(value: YapSettingsRoute.keyboardStickers) {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Saved Stickers")
+                            .foregroundStyle(YapTheme.textPrimary)
+                        Text("Import your saved iOS stickers, Memoji, or copied images into alo Keyboard")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                } icon: {
+                    YapSettingsBadge(systemImage: "star.square.fill")
+                }
+                .padding(.vertical, 2)
+            }
+            .accessibilityIdentifier("keyboard_saved_stickers")
         }
     }
 
@@ -508,7 +527,7 @@ struct KeyboardSettingsView: View {
                         .foregroundStyle(YapTheme.danger)
                         .accessibilityIdentifier("voice_bridge_message")
                 }
-                Text("Voice Bridge lets the keyboard’s microphone work in any app without opening Yap first. The microphone stays on; audio is discarded unless you’re dictating. While Yap is open, the last second stays in memory so your first word isn’t cut off, unless Privacy Lock is on.")
+                Text("Voice Bridge lets the keyboard’s microphone work in any app without opening alo first. The microphone stays on; audio is discarded unless you’re dictating. While alo is open, the last second stays in memory so your first word isn’t cut off, unless Privacy Lock is on.")
             }
         }
     }
@@ -554,6 +573,28 @@ struct KeyboardSettingsView: View {
 
     private var resetSection: some View {
         Section {
+            Button {
+                recentForgetting = .running
+                Task {
+                    let isGone = await model.forgetRecentTyping()
+                    recentForgetting = isGone ? .done : .failed
+                    if isGone { YapHaptics.success() }
+                }
+            } label: {
+                HStack {
+                    Text("Forget Last 15 Minutes")
+                    Spacer(minLength: 8)
+                    switch recentForgetting {
+                    case .idle: EmptyView()
+                    case .running: ProgressView()
+                    case .done: Text("Forgotten").foregroundStyle(.secondary)
+                    case .failed: Text("Try Again").foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .disabled(recentForgetting == .running)
+            .yapSettingRow("keyboard_forget_recent")
+
             Button("Reset Keyboard Dictionary", role: .destructive) {
                 isConfirmingDictionaryReset = true
             }
@@ -568,7 +609,7 @@ struct KeyboardSettingsView: View {
                     YapHaptics.success()
                 }
             } message: {
-                Text("Yap Keyboard forgets the words, sentences and follow-ups it has learned, the corrections you turned down, and which emoji you pinned, picked lately and use most, with their skin tones. Your settings, vocabulary and snippets stay.")
+                Text("alo Keyboard forgets the words, names, sentences and follow-ups it has learned, how you write, the corrections you turned down, and which emoji you pinned, picked lately and use most, with their skin tones. Your settings, vocabulary and snippets stay.")
             }
 
             Button("Reset Keyboard Settings", role: .destructive) {
@@ -586,14 +627,17 @@ struct KeyboardSettingsView: View {
                     YapHaptics.success()
                 }
             } message: {
-                Text("Every setting on this page goes back to how it was when Yap Keyboard was first added.")
+                Text("Every setting on this page goes back to how it was when alo Keyboard was first added.")
             }
         } header: {
             Text("Reset")
         } footer: {
-            if let resetAt = prefs.dictionaryResetAt, prefs.dictionaryResetGeneration > 0 {
-                Text("Dictionary last reset \(resetAt.formatted(date: .abbreviated, time: .shortened)).")
-                    .accessibilityIdentifier("keyboard_reset_dictionary_status")
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Forget Last 15 Minutes takes back the words, sentences and style learned since then. To forget one word, hold it in the suggestions.")
+                if let resetAt = prefs.dictionaryResetAt, prefs.dictionaryResetGeneration > 0 {
+                    Text("Dictionary last reset \(resetAt.formatted(date: .abbreviated, time: .shortened)).")
+                        .accessibilityIdentifier("keyboard_reset_dictionary_status")
+                }
             }
         }
     }

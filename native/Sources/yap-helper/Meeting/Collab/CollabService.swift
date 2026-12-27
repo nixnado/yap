@@ -466,7 +466,8 @@ final class CollabService: @unchecked Sendable {
         return settings
     }
 
-    private var advertiseAmbient: Bool { ambientListening && config.broadcastAmbientPresence }
+    /// Active Ambient listening is always advertised to nearby Yappers so nobody can record covertly.
+    private var advertiseAmbient: Bool { ambientListening }
 
     /// Main thread, as everything here. What the user chose for their Yapper ID, if they have one.
     var exposure: CollabExposure {
@@ -1491,11 +1492,11 @@ final class CollabService: @unchecked Sendable {
         guard !candidates.isEmpty else { return }
         let result = listener.scan(candidates: candidates)
         if result.rejectedLoopback > 0 {
-            Log.info("collab: ignored a Yap Chime that also played through system audio (call or speaker bridge)")
+            Log.info("collab: ignored an alo Chime that also played through system audio (call or speaker bridge)")
         }
         for detection in result.detections where pairings.markVerified(id: detection.requestId, as: .heardChime) {
             onExcludeSessionSpan?(detection.startSessionSeconds - 0.15, detection.endSessionSeconds + 0.15)
-            Log.info("collab: heard the joining Mac's Yap Chime in this room")
+            Log.info("collab: heard the joining Mac's alo Chime in this room")
         }
     }
 

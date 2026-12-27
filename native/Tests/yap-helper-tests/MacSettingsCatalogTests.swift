@@ -45,14 +45,14 @@ final class MacSettingsCatalogTests: XCTestCase {
 
     func testTheSidebarHasFourGroupsOfPages() {
         typealias Group = AppStore.SettingsGroup
-        XCTAssertEqual(Group.allCases.map(\.title), ["Dictate", "Listen & Speak", "Connect", "Yap"])
+        XCTAssertEqual(Group.allCases.map(\.title), ["Dictate", "Listen & Speak", "Connect", "alo"])
         XCTAssertEqual(Group.allCases.map(\.categories), [
             [.shortcuts, .dictation, .vocabulary], [.meetings, .ambient, .voice], [.devices, .agents],
             [.appearance, .models, .general],
         ])
         XCTAssertEqual(Group.allCases.flatMap(\.categories), AppStore.SettingsCategory.allCases)
         XCTAssertEqual(AppStore.SettingsCategory.allCases.map(\.title), [
-            "Shortcuts", "Dictation", "Vocabulary", "Meetings", "Ambient", "Read Aloud & LYLA", "iPhone & Nearby",
+            "Shortcuts", "Dictation", "Vocabulary", "Meetings", "Ambient", "Read Aloud & MAKIMA", "iPhone & Nearby",
             "Agents", "Appearance & Sound", "Models", "General",
         ])
         for page in AppStore.SettingsCategory.allCases {
@@ -102,14 +102,17 @@ final class MacSettingsCatalogTests: XCTestCase {
             (.ambient, .ambient, ["ambient-recording"]),
             (.subtitles, .ambient, ["ambient-subtitles"]),
             (.trace, .ambient, ["ambient-trace", "ambient-trace-places", "ambient-trace-keep"]),
-            (.ambientPrivacy, .ambient, ["ambient-privacy", "ambient-vault", "ambient-presence"]),
-            (.ambientNotices, .ambient, ["ambient-alerts", "ambient-names", "ambient-loops", "ambient-search"]),
+            (.ambientPrivacy, .ambient, ["ambient-privacy", "ambient-vault"]),
+            (.ambientNotices, .ambient, ["ambient-alerts", "ambient-names", "ambient-loops", "ambient-search", "ambient-events"]),
             (.ambientPower, .ambient, ["ambient-defer"]),
             (.tts, .voice, ["models-tts", "models-music", "models-personal-voice"]),
-            (.lyla, .voice, ["lyla"]),
+            (.makima, .voice, ["makima"]),
             (.iphone, .devices, ["general-iphone", "general-iphone-paste", "general-iphone-compute"]),
+            (.watch, .devices, ["watch"]),
+            (.pebble, .devices, ["general-pebble"]),
             (.computeServers, .devices, ["compute-servers"]),
             (.nearby, .devices, ["meetings-nearby"]),
+            (.spaces, .devices, ["spaces-host"]),
             (.ai, .agents, ["ai-skills"]),
             (.agentContext, .agents, ["ambient-agents"]),
             (.hardwareDeck, .appearance, ["ambient-deck", "ambient-set"]),
@@ -127,7 +130,7 @@ final class MacSettingsCatalogTests: XCTestCase {
             (.privacyLock, .general, ["privacy-lock"]),
             (.app, .general, ["general-app"]),
         ]
-        XCTAssertEqual(MacSettingsCatalog.entries.count, 91)
+        XCTAssertEqual(MacSettingsCatalog.entries.count, 94)
         XCTAssertEqual(expected.flatMap(\.2), MacSettingsCatalog.entries.map(\.id))
         XCTAssertEqual(expected.map(\.0), MacSettingsSection.allCases)
         for (section, page, ids) in expected {
@@ -296,7 +299,7 @@ final class MacSettingsCatalogTests: XCTestCase {
         config.ambientEnabled = true
         let store = AppStore(config: config, state: DaemonState())
         for (query, category) in [
-            ("lyla", AppStore.SettingsCategory.voice), ("voice commands", .dictation), ("vault", .ambient),
+            ("makima", AppStore.SettingsCategory.voice), ("voice commands", .dictation), ("vault", .ambient),
             ("voice vibes", .appearance), ("cam++", .meetings), ("nearby", .devices), ("resources", .models),
         ] {
             var search = query
@@ -337,7 +340,7 @@ final class MacSettingsCatalogTests: XCTestCase {
     }
 
     func testEverySoundPackCanBeFoundAndKeptApartFromTheDeck() {
-        XCTAssertEqual(SoundPack.allCases.count, 12)
+        XCTAssertEqual(SoundPack.allCases.count, 17)
         for pack in SoundPack.allCases {
             XCTAssertTrue(MacSettingsCatalog.search(pack.name).contains { $0.id == "general-sounds" }, pack.name)
             for deck in HardwareDeckStyle.allCases {

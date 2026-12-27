@@ -84,7 +84,10 @@ final class AmbientRoomAwareness: @unchecked Sendable {
     private var lastCallouts: [String: (docId: String, start: Double, at: Date)] = [:]
     private var doubtfulCallouts: [String: (docId: String, start: Double)] = [:]
     private var calloutCounters = AmbientNameCallout.Counters()
-    private var cachedTargets: (names: [String], others: Set<String>, targets: [AmbientNameCallout.Target])?
+    private var cachedTargets: (
+        names: [String], others: Set<String>, learned: NamePhoneticAliases, targets: [AmbientNameCallout.Target])?
+    /// Calls heard on the live window, by when they were said on the slice machine's clock.
+    private var liveCallouts = LiveCalloutLedger()
 
     // Adaptive noise/impulse gating & steady-noise suppression.
     private var adaptiveRMSFloor: Float = 0.004
@@ -114,6 +117,7 @@ final class AmbientRoomAwareness: @unchecked Sendable {
         seenCalloutDocs.removeAll()
         lastCallouts.removeAll()
         doubtfulCallouts.removeAll()
+        // `liveCallouts` stays: slices that were sealed before this are still on their way.
         adaptiveRMSFloor = 0.004
         learnedSteadyProfiles.removeAll()
         tokenBucket = 5.0
@@ -398,16 +402,20 @@ final class AmbientRoomAwareness: @unchecked Sendable {
     ///
     /// - Parameter since: turns that ended before this (episode seconds) are old: room alerts were
     ///   only just switched on, and nobody wants to hear about the last hour.
+    /// - Parameter episodeStart: where the episode begins on the clock of the live window, so that a call
+    ///   already told of there is not told of again.
     func nameCalls(
         in doc: MeetingTranscriptDocument,
         targetNames: [String],
         otherNames: Set<String> = [],
+        learned: NamePhoneticAliases = NamePhoneticAliases(),
         since: Double? = nil,
+        episodeStart: Double? = nil,
         now: Date = Date()
     ) -> [AmbientAlertEvent] {
         let names = Self.normalizedAlertNames(targetNames)
         guard !names.isEmpty else { return [] }
-        let targets = calloutTargets(names, others: otherNames)
+        let targets = calloutTargets(names, others: otherNames, learned: learned)
         let youIds = Set(doc.speakers.filter(\.isYou).map(\.id))
         var events: [AmbientAlertEvent] = []
 
@@ -435,6 +443,14 @@ final class AmbientRoomAwareness: @unchecked Sendable {
             for name in targets.map(\.name) {
                 guard let match = called[name] else { continue }
                 doubtfulCallouts[name] = nil
+                if let episodeStart, liveCallouts.covers(
+                    name, heard: (episodeStart + seg.start)...(episodeStart + max(seg.start, seg.end)),
+                    slack: nameCallCooldown)
+                {
+                    lastCallouts[name] = (doc.id, seg.start, now)
+                    calloutCounters.cooldownSuppressed += 1
+                    continue
+                }
                 if let last = lastCallouts[name] {
                     let apart = last.docId == doc.id ? abs(seg.start - last.start) : now.timeIntervalSince(last.at)
                     if apart < nameCallCooldown {
@@ -457,6 +473,46 @@ final class AmbientRoomAwareness: @unchecked Sendable {
         return events
     }
 
+    /// The call in a live window, if there is a new one. Only what is sure: the same words come by
+    /// up to five times here, so hearing a doubtful one twice says nothing.
+    func liveNameCall(
+        in event: LiveSpeechWindowEvent,
+        targetNames: [String],
+        otherNames: Set<String> = [],
+        learned: NamePhoneticAliases = NamePhoneticAliases()
+    ) -> AmbientAlertEvent? {
+        let names = Self.normalizedAlertNames(targetNames)
+        guard !names.isEmpty else { return nil }
+        let targets = calloutTargets(names, others: otherNames, learned: learned)
+        // Whether "Raj" is called or talked about shows in the words next to it, so the second word of a
+        // cut beginning ("[told] Raj that…") is no better than the first.
+        let calls = AmbientNameCallout.hits(in: event.text, targets: targets).filter {
+            AmbientNameCallout.isCall($0) && event.isSettled($0.words, of: $0.wordCount, leading: 2)
+        }
+        guard !calls.isEmpty else { return nil }
+
+        lock.lock()
+        defer { lock.unlock() }
+        var isNew = false
+        var told = Set<String>()
+        for call in calls where told.insert(call.name).inserted {
+            if liveCallouts.covers(call.name, heard: event.streamSpan, slack: nameCallCooldown) { continue }
+            liveCallouts.note(call.name, heard: event.streamSpan)
+            isNew = true
+            if call.match == .literal { calloutCounters.literalHit += 1 } else { calloutCounters.phoneticHit += 1 }
+        }
+        guard isNew else { return nil }
+        let clipped = Self.clippedSnippet(event.text)
+        return AmbientAlertEvent(
+            kind: .nameCall, symbol: "person.wave.2.fill", title: "Someone called your name", detail: "“\(clipped)”",
+            at: event.endedAt, snippet: clipped)
+    }
+
+    private static func clippedSnippet(_ text: String) -> String {
+        let snippet = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return snippet.count > 64 ? String(snippet.prefix(64)) + "…" : snippet
+    }
+
     private static func nameCallEvent(
         _ seg: MeetingSegment, in doc: MeetingTranscriptDocument, at now: Date
     ) -> AmbientAlertEvent {
@@ -464,8 +520,7 @@ final class AmbientRoomAwareness: @unchecked Sendable {
         let caller = (resolved.isEmpty || VibeAnalytics.isUnlabeledSpeakerName(resolved))
             ? "Someone in the room"
             : resolved
-        let snippet = seg.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let clipped = snippet.count > 64 ? String(snippet.prefix(64)) + "…" : snippet
+        let clipped = clippedSnippet(seg.text)
         return AmbientAlertEvent(
             kind: .nameCall,
             symbol: "person.wave.2.fill",
@@ -480,12 +535,16 @@ final class AmbientRoomAwareness: @unchecked Sendable {
     }
 
     /// Aliases take a moment to work out, and the names hardly ever change.
-    private func calloutTargets(_ names: [String], others: Set<String>) -> [AmbientNameCallout.Target] {
+    private func calloutTargets(
+        _ names: [String], others: Set<String>, learned: NamePhoneticAliases
+    ) -> [AmbientNameCallout.Target] {
         lock.lock()
         defer { lock.unlock() }
-        if let cached = cachedTargets, cached.names == names, cached.others == others { return cached.targets }
-        let targets = AmbientNameCallout.targets(for: names, others: others)
-        cachedTargets = (names, others, targets)
+        if let cached = cachedTargets, cached.names == names, cached.others == others, cached.learned == learned {
+            return cached.targets
+        }
+        let targets = AmbientNameCallout.targets(for: names, others: others, learned: learned)
+        cachedTargets = (names, others, learned, targets)
         return targets
     }
 

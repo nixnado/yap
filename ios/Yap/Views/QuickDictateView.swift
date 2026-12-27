@@ -89,7 +89,7 @@ struct QuickDictateView: View {
             ContentUnavailableView(
                 "Didn't Catch That",
                 systemImage: "mic.slash",
-                description: Text("Yap didn't hear anything to copy.")
+                description: Text("alo didn't hear anything to copy.")
             )
 
         case .failed(let message):
@@ -138,9 +138,9 @@ struct QuickDictateView: View {
                         Text("Sending to \(sync.state.macName ?? "your Mac")…")
                     }
                 } else if let subtitle = feedback.subtitle {
-                    Text("\(subtitle) · Saved to Yap history")
+                    Text("\(subtitle) · Saved to alo history")
                 } else {
-                    Text("Saved to Yap history")
+                    Text("Saved to alo history")
                 }
             }
             .font(.footnote)

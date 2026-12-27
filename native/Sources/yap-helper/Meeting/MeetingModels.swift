@@ -594,6 +594,8 @@ struct MeetingTranscriptDocument: Codable, Equatable, Sendable {
     /// people who muted themselves), as `[start, end]` on the transcript's clock. Empty when there
     /// were none. nil when they were not kept here: see `RecordingExclusions`.
     var excludedAudioSpans: [[Double]]?
+    /// Who shared it from their Yap, by name. nil for one recorded here.
+    var sharedBy: String?
 
     static let currentAmbientClockVersion = 2
     static let currentMoodScanVersion = 1
@@ -639,7 +641,7 @@ struct MeetingTranscriptDocument: Codable, Equatable, Sendable {
         case speakers, segments, soundEvents, pauseEvents, metrics, speakerRenames, collab
         case isPinned, isAmbient, ambientClockVersion, audioStartOffsetSeconds, titleSource
         case speakerSuggestions, speakerMatchDecisions, moodScanVersion, ambientPresence, micSwitches
-        case ambientDiagnostics, agentSpeakerEdits, voiceOptOutSpeakers, excludedAudioSpans
+        case ambientDiagnostics, agentSpeakerEdits, voiceOptOutSpeakers, excludedAudioSpans, sharedBy
     }
 
     init(from decoder: Decoder) throws {
@@ -678,6 +680,7 @@ struct MeetingTranscriptDocument: Codable, Equatable, Sendable {
         let optOuts = (try? c.decodeIfPresent([String].self, forKey: .voiceOptOutSpeakers)) ?? nil
         voiceOptOutSpeakers = optOuts?.isEmpty == false ? optOuts : nil
         excludedAudioSpans = (try? c.decodeIfPresent([[Double]].self, forKey: .excludedAudioSpans)) ?? nil
+        sharedBy = (try? c.decodeIfPresent(String.self, forKey: .sharedBy)) ?? nil
     }
 
     /// The unsure guess currently shown for `speakerId`: present only while the speaker still
@@ -1357,7 +1360,10 @@ enum MeetingStore {
     /// Saves `transcript.json`, `summary.json`, `transcript.md`, and `transcript.rttm` atomically.
     /// Uses compact JSON (`sortedKeys` without pretty-printing) to keep Tier 3 storage small.
     /// All four are readable, so a session the Ambient Vault has sealed is refused.
-    static func saveTranscript(_ doc: MeetingTranscriptDocument, in sessionDir: URL) throws {
+    static func saveTranscript(
+        _ doc: MeetingTranscriptDocument, in sessionDir: URL, checkAccess: () throws -> Void = {},
+        mayIndex: (@Sendable () -> Bool)? = nil
+    ) throws {
         guard !AmbientVault.refusesPlaintext("transcript", in: sessionDir) else {
             throw AmbientVaultError.plaintextRefused
         }
@@ -1367,12 +1373,17 @@ enum MeetingStore {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let jsonData = try encoder.encode(doc)
+        try checkAccess()
         try folder.write(jsonData, to: "transcript.json")
         let summary = summaryRecord(for: doc, directoryPath: sessionDir.path)
+        try checkAccess()
         try saveSummary(summary, in: sessionDir)
-        MeetingSearchIndex.holding(sessionDir.deletingLastPathComponent())?.upsert(summary, doc: doc, in: sessionDir)
+        try checkAccess()
         try folder.write(Data(doc.renderMarkdown().utf8), to: "transcript.md")
+        try checkAccess()
         try folder.write(Data(doc.renderRTTM().utf8), to: "transcript.rttm")
+        try checkAccess()
+        MeetingSearchIndex.holding(sessionDir.deletingLastPathComponent())?.upsert(summary, doc: doc, in: sessionDir, mayIndex: mayIndex)
     }
 
     static func summaryRecord(for doc: MeetingTranscriptDocument, directoryPath: String) -> MeetingSessionRecord {
@@ -3831,6 +3842,25 @@ enum SpeakerVoiceprintStore {
         entries[index].linkedYapperID = yapperID
         guard entries.map(\.linkedYapperID) != before else { return }
         try saveThrowing(entries, root: root)
+    }
+
+    /// Several at once, as the contact book has them: people who are a contact, and people who are none any
+    /// more. Whether anything was changed. Neither a voice nor its date changes, so nothing is synced because of it.
+    @discardableResult
+    static func setYapperLinks(link: [String: String], unlink: Set<String>, root: URL = MeetingStore.rootDirectory) throws -> Bool {
+        guard !link.isEmpty || !unlink.isEmpty else { return false }
+        MeetingStore.reviewLock.lock()
+        defer { MeetingStore.reviewLock.unlock() }
+        var entries = try loadThrowing(root: root)
+        let before = entries.map(\.linkedYapperID), theirs = Set(link.values)
+        for index in entries.indices {
+            // A contact is one person: whoever else was them no longer is.
+            if unlink.contains(entries[index].id) || entries[index].linkedYapperID.map(theirs.contains) == true { entries[index].linkedYapperID = nil }
+        }
+        for index in entries.indices { if let contact = link[entries[index].id] { entries[index].linkedYapperID = contact } }
+        guard entries.map(\.linkedYapperID) != before else { return false }
+        try saveThrowing(entries, root: root)
+        return true
     }
 
     /// Updates a saved speaker's profile (name, role, notes, color). If `newName` matches another existing

@@ -471,7 +471,7 @@ final class CoreAudioProcessTapCapture: @unchecked Sendable {
         case .only(let objects): desc = CATapDescription(monoMixdownOfProcesses: objects)
         case .allBut(let objects): desc = CATapDescription(monoGlobalTapButExcludeProcesses: objects)
         }
-        desc.name = "Yap Meeting Audio Tap"
+        desc.name = "alo Meeting Audio Tap"
         desc.isPrivate = true
         desc.muteBehavior = .unmuted
 

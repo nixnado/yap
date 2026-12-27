@@ -35,6 +35,8 @@ public final class YapFollowUpModel: ObservableObject {
     public var shape: ((YapFollowUp) -> String)?
     /// There are chips now, and the bar is to make room.
     public var onOffer: (() -> Void)?
+    /// A message was sent from here.
+    public var onSent: ((YapSentMessage) -> Void)?
 
     /// Return says "Send" in this field, and puts no line in it.
     public var returnSends = false
@@ -71,7 +73,7 @@ public final class YapFollowUpModel: ObservableObject {
         case chip(YapFollowUp)
     }
 
-    private let store: YapFollowUpStore
+    let store: YapFollowUpStore
     private let work: Worker
     private let clock: () -> TimeInterval
     private var detector = YapMessageSendDetector()
@@ -237,6 +239,7 @@ public final class YapFollowUpModel: ObservableObject {
         if !look.isBlank, !chips.isEmpty { clear() }
         let wasWriting = detector.phase != .idle
         if let message = detector.looked(look, at: now) {
+            onSent?(message)
             sent(message)
         } else if wasWriting, detector.phase == .idle {
             // It is gone, and may have been sent or not. The next one is not known to follow the last.

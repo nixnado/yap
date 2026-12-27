@@ -18,10 +18,10 @@ enum MacSettingsSection: String, CaseIterable, Identifiable, Sendable {
     case meetings, recordedApps, meetingSpeakers, meetingNotes, vibesMood, meetingStorage, meetingSurfaces, meetingAdvanced
     // Ambient
     case ambient, subtitles, trace, ambientPrivacy, ambientNotices, ambientPower
-    // Read Aloud & LYLA
-    case tts, lyla
+    // Read Aloud & MAKIMA
+    case tts, makima
     // iPhone & Nearby
-    case iphone, computeServers, nearby
+    case iphone, watch, pebble, computeServers, nearby, spaces
     // Agents
     case ai, agentContext
     // Appearance & Sound
@@ -40,8 +40,8 @@ enum MacSettingsSection: String, CaseIterable, Identifiable, Sendable {
         case .learned, .vocabulary, .replacements, .snippets: return .vocabulary
         case .meetings, .recordedApps, .meetingSpeakers, .meetingNotes, .vibesMood, .meetingStorage, .meetingSurfaces, .meetingAdvanced: return .meetings
         case .ambient, .subtitles, .trace, .ambientPrivacy, .ambientNotices, .ambientPower: return .ambient
-        case .tts, .lyla: return .voice
-        case .iphone, .computeServers, .nearby: return .devices
+        case .tts, .makima: return .voice
+        case .iphone, .watch, .pebble, .computeServers, .nearby, .spaces: return .devices
         case .ai, .agentContext: return .agents
         case .hardwareDeck, .sounds, .homeHeader, .vibesLayout, .feedback: return .appearance
         case .storage, .model, .localllm, .imggen, .resources: return .models
@@ -57,6 +57,7 @@ enum MacSettingsSection: String, CaseIterable, Identifiable, Sendable {
         case "vibes": return .vibesLayout
         case "usage", "performance", "telemetry": return .resources
         case "phonesync": return .iphone
+        case "wearables": return .pebble
         case "skills": return .ai
         case "home": return .homeHeader
         default:
@@ -180,7 +181,7 @@ enum MacSettingsCatalog {
         Entry("meetings-storage", .meetingStorage, "Audio storage limit", "storage budget disk space gb recordings"),
         Entry("meetings-retention", .meetingStorage, "Keep meeting audio", "retention days forever delete recordings playback"),
         Entry("meetings-spotlight", .meetingSurfaces, "Show meetings in Spotlight", "spotlight search index macos find titles siri shortcuts"),
-        Entry("meetings-folder", .meetingSurfaces, "Keep copies in a Yap Meetings folder", "finder folder mirror copy export markdown files m4a quick look plain"),
+        Entry("meetings-folder", .meetingSurfaces, "Keep copies in a Meetings folder", "finder folder mirror copy export markdown files m4a quick look plain"),
         Entry("meetings-embedder", .meetingAdvanced, "Speaker matching in long meetings", "cam++ campplus wespeaker embedder advanced"),
         Entry("meetings-denoise", .meetingAdvanced, "Clean noisy room audio", "noise denoise localvqe echo reverb hum advanced"),
         Entry("meetings-music", .meetingAdvanced, "Leave music out of transcripts", "music singing suppression"),
@@ -192,30 +193,33 @@ enum MacSettingsCatalog {
         Entry("ambient-trace-keep", .trace, "Keep or forget trace", "retention days session forget delete erase history activity places"),
         Entry("ambient-privacy", .ambientPrivacy, "Ambient privacy controls", "privacy lock mute snooze forget erase delete pause last 15 minutes hour episode"),
         Entry("ambient-vault", .ambientPrivacy, "Encrypt Ambient moments with Touch ID", "vault privacy lock encryption encrypted secure enclave touchid locked decrypt security"),
-        Entry("ambient-presence", .ambientPrivacy, "Let nearby Yappers know when Ambient is listening", "presence broadcast nearby privacy wifi"),
         Entry("ambient-alerts", .ambientNotices, "Headphones-on room alerts", "room alerts door knock doorbell phone ring alarm headphones airpods hud notify"),
         Entry("ambient-names", .ambientNotices, "Call names", "name call nickname someone calling my name alert"),
         Entry("ambient-loops", .ambientNotices, "Capture open loops & promises", "open loops promises commitments todo follow up remind tasks"),
         Entry("ambient-search", .ambientNotices, "Ambient live search", "live search answers questions topics chip beta"),
+        Entry("ambient-events", .ambientNotices, "Ambient Events", "event rule listen for when somebody talks about topic word sound chime doorbell buzzer record example agent notify approve"),
         Entry("ambient-defer", .ambientPower, "Defer processing on low battery or high heat", "battery thermal heat low power defer postpone transcription energy advanced"),
-        // Read Aloud & LYLA
-        Entry("models-tts", .tts, "Read Aloud Voice", "model lyla narration caramel voice automatic tone and pauses phonon tts engine emotion language"),
+        // Read Aloud & MAKIMA
+        Entry("models-tts", .tts, "Read Aloud Voice", "model makima narration caramel voice automatic tone and pauses phonon tts engine emotion language"),
         Entry("models-music", .tts, "Background music for long narration", "model music level volume narration read aloud ducking"),
         Entry("models-personal-voice", .tts, "Read Aloud in my Personal Voice", "personal voice own voice read back accessibility speech narration"),
-        Entry("lyla", .lyla, "LYLA assistant (Beta)", "ambient hey lyla hands-free hands free dictate wake word send message read screen narration custom commands semantic exact phrase trigger threshold script shortcut shell computer control"),
+        Entry("makima", .makima, "MAKIMA assistant (Beta)", "ambient hey makima lyla hands-free hands free dictate wake word send message read screen narration custom commands semantic exact phrase trigger threshold script shortcut shell computer control"),
         // iPhone & Nearby
         Entry("general-iphone", .iphone, "iPhone Sync", "iphone ios phone sync pair pairing code pin tailscale wifi bonjour devices unpair dictations vocabulary snippets sync history revert undo"),
         Entry("general-iphone-paste", .iphone, "Allow iPhone Action Button auto-paste", "iphone action button auto-paste autopaste paste"),
         Entry("general-iphone-compute", .iphone, "Allow iPhone compute offload", "mac compute offload iphone remote ios phone transcription transcribe polish speech models local llm mac studio macbook"),
+        Entry("watch", .watch, "Watch", "pebble alo os watchface wrist bluetooth round time 2 firmware pbw pair"),
+        Entry("general-pebble", .pebble, "Pebble", "pebble watch wearable wrist round time alo ink watchface face pair setup code install pbw disconnect unlock"),
         Entry("compute-servers", .computeServers, "Linux compute servers", "linux server gpu nvidia docker self-hosted ollama vllm llama yap server compute offload pair pairing code titles briefs"),
         Entry("meetings-nearby", .nearby, "Nearby Yappers & Voice ID sync", "meetings nearby yappers collab collaborative multi-mic multi mic voice id voiceprint sync trusted mac pairing code local network bonjour other macs auto-sync speakers shared rooms"),
+        Entry("spaces-host", .spaces, "Host Spaces & Dimensions", "host spaces dimensions ar room pins 3d scan splat share nearby group public"),
         // Agents
-        Entry("ai-skills", .ai, "Coding agents & Yap Skill", "ai skill agents claude code codex cursor antigravity opencode gemini copilot windsurf cline roo goose kiro droid symlink global install custom advanced hooks"),
+        Entry("ai-skills", .ai, "Coding agents & alo Skill", "ai skill agents claude code codex cursor antigravity opencode gemini copilot windsurf cline roo goose kiro droid symlink global install custom advanced hooks"),
         Entry("ambient-agents", .agentContext, "Share rolling 15m context with coding agents", "ambient agent context recent.md coding agents claude codex share rolling 15 minutes"),
         // Appearance & Sound
         Entry("ambient-deck", .hardwareDeck, "Hardware deck style", "hardware deck style appearance look monolith disc te composer sampler alabaster platter knob keys ambient meeting playback rotary dial theme"),
         Entry("ambient-set", .hardwareDeck, "Hardware set", "match deck companion sound pack sounds curated preset"),
-        Entry("general-sounds", .sounds, "Sounds & sound pack", "play sounds sound pack clicks audio mute press release latch preview audition waveform " + SoundPack.allCases.map(\.name).joined(separator: " ")),
+        Entry("general-sounds", .sounds, "Sounds & sound pack", "play sounds sound pack clicks audio mute press release latch preview audition waveform water bell departure board chiptune 8-bit " + SoundPack.allCases.map(\.name).joined(separator: " ")),
         Entry("general-stats", .homeHeader, "Home stats header style", "stats summary header layout timeline figures cadence sentence waveform heatmap rhythm telemetry chapters tokens appearance home ribbon"),
         Entry("vibes-layout", .vibesLayout, "Voice Vibes layout style", "vibes mood emotion layout style almanac portrait field instrument journal poster orbit spotlight appearance"),
         Entry("general-feedback", .feedback, "Show floating indicators", "feedback hud floating pill indicator chip"),

@@ -27,14 +27,17 @@ struct YapFilmStage: YapViewfinderStage, Equatable {
     private final class Cube: @unchecked Sendable {
         private let lock = NSLock()
         private let filter: CIFilter
+        private let halation: Double
 
         init(_ grade: YapFilmGrade) {
             filter = YapFilmDeveloper.filter(for: grade)
+            halation = grade.halation
         }
 
         func draw(_ frame: CIImage) -> CIImage {
             lock.withLock {
-                filter.setValue(frame, forKey: kCIInputImageKey)
+                let input = halation > 0.04 ? YapFilmDeveloper.halation(halation, over: frame, radiusScale: 0.75) : frame
+                filter.setValue(input, forKey: kCIInputImageKey)
                 // The camera wants its frame back.
                 defer { filter.setValue(nil, forKey: kCIInputImageKey) }
                 return filter.outputImage ?? frame
@@ -47,14 +50,14 @@ struct YapFilmStage: YapViewfinderStage, Equatable {
 final class YapCameraCraft: ObservableObject {
     nonisolated static let naturalKey = "yap.camera.natural"
     nonisolated static let ratioKey = "yap.camera.ratio"
+    nonisolated static let rebateKey = "yap.camera.rebate"
 
     @AppStorage(naturalKey) var isNatural = false
     @AppStorage(ratioKey) var ratio = YapCameraAspectRatio.native
+    @AppStorage(rebateKey) var rebate = YapFilmRebateStyle.none
     /// The recipe that is chosen, by its number. What it is called is only asked for to be shown.
     @AppStorage("yap.camera.recipe") private(set) var recipeID = ""
 
-    /// The row under the button at the top is open.
-    @Published var isOpen = false
     /// The page with the recipes is up.
     @Published var isShowingRecipes = false
     /// The recipe for the viewfinder. `nil` without one, and nothing is drawn then.
@@ -88,7 +91,6 @@ final class YapCameraCraft: ObservableObject {
 
     /// Privacy Lock came on. What is chosen stays chosen, and nothing of its table is kept in memory.
     func close() {
-        isOpen = false
         isShowingRecipes = false
         loading?.cancel()
         if stage != nil { stage = nil }
@@ -97,10 +99,26 @@ final class YapCameraCraft: ObservableObject {
 
     /// - Parameter showsName: the name is asked for, and with it the saved settings whether it may be shown.
     func state(showsName: Bool) -> YapCameraCraftState {
-        YapCameraCraftState(
+        let activeName: String? = {
+            guard showsName, !recipeID.isEmpty else { return nil }
+            return store.allShown.first { $0.id.uuidString == recipeID }?.name
+        }()
+        return YapCameraCraftState(
             isNatural: isNatural, ratio: ratio, hasRecipe: recipe != nil,
-            recipeName: !showsName || recipeID.isEmpty ? nil : store.shown.first { $0.id.uuidString == recipeID }?.name
+            recipeName: activeName, rebate: rebate
         )
+    }
+
+    func applyKit(_ kit: YapCameraKit) {
+        isNatural = kit.isNatural
+        ratio = kit.ratio
+        rebate = kit.rebate
+        choose(kit.stockID)
+    }
+
+    /// Everything a kit sets is as it sets it.
+    func has(_ kit: YapCameraKit) -> Bool {
+        ratio == kit.ratio && rebate == kit.rebate && isNatural == kit.isNatural && recipeID == (kit.stockID?.uuidString ?? "")
     }
 
     /// What the photo that is about to be taken is to become.
@@ -108,11 +126,24 @@ final class YapCameraCraft: ObservableObject {
     /// - Parameter kind: what it is taken as. What is there to be read is taken as it is, as Day Look
     ///   leaves it: the recipe could not be taken out of it again, and its text is read from the photo.
     /// - Parameter hasPage: a page's edge is on the screen. It is laid flat, and there is no shape to cut.
-    func atShutter(kind: YapVisualMomentKind, hasPage: Bool) -> YapFilmOrder? {
+    ///
+    /// The camera's own picture is kept beside it whatever this is (`YapPhotoNegative`), so that none of it is for good.
+    func atShutter(kind: YapVisualMomentKind, hasPage: Bool) -> YapFilmOrder {
         let isBypassed = YapFilmRecipe.isBypassed(kind: kind, hasPage: hasPage)
+        let activeRecipe = isBypassed ? nil : recipe
+        let stockCode: String? = activeRecipe.map { rec in
+            YapBuiltInFilmStock.stock(id: rec.id)?.code ?? String(rec.name.prefix(8))
+        }
         let order = YapFilmOrder(
-            recipe: isBypassed ? nil : recipe, isNatural: isNatural && !isBypassed, ratio: hasPage ? .native : ratio, viewport: viewport)
-        return order.isAnything ? order : nil
+            recipe: activeRecipe,
+            isNatural: isNatural && !isBypassed,
+            ratio: hasPage ? .native : ratio,
+            rebate: isBypassed ? .none : rebate,
+            stockCode: stockCode,
+            capturedAt: Date(),
+            viewport: viewport
+        )
+        return order
     }
 
     private func recipesChanged() {

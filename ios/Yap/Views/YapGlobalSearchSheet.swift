@@ -63,17 +63,18 @@ struct YapGlobalSearchSheet: View {
 
     @ViewBuilder
     private var content: some View {
+        if board.isAsking, !board.words.isEmpty { YapAskMakimaRow(question: board.words).padding(.vertical, 4) }
         if !board.isAsking {
             start
         } else if board.isUnavailable {
-            YapSearchNote(title: "Search Isn’t Ready", detail: "Yap is still putting its index together. Try again in a moment.")
+            YapSearchNote(title: "Search Isn’t Ready", detail: "alo is still putting its index together. Try again in a moment.")
         } else if let results = board.results {
             if results.isEmpty, relatedHits.isEmpty {
                 if board.isAnswered {
                     YapSearchNote(
                         title: board.words.isEmpty ? "Nothing Yet" : "No Matches",
                         detail: board.words.isEmpty ? YapSearchNote.nothingWhileLocked
-                            : "Nothing \(board.scope == .whileLocked ? "taken while locked" : "in \(board.scope == .all ? "Yap" : board.scope.rawValue)") matches “\(board.words)”.")
+                            : "Nothing \(board.scope == .whileLocked ? "taken while locked" : "in \(board.scope == .all ? "alo" : board.scope.rawValue)") matches “\(board.words)”.")
                         .accessibilityIdentifier("global_search_empty")
                 }
             } else {

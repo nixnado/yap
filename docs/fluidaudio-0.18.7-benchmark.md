@@ -11,7 +11,7 @@ Benchmarked on **Apple M1 Max (64 GB unified memory, macOS 27.2.1)** with `Fluid
 - **Fixture corpus (16 clips, 16 kHz mono WAV):**
   - 8 real human English speech clips (`hf-internal-testing/librispeech_asr_dummy`, LibriSpeech `clean` validation).
   - 4 filler-word & false-start dictation clips containing 6 explicit fillers (`um`/`uh`), stutters (`"can you, can you"`), and developer terms (`PostgreSQL`, `SQLite`, `Kubernetes`, `TypeScript`, `Apple Silicon`, `Safari`).
-  - 4 technical + LYLA computer-control command clips (`Redis`, `GraphQL`, `Xcode`, `"Hey Lyla, scroll down a lot"`, `"Put Safari on the left half"`, `"Select all, then copy"`).
+  - 4 technical + MAKIMA computer-control command clips (`Redis`, `GraphQL`, `Xcode`, `"Hey Makima, scroll down a lot"`, `"Put Safari on the left half"`, `"Select all, then copy"`).
 
 ## Results (Apple M1 Max, 64 GB, macOS 27.2.1)
 
@@ -33,7 +33,7 @@ Input: *"Well, um, Kubernetes and TypeScript are, uh, working great on Apple Sil
 
 | Model | Sample Output Highlights |
 | --- | --- |
-| **`v2`** / **`ultra`** | `PostgreSQL`, `SQLite`, `Kubernetes`, `TypeScript`, `Apple Silicon`, `Safari` — **100% accurate** (fillers preserved verbatim for Yap's `DisfluencyCleaner` + `Formatter`). |
+| **`v2`** / **`ultra`** | `PostgreSQL`, `SQLite`, `Kubernetes`, `TypeScript`, `Apple Silicon`, `Safari` — **100% accurate** (fillers preserved verbatim for alo's `DisfluencyCleaner` + `Formatter`). |
 | **`phonon2`** | Mangled `PostgreSQL` → `"postgar SQL"`, `Kubernetes` → `"Cuban needs"`, `Safari and` → `"Safarian"`, LibriSpeech `manner` → `"matter"`. |
 | **`phonon25`** | Mangled `PostgreSQL` → `"postgar SQL"`, `Kubernetes` → `"Cuban eats"`; slower warm latency (108 ms) than `v2`/`v3`/`ultra`. |
 | **`redux`** | Mangled `PostgreSQL` → `"PostGerSQL"`, `Safari and` → `"Safarian"`, `TypeScript are` → `"type script R"`; **2 GB RAM spike** and **25 s cached load** on M1 Max. |
@@ -42,11 +42,11 @@ Input: *"Well, um, Kubernetes and TypeScript are, uh, working great on Apple Sil
 ## Recommendations
 
 1. **Keep the `FluidAudio` `0.18.4` → `0.18.7` package upgrade (Done):**
-   - Zero breaking API changes; Yap compiles and passes LYLA & core tests cleanly on `0.18.7`.
+   - Zero breaking API changes; alo compiles and passes MAKIMA & core tests cleanly on `0.18.7`.
    - Delivers meaningful upstream improvements across 78 commits: TDT joint top-K output backing (`#1168`), Unified RNNT tensor reuse (`#1174`), `BatchWindowReuseContext` (`#1178`), decode-time custom vocabulary biasing for v3-family models (`#1246`), dropped tail-speech repair (`#1250`), `AVAudioConverter` reuse (`#1163`), and download path-traversal hardening (`#1259`).
-2. **Do NOT expose `phonon2`, `phonon25`, `redux`, or `bark3-clean` in Yap Settings right now:**
+2. **Do NOT expose `phonon2`, `phonon25`, `redux`, or `bark3-clean` in alo Settings right now:**
    - **`redux`** is disqualified on M1-class Macs due to its 10.4-minute first-compile, 25-second cached load, and 1.6–2.0 GB RAM delta (likely falling off ANE/int-quantized fast path).
-   - **`bark3-clean`** works as advertised for filler/stutter removal (`0/6` fillers retained), but hurts technical vocabulary and punctuation. Yap's existing pipeline (`Fluid Speech Pro` / `Parakeet v2` + deterministic `DisfluencyCleaner.swift` + `Formatter.swift` + optional `Gemma 4 E2B` polish) cleans fillers without losing developer-term accuracy.
-   - **`phonon2`** is ~24% faster warm (`72 ms` vs `92 ms`), but its 4.8-minute first-time ANE compile and developer-term accuracy regression make it a worse trade-off than Yap's existing `Fluid Speech Mini` (`~45 ms`) and `Parakeet Unified Streaming` (`~0.2–18 ms` key-up).
+   - **`bark3-clean`** works as advertised for filler/stutter removal (`0/6` fillers retained), but hurts technical vocabulary and punctuation. alo's existing pipeline (`Fluid Speech Pro` / `Parakeet v2` + deterministic `DisfluencyCleaner.swift` + `Formatter.swift` + optional `Gemma 4 E2B` polish) cleans fillers without losing developer-term accuracy.
+   - **`phonon2`** is ~24% faster warm (`72 ms` vs `92 ms`), but its 4.8-minute first-time ANE compile and developer-term accuracy regression make it a worse trade-off than alo's existing `Fluid Speech Mini` (`~45 ms`) and `Parakeet Unified Streaming` (`~0.2–18 ms` key-up).
    - **`phonon25`** is both slower warm (`108 ms`) and less accurate on developer terms than `v3`/`ultra`/`Fluid Speech Pro`.
-   - **Better next FluidAudio `0.18.7` win for Yap:** Adopt `0.18.7`'s new **decode-time custom vocabulary biasing (`setCustomVocabulary`)** for v3-family models (`ultra`, `v3`, `fluidPro`) and `BatchWindowReuseContext` for growing recordings.
+   - **Better next FluidAudio `0.18.7` win for alo:** Adopt `0.18.7`'s new **decode-time custom vocabulary biasing (`setCustomVocabulary`)** for v3-family models (`ultra`, `v3`, `fluidPro`) and `BatchWindowReuseContext` for growing recordings.

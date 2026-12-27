@@ -159,13 +159,13 @@ enum AmbientLocalAttachmentError: Error, Equatable, LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .notARegularFile: return "Yap can only attach a file: not a folder, an alias or a link."
+        case .notARegularFile: return "alo can only attach a file: not a folder, an alias or a link."
         case .empty: return "That file is empty."
         case .tooLarge(let limit):
-            return "That file is larger than \(AmbientLocalAttachmentStore.byteLabel(limit)), the most Yap attaches."
-        case .storeUnavailable, .refused: return "Yap couldn’t reach its attachments folder."
-        case .writeFailed: return "Yap couldn’t save that attachment."
-        case .withheld: return "Yap keeps nothing readable while this is locked."
+            return "That file is larger than \(AmbientLocalAttachmentStore.byteLabel(limit)), the most alo attaches."
+        case .storeUnavailable, .refused: return "alo couldn’t reach its attachments folder."
+        case .writeFailed: return "alo couldn’t save that attachment."
+        case .withheld: return "alo keeps nothing readable while this is locked."
         case .slideNotSealed: return "A slide of this recording couldn’t be encrypted, so the recording wasn’t either."
         }
     }

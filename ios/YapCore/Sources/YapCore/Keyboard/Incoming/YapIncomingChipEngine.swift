@@ -353,7 +353,7 @@ public struct YapIncomingChip: Equatable, Sendable, Identifiable {
             from = "Scanned Text"
             symbolName = "text.viewfinder"
         case .sendToKeyboard:
-            from = "From Yap"
+            from = "From alo"
             symbolName = "paperplane"
         case .snapPaste:
             from = "From Photo"

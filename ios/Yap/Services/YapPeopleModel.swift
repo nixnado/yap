@@ -26,7 +26,7 @@ final class YapPeopleModel: ObservableObject {
     }
 
     /// Something short enough to read, and long enough.
-    static let sentence = "Hi, it’s me. I’m reading this out loud so that Yap knows my voice, in a quiet room or in a noisy one."
+    static let sentence = "Hi, it’s me. I’m reading this out loud so that alo knows my voice, in a quiet room or in a noisy one."
 
     @Published private(set) var contents = YapPeopleContents()
     /// `contents` is what the files say. Until then nobody in it does not mean that there is nobody.
@@ -40,6 +40,8 @@ final class YapPeopleModel: ObservableObject {
     /// Items about to be reverted that were edited here since: the user is asked first.
     @Published var asking: (sync: UUID, items: Set<String>, edited: Int)?
     @Published var problem: String?
+    /// The pairs of a person and a contact the user said are not the same, as their keys.
+    @Published private(set) var dismissedSuggestions = Set(UserDefaults.standard.stringArray(forKey: YapPeopleModel.dismissedKey) ?? [])
 
     let journal: YapSyncJournal
     private let library: YapPeopleLibrary
@@ -65,6 +67,8 @@ final class YapPeopleModel: ObservableObject {
     /// Voices were learned, forgotten or asked for: the paired Mac is to hear of it, or to be asked.
     /// `true` when the user has just asked for it.
     var onVoicesChanged: (_ asked: Bool) -> Void = { _ in }
+    /// The voices changed: who is who in the contact book is held against them again.
+    var onLinksDue: () -> Void = {}
     /// Words, transcripts or people were kept or taken back.
     var onSyncDecided: () -> Void = {}
     var recordingMeeting: () -> UUID? = { nil }
@@ -166,6 +170,11 @@ final class YapPeopleModel: ObservableObject {
     /// Who sounds like this, when Remember Voices is on and it is clear. Nobody under Privacy Lock.
     func recognize(_ vector: [Float]) -> String? { isLocked ? nil : library.recognize(vector) }
 
+    /// Everybody Yap knows by voice, for Ambient Events. Nobody under Privacy Lock, or with Remember Voices off.
+    var knownVoices: [YapVoiceprintProfile] {
+        isLocked || !contents.remembersVoices ? [] : library.voiceprints.profiles(privacyLockEnabled: false)
+    }
+
     func forget(meeting: UUID) {
         do {
             try library.forget(meeting: meeting)
@@ -180,8 +189,8 @@ final class YapPeopleModel: ObservableObject {
         reload()
     }
 
-    func noteNamed(meeting: UUID, from old: String, to name: String) {
-        try? library.noteNamed(meeting: meeting, from: old, to: name)
+    func noteNamed(meeting: UUID, from old: String, to name: String, turnIDs: Set<UUID>) {
+        try? library.noteNamed(meeting: meeting, from: old, to: name, turnIDs: turnIDs)
         reload()
     }
 
@@ -336,6 +345,8 @@ final class YapPeopleModel: ObservableObject {
             // Or a voice that was deleted on the Mac would go on being named in Ambient Listening.
             if outcome.removed > 0 { onVoicesForgotten() }
             reload()
+            // A voice that came may be a contact's, as another device said.
+            onLinksDue()
             // It has a receipt too.
             reloadSyncs(quietly: true)
         } catch {
@@ -363,10 +374,69 @@ final class YapPeopleModel: ObservableObject {
         changed()
     }
 
-    func link(_ person: YapPersonSummary, toYapperID yapperID: String?, known: [String]) {
-        _ = attempt { try library.link(person, toYapperID: yapperID, known: known) }
+    /// Says that a person is a contact, here and in the contact book, which takes it to the user's other
+    /// devices. One contact is one person: whoever was them before no longer is.
+    func link(_ person: YapPersonSummary, to contact: YapperContact, in yapper: YapperModel) {
+        guard attempt({ try library.link(person, toYapperID: contact.id, known: contact.allIDs) }) != nil else { return }
+        let ids = library.linkIDs(of: person)
+        yapper.attempt { try $0.changeBook { try $0.setVoice(ids, contact.id) } }
         reload()
     }
+
+    /// Says that a contact is nobody in People & Voices, here and on the user's other devices.
+    func unlink(_ contact: YapperContact, in yapper: YapperModel) {
+        if let person = contents.people.first(where: { $0.linkedYapperID.map(contact.allIDs.contains) == true }) {
+            _ = attempt { try library.link(person, toYapperID: nil, known: contact.allIDs) }
+        }
+        // Only when it was said before: there is nothing to take back otherwise.
+        if contact.voice?.isLinked == true { yapper.attempt { try $0.changeBook { try $0.setVoice([], contact.id) } } }
+        reload()
+    }
+
+    /// The contact book changed, or the voices did: who is who is the same in both from here on. A link from
+    /// before links were synced is told to the book, once.
+    func reconcileLinks(with yapper: YapperModel) {
+        guard !isLocked, !yapper.isLocked, yapper.isRead, yapper.snapshot.card != nil else { return }
+        let plan = yapper.snapshot.book.voiceLinks(for: library.linkedVoices())
+        guard !plan.isEmpty else { return }
+        if !plan.link.isEmpty || !plan.unlink.isEmpty, attempt({ try library.apply(plan) }) == true { reload() }
+        guard !plan.publish.isEmpty else { return }
+        yapper.attempt { vault in
+            try vault.changeBook { book in
+                for (contact, ids) in plan.publish.sorted(by: { $0.key < $1.key }) { try? book.setVoice(ids, contact) }
+            }
+        }
+    }
+
+    /// Who may be which contact, going by their names, less those the user said no to.
+    func suggestions(in book: YapperBook) -> [YapPeopleContactMatch.Suggestion] {
+        guard !isLocked else { return [] }
+        return YapPeopleContactMatch.suggestions(
+            people: contents.people.map {
+                .init(id: $0.id, name: $0.name, isYou: $0.isYou, hasVoice: $0.profileID != nil, isLinked: $0.linkedYapperID != nil)
+            },
+            contacts: book.contacts, linked: Set(contents.people.compactMap(\.linkedYapperID)), dismissed: dismissedSuggestions)
+    }
+
+    /// "Not Them". What is kept names nobody.
+    func dismiss(_ suggestion: YapPeopleContactMatch.Suggestion) {
+        var kept = UserDefaults.standard.stringArray(forKey: Self.dismissedKey) ?? []
+        guard !kept.contains(suggestion.dismissalKey) else { return }
+        kept.append(suggestion.dismissalKey)
+        UserDefaults.standard.set(Array(kept.suffix(Self.dismissedLimit)), forKey: Self.dismissedKey)
+        dismissedSuggestions = Set(kept)
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    /// A voice nobody was heard with, for `YapYapperSamples`.
+    func addSample(_ name: String, _ vector: [Float]) {
+        _ = try? library.voiceprints.confirm(name: name, embedding: vector, optingIn: true)
+    }
+    #endif
+
+    /// In the app's own defaults: no extension has any use for them.
+    private static let dismissedKey = "yap.people.contactSuggestions.dismissed"
+    private static let dismissedLimit = 400
 
     func forget(_ person: YapPersonSummary) {
         let ids = library.voiceIDs(of: person)
@@ -384,7 +454,7 @@ final class YapPeopleModel: ObservableObject {
     func startBoost() {
         guard !isLocked, !boost.isBusy, canBoost, let speech else { return }
         guard !isMicrophoneInUse() else {
-            boost = .failed("Yap is using the microphone. Stop that first.")
+            boost = .failed("alo is using the microphone. Stop that first.")
             return
         }
         player.stop()
@@ -397,7 +467,7 @@ final class YapPeopleModel: ObservableObject {
             guard let self, !Task.isCancelled else { return }
             defer { if !Task.isCancelled { self.boostStep = nil } }
             guard isAllowed else {
-                self.boost = .failed("Allow the microphone for Yap in iOS Settings.")
+                self.boost = .failed("Allow the microphone for alo in iOS Settings.")
                 return
             }
             // Yap is not active again the moment the question is gone.
@@ -424,7 +494,7 @@ final class YapPeopleModel: ObservableObject {
                     // A dictation or a meeting was started: the microphone is theirs.
                     recorder.cancel()
                     self.recorder = nil
-                    self.boost = .failed("Yap needed the microphone for something else. Try again.")
+                    self.boost = .failed("alo needed the microphone for something else. Try again.")
                     return
                 }
             }
@@ -443,7 +513,7 @@ final class YapPeopleModel: ObservableObject {
         self.scene = scene
         guard boostStep?.mustStop(scene: scene, isPrivacyLocked: isLocked) == true else { return }
         cancelBoost()
-        boost = .failed("Stopped, because Yap was no longer in front. Nothing was kept.")
+        boost = .failed("Stopped, because alo was no longer in front. Nothing was kept.")
     }
 
     func cancelBoost() {
@@ -467,7 +537,7 @@ final class YapPeopleModel: ObservableObject {
         await YapMobileDiarizer.shared.end(meeting: id)
         guard !Task.isCancelled, !isLocked else { return }
         guard let voice, voice.engine == .neural else {
-            boost = .failed("Yap couldn’t make out a voice. Try again somewhere quieter.")
+            boost = .failed("alo couldn’t make out a voice. Try again somewhere quieter.")
             return
         }
         guard let result = attempt({ try library.boost(voice.vector, speechSeconds: speechSeconds) }) else {
@@ -475,7 +545,7 @@ final class YapPeopleModel: ObservableObject {
             return
         }
         if case .keptOut = result {
-            boost = .failed("That didn’t sound like the voice Yap knows as you, so nothing was changed.")
+            boost = .failed("That didn’t sound like the voice alo knows as you, so nothing was changed.")
         } else {
             boost = .done
             onVoicesChanged(false)
@@ -577,6 +647,7 @@ final class YapVoiceClipPlayer {
     init() {
         // Privacy Lock, or the audio being deleted, stops this one like any other player.
         YapMeetingPlaybackGate.shared.register(self) { [weak self] in self?.unload() }
+        YapAudiblePlayback.shared.register(self) { [weak self] in self?.player != nil }
     }
 
     func play(turn: UUID, of turns: [YapTranscriptTurn], meeting: UUID) -> Bool {

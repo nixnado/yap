@@ -215,13 +215,13 @@ struct SpeechModelsView: View {
     }
 
     private func barSummary(_ bar: YapStorageBar) -> String {
-        "\(YapByteSize.format(bar.bytes(for: .models))) of Yap models, \(YapByteSize.format(bar.bytes(for: .other))) other, \(YapByteSize.format(storage.reading.freeBytes)) free"
+        "\(YapByteSize.format(bar.bytes(for: .models))) of alo models, \(YapByteSize.format(bar.bytes(for: .other))) other, \(YapByteSize.format(storage.reading.freeBytes)) free"
     }
 
     /// Every color in the bar is named here, the large gray part included.
     @ViewBuilder
     private func legendItems(_ bar: YapStorageBar) -> some View {
-        legend(.models, "Yap Models", bar.bytes(for: .models))
+        legend(.models, "alo Models", bar.bytes(for: .models))
         if bar.bytes(for: .pending) > 0 {
             legend(.pending, "Downloading", bar.bytes(for: .pending))
         }

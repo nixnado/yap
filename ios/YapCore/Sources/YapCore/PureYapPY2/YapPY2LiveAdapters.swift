@@ -101,15 +101,15 @@ public extension YapReceiptSplitRefusal {
     var message: String {
         switch self {
         case .locked: return "Privacy Lock is on."
-        case .noTotal, .unknownCurrency, .invalidAmount: return "Yap couldn't read this receipt's total."
-        case .receiptDoesNotAddUp: return "The items on this receipt don't add up to its total, so Yap won't guess who had what."
+        case .noTotal, .unknownCurrency, .invalidAmount: return "alo couldn't read this receipt's total."
+        case .receiptDoesNotAddUp: return "The items on this receipt don't add up to its total, so alo won't guess who had what."
         case .nothingSaid: return "Nothing was said about splitting it within 20 seconds of the photo."
         case .unclear, .ambiguousItem, .unclearPerson: return "What was said isn't clear enough to divide money by."
         case .canceled: return "The split was called off."
         case .conflicting: return "Two things were said that don't go together."
-        case .unknownSpeaker: return "Someone said “I”, and Yap doesn't know who it was."
-        case .peopleUnknown, .headcountMismatch: return "Yap doesn't know who to split it between."
-        case .tooManyPeople: return "That's more people than Yap can split between."
+        case .unknownSpeaker: return "Someone said “I”, and alo doesn't know who it was."
+        case .peopleUnknown, .headcountMismatch: return "alo doesn't know who to split it between."
+        case .tooManyPeople: return "That's more people than alo can split between."
         }
     }
 }

@@ -1,10 +1,11 @@
-# Yap Server
+# alo Server
 
 Your own Linux machine transcribes and polishes for your paired iPhone and Mac. It keeps nothing.
 
 `yap server` is a small gateway in front of model servers you run. Your devices talk to it over the same
-sealed link they use with a Mac. It answers the compute routes and no others: it has no place for
-history, notes, photos or meetings, and Yap never sends them there.
+sealed link they use with a Mac. It answers the compute routes and no others, and has no place to
+keep anything. When you ask Lyla something on your iPhone, the lines that fit the question go to its language
+model, which can include what was said around you. Your photos and your history are never sent there.
 
 ## With Docker
 
@@ -28,7 +29,7 @@ docker compose exec yap yap server pair
 You need Node.js 20.11 or newer, and model servers that speak OpenAI's API.
 
 ```sh
-npm install -g github:xrehpicx/yap
+npm install -g github:xrehpicx/alo
 yap server init \
   --asr-url http://127.0.0.1:8000 --asr-model Systran/faster-whisper-large-v3 \
   --llm-url http://127.0.0.1:11434 --llm-model gemma4:12b
@@ -44,7 +45,7 @@ To start it with the machine, save this as `~/.config/systemd/user/yap-server.se
 
 ```ini
 [Unit]
-Description=Yap Server
+Description=alo Server
 After=network-online.target
 
 [Service]
@@ -60,8 +61,8 @@ WantedBy=default.target
 ## Pairing
 
 1. Run `yap server pair`. It shows a QR code and a six-digit code, for five minutes.
-2. Point the iPhone's camera at the QR code. Or open Yap → Settings → Compute & Streaming → Add Linux
-   Server, and type the address and the code. On a Mac: Yap → Settings → iPhone & Nearby → Compute Servers.
+2. Point the iPhone's camera at the QR code. Or open alo → Settings → Compute & Streaming → Add Linux
+   Server, and type the address and the code. On a Mac: alo → Settings → iPhone & Nearby → Compute Servers.
 3. Both ends show four digits. Say yes on both when they are the same.
 
 `yap server status` lists paired devices. `yap server revoke <device>` unpairs one.
@@ -75,9 +76,9 @@ WantedBy=default.target
 - **Everything is sealed** end to end with a key made when you pair. There is no unsealed mode.
 - **Local callers only.** It answers private and Tailscale addresses. Do not forward its port to the
   internet. Behind Docker's port mapping the caller's address can be hidden, so keep a firewall too.
-- **Privacy Lock:** while it is on, Yap sends nothing here unless you allow it under Settings →
+- **Privacy Lock:** while it is on, alo sends nothing here unless you allow it under Settings →
   Privacy & Data → Privacy Lock Details.
-- **The model servers are yours.** Yap cannot vouch for one you bring: check what it logs. The ones in
+- **The model servers are yours.** alo cannot vouch for one you bring: check what it logs. The ones in
   these templates have no log, no port and no internet access. Swap is the host's to turn off.
 
 ## Settings
@@ -88,7 +89,7 @@ The environment wins over what `yap server init` saved.
 |---|---|
 | `YAP_ASR_BASE_URL`, `YAP_ASR_MODEL`, `YAP_ASR_API_KEY` | Speech server |
 | `YAP_LLM_BASE_URL`, `YAP_LLM_MODEL`, `YAP_LLM_API_KEY` | Language model server |
-| `YAP_DIARIZE_BASE_URL`, `YAP_DIARIZE_MODEL`, `YAP_DIARIZE_API_KEY` | A speech server that answers in `diarized_json`. Optional, and no Yap app asks for it yet |
+| `YAP_DIARIZE_BASE_URL`, `YAP_DIARIZE_MODEL`, `YAP_DIARIZE_API_KEY` | A speech server that answers in `diarized_json`. Optional, and no alo app asks for it yet |
 | `YAP_ASR_LANGUAGE` | A code like `en`. Left out, the speech server decides |
 | `YAP_SERVER_NAME`, `YAP_SERVER_HARDWARE` | What your devices show |
 | `YAP_SERVER_PORT` (48391), `YAP_SERVER_BIND` (0.0.0.0) | Where it listens |

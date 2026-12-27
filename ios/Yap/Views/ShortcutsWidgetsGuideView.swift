@@ -29,7 +29,7 @@ struct ShortcutsWidgetsGuideView: View {
     /// The controls in the Lock Screen's and Control Center's galleries, by the names they
     /// have there.
     static let controls: [Entry] = [
-        Entry(name: "Dictate", systemImage: "mic.fill", detail: "Dictate in a Live Activity without opening Yap"),
+        Entry(name: "Dictate", systemImage: "mic.fill", detail: "Dictate in a Live Activity without opening alo"),
         Entry(name: "Record Meeting", systemImage: "record.circle", detail: "Record a meeting in the background"),
         Entry(name: "Ambient", systemImage: "waveform.circle", detail: "Turn Ambient Listening on or off in the background"),
         Entry(name: "Snap Whiteboard", systemImage: "camera.viewfinder", detail: "Snap a quick note: a whiteboard, slide or moment")
@@ -37,7 +37,7 @@ struct ShortcutsWidgetsGuideView: View {
 
     /// The widgets in the widget gallery, in the order it lists them.
     static let widgets: [Entry] = [
-        Entry(name: "Yap Launchpad", systemImage: "square.grid.2x2", detail: "Start dictation, Ambient Listening, meeting notes or the camera, with live status"),
+        Entry(name: "alo Launchpad", systemImage: "square.grid.2x2", detail: "Start dictation, Ambient Listening, meeting notes or the camera, with live status"),
         Entry(name: "Quick Catch-Up", systemImage: "sparkles", detail: "A recap of the last 5, 10 or 15 minutes"),
         Entry(name: "Recent Dictations", systemImage: "text.quote", detail: "Your latest dictation, to copy in one tap"),
         Entry(name: "Today’s Vibe", systemImage: "music.note", detail: "The day’s cover art, voice persona and mood"),
@@ -50,12 +50,12 @@ struct ShortcutsWidgetsGuideView: View {
     /// them under Yap, so none of them says Yap again.
     static let shortcuts: [Entry] = [
         Entry(name: "Quick Dictate", systemImage: "waveform", detail: "Dictate from anywhere; the text is copied"),
-        Entry(name: "Dictate in App", systemImage: "mic.fill", detail: "Open Yap ready to dictate"),
+        Entry(name: "Dictate in App", systemImage: "mic.fill", detail: "Open alo ready to dictate"),
         Entry(name: "Catch Up", systemImage: "sparkles", detail: "Sum up the last few minutes"),
         Entry(name: "Ambient Listening", systemImage: "waveform.circle", detail: "Start, stop or toggle Ambient Listening in the background"),
         Entry(name: "Record Meeting", systemImage: "record.circle", detail: "Start, stop or toggle a meeting recording in the background"),
-        Entry(name: "Snap Whiteboard", systemImage: "camera", detail: "Open Yap’s camera"),
-        Entry(name: "Set Keyboard Profile", systemImage: "keyboard", detail: "Switch Yap Keyboard to a preset profile for an app or Focus"),
+        Entry(name: "Snap Whiteboard", systemImage: "camera", detail: "Open alo’s camera"),
+        Entry(name: "Set Keyboard Profile", systemImage: "keyboard", detail: "Switch alo Keyboard to a preset profile for an app or Focus"),
         Entry(name: "Reset Keyboard Profile", systemImage: "arrow.counterclockwise", detail: "Clear any active keyboard profile override")
     ]
 
@@ -85,7 +85,7 @@ struct ShortcutsWidgetsGuideView: View {
 
             YapGuideStep(number: 1, text: "Open Settings → Action Button")
             YapGuideStep(number: 2, text: "Swipe to Controls, then tap Choose a Control")
-            YapGuideStep(number: 3, text: "Search for Yap and pick Dictate")
+            YapGuideStep(number: 3, text: "Search for alo and pick Dictate")
 
             NavigationLink(value: YapSettingsRoute.dictation) {
                 LabeledContent {
@@ -98,7 +98,7 @@ struct ShortcutsWidgetsGuideView: View {
         } header: {
             Text("Action Button")
         } footer: {
-            Text("Record Meeting can be assigned the same way. Prefer Shortcuts? Swipe to Shortcut instead and pick Yap → Quick Dictate.")
+            Text("Record Meeting can be assigned the same way. Prefer Shortcuts? Swipe to Shortcut instead and pick alo → Quick Dictate.")
         }
     }
 
@@ -116,7 +116,7 @@ struct ShortcutsWidgetsGuideView: View {
             }
             .accessibilityIdentifier("action_button_try")
         } footer: {
-            Text("Press and hold the Action Button, then talk. Yap records in the Dynamic Island while the app you’re in stays on screen. Press again when you’re done: Yap transcribes it, copies the cleaned-up text, and the Dynamic Island opens to say where it went. Touch and hold the Dynamic Island for Pause, Done and Cancel.")
+            Text("Press and hold the Action Button, then talk. alo records in the Dynamic Island while the app you’re in stays on screen. Press again when you’re done: alo transcribes it, copies the cleaned-up text, and the Dynamic Island opens to say where it went. Touch and hold the Dynamic Island for Pause, Done and Cancel.")
         }
     }
 
@@ -130,11 +130,11 @@ struct ShortcutsWidgetsGuideView: View {
             }
             YapGuideStep(number: 1, text: "Touch and hold the Lock Screen, then tap Customize")
             YapGuideStep(number: 2, text: "Tap a bottom corner shortcut, then choose a control")
-            YapGuideStep(number: 3, text: "Search for Yap and pick the control you want")
+            YapGuideStep(number: 3, text: "Search for alo and pick the control you want")
         } header: {
             Text("Lock Screen & Control Center Controls")
         } footer: {
-            Text("Yap’s controls sit in the Lock Screen’s bottom corners like the flashlight. Touch and hold one to start; it stays lit while Yap records or listens. Touch and hold again to finish a dictation, to stop and save a meeting, or to turn Ambient Listening off. They are in Control Center’s controls gallery too, so they work without an Action Button.")
+            Text("alo’s controls sit in the Lock Screen’s bottom corners like the flashlight. Touch and hold one to start; it stays lit while alo records or listens. Touch and hold again to finish a dictation, to stop and save a meeting, or to turn Ambient Listening off. They are in Control Center’s controls gallery too, so they work without an Action Button.")
         }
     }
 
@@ -148,7 +148,7 @@ struct ShortcutsWidgetsGuideView: View {
             } header: {
                 Text("Lock Screen & Home Screen")
             } footer: {
-                Text("While Yap is dictating, listening or recording a meeting, a Live Activity on the Lock Screen and in the Dynamic Island shows what it is doing, with Pause, Mark and Stop. It appears by itself: there is nothing to add.")
+                Text("While alo is dictating, listening or recording a meeting, a Live Activity on the Lock Screen and in the Dynamic Island shows what it is doing, with Pause, Mark and Stop. It appears by itself: there is nothing to add.")
             }
         } else {
             Section {
@@ -158,11 +158,11 @@ struct ShortcutsWidgetsGuideView: View {
                 }
                 YapGuideStep(number: 1, text: "Touch and hold the Home Screen or the Lock Screen")
                 YapGuideStep(number: 2, text: "Tap Edit, then Add Widget")
-                YapGuideStep(number: 3, text: "Search for Yap and pick a widget")
+                YapGuideStep(number: 3, text: "Search for alo and pick a widget")
             } header: {
                 Text("Lock Screen & Home Screen Widgets")
             } footer: {
-                Text("With Privacy Lock on, no widget shows what was said. A Live Activity also appears by itself on the Lock Screen and in the Dynamic Island while Yap is dictating, listening or recording, and while a paired Mac is.")
+                Text("With Privacy Lock on, no widget shows what was said. A Live Activity also appears by itself on the Lock Screen and in the Dynamic Island while alo is dictating, listening or recording, and while a paired Mac is.")
             }
         }
     }

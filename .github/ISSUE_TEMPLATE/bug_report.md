@@ -18,7 +18,7 @@ labels: bug
 
 - **Platform:** macOS / iOS / Both
 - **Device & OS:** (e.g. MacBook Pro M4 Max · macOS 15.x, or iPhone 16 Pro · iOS 26.x)
-- **Yap version / TestFlight build:**
+- **alo version / TestFlight build:**
 - **Speech model (`yap model` or iOS Settings → Models):**
 - **Privacy Lock / Ghost Mode enabled?** Yes / No
 

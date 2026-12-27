@@ -20,10 +20,14 @@ final class YapCameraAssist: ObservableObject {
     @Published var exposure = YapLongExposureLength.off
     @Published private(set) var focus = YapFocusControl()
     @Published private(set) var isLoupeUp = false
+    /// A finger on the picture turns the focus, or the exposure: what is sharp, or too bright, is marked for as long,
+    /// whether or not that is switched on.
+    @Published var isTurningFocus = false
+    @Published var isTurningExposure = false
 
     private var lowering: Task<Void, Never>?
 
-    var picture: YapFocusAssist { YapFocusAssist(showsPeaks: showsPeaks, showsZebras: showsZebras) }
+    var picture: YapFocusAssist { YapFocusAssist(showsPeaks: showsPeaks || isTurningFocus, showsZebras: showsZebras || isTurningExposure) }
 
     /// For the mark on the button at the top.
     var isAnythingOn: Bool { picture.isAnything || focus.isManual || exposure != .off }
@@ -59,6 +63,7 @@ final class YapCameraAssist: ObservableObject {
     /// The camera has the lens again, and knows it: it was closed or turned round.
     func forgetFocus() {
         lowerLoupe()
+        (isTurningFocus, isTurningExposure) = (false, false)
         if focus.isManual { focus = YapFocusControl() }
     }
 

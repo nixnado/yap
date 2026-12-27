@@ -167,6 +167,8 @@ struct AmbientRailRow: View {
     var wash: Color?
     /// `While at Office · Xcode · MediaViewer.swift`, when Trace knows. Never under Privacy Lock.
     var context: String?
+    /// What was playing, as the user's watch had it.
+    var song: String?
     let onToggle: () -> Void
     let onOpenPhoto: (YapVisualMoment) -> Void
     let onOpenSaved: (YapShareTimelineCard) -> Void
@@ -201,7 +203,7 @@ struct AmbientRailRow: View {
                 EmptyView()
             } else {
                 AmbientMomentCard(
-                    episode: episode, isExpanded: isExpanded, wash: wash, context: context, onToggle: onToggle, onToast: onToast
+                    episode: episode, isExpanded: isExpanded, wash: wash, context: context, song: song, onToggle: onToggle, onToast: onToast
                 )
                 .padding(.bottom, 10)
             }
@@ -373,9 +375,18 @@ private struct AmbientPhotosCard: View {
     @EnvironmentObject private var model: YapAppModel
     @ObservedObject private var visual = YapVisualCaptureService.shared
     @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var openedReel: OpenedReel?
+
+    private struct OpenedReel: Identifiable { let id: UUID }
+
+    /// How they came to be: each opening of the camera that one of them is from and that has a reel.
+    private var sessions: [YapSharedStore.ShownCameraSession] {
+        YapCameraSessionGrouping.order(of: moments).compactMap { visual.cameraSessions[$0] }.filter(\.hasReel)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let sessions = sessions
+        return VStack(alignment: .leading, spacing: 0) {
             AmbientMediaFrame(aspect: YapPhotoCollage.aspect(count: moments.count)) {
                 GeometryReader { proxy in
                     let tiles = YapPhotoCollage.tiles(count: moments.count, in: proxy.size)
@@ -396,9 +407,18 @@ private struct AmbientPhotosCard: View {
             words
                 .padding(.horizontal, 12)
                 .padding(.top, 8)
-                .padding(.bottom, 12)
+                .padding(.bottom, sessions.isEmpty ? 12 : 4)
+            ForEach(sessions) { session in
+                YapBehindTheShotRow(
+                    session: session, photoCount: moments.filter { $0.cameraSessionID == session.id }.count, showsTime: sessions.count > 1
+                ) { openedReel = OpenedReel(id: session.id) }
+                    .foregroundStyle(YapEditorialPalette.ink)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 4)
+            }
         }
         .ambientJournalCard()
+        .sheet(item: $openedReel) { YapBehindTheShotView(sessionID: $0.id).environmentObject(model) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ambient_photos")
     }
@@ -611,6 +631,7 @@ struct AmbientMomentCard: View {
     let isExpanded: Bool
     var wash: Color?
     var context: String?
+    var song: String?
     let onToggle: () -> Void
     let onToast: (String) -> Void
 
@@ -671,7 +692,7 @@ struct AmbientMomentCard: View {
                     .lineLimit(isLarge ? 4 : 2)
                     .padding(.top, 4)
             }
-            Text(episode.journalMeta)
+            Text(meta)
                 .font(YapJournalType.meta)
                 .foregroundStyle(YapEditorialPalette.ink2)
                 .lineLimit(isLarge ? nil : 1)
@@ -682,6 +703,8 @@ struct AmbientMomentCard: View {
         }
         .multilineTextAlignment(.leading)
     }
+
+    private var meta: String { ([episode.journalMeta] + (song.map { ["♪ \($0)"] } ?? [])).joined(separator: " · ") }
 
     private var headline: some View {
         Text(episode.headline)
@@ -760,6 +783,7 @@ struct AmbientMomentCard: View {
         var parts = [episode.start.journalTime, episode.headline]
         if !isExpanded, !episode.preview.isEmpty { parts.append(episode.preview) }
         parts.append(episode.journalMeta)
+        if let song { parts.append("Playing: \(song)") }
         if let loop = episode.openLoops.first { parts.append("Open: \(loop)") }
         return parts.joined(separator: ". ")
     }

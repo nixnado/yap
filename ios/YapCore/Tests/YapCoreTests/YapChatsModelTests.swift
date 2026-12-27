@@ -147,6 +147,66 @@ final class YapChatsModelTests: XCTestCase {
         XCTAssertEqual(thread.draft, "next")
     }
 
+    /// A photo, a file or Chat Info lies over the chat: nothing in it is read then, and a screenshot of it is told.
+    func testAScreenshotIsToldFromWhateverShowsTheChatAndOnce() async throws {
+        let two = try await two(), address = YapMeshAddress.person(two.ben.card)
+        func told() async throws -> Int { try await two.a.engine.messages(in: address).filter { $0.body == .event(.screenshotTaken) }.count }
+        func quiet(_ why: String, _ count: Int) async throws {
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            let now = try await told()
+            XCTAssertEqual(now, count, why)
+        }
+        try await two.b.engine.send("look", to: two.ada.card)
+        let thread = YapMeshThread(contact: two.ben.card, chats: two.chats)
+        thread.reload()
+        await eventually("shown") { thread.messages.count == 1 }
+        XCTAssertFalse(thread.isSeen)
+        // The chat, a sheet and the photo in it all hear of the one screenshot.
+        for _ in 0..<3 { thread.screenshotTaken(whileShowingProtectedView: true) }
+        try await eventually("told") { try await told() == 1 }
+        try await quiet("once", 1)
+        XCTAssertFalse(thread.isSeen)
+        XCTAssertEqual(two.chats.unreadChats, 1, "and nothing was read by it")
+        try await eventually("Ben knows") { try await two.b.messages(two.ada).contains { $0.body == .event(.screenshotTaken) } }
+        thread.screenshotTaken(whileShowingProtectedView: true)
+        try await eventually("the next one too") { try await told() == 2 }
+        // In another tab, or under another page.
+        thread.setSeen(true)
+        thread.screenshotTaken(whileShowingProtectedView: false)
+        try await quiet("nothing of it was on the screen", 2)
+        two.chats.setLocked(true)
+        thread.screenshotTaken(whileShowingProtectedView: true)
+        two.chats.setLocked(false)
+        try await quiet("locked", 2)
+        try await two.a.engine.allowScreenshots(true, in: address)
+        try await two.b.engine.allowScreenshots(true, in: .person(two.ada.card))
+        thread.reload()
+        await eventually("allowed by both") { thread.allowsScreenshots }
+        thread.screenshotTaken(whileShowingProtectedView: true)
+        try await quiet("allowed", 2)
+    }
+
+    func testWhatIsOnlyLentCanBeWaitedFor() throws {
+        func message(_ standing: YapMeshMedia.Standing, isMine: Bool = false, maySave: Bool = false) -> YapMeshMessage {
+            var attachment = YapMeshAttachment(
+                id: Data(count: 16), kind: .file, mime: "application/pdf", bytes: 9, digest: Data(count: 32), key: Data(count: 32), thumbnail: Data(),
+                transcript: nil, attribution: .init(owner: Data(count: 32), source: .library, time: YapMeshBench.start, device: .iPhone), expires: nil)
+            attachment.maySave = maySave
+            var one = self.message(1, 0, isMine: isMine)
+            one.body = .media(.init(attachment: attachment, caption: "", standing: standing, transcript: nil, isPlayed: true))
+            return one
+        }
+        for maySave in [false, true] {
+            for standing in [YapMeshMedia.Standing.asks, .waiting, .paused(0.5)] {
+                XCTAssertTrue(message(standing, maySave: maySave).canWaitForSender(isNear: false), "\(standing) \(maySave)")
+                XCTAssertFalse(message(standing, maySave: maySave).canWaitForSender(isNear: true), "the ring gets it")
+            }
+            XCTAssertFalse(message(.here, maySave: maySave).canWaitForSender(isNear: false))
+            XCTAssertFalse(message(.asks, isMine: true, maySave: maySave).canWaitForSender(isNear: false))
+        }
+        XCTAssertFalse(self.message(1, 0).canWaitForSender(isNear: false))
+    }
+
     func testTypingIsSeenAndGoesByItself() async throws {
         let two = try await two()
         two.b.engine.tell(.typing, to: two.ada.card)
@@ -197,11 +257,116 @@ final class YapChatsModelTests: XCTestCase {
             switch row.content {
             case .day(let day): return day
             case .new: return "new"
+            case .event: return "event"
             case .message(let message, let isFirst, let isLast): return "\(message.id[0])\(isFirst ? "(" : "")\(isLast ? ")" : "")"
             }
         }
         XCTAssertEqual(shape, ["Yesterday", "1()", "Today", "2(", "3)", "4()", "5()", "6()", "new", "7()"])
         XCTAssertEqual(Set(rows.map(\.id)).count, rows.count)
+    }
+
+    /// The clock, the tick and the two ticks are drawn from one table of points, on the iPhone and on the Mac. All of
+    /// it stays in a box of 16 by 10, also the round ends of the lines, so the time beside it never moves.
+    func testTheTicksAreDrawnFromOneTableAndStayInTheirBox() {
+        let states: [YapMeshDeliveryState] = [.waiting(on: .here), .waiting(on: .ownDevice), .delivered(over: .lan, at: Date()), .read(at: Date())]
+        XCTAssertEqual(YapMeshTicks.width, 16)
+        XCTAssertEqual(YapMeshTicks.height, 10)
+        XCTAssertEqual(YapMeshTicks.stroke, 1.3)
+        let half = YapMeshTicks.stroke / 2
+        for state in states {
+            var points = YapMeshTicks.lines(state).flatMap { $0 }
+            if let face = YapMeshTicks.circle(state) {
+                points += [(-1.0, 0.0), (1, 0), (0, -1), (0, 1)].map { .init(face.center.x + $0.0 * face.radius, face.center.y + $0.1 * face.radius) }
+            }
+            XCTAssertFalse(points.isEmpty, "\(state)")
+            for point in points {
+                XCTAssertGreaterThanOrEqual(point.x - half, 0, "\(state)")
+                XCTAssertLessThanOrEqual(point.x + half, YapMeshTicks.width, "\(state)")
+                XCTAssertGreaterThanOrEqual(point.y - half, 0, "\(state)")
+                XCTAssertLessThanOrEqual(point.y + half, YapMeshTicks.height, "\(state)")
+            }
+        }
+        // As they were drawn up.
+        XCTAssertEqual(YapMeshTicks.lines(.delivered(over: .lan, at: Date())), [[.init(5.4, 5.6), .init(8.5, 8.7), .init(14.8, 1.3)]])
+        XCTAssertEqual(YapMeshTicks.lines(.read(at: Date())), [
+            [.init(0.8, 5.6), .init(3.9, 8.7), .init(10.2, 1.3)], [.init(7.4, 7.6), .init(8.5, 8.7), .init(14.8, 1.3)],
+        ])
+        XCTAssertEqual(YapMeshTicks.lines(.waiting(on: .here)), [[.init(10.8, 2.6), .init(10.8, 5), .init(12.6, 5.9)]])
+        XCTAssertEqual(YapMeshTicks.circle(.waiting(on: .here))?.center, .init(10.8, 5))
+        XCTAssertEqual(YapMeshTicks.circle(.waiting(on: .here))?.radius, 4.2)
+        // Read is delivered with another one before it: the second tick ends where the single one does.
+        XCTAssertEqual(YapMeshTicks.lines(.read(at: Date()))[1].suffix(2), YapMeshTicks.lines(.delivered(over: .lan, at: Date()))[0].suffix(2))
+        XCTAssertNil(YapMeshTicks.circle(.read(at: Date())))
+        // What was not sent has a sign of its own, and not a tick.
+        XCTAssertEqual(YapMeshTicks.lines(.notSent(.refused)), [])
+        XCTAssertNil(YapMeshTicks.circle(.notSent(.refused)))
+        // Both draw from it, and neither puts two checkmarks beside each other any more.
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        for file in ["ios/Yap/Views/YapChatDesign.swift", "native/Sources/yap-helper/Mesh/ChatBubbleViews.swift"] {
+            let source = (try? String(contentsOf: root.appendingPathComponent(file), encoding: .utf8)) ?? ""
+            XCTAssertTrue(source.contains("YapMeshTicks.lines(state)"), file)
+            XCTAssertTrue(source.contains("YapMeshTicks.circle(state)"), file)
+            XCTAssertFalse(source.contains("Image(systemName: \"checkmark\")"), file)
+        }
+    }
+
+    /// The page is made when what is in it changes, and not each time it is drawn.
+    func testTheLinesOfAChatAreMadeOnceForWhatIsInIt() async throws {
+        let two = try await two()
+        try await two.b.engine.send("one", to: two.ada.card)
+        await eventually("it is here") { two.chats.unreadChats == 1 }
+        let thread = YapMeshThread(contact: two.ben.card, chats: two.chats)
+        XCTAssertEqual(thread.rows, [])
+        XCTAssertNil(thread.arrived)
+        thread.setSeen(true)
+        await eventually("shown") { thread.messages.count == 1 }
+        XCTAssertTrue(thread.rows.contains { $0.content == .new })
+        XCTAssertEqual(thread.rows, YapMeshRow.rows(thread.messages, firstNew: thread.firstNew))
+        XCTAssertNil(thread.arrived, "it was there when the chat was opened")
+        let made = thread.rowsRevision
+        // A key in the field, an answer that is begun, the same messages read again: the page is as it was.
+        thread.draft = "half a sen"
+        thread.answering = thread.messages[0]
+        thread.reload()
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(thread.rowsRevision, made)
+        try await two.b.engine.send("two", to: two.ada.card)
+        await eventually("another") { thread.messages.count == 2 }
+        XCTAssertGreaterThan(thread.rowsRevision, made)
+        XCTAssertEqual(thread.rows.count, 4, "the day, where the new ones begin, and the two")
+        XCTAssertEqual(thread.arrived?.id, thread.messages.last?.id, "it came while the chat was open")
+        // Leaving takes the line off where the new ones began.
+        let withNew = thread.rowsRevision
+        XCTAssertTrue(thread.rows.contains { $0.content == .new })
+        thread.setSeen(false)
+        XCTAssertFalse(thread.rows.contains { $0.content == .new })
+        XCTAssertGreaterThan(thread.rowsRevision, withNew)
+        two.chats.setLocked(true)
+        XCTAssertEqual(thread.rows, [])
+        XCTAssertNil(thread.arrived)
+    }
+
+    /// The field keeps its words to itself for a moment: the chat is told that somebody types, and keeps what it has.
+    func testTypingIsToldWhileTheFieldKeepsItsWords() async throws {
+        let two = try await two()
+        let thread = YapMeshThread(contact: two.ben.card, chats: two.chats)
+        thread.setSeen(true)
+        await eventually("loaded") { thread.hasLoaded }
+        thread.typed()
+        let id = two.ada.card.yapperID, theirs = YapMeshChats(engine: two.b.engine)
+        theirs.setLocked(false)
+        await eventually("seen at the other end") { theirs.status.live[id] == .typing }
+        XCTAssertEqual(thread.draft, "", "nothing was put into it")
+        // What the field hands over is kept at once when it asks for that.
+        thread.draft = "let's do the"
+        thread.keepDraftNow()
+        try await eventually("kept without waiting") { try await two.a.engine.draft(for: two.ben.card) == "let's do the" }
+        thread.keepDraftNow()
+        two.chats.setLocked(true)
+        thread.typed()
+        thread.keepDraftNow()
+        XCTAssertEqual(thread.draft, "")
     }
 
     func testAMessageIsReadAloudInOneGo() {

@@ -980,6 +980,9 @@ struct HomeNotetakerView: View {
                         .padding(.bottom, store.meetingModelsReady ? 10 : 8)
                 }
 
+                MeetingWithContactsBar(store: store)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 8)
                 if showsAmbientStrip {
                     ambientStatusBar
                         .padding(.horizontal, 14)
@@ -1165,7 +1168,7 @@ struct HomeNotetakerView: View {
                         }
                     }
                     .buttonStyle(ChipButtonStyle(selected: false))
-                    .help("People & Voices: who Yap knows, and the voices without a name")
+                    .help("People & Voices: who alo knows, and the voices without a name")
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, embeddedInRightRail ? 10 : 0)
@@ -2173,7 +2176,7 @@ struct HomeNotetakerView: View {
                 }
                 .buttonStyle(ChipButtonStyle(selected: false))
                 .accessibilityLabel("Bookmark")
-                .help("Bookmark this moment; Yap drafts a one-line note from what was said")
+                .help("Bookmark this moment; alo drafts a one-line note from what was said")
             }
             Spacer(minLength: 8)
             if dictateHint {
@@ -2380,7 +2383,7 @@ struct HomeNotetakerView: View {
             if store.collabRoom.participants.count >= 2 {
                 return "Leave the room (others keep recording) or end the meeting for everyone"
             }
-            return "End the room; Yap builds one transcript from every mic and shares it"
+            return "End the room; alo builds one transcript from every mic and shares it"
         case .standbyHost, .peer: return "Leave the room; your recording is kept and upgrades to the full transcript when it’s ready"
         default: return "Stop recording and run speaker diarization"
         }
@@ -2712,6 +2715,10 @@ struct HomeNotetakerView: View {
                     }
 
                     let stamp = MeetingFormatting.shortDateTime(doc.createdAt)
+                    if let sharedBy = doc.sharedBy {
+                        Label("Shared by \(sharedBy)", systemImage: "person.crop.circle.badge.checkmark").font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Color.primary.opacity(0.74)).padding(.top, 7)
+                    }
                     Text(
                         (stamp.isEmpty ? "" : "\(stamp) · ")
                             + "\(MeetingFormatting.clock(doc.metrics.durationSeconds)) · "
@@ -3659,7 +3666,7 @@ struct HomeNotetakerView: View {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 11.5))
                 .foregroundStyle(.orange)
-            Text("Call audio is silent. Grant “System Audio Recording Only” for Yap.")
+            Text("Call audio is silent. Grant “System Audio Recording Only” for alo.")
                 .font(.system(size: 11))
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
@@ -3725,7 +3732,7 @@ struct HomeNotetakerView: View {
 
             if suggestions.isEmpty {
                 Text(store.speakerProfiles.isEmpty
-                    ? "Type a name and press Return — Yap saves their voiceprint for future meetings."
+                    ? "Type a name and press Return — alo saves their voiceprint for future meetings."
                     : "No saved speakers match “\(typed)”.")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
@@ -4909,7 +4916,7 @@ struct HomeNotetakerView: View {
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Switched to \(mark.microphone) at \(MeetingFormatting.clock(mark.atSessionSeconds))")
-        .help("Yap moved to this microphone in a pause because it hears you better")
+        .help("alo moved to this microphone in a pause because it hears you better")
     }
 
     private func pauseAuditRow(_ ev: MeetingPauseEvent) -> some View {

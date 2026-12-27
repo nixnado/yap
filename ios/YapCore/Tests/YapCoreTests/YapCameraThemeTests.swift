@@ -10,10 +10,10 @@ final class YapCameraThemeTests: XCTestCase {
 
     // MARK: - Catalogue
 
-    func testThereAreClassicAndSixMore() {
+    func testThereAreClassicAndEightMore() {
         XCTAssertEqual(
             YapCameraThemeID.allCases.map(\.rawValue),
-            ["classic", "plate", "slipstream", "lightMeter", "limeGrid", "glass", "dataBack"])
+            ["classic", "plate", "slipstream", "lightMeter", "limeGrid", "glass", "dataBack", "heritage", "reel"])
         XCTAssertEqual(YapCameraThemeID.default, .classic)
         XCTAssertEqual(YapCameraThemeID.allCases.first, .default, "the rail begins with it")
     }
@@ -92,44 +92,40 @@ final class YapCameraThemeTests: XCTestCase {
 
     // MARK: - Settings and Search
 
-    func testTheThemeIsInTheCatalogueAndLeadsToItsPage() throws {
-        let setting = try XCTUnwrap(shown.setting(id: "camera.theme"))
-        XCTAssertEqual(setting.title, "Camera Theme")
-        XCTAssertEqual(setting.page, .lookAndFeel)
-        XCTAssertEqual(setting.tier, .primary)
-        XCTAssertFalse(setting.isSwitch)
-        let target = try XCTUnwrap(YapSettingsCatalog.target(for: "camera.theme"))
-        XCTAssertEqual(target.screen, .camera)
-        XCTAssertTrue(target.screen.hasRoute)
-        XCTAssertNil(target.row, "it is the whole page")
-    }
-
-    func testSearchFindsItByNameByThemeAndByWhatItIs() {
-        for query in ["camera theme", "camera themes", "camera controls", "viewfinder", "shutter", "camera style"] {
-            XCTAssertTrue(shown.search(query: query).contains { $0.id == "camera.theme" }, query)
-        }
-        XCTAssertEqual(shown.search(query: "camera theme").first?.id, "camera.theme")
-        for theme in YapCameraThemeID.allCases {
-            XCTAssertTrue(shown.search(query: theme.displayName).contains { $0.id == "camera.theme" }, theme.displayName)
-        }
-        for theme in [YapCameraThemeID.slipstream, .lightMeter, .limeGrid, .dataBack] {
-            XCTAssertEqual(shown.search(query: theme.displayName).first?.id, "camera.theme", theme.displayName)
-        }
+    /// Both cameras are glass. There is nothing to choose, and what was chosen before stays in the settings.
+    func testTheCameraIsGlassAndNobodyIsAskedAboutIt() throws {
+        XCTAssertEqual(YapCameraThemeID.standard, .glass)
+        XCTAssertNil(shown.setting(id: "camera.theme"))
+        XCTAssertNil(YapSettingsCatalog.target(for: "camera.theme"))
+        XCTAssertFalse(shown.search(query: "camera theme").contains { $0.id == "camera.theme" })
         // The decks are still found by their own names.
         for deck in YapHardwareDeckStyle.allCases {
             XCTAssertEqual(shown.search(query: deck.displayName).first?.id, "look.deck", deck.displayName)
         }
         XCTAssertEqual(shown.search(query: "keyboard theme").first?.id, "keyboard.theme")
-    }
-
-    func testAChosenThemeIsOneChangeAndIsNamed() throws {
-        XCTAssertEqual(shown.pageSubtitle(for: .lookAndFeel, in: defaults), "Monolith Disc")
         var state = defaults
         state.settings.cameraTheme = .lightMeter
-        XCTAssertEqual(shown.pageSubtitle(for: .lookAndFeel, in: state), "Monolith Disc · Light Meter Camera")
-        XCTAssertEqual(shown.modifiedSettings(for: .lookAndFeel, in: state, comparedTo: defaults).map(\.id), ["camera.theme"])
-        _ = shown.reset(id: "camera.theme", in: &state, to: defaults, at: Date())
-        XCTAssertEqual(state, defaults)
+        XCTAssertEqual(shown.pageSubtitle(for: .lookAndFeel, in: state), "Monolith Disc")
+
+        let camera = try code("Yap/Views/YapCameraCaptureView.swift")
+        XCTAssertTrue(camera.contains("private var theme: YapCameraThemeID { .standard }"))
+        XCTAssertFalse(camera.contains("setCameraTheme"))
+        XCTAssertTrue(try code("Yap/Services/YapVisualCaptureService.swift").contains("context.selectedThemeID = .standard"))
+        XCTAssertTrue(try source("YapLockedCameraCapture/YapLockedCameraCaptureExtension.swift").contains("private var theme: YapCameraThemeID { .standard }"))
+        // An old link to the themes leads to what there is to set about the camera.
+        XCTAssertTrue(try code("Yap/Views/SettingsTabView.swift").contains("case .camera:\n            VibesSettingsView()"))
+        XCTAssertFalse(try source("Yap.xcodeproj/project.pbxproj").contains("YapCameraThemePicker"))
+    }
+
+    func testTheReelHasASwitchThatIsFound() throws {
+        let setting = try XCTUnwrap(shown.setting(id: "vibes.sessionReel"))
+        XCTAssertEqual(setting.title, YapSessionReelPolicy.settingTitle)
+        XCTAssertTrue(setting.isSwitch)
+        for query in ["behind the shot", "reel", "making of"] { XCTAssertTrue(shown.search(query: query).contains { $0.id == "vibes.sessionReel" }, query) }
+        let target = try XCTUnwrap(YapSettingsCatalog.target(for: "vibes.sessionReel"))
+        XCTAssertEqual(target.screen, .vibes)
+        XCTAssertEqual(target.row, "vibes_settings_session_reel")
+        XCTAssertTrue(YapSessionReelPolicy.settingFooter.contains("Discarded if you don’t take a photo."))
     }
 
     // MARK: - Specs
@@ -150,6 +146,148 @@ final class YapCameraThemeTests: XCTestCase {
             XCTAssertTrue(specs.allSatisfy { $0 == specs[0] }, "\(theme)")
             if specs[0].hasLookDial { XCTAssertEqual(specs[0].look, .housing, "\(theme)") }
         }
+    }
+
+    func testOnlyHeritageHasTheOpticsOnIt() {
+        for theme in YapCameraThemeID.allCases {
+            for deck in YapHardwareDeckStyle.allCases {
+                XCTAssertEqual(YapCameraThemeSpec.spec(for: theme, deck: deck).optics, theme == .heritage ? .housing : .chrome, "\(theme)")
+            }
+        }
+        for theme in [YapCameraThemeID.heritage, .reel] {
+            let spec = YapCameraThemeSpec.spec(for: theme, deck: .monolith)
+            XCTAssertEqual(spec.look, .chrome, "\(theme)")
+            XCTAssertEqual(spec.importKey, .chrome, "\(theme)")
+            XCTAssertEqual(spec.clipClock, .housing, "\(theme)")
+            XCTAssertFalse(spec.hasLookDial, "\(theme)")
+        }
+    }
+
+    /// Yap from before these two reads them as Classic, and this one keeps them for the locked camera.
+    func testTheLockedCameraIsToldOfTheNewThemes() throws {
+        for theme in [YapCameraThemeID.heritage, .reel] {
+            let said = YapCameraCaptureContext(selectedThemeID: theme)
+            let read = try JSONDecoder().decode(YapCameraCaptureContext.self, from: JSONEncoder().encode(said))
+            XCTAssertEqual(read.selectedThemeID, theme)
+        }
+    }
+
+    // MARK: - Feel
+
+    func testTheSevenFromBeforeFeelAsTheyDid() {
+        let before = YapCameraThemeID.allCases.filter { ![.heritage, .reel].contains($0) }
+        XCTAssertEqual(before.count, 7)
+        for theme in before {
+            let feel = YapCameraThemeFeel.feel(for: theme)
+            XCTAssertEqual(feel.key, .init(.light, 1), "\(theme)")
+            XCTAssertEqual(feel.shutter, .init(.light, 1), "\(theme)")
+            XCTAssertEqual(feel.transport, .init(.medium, 1), "\(theme)")
+            XCTAssertEqual(feel.texture, "Standard", "\(theme)")
+        }
+    }
+
+    func testHeritageAndReelFeelLikeNothingElse() {
+        let heritage = YapCameraThemeFeel.feel(for: .heritage), reel = YapCameraThemeFeel.feel(for: .reel)
+        XCTAssertEqual(heritage.key, .init(.rigid, 0.75))
+        XCTAssertEqual(heritage.shutter, .init(.rigid, 1))
+        XCTAssertEqual(heritage.transport, .init(.medium, 1))
+        XCTAssertEqual(reel.key, .init(.soft, 0.85))
+        XCTAssertEqual(reel.shutter, .init(.medium, 0.9))
+        XCTAssertEqual(reel.transport, .init(.heavy, 0.9))
+        XCTAssertNotEqual(heritage, .feel(for: .classic))
+        XCTAssertNotEqual(reel, .feel(for: .classic))
+        XCTAssertNotEqual(heritage, reel)
+        for theme in YapCameraThemeID.allCases {
+            let feel = YapCameraThemeFeel.feel(for: theme)
+            XCTAssertFalse(feel.texture.isEmpty)
+            for tap in [feel.key, feel.shutter, feel.transport] {
+                XCTAssertGreaterThan(tap.intensity, 0, "\(theme)")
+                XCTAssertLessThanOrEqual(tap.intensity, 1, "\(theme)")
+            }
+        }
+    }
+
+    /// What the camera does is felt as the theme says, wherever it is done.
+    func testTheCameraAndTheLockedOneFeelAsTheThemeDoes() throws {
+        let camera = try code("Yap/Views/YapCameraCaptureView.swift")
+        for (part, feel) in [
+            ("private func show(surface wanted: YapCameraSurface) {", "feel.key"), ("            flip: {", "feel.key"),
+            ("private func toggleSound() {", "feel.key"), ("private func openRecipes() {", "feel.key"),
+            ("private func shoot() {", "feel.shutter"), ("private func startClip() {", "feel.transport")
+        ] {
+            XCTAssertTrue(try block(part, in: camera).contains("YapHaptics.camera(\(feel))"), part)
+        }
+        let perform = try block("private func perform(_ action: YapShutterPress.Action?) {", in: camera)
+        XCTAssertEqual(perform.components(separatedBy: "YapHaptics.camera(feel.transport)").count - 1, 2)
+        XCTAssertFalse(perform.contains("YapHaptics.medium()"))
+        let kit = try code("Yap/Views/YapCameraThemeKit.swift")
+        XCTAssertTrue(try block("struct YapCameraLensKey<Face: View>: View {", in: kit).contains("if state.hapticsEnabled { YapHaptics.camera(state.feel.key) }"))
+        let taps = try block("static func camera(_ tap: YapCameraThemeFeel.Tap) {", in: kit)
+        for weight in YapCameraThemeFeel.Weight.allCases { XCTAssertTrue(taps.contains("case .\(weight.rawValue): style = .\(weight.rawValue)"), "\(weight)") }
+        XCTAssertTrue(taps.contains("impactOccurred(intensity: tap.intensity)"))
+
+        let locked = try source("YapLockedCameraCapture/YapLockedCameraCaptureExtension.swift")
+        try assertInOrder(
+            ["guard context?.hapticsEnabled != false else { return }", "YapHaptics.camera(tap)"],
+            in: block("private func feel(_ tap: YapCameraThemeFeel.Tap) {", in: locked))
+        XCTAssertTrue(try block("private func blink() {", in: locked).contains("feel(themeFeel.shutter)"))
+        XCTAssertEqual(try block("private func perform(_ action: YapShutterPress.Action?) {", in: locked).components(separatedBy: "feel(themeFeel.transport)").count - 1, 3)
+    }
+
+    // MARK: - Tape
+
+    func testTheTapeRunsFromItsLeaderToTheReel() {
+        let leader = YapCameraReelTape.leader
+        for length in [leader, 60, 131.5, 400] {
+            XCTAssertEqual(YapCameraReelTape.recorded(progress: 0, length: length), leader, accuracy: 1e-9)
+            XCTAssertEqual(YapCameraReelTape.recorded(progress: 1, length: length), length, accuracy: 1e-9)
+            XCTAssertEqual(YapCameraReelTape.remaining(progress: 0, length: length), length, accuracy: 1e-9)
+            XCTAssertEqual(YapCameraReelTape.remaining(progress: 1, length: length), 0, accuracy: 1e-9)
+            var recorded = 0.0, remaining = Double.infinity
+            for step in 0...360 {
+                let progress = Double(step) / 360
+                let on = YapCameraReelTape.recorded(progress: progress, length: length)
+                let left = YapCameraReelTape.remaining(progress: progress, length: length)
+                XCTAssertGreaterThanOrEqual(on, recorded)
+                XCTAssertLessThanOrEqual(left, remaining)
+                XCTAssertTrue((0...length + 1e-9).contains(on))
+                XCTAssertTrue((0...length + 1e-9).contains(left))
+                (recorded, remaining) = (on, left)
+            }
+        }
+        XCTAssertEqual(YapCameraReelTape.recorded(progress: 0.5, length: 110), 60, accuracy: 1e-9)
+        XCTAssertEqual(YapCameraReelTape.remaining(progress: 0.25, length: 200), 150, accuracy: 1e-9)
+    }
+
+    func testTheTapeIsALengthWhateverItIsTold() {
+        let wild = [Double.nan, .infinity, -.infinity, -4, 7]
+        for progress in wild + [0, 0.5, 1] {
+            for length in wild + [0, 3, 100] {
+                for tape in [YapCameraReelTape.recorded(progress: progress, length: length), YapCameraReelTape.remaining(progress: progress, length: length)] {
+                    XCTAssertTrue(tape.isFinite, "\(progress), \(length)")
+                    XCTAssertGreaterThanOrEqual(tape, 0, "\(progress), \(length)")
+                    XCTAssertLessThanOrEqual(tape, length.isFinite ? max(0, length) : 0, "\(progress), \(length)")
+                }
+            }
+        }
+        // Nothing to go by is a clip that has not begun, and too much is one that is over.
+        XCTAssertEqual(YapCameraReelTape.recorded(progress: .nan, length: 100), YapCameraReelTape.leader)
+        XCTAssertEqual(YapCameraReelTape.recorded(progress: 7, length: 100), 100)
+        XCTAssertEqual(YapCameraReelTape.recorded(progress: 0, length: 3), 3, "shorter than its leader")
+    }
+
+    // MARK: - Shape
+
+    func testTheShapeKeyGoesRoundEveryShape() {
+        let all = YapCameraAspectRatio.allCases
+        var ratio = YapCameraAspectRatio.native, seen: [YapCameraAspectRatio] = []
+        for _ in all {
+            seen.append(ratio)
+            ratio = ratio.next
+        }
+        XCTAssertEqual(seen, all)
+        XCTAssertEqual(ratio, .native)
+        XCTAssertEqual(all.map(\.spoken), ["4 to 3", "35 millimeter, 3 to 2", "16 to 9", "1 to 1", "Panorama, 65 to 24"])
     }
 
     // MARK: - Island HUD
@@ -283,7 +421,7 @@ final class YapCameraThemeTests: XCTestCase {
         XCTAssertEqual(YapCameraStageCurve.page(at: .nan, count: count), 0)
         XCTAssertEqual(YapCameraStageCurve.page(at: 3, count: 0), 0)
         var page = 0, ticks = 0
-        for step in 0...600 {
+        for step in 0...((count - 1) * 100) {
             let next = YapCameraStageCurve.page(at: Double(step) / 100, count: count)
             if next != page { ticks += 1 }
             page = next
@@ -327,7 +465,8 @@ final class YapCameraThemeTests: XCTestCase {
     // MARK: - In the App
 
     private static let housings = [
-        "YapCameraPlateDeck", "YapCameraLightMeterDeck", "YapCameraGridDeck", "YapCameraGlassDeck", "YapCameraDataBackDeck"
+        "YapCameraPlateDeck", "YapCameraLightMeterDeck", "YapCameraGridDeck", "YapCameraGlassDeck", "YapCameraDataBackDeck",
+        "YapCameraHeritageDeck", "YapCameraReelDeck"
     ]
 
     /// A housing is given the camera's state and actions, and has no other way to the camera, to
@@ -352,7 +491,8 @@ final class YapCameraThemeTests: XCTestCase {
         let housings: [YapCameraThemeID: String] = [
             .plate: plates[0], .slipstream: plates[1],
             .lightMeter: try code("Yap/Views/YapCameraLightMeterDeck.swift"), .limeGrid: try code("Yap/Views/YapCameraGridDeck.swift"),
-            .glass: try code("Yap/Views/YapCameraGlassDeck.swift"), .dataBack: try code("Yap/Views/YapCameraDataBackDeck.swift")
+            .glass: try code("Yap/Views/YapCameraGlassDeck.swift"), .dataBack: try code("Yap/Views/YapCameraDataBackDeck.swift"),
+            .heritage: try code("Yap/Views/YapCameraHeritageDeck.swift"), .reel: try code("Yap/Views/YapCameraReelDeck.swift")
         ]
         XCTAssertEqual(Set(housings.keys).union([.classic]), Set(YapCameraThemeID.allCases))
         func count(_ part: String, in text: String) -> Int { text.components(separatedBy: part).count - 1 }
@@ -369,54 +509,43 @@ final class YapCameraThemeTests: XCTestCase {
                 + (theme == .plate ? 0 : count("YapCameraLookKey(state:", in: text))
             XCTAssertEqual(looks, spec.look == .housing ? 1 : 0, "\(theme)")
             XCTAssertEqual(count("YapCameraClipClock(", in: text) > 0, spec.clipClock == .housing, "\(theme)")
+            for part in ["YapCameraNaturalKey(state:", "YapCameraShapeKey(state:", "YapCameraFilmKey(state:"] {
+                XCTAssertEqual(count(part, in: text), spec.optics == .housing ? 1 : 0, "\(part) in \(theme)")
+            }
+            // It is asked for through the keys, which know of the lock, and never by the housing itself.
+            for part in ["state.craft", "actions.craft", "actions.recordHandsFree"] { XCTAssertFalse(text.contains(part), "\(part) in \(theme)") }
+            XCTAssertEqual(count("YapCameraRecordKey(state:", in: text), [.dataBack, .reel].contains(theme) ? 1 : 0, "\(theme)")
         }
     }
 
-    func testTheCameraDrawsAtTheTopWhatTheHousingLeavesThere() throws {
-        let camera = try code("Yap/Views/YapCameraCaptureView.swift")
-        XCTAssertTrue(camera.contains("if !isLookInHousing { lookLamp }"))
-        XCTAssertTrue(camera.contains("if !isImportInHousing { libraryButton }"))
-        XCTAssertTrue(camera.contains("if camera.isRecording, themeSpec.clipClock == .island {"))
-        // The deck of Scan has neither.
-        XCTAssertTrue(camera.contains("surface == .capture && themeSpec.look == .housing"))
-        XCTAssertTrue(camera.contains("surface == .capture && themeSpec.importKey == .housing"))
+    /// Nothing the photographer can set is further than one key and one tap, and all of it is in the camera.
+    func testEveryControlIsInTheCamera() throws {
+        let camera = try code("Yap/Views/YapCameraCaptureView.swift"), rail = try code("Yap/Views/YapCameraControlRail.swift")
+        XCTAssertTrue(rail.contains("case mode, film, ratio, border, kits, focus, exposure, long, look, more"))
+        for part in [
+            "YapCameraFilmStrip(", "ForEach(YapCameraAspectRatio.allCases", "ForEach(YapFilmRebateStyle.allCases)", "ForEach(YapCameraKit.all)",
+            "ForEach(YapLongExposureLength.choices", "ForEach(YapCameraByHand.Mode.allCases", "YapCameraHistogramStrip(", "in: YapExposureCompensationPolicy.range",
+            "actions.toggleFocus", "assist.showsPeaks.toggle()", "assist.showsZebras.toggle()", "assist.toggleLoupe()", "actions.craft.toggleNatural", "actions.readText",
+            "actions.scanPages", "actions.importPhotos", "actions.toggleLook", "actions.chooseLook", "actions.tuneFilm"
+        ] { XCTAssertTrue(rail.contains(part), part) }
         // Import is the one picker, from whichever key it is asked for.
         XCTAssertEqual(camera.components(separatedBy: "isPickingPhotos = true").count - 1, 1)
+        XCTAssertTrue(camera.contains("if camera.isRecording, themeSpec.clipClock == .island {"))
         // The looks a housing is given are the service's, which has none under Privacy Lock.
         XCTAssertTrue(camera.contains("look: lookState,"))
-        let kit = try code("Yap/Views/YapCameraThemeKit.swift")
-        XCTAssertTrue(kit.contains("guard !looks.isEmpty else { return nil }"))
+        XCTAssertTrue(try code("Yap/Views/YapCameraThemeKit.swift").contains("guard !looks.isEmpty else { return nil }"))
+        // Held down, the zoom leads to the focus by hand.
+        XCTAssertTrue(try code("Yap/Views/YapCameraGlassDeck.swift").contains("YapCameraByHandHold(isOn: !state.showsSurfaces, begin: actions.byHand)"))
     }
 
-    /// The stage shows the camera's own picture, without a second preview or a touch of the session,
-    /// and nothing on the phone in it takes a photo.
-    func testTheStageLeavesTheSessionAloneAndTakesNoPhotos() throws {
-        let picker = try code("Yap/Views/YapCameraThemePicker.swift")
-        for part in ["AVCapture", "previewLayer", "YapCameraController", "camera.start", "camera.stop", "YapVisualCaptureService", "moments"] {
-            XCTAssertFalse(picker.contains(part), part)
-        }
-        XCTAssertTrue(picker.contains("YapCameraDeckView(state: state(theme), actions: .none)"))
-        let camera = try code("Yap/Views/YapCameraCaptureView.swift")
-        let clear = try XCTUnwrap(camera.range(of: "private var isViewfinderClear: Bool {"))
-        XCTAssertTrue(camera[clear.upperBound...].prefix(250).contains("!isChoosingTheme"), "the volume buttons are no shutter there")
-        XCTAssertTrue(camera.contains(".yapCameraOnStage(stage, openness: stageOpenness, container: screen)"))
-        // In Settings there is no camera and nobody's photo.
-        XCTAssertTrue(picker.contains("last: nil, sampleLast: sample"))
-        XCTAssertTrue(picker.contains("accessibilityReduceMotion"))
-    }
-
-    func testBothWaysInLeadToTheSameStage() throws {
-        let camera = try code("Yap/Views/YapCameraCaptureView.swift")
-        XCTAssertTrue(camera.contains("\"camera_theme_button\""))
-        XCTAssertTrue(camera.contains("YapCameraThemeStage("))
-        let settings = try code("Yap/Views/SettingsTabView.swift")
-        XCTAssertTrue(settings.contains("identifier: \"settings_camera_theme\""))
-        XCTAssertTrue(settings.contains("case .camera:\n            YapCameraThemeSettingsView()"))
-        let picker = try code("Yap/Views/YapCameraThemePicker.swift")
-        XCTAssertTrue(picker.contains("YapCameraThemeStage("))
-        for id in ["camera_theme_rail", "camera_theme_name", "camera_theme_apply", "camera_theme_done", "camera_theme_\\(theme.rawValue)"] {
-            XCTAssertTrue(picker.contains("\"\(id)\""), id)
-        }
+    /// The locked camera has Natural and the shapes, and knows nothing of the films.
+    func testTheLockedCameraKeepsItsOptics() throws {
+        let locked = try source("YapLockedCameraCapture/YapLockedCameraCaptureExtension.swift")
+        XCTAssertTrue(locked.contains("if !isOpticsInHousing { opticsButton }"))
+        XCTAssertTrue(locked.contains("if isOpticsOpen, !isOpticsInHousing, mode == .snap"))
+        XCTAssertTrue(locked.contains("craft: mode == .snap ? craftState : nil,\n            hasRecipes: false,"))
+        // Its shutter is what it was: nothing is understood there, and its surfaces are on the deck.
+        for part in ["understanding:", "showsSurfaces:", "YapCameraSense", "YapSessionReel"] { XCTAssertFalse(locked.contains(part), part) }
     }
 
     /// The housings are drawn by the app and by the locked camera, from the same files. The picker is the
@@ -426,7 +555,6 @@ final class YapCameraThemeTests: XCTestCase {
         for file in Self.housings + ["YapCameraThemeKit"] {
             XCTAssertEqual(project.components(separatedBy: "/* \(file).swift in Sources */").count - 1, 4, file)
         }
-        XCTAssertEqual(project.components(separatedBy: "/* YapCameraThemePicker.swift in Sources */").count - 1, 2)
         let phase = try XCTUnwrap(project.range(of: "D9A100000000000000000021 /* Sources */ = {"))
         let end = try XCTUnwrap(project.range(of: "\n\t\t};", range: phase.upperBound..<project.endIndex))
         for file in Self.housings + ["YapCameraThemeKit"] {
@@ -453,16 +581,49 @@ final class YapCameraThemeTests: XCTestCase {
         try assertInOrder(
             ["isHeldByPrivacyLock = isLockedNow()", "guard !isHeldByPrivacyLock else { return }", "camera.start()"],
             in: block("private func startCamera() {", in: camera))
-        try assertInOrder(["!isLockedNow() else { return }", "isChoosingTheme = true"], in: block("private func openThemes() {", in: camera))
-        XCTAssertEqual(camera.components(separatedBy: "isChoosingTheme = true").count - 1, 1)
+        // A finger on the picture, and the user's yes to a room.
+        XCTAssertTrue(try block("private var touches: YapViewfinderTouchActions {", in: camera).contains("!isLockedNow() }"))
+        try assertInOrder(["canCraftNow() else { return }", "camera.whenIdle { if !isLockedNow() { isScanningRoom = true } }"], in: block("private func tapLine() {", in: camera))
         try assertInOrder(["!isLockedNow() else { return }", "press.startLocked()"], in: block("private func recordHandsFree() {", in: camera))
         try assertInOrder(["!isLockedNow() else { return }", "press.began("], in: block("private func shutter(_ event: YapShutterEvent) {", in: camera))
         try assertInOrder(["!isLockedNow(), let permit = visual.lookPermit() else {", "camera.startRecording {"], in: block("private func startClip() {", in: camera))
         // The last picture is not left standing behind the deck.
         try assertInOrder(["} else if isPrivacyLocked {", "YapCameraPreview("], in: block("private var viewfinder: some View {", in: camera))
 
-        let record = try block("private var record: some View {", in: code("Yap/Views/YapCameraDataBackDeck.swift"))
+        let record = try block("struct YapCameraRecordKey<Face: View>: View {", in: code("Yap/Views/YapCameraThemeKit.swift"))
         assertInOrder(["} else if !state.isPrivacyLocked {", "actions.recordHandsFree()", ".disabled(!state.isOperable || state.isPrivacyLocked"], in: record)
+    }
+
+    /// A housing is not hidden under the lock, as the row at the top is: its keys are off and say nothing
+    /// of what is on, and what they would do asks the saved lock again.
+    func testTheOpticsOnAHousingAreOffAndSayNothingUnderPrivacyLock() throws {
+        let camera = try code("Yap/Views/YapCameraCaptureView.swift")
+        XCTAssertTrue(camera.contains("craft: isPrivacyLocked ? nil : craft.state(showsName: false),"))
+        let now = try block("private func canCraftNow() -> Bool {", in: camera)
+        for part in ["!camera.isRecording", "camera.exposure == nil", "!isLockedNow()"] { XCTAssertTrue(now.contains(part), part) }
+        let actions = try block("private var craftActions: YapCameraCraftActions {", in: camera)
+        assertInOrder(
+            ["guard canCraftNow() else { return }", "craft.isNatural.toggle()", "set(ratio: $0)"], in: actions)
+        try assertInOrder(["guard canCraftNow(), craft.ratio != ratio else { return }", "craft.ratio = ratio"], in: block("private func set(ratio: YapCameraAspectRatio) {", in: camera))
+        let rail = try block("private var railActions: YapCameraRailActions {", in: camera)
+        assertInOrder(["guard canCraftNow() else { return }", "craft.rebate = style", "guard canCraftNow() else { return }", "craft.applyKit(kit)"], in: rail)
+        XCTAssertEqual(camera.components(separatedBy: "craft.isNatural.toggle()").count - 1, 1)
+        XCTAssertEqual(camera.components(separatedBy: "craft.ratio = ratio").count - 1, 1)
+
+        let kit = try code("Yap/Views/YapCameraThemeKit.swift")
+        XCTAssertTrue(kit.contains("var shownCraft: YapCameraCraftState? { isPrivacyLocked ? nil : craft }"))
+        XCTAssertTrue(kit.contains("var canCraft: Bool { shownCraft != nil && isOperable && !isRecording }"))
+        for name in ["Natural", "Shape", "Film"] {
+            let key = try block("struct YapCamera\(name)Key<Face: View>: View {", in: kit)
+            XCTAssertTrue(key.contains(".disabled(!state.canCraft)"), name)
+            XCTAssertTrue(key.contains("state.shownCraft?."), name)
+            XCTAssertFalse(key.contains("state.craft"), "\(name) goes by what may be shown")
+            XCTAssertFalse(key.contains("recipeName"), name)
+        }
+        // VoiceOver's way to another shape is not switched off with the key.
+        try assertInOrder(["guard state.canCraft", "actions.craft?.setRatio("], in: block("private func step(_ by: Int) {", in: block("struct YapCameraShapeKey<Face: View>: View {", in: kit)))
+        // The leader on Reel's tape is dim, and nothing else on either of them knows of the lock.
+        XCTAssertTrue(try code("Yap/Views/YapCameraReelDeck.swift").contains("state.isPrivacyLocked ? 0.4 : 1"))
     }
 
     func testTheLockComingOnThrowsTheClipAwayAndStopsTheCamera() throws {
@@ -476,7 +637,7 @@ final class YapCameraThemeTests: XCTestCase {
         }
         // Thrown away before the session is stopped, which would hand the clip over.
         try assertInOrder(
-            ["camera.discardRecording()", "isChoosingTheme = false", "stageOpenness = 0", "isHeldByPrivacyLock = true", "camera.stop()"],
+            ["camera.discardRecording()", "reel.abort()", "isHeldByPrivacyLock = true", "camera.stop()"],
             in: block("private func closeForPrivacyLock() {", in: camera))
         try assertInOrder(
             ["guard isHeldByPrivacyLock, surface == .capture, !isScanningPages else { return }", "startCamera()"],
@@ -586,6 +747,64 @@ final class YapCameraThemeTests: XCTestCase {
     }
 
     // MARK: - Something to Press
+
+    /// Heritage's row over the shutter: five lenses, or three keys beside each other, on the narrowest
+    /// iPhone there is. The numbers are the housing's own.
+    func testTheKeysOfHeritageAreClearOfEachOther() throws {
+        let deck = try code("Yap/Views/YapCameraHeritageDeck.swift")
+        XCTAssertTrue(deck.contains(".frame(width: min(146, inner - 203))"))
+        XCTAssertTrue(deck.contains("private static let shutterRoom: CGFloat = 96"))
+        XCTAssertTrue(deck.contains("let pills = min(1, (inner - Self.shutterRoom - 112) / 160)"))
+        for width in [375.0, 390, 393, 402, 420, 430, 440, 460] {
+            let inner = width - 32
+            let optics = min(146, inner - 203)
+            // Three points at each end of the capsule, and a point and a half between two cells.
+            let lens = (inner - 10 - optics - 6 - 4 * 1.5) / 5
+            XCTAssertGreaterThanOrEqual(lens, 36, "\(width)")
+            // The keys with the shape and the film on them, beside the 44 points of the reading.
+            XCTAssertGreaterThanOrEqual((optics - 6 - 3 - 44) / 2, 41, "\(width)")
+            let pills = min(1, (inner - 96 - 112) / 160)
+            XCTAssertGreaterThanOrEqual(82 * pills, 44, "\(width)")
+            // The last capture in its rim, 10, Flip: up to the shutter's well, 84 across.
+            let left = 78 * pills + 4 + 10 + 44, right = 44 + 10 + 82 * pills
+            XCTAssertLessThanOrEqual(max(left, right), inner / 2 - 42 - 4, "\(width)")
+        }
+        // 34 and 5 on either side, 40 and 2, 36 and 4.
+        XCTAssertEqual(deck.components(separatedBy: ".padding(.vertical, 5)\n").count - 1, 2)
+        XCTAssertTrue(deck.contains("touchOutset: EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0)"))
+    }
+
+    func testTheKeysOfReelAreClearOfEachOther() throws {
+        let deck = try code("Yap/Views/YapCameraReelDeck.swift")
+        XCTAssertTrue(deck.contains("static let bar = CGSize(width: 150, height: 64)"))
+        XCTAssertTrue(deck.contains(".frame(width: 58, height: Size.bar.height, alignment: .trailing)"))
+        XCTAssertGreaterThanOrEqual(deck.components(separatedBy: ".frame(width: 44, height: 44)").count - 1, 2)
+        for width in [375.0, 390, 393, 402, 420, 430, 440, 460] {
+            // Flip, a pill of 62 and four lenses, and the switch for sound, inside 12 on both sides.
+            XCTAssertLessThanOrEqual(44 + 62 + 4 * 44 + 44, width - 24, "\(width)")
+            // The reel, and the clock, are beside the bar.
+            XCTAssertGreaterThanOrEqual(width / 2 - 75 - (16 + 62), 12, "\(width)")
+            // There is tape to see on both sides of the needle.
+            XCTAssertGreaterThan(width / 2 - 5 - (16 + 31 + 15), 100, "\(width)")
+        }
+    }
+
+    /// A hold at the largest text sizes shows a key's name in large: the housings are engraved in one size.
+    func testTheKeysAreShownLargeAtTheLargestTextSizes() throws {
+        let kit = try code("Yap/Views/YapCameraThemeKit.swift"), decks = try code("Yap/Views/YapCameraDecks.swift")
+        for name in ["Natural", "Shape", "Film", "Record", "Lens"] {
+            XCTAssertTrue(try block("struct YapCamera\(name)Key<Face: View>: View {", in: kit).contains(".accessibilityShowsLargeContentViewer {"), name)
+        }
+        for name in ["Surface", "Pages"] {
+            XCTAssertTrue(try block("struct YapCamera\(name)Key<Face: View>: View {", in: decks).contains(".accessibilityShowsLargeContentViewer {"), name)
+        }
+        for file in ["YapCameraHeritageDeck", "YapCameraReelDeck"] {
+            let deck = try code("Yap/Views/\(file).swift")
+            XCTAssertTrue(deck.contains("accessibilityReduceMotion"), file)
+            XCTAssertTrue(deck.contains("colorSchemeContrast"), file)
+            XCTAssertFalse(deck.contains(".accessibilityLabel("), "\(file): the keys have their names from the kit")
+        }
+    }
 
     /// Half of Data Back's shutter, which is touched on a circle.
     private static let dataBackShutter = 49.0

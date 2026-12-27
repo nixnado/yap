@@ -30,11 +30,14 @@ final class YapGlobalSearchIndex: @unchecked Sendable {
     static let didChange = Notification.Name("yap.globalSearch.didChange")
     /// Something may not be shown any more. Posted at once, on whatever thread it happened on.
     static let didWithhold = Notification.Name("yap.globalSearch.didWithhold")
+    /// Pictures were deleted, covered or locked. Posted with what they are called here, a `Set<String>` of
+    /// `itemID`s. Any thread.
+    static let didRemoveVisuals = Notification.Name("yap.globalSearch.didRemoveVisuals")
     /// The file was damaged and is empty now. Whoever fills it has to do so again.
     static let didStartOver = Notification.Name("yap.globalSearch.didStartOver")
 
     /// Who is asking. A new query interrupts the last one of the same lane and no other.
-    enum Lane: Int, CaseIterable, Sendable { case overlay, ambient, sessions }
+    enum Lane: Int, CaseIterable, Sendable { case overlay, ambient, sessions, makima }
 
     struct AmbientResults: Equatable, Sendable {
         var days: [YapSearchDay] = []
@@ -59,6 +62,7 @@ final class YapGlobalSearchIndex: @unchecked Sendable {
 
     private struct PendingSession {
         var doc: MeetingTranscriptDocument
+        var mayIndex: (@Sendable () -> Bool)?
         var directory: URL
         var revision: String
     }
@@ -405,8 +409,8 @@ final class YapGlobalSearchIndex: @unchecked Sendable {
     }
 
     /// A session was saved: `doc` is what is in `directory` now. Turns that are the same are left alone.
-    func upsertSession(_ doc: MeetingTranscriptDocument, in directory: URL) {
-        let pending = PendingSession(doc: doc, directory: directory, revision: Self.revision(of: directory) ?? "")
+    func upsertSession(_ doc: MeetingTranscriptDocument, in directory: URL, mayIndex: (@Sendable () -> Bool)? = nil) {
+        let pending = PendingSession(doc: doc, mayIndex: mayIndex, directory: directory, revision: Self.revision(of: directory) ?? "")
         let (background, isWaiting) = state.withLock {
             // Turns that are not in `doc` any more are not found from here on (`allows`).
             let isWaiting = shared.pending.updateValue(pending, forKey: doc.id) != nil
@@ -429,7 +433,8 @@ final class YapGlobalSearchIndex: @unchecked Sendable {
                 else if shared.pending[id] != nil { writer.async { self.writePending(id) } }
             }
         }
-        guard let db = openWriter() else { return }
+        // A phone upload can have been muted while it waited for the background writer.
+        guard pending.mayIndex?() != false, let db = openWriter() else { return }
         _ = index(pending.doc, id: id, directory: pending.directory, revision: pending.revision, in: db)
     }
 
@@ -694,7 +699,7 @@ final class YapGlobalSearchIndex: @unchecked Sendable {
     /// Pictures were deleted, covered or locked, by the names of their files. Gone when this returns.
     func removeVisualsSync(ids: [String]) {
         guard !ids.isEmpty else { return }
-        let uids = ids.flatMap { ["vis:p-\($0)", "vis:a-\($0)"] }
+        let items = Set(ids.flatMap { ["p-\($0)", "a-\($0)"] }), uids = items.map { "vis:\($0)" }
         state.withLock {
             shared.removals += 1
             for uid in uids { shared.withdrawn[uid] = Shared.leaving }
@@ -703,6 +708,7 @@ final class YapGlobalSearchIndex: @unchecked Sendable {
         delete(uids, of: [YapSearchItems.photos, YapSearchItems.attachments])
         announce(now: true)
         NotificationCenter.default.post(name: Self.didWithhold, object: self)
+        NotificationCenter.default.post(name: Self.didRemoveVisuals, object: items)
     }
 
     /// Cues and open loops that were forgotten for when they were, whether or not they name a session.
@@ -1275,6 +1281,34 @@ final class YapGlobalSearchIndex: @unchecked Sendable {
             return true
         }) else { return nil }
         return hits
+    }
+
+    // MARK: - For Makima
+
+    /// Whole rows, the newest first: turns, what was noted of a session, pictures and marks. Nil when something was
+    /// withheld meanwhile. `rule` is one more condition, with its `values`.
+    func makimaHits(
+        _ rule: String, _ values: [YapSearchDatabase.Value], _ spans: [ClosedRange<Double>]?, limit: Int
+    ) async -> [YapSearchHit]? {
+        await ask(.makima, nil) { [self] db in
+            let asOf = state.withLock { shared.withdrawals }
+            var hits: [YapSearchHit] = []
+            guard db.query("""
+                SELECT i.uid, i.kind, i.is_ambient, i.session_id, i.item_id, i.day_key, i.timestamp_epoch, i.offset_seconds, i.speaker, i.title,
+                       i.subtitle, i.context, i.body
+                FROM search_items i WHERE i.kind IN (0, 1, 2, 3, 4, 5, 7)\(rule)\(allowed())\(Self.within(spans))
+                ORDER BY i.timestamp_epoch DESC LIMIT \(limit);
+                """, values, keep: false, row: { row in
+                    guard let kind = YapSearchKind(rawValue: row.int(1)) else { return true }
+                    hits.append(YapSearchHit(
+                        uid: row.text(0), kind: kind, isAmbient: row.int(2) != 0, sessionID: row.optionalText(3), itemID: row.text(4),
+                        dayKey: row.text(5), timestamp: row.double(6), offset: row.double(7), speaker: row.text(8), title: row.text(9),
+                        subtitle: row.text(10), context: row.text(11), bodySnippet: row.text(12), titleSnippet: "", speakerSnippet: "",
+                        turnText: kind.isTurn ? row.text(12) : "", asOf: asOf))
+                    return true
+                }) else { return nil }
+            return readable(hits)
+        }
     }
 
     // MARK: - For tests

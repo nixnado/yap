@@ -17,6 +17,7 @@ enum HookEventType: String, Codable, CaseIterable, Sendable, Identifiable {
     case voiceCommand = "voice.command"
     case dictationAnalyzed = "dictation.analyzed"
     case privacyForgotten = "privacy.forgotten"
+    case ambientEvent = "ambient.event"
 
     var id: String { rawValue }
 
@@ -25,7 +26,7 @@ enum HookEventType: String, Codable, CaseIterable, Sendable, Identifiable {
         case .dictationCompleted: return 10
         case .ambientAlert, .voiceCommand, .dictationAnalyzed: return 15
         case .privacyForgotten: return 30
-        case .openLoopChanged: return 60
+        case .openLoopChanged, .ambientEvent: return 60
         default: return 600  // 10 min: enough for LLM/coding-agent summarization
         }
     }
@@ -34,7 +35,7 @@ enum HookEventType: String, Codable, CaseIterable, Sendable, Identifiable {
         switch self {
         case .dictationCompleted, .ambientAlert, .voiceCommand, .dictationAnalyzed: return 60
         case .privacyForgotten: return 120
-        case .openLoopChanged: return 600
+        case .openLoopChanged, .ambientEvent: return 600
         default: return 1800  // 30 min hard cap
         }
     }
@@ -44,7 +45,7 @@ enum HookEventType: String, Codable, CaseIterable, Sendable, Identifiable {
     var isSensitive: Bool {
         switch self {
         case .dictationCompleted, .dictationAnalyzed, .voiceCommand, .ambientAlert, .openLoopChanged,
-            .privacyForgotten:
+            .privacyForgotten, .ambientEvent:
             return true
         default:
             return false
@@ -60,7 +61,7 @@ enum HookEventType: String, Codable, CaseIterable, Sendable, Identifiable {
     var supportedActions: Set<HookActionKind> {
         switch self {
         case .openLoopChanged: return [.notify, .hud, .speak, .annotate, .open]
-        case .ambientAlert, .voiceCommand: return [.notify, .hud, .speak, .open]
+        case .ambientAlert, .voiceCommand, .ambientEvent: return [.notify, .hud, .speak, .open]
         case .dictationAnalyzed: return [.notify, .hud]
         case .meetingFinalized, .ambientEpisodeFinalized, .meetingMomentAdded, .meetingTodoToggled:
             return [.notify, .hud, .open]
@@ -85,6 +86,7 @@ enum HookEventType: String, Codable, CaseIterable, Sendable, Identifiable {
         case .voiceCommand: return "Voice command"
         case .dictationAnalyzed: return "Dictation analyzed"
         case .privacyForgotten: return "Ambient forgotten"
+        case .ambientEvent: return "Ambient event"
         }
     }
 
@@ -171,7 +173,7 @@ struct EventHook: Codable, Equatable, Identifiable, Sendable {
     var events: [HookEventType]
     /// Executed via `/bin/sh -c <command>`.
     var command: String
-    var lyla: LylaTrigger?
+    var makima: MakimaTrigger?
     /// Defaults to `~` (Paths.home).
     var workingDirectory: String?
     /// Static env (includes the caller's PATH captured on `yap hook add`).
@@ -235,7 +237,10 @@ struct EventHook: Codable, Equatable, Identifiable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, enabled, events, command, lyla, workingDirectory, env, timeoutSeconds, filter
+        case id, name, enabled, events, command
+        /// Persisted JSON key stays `"lyla"` so existing approved `lyla-commands.json` hooks & HMAC seals remain valid.
+        case makima = "lyla"
+        case workingDirectory, env, timeoutSeconds, filter
         case allowWhenHistoryOff, actions, allowAmbientText, cooldownSeconds
         case createdBy, createdAt, approvalSeal, autoDisabledReason
     }
@@ -257,7 +262,7 @@ struct EventHook: Codable, Equatable, Identifiable, Sendable {
             throw DecodingError.dataCorruptedError(forKey: .events, in: c, debugDescription: "hook has no events")
         }
         command = try c.decode(String.self, forKey: .command)
-        lyla = try c.decodeIfPresent(LylaTrigger.self, forKey: .lyla)
+        makima = try c.decodeIfPresent(MakimaTrigger.self, forKey: .makima)
         guard !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw DecodingError.dataCorruptedError(forKey: .command, in: c, debugDescription: "hook command is empty")
         }
@@ -287,7 +292,7 @@ struct EventHook: Codable, Equatable, Identifiable, Sendable {
         try c.encode(enabled, forKey: .enabled)
         try c.encode(events, forKey: .events)
         try c.encode(command, forKey: .command)
-        try c.encodeIfPresent(lyla, forKey: .lyla)
+        try c.encodeIfPresent(makima, forKey: .makima)
         try c.encodeIfPresent(workingDirectory, forKey: .workingDirectory)
         try c.encodeIfPresent(env, forKey: .env)
         try c.encodeIfPresent(timeoutSeconds, forKey: .timeoutSeconds)
@@ -333,7 +338,14 @@ struct EventHook: Codable, Equatable, Identifiable, Sendable {
         var actions: [String]?
         var allowAmbientText: Bool?
         var cooldownSeconds: Double?
-        var lyla: LylaTrigger?
+        var makima: MakimaTrigger?
+
+        private enum CodingKeys: String, CodingKey {
+            case id, events, command, workingDirectory, env, filter
+            case allowWhenHistoryOff, actions, allowAmbientText, cooldownSeconds
+            /// Preserves existing HMAC approval seals written under the `"lyla"` key.
+            case makima = "lyla"
+        }
     }
 
     var securityFields: SecurityFields {
@@ -341,7 +353,7 @@ struct EventHook: Codable, Equatable, Identifiable, Sendable {
             id: id, events: events.map(\.rawValue), command: command, workingDirectory: workingDirectory,
             env: env, filter: filter, allowWhenHistoryOff: allowWhenHistoryOff,
             actions: actions.map { $0.map(\.rawValue) }, allowAmbientText: allowAmbientText ? true : nil,
-            cooldownSeconds: cooldownSeconds, lyla: lyla)
+            cooldownSeconds: cooldownSeconds, makima: makima)
     }
 }
 

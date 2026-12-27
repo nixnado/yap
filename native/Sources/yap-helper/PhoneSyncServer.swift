@@ -219,6 +219,20 @@ enum PhoneSyncNetwork {
         }
     }
 
+    /// Tailscale at the other end, or this Mac itself.
+    static func isEncrypted(_ host: NWEndpoint.Host) -> Bool {
+        switch host {
+        case .ipv4(let address):
+            let octets = Array(address.rawValue)
+            return isTailscaleIPv4(octets) || octets.first == 127
+        case .ipv6(let address):
+            if let mapped = address.asIPv4 { return isEncrypted(.ipv4(mapped)) }
+            return address == .loopback
+        default:
+            return false
+        }
+    }
+
     /// `fe80::/10`: what Bonjour usually connects over, and peer-to-peer Wi-Fi always does.
     private static func isLinkLocalIPv6(_ bytes: [UInt8]) -> Bool {
         bytes.count == 16 && bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80
@@ -333,6 +347,7 @@ final class YapPhoneSyncServer: @unchecked Sendable {
     /// The same for a meeting's voices, which may be an hour of them. As long as the iPhone waits
     /// (`YapMacParityEndpoint.isolateVoice.timeout`).
     static let isolateVoiceResponseTimeout: TimeInterval = 600
+    static let reconstructSpaceResponseTimeout: TimeInterval = 240
     /// A paired iPhone sending more than `maxBodyBytes` of audio or of a photo gets this many
     /// times as long to send it, since a tailnet over a mobile network is slow uphill.
     static let largeBodyTimeoutFactor: Double = 4
@@ -647,12 +662,18 @@ final class YapPhoneSyncServer: @unchecked Sendable {
     /// names its path in the clear, so it is given as long as any other.
     static func responseTimeout(for path: String) -> TimeInterval {
         if path == PhoneSyncParityExtraRoute.isolateVoice.rawValue { return isolateVoiceResponseTimeout }
+        if path == PhoneSyncParityExtraRoute.reconstructSpace.rawValue { return reconstructSpaceResponseTimeout }
         // A catch-up recognizes what Ambient has not transcribed yet and then asks the LLM, so
         // it is given as long as a transcription is.
         // So is the end of a pairing: someone has to say yes at this Mac.
         let isLong = PhoneSyncComputeRoute.isWork(path) || PhoneSyncParityExtraRoute.isServed(path)
             || PhoneSyncRemoteRoute.isRemote(path) || path == PhoneSyncPairV2.finishPath
             || path == YapperHandoff.path
+            || path == PhoneSyncParityRoute.makima
+            // A voice note is answered once it is transcribed.
+            || path == WearableRoute.audioFinish
+            // An older recording may have to be put together before it can be listened to.
+            || PhoneSyncMeetingAudio.handles(path)
         return isLong ? computeResponseTimeout : responseTimeout
     }
 
@@ -767,6 +788,7 @@ final class YapPhoneSyncServer: @unchecked Sendable {
             info.isLinkLocal = PhoneSyncNetwork.isLinkLocal(remote) || (dialed.map(PhoneSyncNetwork.isLinkLocal) ?? false)
             info.isPeerToPeer = PhoneSyncNetwork.isPeerToPeer(
                 remote, interfaces: session.connection.currentPath?.availableInterfaces.map(\.name) ?? [])
+            info.isEncrypted = PhoneSyncNetwork.isEncrypted(remote)
             info.isSameNetwork = dialed.map { PhoneSyncNetwork.isSameNetwork($0, remote) } ?? false
         }
         // A whole take, a piece of a stream or the end of one: the recognizer or the LLM is asked.
@@ -775,7 +797,8 @@ final class YapPhoneSyncServer: @unchecked Sendable {
                 PhoneSyncParityExtraRoute.served.contains($0) && $0.needsCompute
             } == true
         // Watching or steering this Mac's session: someone is looking at an iPhone, waiting.
-        let isRemote = PhoneSyncRemoteRoute.isRemote(request.path)
+        let isRemote = PhoneSyncRemoteRoute.isRemote(request.path) || request.path == PhoneSyncParityRoute.makima
+            || WearableRoute.isWatch(request.path)
         setDeadline(session, after: Self.responseTimeout(for: request.path)) { [weak self, weak session] in
             guard let self, let session else { return }
             self.close(session)
@@ -796,7 +819,12 @@ final class YapPhoneSyncServer: @unchecked Sendable {
             session.work = work
             // A clean-up nobody waits for any more would keep the compute slot, and the only place
             // for a large body, for as long as ten minutes.
-            if asksSomebody || request.path == PhoneSyncParityExtraRoute.isolateVoice.rawValue {
+            // So would an answer of Makima's that was stopped on the iPhone.
+            if asksSomebody
+                || request.path == PhoneSyncParityExtraRoute.isolateVoice.rawValue
+                || request.path == PhoneSyncParityExtraRoute.reconstructSpace.rawValue
+                || request.path == PhoneSyncComputeRoute.chat
+            {
                 watchForHangUp(session)
             }
         }
@@ -901,6 +929,7 @@ struct PhoneSyncSnapshot: Equatable, Sendable {
     var devices: [PhoneSyncDevice] = []
     /// By device identifier: why that iPhone does not sync, and which end has to be updated.
     var versionProblems: [String: YapSyncCompatibility] = [:]
+    var wearables = WearableEngine.Snapshot()
 }
 
 /// Observed only by the iPhone Sync section, so a sync never redraws the rest of Settings.
@@ -911,6 +940,11 @@ final class PhoneSyncModel: ObservableObject {
     var onAnswerPairing: ((UUID, Bool) -> Void)?
     var onUnpair: ((String) -> Void)?
     var onRefresh: (() -> Void)?
+    var onStartWearablePairing: (() -> Void)?
+    /// The rest of what Settings does to watches: it needs no more than the engine.
+    var wearables: WearableEngine?
+    /// Keeps a photo that came in a chat, as one from a paired iPhone is kept. Whether it was.
+    var onKeepPhoto: ((Data) async -> Bool)?
 }
 
 /// Owns the engine and the server for the app. Main thread, except where noted.
@@ -929,10 +963,17 @@ final class PhoneSyncService {
         engine.onChange = { [weak self] in self?.refresh() }
         server.onStatus = { [weak self] _ in self?.refresh() }
         model.onStartPairing = { [weak self] in self?.startPairing() }
+        model.onKeepPhoto = { [engine] body in
+            let chats = PhoneSyncDevice(deviceId: "chats", deviceName: "Chats", tokenHash: "", pairedAt: 0)
+            let answer = await engine.media.respond(to: PhoneSyncHTTPRequest(method: "POST", path: "/v1/media", body: body), device: chats, now: Date())
+            return (try? JSONDecoder().decode(PhoneSyncMediaResponse.self, from: answer.body))?.saved == true
+        }
         model.onCancelPairing = { [weak self] in self?.cancelPairing() }
         model.onAnswerPairing = { [weak self] id, approved in self?.engine.approvals.answer(approved, to: id) }
         model.onUnpair = { [weak self] deviceId in self?.unpair(deviceId) }
         model.onRefresh = { [weak self] in self?.refresh() }
+        model.wearables = engine.wearables
+        model.onStartWearablePairing = { [weak self] in self?.startWearablePairing() }
         refresh()
     }
 
@@ -943,6 +984,7 @@ final class PhoneSyncService {
             server.start()
         } else {
             engine.pairing.cancel()
+            engine.wearables.cancelPairing()
             engine.approvals.answer(false)
             expiry?.cancel()
             server.stop()
@@ -965,6 +1007,16 @@ final class PhoneSyncService {
         refresh()
     }
 
+    /// The same for a watch.
+    func startWearablePairing() {
+        Task {
+            await engine.wearables.beginPairing()
+            // It takes itself back, and Settings is told.
+            try? await Task.sleep(for: .seconds(WearableSetup.lifetime + 0.2))
+            refresh()
+        }
+    }
+
     func cancelPairing() {
         engine.pairing.cancel()
         engine.approvals.answer(false)
@@ -983,11 +1035,13 @@ final class PhoneSyncService {
         work.async { [weak self] in
             guard let self else { return }
             let status = self.server.status
+            if let port = status.port { self.engine.wearables.port = port }
             let snapshot = PhoneSyncSnapshot(
                 isRunning: status.isRunning, port: status.port, advertising: status.advertising,
                 error: status.error, macName: self.engine.macName, addresses: PhoneSyncNetwork.addresses(),
                 pairing: self.engine.pairing.current, approval: self.engine.approvals.current,
-                devices: self.engine.devices.devices, versionProblems: self.engine.versions.problems)
+                devices: self.engine.devices.devices, versionProblems: self.engine.versions.problems,
+                wearables: self.engine.wearables.snapshot())
             DispatchQueue.main.async { [weak self] in
                 guard let model = self?.model, model.snapshot != snapshot else { return }
                 model.snapshot = snapshot

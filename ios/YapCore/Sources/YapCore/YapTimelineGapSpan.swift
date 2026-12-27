@@ -32,12 +32,12 @@ public struct YapTimelineGapSpan: Identifiable, Codable, Equatable, Sendable {
 
     /// "On a call · 12 min".
     public var label: String {
-        "\(reason.gapTitle) · \(Self.durationLabel(duration))"
+        reason == .asleep ? reason.gapTitle : "\(reason.gapTitle) · \(Self.durationLabel(duration))"
     }
 
     /// What VoiceOver says: "Not recorded. On a call, 12 min".
     public var accessibilityLabel: String {
-        "Not recorded. \(reason.gapTitle), \(Self.durationLabel(duration))"
+        reason == .asleep ? "Not recorded. \(reason.gapTitle)" : "Not recorded. \(reason.gapTitle), \(Self.durationLabel(duration))"
     }
 
     /// "45 sec", "12 min", "1 hr 5 min".
@@ -95,11 +95,17 @@ extension YapRecordingPauseReason {
         case .dictation: return "Dictating"
         case .interruption: return "On a call"
         case .lidClosed: return "Lid closed"
+        case .awayFromPhone: return "Away from iPhone"
+        case .asleep: return "Asleep"
+        case .watchOffWrist: return "Watch off"
+        case .watchOnCharger: return "Watch on charger"
         }
     }
 
     /// Which reason a gap is put down to when several begin to hold at once.
-    fileprivate static let gapPrecedence: [YapRecordingPauseReason] = [.interruption, .lidClosed, .user, .dictation]
+    fileprivate static let gapPrecedence: [YapRecordingPauseReason] = [
+        .interruption, .lidClosed, .user, .dictation, .asleep, .awayFromPhone, .watchOnCharger, .watchOffWrist,
+    ]
 }
 
 // MARK: - Recording Them

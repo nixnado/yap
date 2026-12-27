@@ -119,6 +119,18 @@ final class YapSoundEventDetector: @unchecked Sendable {
         return YapSoundReading(sounds: YapSoundEventRules.merge(windows), mayHoldSpeech: mayHoldSpeech)
     }
 
+    /// What one window sounds like, for Ambient Events. Nil without the model.
+    func features(samples16k: [Float]) -> AmbientSoundFeatures? {
+        guard !samples16k.isEmpty, ensureLoaded() else { return nil }
+        lock.lock()
+        let model = self.model
+        let labels = self.labels
+        lock.unlock()
+        let count = min(samples16k.count, YapSoundEventRules.windowSamples)
+        guard let model, let probs = predictWindow(samples16k, offset: 0, count: count, model: model), probs.count == labels.count else { return nil }
+        return AmbientSoundFeatures(probabilities: probs, labels: labels, samples16k: Array(samples16k.prefix(count)))
+    }
+
     // MARK: - Core ML Inference & Loading
 
     private func predictWindow(_ samples: [Float], offset: Int, count: Int, model: MLModel) -> [Float]? {

@@ -76,13 +76,13 @@ public enum YapAudioImportRejection: Error, Equatable, Sendable {
 
     public var message: String {
         switch self {
-        case .unsupportedType: return "Yap can’t open this kind of file."
+        case .unsupportedType: return "alo can’t open this kind of file."
         case .protectedMedia: return "This file is copy-protected."
         case .empty: return "This file is empty."
         case .tooLarge(let limit): return "This file is over \(limit / 1_000_000_000) GB."
         case .tooShort: return "This recording is too short."
         case .tooLong(let limit): return "This recording is over \(Int(limit / 3600)) hours."
-        case .invalidDuration: return "Yap can’t tell how long this recording is."
+        case .invalidDuration: return "alo can’t tell how long this recording is."
         }
     }
 }

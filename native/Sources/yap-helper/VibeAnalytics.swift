@@ -337,7 +337,7 @@ enum VibeAnalytics {
         /// Plain-text shareable summary for clipboard/social posts.
         var shareText: String {
             var lines: [String] = []
-            lines.append("My Yap Vibe Check — \(displayArchetype.title) (\(yourChillScore)% chill)")
+            lines.append("My alo Vibe Check — \(displayArchetype.title) (\(yourChillScore)% chill)")
             let dnaLine = voiceDNA.stripItems(compact: false).joined(separator: " · ")
             if !dnaLine.isEmpty { lines.append("• Voice DNA: \(dnaLine)") }
             if let comp = chillComparison {
@@ -352,7 +352,7 @@ enum VibeAnalytics {
             if let serious = awards.first(where: { $0.id == "serious" }) {
                 lines.append("• Most intense: \(serious.winnerName) (\(serious.metricLabel))")
             }
-            lines.append("100% local on-device via Yap (yap.raj.how)")
+            lines.append("100% local on-device via alo (yap.raj.how)")
             return lines.joined(separator: "\n")
         }
     }

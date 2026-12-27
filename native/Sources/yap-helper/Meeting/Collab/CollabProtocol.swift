@@ -57,9 +57,9 @@ enum CollabError: Error, Equatable, LocalizedError {
         case .unexpectedMessage(let what): return "Unexpected message from the other Mac (\(what))."
         case .unsupportedVersion(let v):
             if v < CollabProtocolConstants.version {
-                return "The other Mac runs an older Yap (pairing v\(v)). Update Yap on that Mac to connect."
+                return "The other Mac runs an older alo (pairing v\(v)). Update alo on that Mac to connect."
             }
-            return "The other Mac runs a newer Yap (pairing v\(v)). Update Yap on this Mac to connect."
+            return "The other Mac runs a newer alo (pairing v\(v)). Update alo on this Mac to connect."
         case .invalidHello(let why): return "The other Mac sent an invalid identity (\(why))."
         case .commitmentMismatch: return "The pairing code check failed. Someone may be interfering; try again."
         case .pinMismatch: return "That code doesn’t match the one shown on the other Mac."
@@ -1330,7 +1330,7 @@ final class NWCollabConnection: CollabTransport, @unchecked Sendable {
                     guard once.claim() else { return }
                     connection.cancel()
                     continuation.resume(throwing: CollabDiscovery.isPolicyDenied(error)
-                        ? CollabError.handshakeFailed("Local Network access is off for Yap")
+                        ? CollabError.handshakeFailed("Local Network access is off for alo")
                         : CollabError.handshakeFailed(error.localizedDescription))
                 case .cancelled:
                     if once.claim() { continuation.resume(throwing: CollabError.closed) }

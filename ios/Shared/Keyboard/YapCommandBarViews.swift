@@ -323,67 +323,66 @@ struct YapBlendSlider: View {
 
 // MARK: - Lamps
 
-/// Whether Yap learns from this field: a small brain, green while it does, amber with a pause
-/// mark while that is paused, and grey and struck out where it never does. A tap says so in words
-/// and what can be done about it.
-struct YapLearningLampView: View {
-    let state: YapLearningLamp
+/// Private Mode, on and off with one tap: a dim struck-out eye, and while it is on the word itself in
+/// the one violet there is on the keyboard. Where Privacy Lock or the field is stricter than that it is
+/// a lock, and there is nothing to tap.
+struct YapPrivateModeKey: View {
+    let state: YapKeyboardPrivacyState
     let palette: YapKeyboardPalette
     let height: CGFloat
     let action: () -> Void
 
+    static let offSymbol = "eye.slash"
+    static let lockSymbol = "lock.fill"
+
+    static func width(for state: YapKeyboardPrivacyState) -> CGFloat { state == .privateMode ? 64 : 36 }
+
     var body: some View {
         Button(action: action) {
-            Image(systemName: Self.symbolName)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(tint)
-                .overlay { if state == .off { strike } }
-                .frame(width: 20, height: 20)
-                .background(Circle().fill(tint.opacity(state == .off ? 0 : 0.16)))
-                .overlay(alignment: .bottomTrailing) { if state == .paused { pauseMark } }
-                .frame(width: Self.width, height: height)
+            face
+                .frame(width: Self.width(for: state), height: height)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Learning Indicator")
+        .disabled(state.isKeyLocked)
+        .accessibilityLabel("Private Mode")
         .accessibilityValue(value)
-        .accessibilityHint("Says what this means, and lets you pause it or hide it")
-        .accessibilityIdentifier("yap_bar_learning_lamp")
+        .accessibilityHint(state.isKeyLocked ? "" : "While it is on, nothing you type or dictate here is remembered")
+        .accessibilityAddTraits(state == .privateMode ? .isSelected : [])
+        .accessibilityIdentifier("yap_bar_private_mode")
     }
 
-    static let symbolName = "brain"
-    static let width: CGFloat = 24
-
-    private var tint: Color {
+    @ViewBuilder
+    private var face: some View {
         switch state {
-        case .active: return YapTheme.success
-        case .paused: return YapTheme.warning
-        case .off: return palette.secondaryLabel
+        case .privateMode:
+            let violet = YapKeyboardTheme.privateMode.action
+            Text("Private")
+                .font(.system(size: 13, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .foregroundStyle(Color(uiColor: UIColor(violet.legend)))
+                .padding(.horizontal, 6)
+                .frame(width: Self.width(for: state) - 6, height: min(26, height - 6))
+                .background(Capsule().fill(Color(uiColor: UIColor(violet.fill))))
+        case .normal:
+            Image(systemName: Self.offSymbol)
+                .font(.system(size: 15))
+                .foregroundStyle(palette.secondaryLabel)
+        case .privacyLocked, .sensitiveField:
+            Image(systemName: Self.lockSymbol)
+                .font(.system(size: 13))
+                .foregroundStyle(palette.secondaryLabel)
         }
     }
 
     private var value: String {
         switch state {
-        case .active: return "On in fields like this"
-        case .paused: return "Paused in fields like this"
-        case .off: return "Off here"
+        case .privateMode: return "On"
+        case .normal: return "Off"
+        case .privacyLocked: return "Privacy Lock is on"
+        case .sensitiveField: return "Nothing is remembered in this field"
         }
-    }
-
-    /// Not by color alone: the mark is there for someone who does not see green from amber.
-    private var pauseMark: some View {
-        Image(systemName: "pause.circle.fill")
-            .font(.system(size: 9, weight: .bold))
-            .symbolRenderingMode(.palette)
-            .foregroundStyle(Color.black, tint)
-            .offset(x: 2, y: 2)
-    }
-
-    private var strike: some View {
-        Capsule()
-            .fill(tint)
-            .frame(width: 17, height: 1.5)
-            .rotationEffect(.degrees(-45))
     }
 }
 

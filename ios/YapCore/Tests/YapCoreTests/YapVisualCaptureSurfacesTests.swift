@@ -2444,7 +2444,7 @@ final class YapVisualCaptureSurfacesWiringTests: XCTestCase {
             XCTAssertTrue(try code(path).contains("willBeginCaptureFor resolvedSettings"), path)
         }
         let shoot = try block(try code("Yap/Views/YapCameraCaptureView.swift"), "private func shoot() {")
-        assertInOrder(["camera.capturePhoto {", "YapHaptics.light()", "shutterFlash = true", "} _: { data in"], in: shoot)
+        assertInOrder(["camera.capturePhoto {", "YapHaptics.camera(feel.shutter)", "shutterFlash = true", "} _: { data in"], in: shoot)
     }
 
     func testAHoldSetsNothingUpAndAMeetingsMicrophoneIsNeverTouched() throws {
@@ -2673,7 +2673,9 @@ final class YapVisualCaptureSurfacesWiringTests: XCTestCase {
         assertInOrder(["callBack(id)", "takeBackPending()"], in: try block(try code("Yap/Services/YapVisualMediaSync.swift"), "func takeBack(_ id: UUID) {"))
         XCTAssertTrue(try block(service, "func openLocked(_ moment: YapVisualMoment, reason: String = \"Open this locked moment.\") async -> Bool {")
             .contains("guard await YapMomentAuthenticator.authenticate(reason) else { return false }"))
-        XCTAssertEqual(service.components(separatedBy: "access.grant(").count - 1, 1, "Face ID is the only way in")
+        XCTAssertTrue(try block(service, "func openLockedReel(_ session: UUID) async -> Bool {")
+            .contains("guard await YapMomentAuthenticator.authenticate(\"Open this locked reel.\") else { return false }"))
+        XCTAssertEqual(service.components(separatedBy: "access.grant(").count - 1, 2, "Face ID is the only way in, to a photo and to a reel")
         // Off the screen, and under Privacy Lock, none stays open.
         assertInOrder(["UIApplication.didEnterBackgroundNotification", "self.closeLockedMoments()"], in: service)
 

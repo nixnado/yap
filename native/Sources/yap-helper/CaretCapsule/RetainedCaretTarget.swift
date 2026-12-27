@@ -30,12 +30,12 @@ enum CaretTargetRefusal: Error, Equatable {
     /// Said to the user, before what happened to the text instead.
     var reason: String {
         switch self {
-        case .unavailable: return "Yap can’t type right now"
-        case .secure: return "Yap never types into password fields"
+        case .unavailable: return "alo can’t type right now"
+        case .secure: return "alo never types into password fields"
         case .appChanged: return "Another app is in front"
         case .fieldChanged: return "The text field changed"
         case .selectionChanged: return "The selection changed"
-        case .selectionUnknown: return "Yap can’t read that selection"
+        case .selectionUnknown: return "alo can’t read that selection"
         case .selectionTooLong: return "That’s too much text"
         case .notEditable: return "No text field is focused"
         case .clipboardChanged: return "Clipboard changed — insertion cancelled"
@@ -256,11 +256,11 @@ struct RetainedCaretTarget {
         guard let front = environment.frontmostApp() else { return .failure(.notEditable) }
         // Yap's own window: there is no other app's cursor to go back to.
         guard front.pid != getpid() else { return .failure(pid == nil ? .notEditable : .appChanged) }
-        guard !LylaControlPrivacy.isPasswordManager(bundleID: front.bundleID) else { return .failure(.secure) }
+        guard !MakimaControlPrivacy.isPasswordManager(bundleID: front.bundleID) else { return .failure(.secure) }
         guard let element = environment.focusedElement(front, pid == nil),
               let description = environment.describe(front, element)
         else { return .failure(pid == nil ? .notEditable : .fieldChanged) }
-        if let owner = description.owner, LylaControlPrivacy.isPasswordManager(bundleID: owner.bundleID) {
+        if let owner = description.owner, MakimaControlPrivacy.isPasswordManager(bundleID: owner.bundleID) {
             return .failure(.secure)
         }
         // A helper process of the app in front has no name, and the keys go to the app.

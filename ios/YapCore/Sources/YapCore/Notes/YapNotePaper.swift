@@ -111,19 +111,19 @@ public struct YapNoteTheme: Equatable, Sendable {
         self.dark = [dark] + tints.map { $0.tint.themePaper($0.name, isDark: true) }
     }
 
-    /// Yap's own: its card, the caret orange, ochre, and the warm grey of its paper.
+    /// alo's own: its card, cobalt blue, coral, and cool stone paper.
     public static let yap = YapNoteTheme(
         light: YapNotePaper(
-            name: "Plain", sheet: .init(hex: 0xFEFEFE), text: .init(hex: 0x121212), accent: .init(hex: 0xB23A0C),
+            name: "Plain", sheet: .init(hex: 0xFEFEFE), text: .init(hex: 0x121212), accent: .init(hex: 0x0F4ED8),
             swatch: .init(hex: 0xFEFEFE)
         ),
         dark: YapNotePaper(
-            name: "Plain", sheet: .init(hex: 0x1D1D1F), text: .init(hex: 0xF5F5F5), accent: .init(hex: 0xFF5A1F),
-            swatch: .init(hex: 0xFF5A1F)
+            name: "Plain", sheet: .init(hex: 0x1D1D22), text: .init(hex: 0xF5F5F5), accent: .init(hex: 0x458EFF),
+            swatch: .init(hex: 0x1561FE)
         ),
         tints: [
-            ("Caret Orange", .init(hue: 40, chroma: 0.17)), ("Ochre", .init(hue: 80, chroma: 0.11)),
-            ("Stone", .init(hue: 85, chroma: 0.03)),
+            ("alo Blue", .init(hue: 262, chroma: 0.16)), ("Coral", .init(hue: 20, chroma: 0.14)),
+            ("Stone", .init(hue: 270, chroma: 0.025)),
         ]
     )
 }

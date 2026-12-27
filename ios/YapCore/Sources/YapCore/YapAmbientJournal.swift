@@ -63,6 +63,105 @@ public enum YapAmbientJournalBlock: Identifiable, Equatable, Sendable {
     }
 }
 
+/// A consecutive run of Ambient Trace activity rows folded into a single collapsible group
+/// (collapsed by default so short app-switch spans never flood the timeline).
+public struct YapAmbientActivityGroup: Identifiable, Equatable, Sendable {
+    public let id: String
+    /// Trace rows in display order (`.place` headers and `.work` spans). Never empty.
+    public let rows: [YapAmbientTraceRow]
+
+    public init(id: String, rows: [YapAmbientTraceRow]) {
+        self.id = id
+        self.rows = rows
+    }
+
+    /// Number of work/activity spans in this group (falls back to row count if only places).
+    public var spanCount: Int {
+        let works = rows.reduce(0) { count, row in
+            if case .work = row { return count + 1 }
+            return count
+        }
+        return works > 0 ? works : rows.count
+    }
+
+    /// Total elapsed seconds across `.work` spans that have an `end`.
+    public var totalDurationSeconds: TimeInterval {
+        rows.reduce(0) { total, row in
+            guard case .work(let event) = row, event.kind == .work, let end = event.end else { return total }
+            return total + max(0, end - event.start)
+        }
+    }
+
+    /// Distinct place labels present in this group, in order.
+    public var placeLabels: [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        for row in rows {
+            if case .place(let stay, _) = row, !stay.label.isEmpty, seen.insert(stay.label).inserted {
+                result.append(stay.label)
+            }
+        }
+        return result
+    }
+
+    /// Primary label for the collapsed disclosure row.
+    public var title: String {
+        if placeLabels.count == 1, let only = placeLabels.first {
+            return "Activity · \(only)"
+        }
+        return "Activity"
+    }
+
+    /// Compact summary: e.g. `14 spans · 8m` or `1 span`.
+    public var summary: String {
+        let countText = YapEditorialFormat.count(spanCount, "span")
+        if totalDurationSeconds > 0 {
+            return "\(countText) · \(YapTraceCoalescer.duration(totalDurationSeconds))"
+        }
+        return countText
+    }
+}
+
+/// Either a regular journal block or a collapsed-by-default group of consecutive Activity rows.
+public enum YapAmbientJournalEntry: Identifiable, Equatable, Sendable {
+    case block(YapAmbientJournalBlock)
+    case activityGroup(YapAmbientActivityGroup)
+
+    public var id: String {
+        switch self {
+        case .block(let block): return block.id
+        case .activityGroup(let group): return group.id
+        }
+    }
+}
+
+extension YapAmbientJournal {
+    /// Groups consecutive `.trace(...)` blocks into collapsible `YapAmbientActivityGroup` entries
+    /// while preserving all non-trace blocks in exact order.
+    public static func groupedEntries(_ blocks: [YapAmbientJournalBlock]) -> [YapAmbientJournalEntry] {
+        var entries: [YapAmbientJournalEntry] = []
+        entries.reserveCapacity(blocks.count)
+        var pendingTrace: [YapAmbientTraceRow] = []
+
+        func flushTrace() {
+            guard let first = pendingTrace.first else { return }
+            entries.append(.activityGroup(YapAmbientActivityGroup(id: "activity-group-\(first.id)", rows: pendingTrace)))
+            pendingTrace.removeAll(keepingCapacity: true)
+        }
+
+        for block in blocks {
+            if case .trace(let row) = block {
+                pendingTrace.append(row)
+            } else {
+                flushTrace()
+                entries.append(.block(block))
+            }
+        }
+        flushTrace()
+        return entries
+    }
+}
+
 // MARK: - Interludes
 
 /// What there is to say about a stretch between two things that were kept: where this was, why nothing
@@ -74,13 +173,70 @@ public struct YapAmbientInterlude: Identifiable, Equatable, Sendable {
         case notRecorded(YapRecordingPauseReason, seconds: Double)
         case quiet(seconds: Double)
 
+        // From a paired watch (`YapWatchDay`).
+
+        /// Quiet, and the wearer sat or stood still nearly all of it.
+        case still(seconds: Double)
+        case walk(seconds: Double)
+        /// Of the moment on the card above.
+        case stoppedToTalk(with: String?, seconds: Double)
+        /// So is this: something wanted attention meanwhile, and got none.
+        case undivided(with: String?, seconds: Double)
+        case call(YapWatchCall.Direction, seconds: Double)
+        case ran(seconds: Double)
+        case woke(at: Date, snoozes: Int)
+        case song(String)
+
         /// `Arrived at Office · 9:14 AM`, `On a call · 12 min`, `2 hr quiet`.
         public func text(time: (Date) -> String) -> String {
             switch self {
             case .arrived(let place, let date): return "Arrived at \(place) · \(time(date))"
             case .left(let place, let date): return "Left \(place) · \(time(date))"
+            // How long somebody slept is not for a journal to keep count of.
+            case .notRecorded(.asleep, _): return YapRecordingPauseReason.asleep.gapTitle
             case .notRecorded(let reason, let seconds): return "\(reason.gapTitle) · \(YapEditorialFormat.duration(seconds))"
             case .quiet(let seconds): return "\(YapEditorialFormat.duration(seconds)) quiet"
+            case .still(let seconds): return "\(YapEditorialFormat.duration(seconds)) still and quiet"
+            case .walk(let seconds): return "A quiet walk · \(YapEditorialFormat.duration(seconds))"
+            case .stoppedToTalk(let name, let seconds):
+                return "\(name.map { "Ran into \($0)" } ?? "Stopped to talk") · \(YapEditorialFormat.duration(seconds))"
+            case .undivided(let name, let seconds):
+                return "Undivided · \(YapEditorialFormat.duration(seconds))\(name.map { " with \($0)" } ?? "")"
+            case .call(let direction, let seconds): return "\(Self.title(direction)) · \(YapEditorialFormat.duration(seconds))"
+            case .ran(let seconds): return "Ran · \(YapEditorialFormat.duration(seconds))"
+            case .woke(let date, let snoozes): return "Up at \(time(date))\(Self.snoozes(snoozes).map { " · \($0)" } ?? "")"
+            case .song(let title): return "♪ \(title)"
+            }
+        }
+
+        private static func title(_ direction: YapWatchCall.Direction) -> String {
+            switch direction {
+            case .incoming: return "Took a call"
+            case .outgoing: return "Made a call"
+            case .unknown: return "On a call"
+            }
+        }
+
+        private static func snoozes(_ count: Int) -> String? {
+            switch count {
+            case ...0: return nil
+            case 1: return "one snooze"
+            case 2: return "two snoozes"
+            case 3: return "three snoozes"
+            default: return "\(count) snoozes"
+            }
+        }
+
+        /// Which two are said when there is more to say. Where somebody was and why nothing was recorded come before
+        /// anything a watch knows, and what was playing comes last.
+        fileprivate var rank: Int {
+            switch self {
+            case .arrived, .left: return 0
+            case .notRecorded(let reason, _): return reason.isFromWatch ? 1 : 0
+            case .call, .ran, .woke: return 1
+            case .stoppedToTalk, .undivided: return 2
+            case .quiet, .still, .walk: return 3
+            case .song: return 4
             }
         }
 
@@ -88,9 +244,18 @@ public struct YapAmbientInterlude: Identifiable, Equatable, Sendable {
             switch self {
             case .arrived(let place, let date): return "Arrived at \(place) at \(time(date))"
             case .left(let place, let date): return "Left \(place) at \(time(date))"
+            case .notRecorded(.asleep, _): return "Not recorded. \(YapRecordingPauseReason.asleep.gapTitle)"
             case .notRecorded(let reason, let seconds):
-                return "Not recorded. \(reason.gapTitle), \(YapEditorialFormat.duration(seconds))"
+                // With the watch on its charger this iPhone was listening all the same. There was only nothing to hear.
+                let isQuiet = reason == .watchOnCharger || reason == .watchOffWrist
+                return "\(isQuiet ? "Quiet" : "Not recorded"). \(reason.gapTitle), \(YapEditorialFormat.duration(seconds))"
             case .quiet(let seconds): return "\(YapAmbientJournal.spokenDuration(seconds)) quiet, nothing saved"
+            case .still(let seconds): return "\(YapAmbientJournal.spokenDuration(seconds)) still and quiet, nothing saved"
+            case .walk(let seconds): return "A quiet walk, \(YapAmbientJournal.spokenDuration(seconds)), nothing saved"
+            case .undivided(let name, let seconds):
+                return "Undivided, \(YapAmbientJournal.spokenDuration(seconds))\(name.map { " with \($0)" } ?? "")"
+            case .song(let title): return "Playing: \(title)"
+            case .stoppedToTalk, .call, .ran, .woke: return text(time: time).replacingOccurrences(of: " · ", with: ", ")
             }
         }
     }
@@ -110,32 +275,80 @@ public struct YapAmbientInterlude: Identifiable, Equatable, Sendable {
 
     /// Only that nothing was saved, without a reason.
     public var isQuiet: Bool {
-        parts.allSatisfy { if case .quiet = $0 { return true } else { return false } }
+        parts.allSatisfy {
+            switch $0 {
+            case .quiet, .still, .walk: return true
+            default: return false
+            }
+        }
+    }
+
+    /// What a watch knows about a line, and where the line is.
+    struct Watch {
+        let day: YapWatchDay
+        /// From the end of what is under the line to the beginning of what is over it.
+        let stretch: DateInterval
+        /// The moment on the card right above.
+        let episode: YapAmbientEpisode?
     }
 
     /// `rows` hold nothing that was kept, newest first. `nil` when there is nothing worth a line.
-    init?(_ rows: [YapAmbientTimelineRow]) {
-        guard let first = rows.first else { return nil }
+    init?(_ rows: [YapAmbientTimelineRow], watch: Watch? = nil) {
+        guard let firstID = rows.first?.id ?? watch?.episode?.id else { return nil }
         var places: [Part] = []
         var gaps: [YapTimelineGapSpan] = []
         var quiet: Double = 0
+        var quietest: DateInterval?
         for row in rows {
             switch row {
             case .trace(.arrived(let stay)): places.append(.arrived(stay.label, at: Date(timeIntervalSince1970: stay.start)))
             case .trace(.left(let stay, let end)): places.append(.left(stay.label, at: Date(timeIntervalSince1970: end)))
             case .gap(let gap): gaps.append(gap)
-            case .item(.quiet(let gap)): if gap.durationSeconds.isFinite { quiet = max(quiet, gap.durationSeconds) }
+            case .item(.quiet(let gap)):
+                guard gap.durationSeconds.isFinite, gap.durationSeconds > quiet else { break }
+                quiet = gap.durationSeconds
+                quietest = DateInterval(start: gap.start, duration: gap.durationSeconds)
             case .item, .trace: break
             }
         }
         // The two latest places, in the order they were come to.
         var parts = Array(places.prefix(Self.partLimit).reversed())
-        let reasons = Self.reasons(gaps)
-        parts += reasons
-        if reasons.isEmpty, quiet >= YapAmbientJournal.quietWorthALine { parts.append(.quiet(seconds: quiet)) }
+        var reasons = Self.reasons(gaps)
+        var events = watch.map { $0.day.events(in: $0.stretch) } ?? []
+        // A call the watch saw is the call that took the microphone. It is said once, by the one who knows more.
+        if let gap = gaps.first(where: { $0.reason == .interruption }), let watch,
+           let call = watch.day.call(in: DateInterval(start: gap.startDate, end: gap.endDate))
+        {
+            // iOS does not tell a watch that a call was answered, only that it rang. How long it was is then how long the
+            // microphone was gone, and one that was over within a minute may have been nobody's.
+            let paused = reasons.reduce(0) { if case .notRecorded(.interruption, let seconds) = $1 { return $0 + seconds } else { return $0 } }
+            let seconds = max(paused, call.end.timeIntervalSince(call.start))
+            if seconds >= 60 {
+                reasons.removeAll { if case .notRecorded(.interruption, _) = $0 { return true } else { return false } }
+                events.removeAll { if case .call = $0 { return true } else { return false } }
+                events.append(.call(call.direction, seconds: seconds))
+            }
+        }
+        if let watch, let episode = watch.episode, let remark = watch.day.remark(on: episode) { parts.insert(remark, at: 0) }
+        parts += reasons + events
+        if reasons.isEmpty {
+            if let quietest, let reason = watch?.day.reason(forQuiet: quietest) {
+                // A walk that was a run is said already, and so is a night that ended with an alarm.
+                parts.append(reason)
+            } else if quiet >= YapAmbientJournal.quietWorthALine { parts.append(.quiet(seconds: quiet)) }
+        }
         guard !parts.isEmpty else { return nil }
-        id = "interlude-" + first.id
-        self.parts = Array(parts.prefix(Self.partLimit))
+        // Never the only thing there is to say.
+        if let watch, let song = watch.day.song(in: watch.stretch) { parts.append(song) }
+        id = "interlude-" + firstID
+        self.parts = Self.chosen(parts)
+    }
+
+    /// The two that matter most, in the order they were in.
+    private static func chosen(_ parts: [Part]) -> [Part] {
+        guard parts.count > partLimit else { return parts }
+        let best = parts.enumerated().sorted { ($0.element.rank, $0.offset) < ($1.element.rank, $1.offset) }.prefix(partLimit)
+        return best.sorted { $0.offset < $1.offset }.map(\.element)
     }
 
     static let partLimit = 2
@@ -183,18 +396,36 @@ public enum YapAmbientJournal {
     public static let runTurns = 10
 
     /// `rows` of one day as blocks, newest first as they are.
-    public static func blocks(_ rows: [YapAmbientTimelineRow]) -> [YapAmbientJournalBlock] {
+    ///
+    /// Several photos from one opening of the camera are a block of their own, however far they are apart and
+    /// whatever was said between them. It stands where the newest of them is.
+    ///
+    /// - Parameter watch: what a paired watch said of that day. It adds to the lines between the cards.
+    public static func blocks(_ rows: [YapAmbientTimelineRow], watch: YapWatchDay? = nil) -> [YapAmbientJournalBlock] {
         var blocks: [YapAmbientJournalBlock] = []
+        let sessions = YapCameraSessionGrouping.groups(rows.compactMap { row in
+            if case .item(.visual(let moment)) = row { return moment }
+            return nil
+        }).filter { $0.value.count > 1 }
+        var shown = Set<UUID>()
         blocks.reserveCapacity(rows.count)
         var photos: [YapVisualMoment] = []
         var asides: [YapAmbientTimelineRow] = []
+        /// What was kept last, going back in time.
+        var above: YapAmbientTimelineItem?
 
         // One line at most for everything between two things that were kept, and under it what was worked
         // on, when All has that. What was between two photos of a group comes after the group.
-        func endStretch() {
+        func endStretch(before below: YapAmbientTimelineItem?) {
             // In order also when the clock was set back between two of them.
             if !photos.isEmpty { blocks.append(.photos(photos.reversed().sorted { $0.capturedAt < $1.capturedAt })) }
-            if let interlude = YapAmbientInterlude(asides) { blocks.append(.interlude(interlude)) }
+            let known = watch.map { day -> YapAmbientInterlude.Watch in
+                let start = below?.end ?? .distantPast, end = above?.start ?? .distantFuture
+                var episode: YapAmbientEpisode?
+                if case .episode(let last) = above { episode = last }
+                return YapAmbientInterlude.Watch(day: day, stretch: DateInterval(start: start, end: max(start, end)), episode: episode)
+            }
+            if let interlude = YapAmbientInterlude(asides, watch: known) { blocks.append(.interlude(interlude)) }
             for case .trace(let row) in asides where !row.isMove { blocks.append(.trace(row)) }
             photos = []
             asides = []
@@ -205,11 +436,21 @@ public enum YapAmbientJournal {
             case .gap, .item(.quiet), .trace:
                 asides.append(row)
             case .item(.visual(let moment)):
+                if let id = moment.cameraSessionID, let session = sessions[id] {
+                    if shown.insert(id).inserted {
+                        endStretch(before: .visual(moment))
+                        blocks.append(.photos(session))
+                        above = .visual(moment)
+                    }
+                    continue
+                }
                 let goesOn = photos.last.map { abs($0.capturedAt.timeIntervalSince(moment.capturedAt)) <= photoGap } ?? false
-                if !goesOn { endStretch() }
+                if !goesOn { endStretch(before: .visual(moment)) }
                 photos.append(moment)
+                above = .visual(moment)
             case .item(let item):
-                endStretch()
+                endStretch(before: item)
+                above = item
                 switch item {
                 case .episode(let episode): blocks.append(.moment(episode))
                 case .meeting(let meeting): blocks.append(.meeting(meeting))
@@ -219,7 +460,7 @@ public enum YapAmbientJournal {
                 }
             }
         }
-        endStretch()
+        endStretch(before: nil)
         return blocks
     }
 

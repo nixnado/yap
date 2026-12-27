@@ -235,7 +235,7 @@ enum ModelID: String, CaseIterable {
                 title: "Canary 1B v2",
                 badge: "Experimental",
                 keyUpLatency: "Slower",
-                accuracySummary: "Not yet benchmarked in Yap",
+                accuracySummary: "Not yet benchmarked in alo",
                 benchmarkTag: "Keyword boost · translate",
                 speedScore: 0.4,
                 accuracyScore: 0.5,
@@ -249,7 +249,7 @@ enum ModelID: String, CaseIterable {
                 title: "LFM3-Audio 2B",
                 badge: "Experimental",
                 keyUpLatency: "Slower",
-                accuracySummary: "Not yet benchmarked in Yap",
+                accuracySummary: "Not yet benchmarked in alo",
                 benchmarkTag: "2B audio LM",
                 speedScore: 0.3,
                 accuracyScore: 0.5,
@@ -466,7 +466,7 @@ actor Transcriber {
             let models = try await AsrModels.downloadAndLoad(
                 version: version, encoderComputeUnits: compute.coreML, progressHandler: handler)
             let manager = AsrManager(config: .default)
-            try await manager.loadModels(models)
+            try await manager.loadModels(models.withoutSlowWindows())
             tdt = manager
         } else {
             let manager = UnifiedAsrManager()

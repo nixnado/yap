@@ -128,7 +128,7 @@ public struct YapViewerGestures: Equatable, Sendable {
     public var isScrubbing = false
     /// Words are selected on the photo.
     public var hasSelection = false
-    /// Blocks are being placed.
+    /// Blocks are being placed, or a sticker is being lifted.
     public var isRedacting = false
     public var isInspectorOpen = false
 
@@ -201,7 +201,7 @@ public enum YapClipSoundPolicy {
         case heldByMicrophone
     }
 
-    public static let heldNotice = "Sound is off while Yap is listening."
+    public static let heldNotice = "Sound is off while alo is listening."
 
     public static func state(
         hasAudio: Bool, wantsSound: Bool, microphoneInUse: Bool, privacyLocked: Bool

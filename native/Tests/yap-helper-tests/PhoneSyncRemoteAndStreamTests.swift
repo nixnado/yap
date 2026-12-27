@@ -1250,8 +1250,8 @@ final class PhoneSyncRemoteAndStreamTests: XCTestCase {
         typealias State = FakeSession.State
         // Known beforehand: neither switch is touched.
         let refusals: [(String, (inout State) -> Void)] = [
-            ("Yap is switched off on this Mac.", { $0.yapIsOff = true }),
-            ("Yap needs microphone access on this Mac.", { $0.microphoneAccess = false }),
+            ("alo is switched off on this Mac.", { $0.yapIsOff = true }),
+            ("alo needs microphone access on this Mac.", { $0.microphoneAccess = false }),
         ]
         for (index, refusal) in refusals.enumerated() {
             let rig = makeRig(name: "refused-\(index)")
@@ -1960,7 +1960,10 @@ final class PhoneSyncRemoteAndStreamTests: XCTestCase {
         }
         XCTAssertEqual(json["supportsAudioFormats"] as? [String], ["m4a", "wav", "pcm16k"])
         XCTAssertEqual(json["maxStreamDictationSeconds"] as? Int, 600)
-        XCTAssertEqual(json.count, 16)
+        // Makima's: whether this Mac can write an answer, and whether she does something here.
+        XCTAssertNotNil(json["supportsChat"] as? Bool)
+        XCTAssertNotNil(json["__KEEP_MAKIMA_REMOTE__"] as? [String: Any])
+        XCTAssertEqual(json.count, 18)
 
         // `/v1/sync` carries the same object.
         let synced = try object(await rig.engine.respond(

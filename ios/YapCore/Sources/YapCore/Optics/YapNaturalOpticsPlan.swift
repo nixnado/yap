@@ -3,8 +3,7 @@ import Foundation
 // Natural: a photo with less done to it. How it is taken is settled for each one, as the shutter is
 // pressed, from what the camera can do at that moment.
 //
-//   processed   iOS still develops the photo, but fast: it does not merge several exposures into one.
-//               Every camera can do this.
+//   processed   iOS develops a quality-prioritized photo before the Natural grade is applied.
 //   sensor      what the sensor saw, developed by Yap, which adds next to no sharpening. iOS allows it
 //               only without any zoom, and ends Yap for asking when it does not.
 //

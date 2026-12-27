@@ -19,10 +19,10 @@ enum MediaMomentError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .gone: return "This picture isn’t on this Mac any more."
-        case .unreadable: return "Yap couldn’t read this file."
+        case .unreadable: return "alo couldn’t read this file."
         case .locked: return "Unlock this first."
         case .notAPicture: return "Only pictures can be redacted."
-        case .writeFailed, .refused: return "Yap couldn’t save the change. Nothing was altered."
+        case .writeFailed, .refused: return "alo couldn’t save the change. Nothing was altered."
         }
     }
 }

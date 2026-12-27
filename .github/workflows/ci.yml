@@ -26,12 +26,12 @@ jobs:
       - name: Swift tests
         run: swift test --package-path native
 
-      - name: Build Yap.app
+      - name: Build alo.app
         run: npm run build:app
 
       - name: Verify the bundle
         run: |
-          APP="$PWD/dist/Yap.app"
+          APP="$PWD/dist/alo.app"
           codesign --verify --deep --strict "$APP"
           "$APP/Contents/MacOS/Yap" models
           "$APP/Contents/MacOS/Yap" check-hotkey fn

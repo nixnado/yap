@@ -522,6 +522,7 @@ struct KeyboardSandboxView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var sandbox = KeyboardSandboxModel()
     @State private var hasChosenInitialMode = false
+    @State private var isShowingStickerImporter = false
 
     var body: some View {
         List {
@@ -558,9 +559,6 @@ struct KeyboardSandboxView: View {
         }
         .onAppear {
             // The Mic key on the letters: push-to-talk right there, the letters still up.
-            sandbox.session.studio.onHideLearningIndicator = {
-                model.updateKeyboardPreferences { $0.customization.fields.showsLearningLamp = false }
-            }
             sandbox.session.onMicTap = { voiceTapped() }
             sandbox.session.onMicHoldBegan = { voiceHoldBegan() }
             sandbox.session.onMicHoldEnded = { voiceHoldEnded() }
@@ -576,6 +574,23 @@ struct KeyboardSandboxView: View {
         }
         .onChange(of: model.settings.privacyLockEnabled, initial: true) { _, isLocked in
             sandbox.session.isPrivacyLocked = isLocked
+            if isLocked { isShowingStickerImporter = false }
+        }
+        .sheet(isPresented: $isShowingStickerImporter, onDismiss: {
+            // Reload saved stickers in the Sandbox drawer if Stickers or inline Emoji Stickers is open.
+            let drawers = sandbox.session.drawers
+            if drawers.open == .stickers {
+                drawers.close()
+                drawers.show(.stickers)
+            } else if drawers.open == .emoji && drawers.showsStickersInEmoji {
+                drawers.showStickersInEmoji(false)
+                drawers.showStickersInEmoji(true)
+            }
+        }) {
+            NavigationStack {
+                YapIOSStickerImportView(isModal: true)
+            }
+            .environmentObject(model)
         }
         .onChange(of: model.history.first?.id) { _, _ in
             // Something may have come from the Mac.
@@ -647,7 +662,7 @@ struct KeyboardSandboxView: View {
             .frame(minHeight: 168, maxHeight: 220)
             .overlay(alignment: .topLeading) {
                 if sandbox.liveText.isEmpty {
-                    Text("Tap here to bring up the keyboard. Touch and hold the Globe key to switch to Yap.")
+                    Text("Tap here to bring up the keyboard. Touch and hold the Globe key to switch to alo Keyboard.")
                         .foregroundStyle(.tertiary)
                         .padding(12)
                         .allowsHitTesting(false)
@@ -762,14 +777,14 @@ struct KeyboardSandboxView: View {
 
     private static func keyboardStatus(_ setup: YapKeyboardSetupState) -> String {
         switch setup {
-        case .notAdded: return "Yap Keyboard Isn’t Added"
-        case .needsFullAccess, .ready: return "Yap Keyboard Is Added"
+        case .notAdded: return "alo Keyboard Isn’t Added"
+        case .needsFullAccess, .ready: return "alo Keyboard Is Added"
         }
     }
 
     private static func fullAccessStatus(_ setup: YapKeyboardSetupState) -> String {
         switch setup {
-        case .notAdded: return "Settings → Keyboards → turn on Yap Keyboard"
+        case .notAdded: return "Settings → Keyboards → turn on alo Keyboard"
         case .needsFullAccess: return "Full Access is off: voice needs it"
         case .ready: return "Full Access is on"
         }
@@ -868,7 +883,7 @@ struct KeyboardSandboxView: View {
         } header: {
             Text("Preview")
         } footer: {
-            Text("Native Keyboard is the default. Which one other apps get is set in Settings → Keyboard. Needs Wake shows the keys as they are before Yap has the microphone.")
+            Text("Native Keyboard is the default. Which one other apps get is set in Settings → Keyboard. Needs Wake shows the keys as they are before alo has the microphone.")
         }
     }
 
@@ -953,7 +968,7 @@ struct KeyboardSandboxView: View {
             .accessibilityIdentifier("keyboard_sandbox_bridge_status")
         } footer: {
             if sandbox.mode == .live {
-                Text("With the bridge on, hold the Mic key and talk. Off, one tap on it opens Yap to wake the microphone, and you come straight back.")
+                Text("With the bridge on, hold the Mic key and talk. Off, one tap on it opens alo to wake the microphone, and you come straight back.")
             }
         }
     }
@@ -1063,7 +1078,11 @@ struct KeyboardSandboxView: View {
                         sandbox.drawerOpen = drawerOpen
                     }
                 },
-                onLipRead: { YapLipReadingService.shared.open(in: model) }
+                onLipRead: { YapLipReadingService.shared.open(in: model) },
+                onImportStickers: {
+                    guard !model.settings.privacyLockEnabled, model.store.isPrivacyLockConfirmedOff() else { return }
+                    isShowingStickerImporter = true
+                }
             )
         )
     }
@@ -1098,7 +1117,7 @@ struct KeyboardSandboxView: View {
             model.cancelDictation()
         case .wakeHost:
             // In another app this is where the keyboard opens Yap. Here Yap is in front.
-            sandbox.flash("Opens Yap to wake the mic")
+            sandbox.flash("Opens alo to wake the mic")
         case .openSettings, .none:
             break
         }
@@ -1106,10 +1125,11 @@ struct KeyboardSandboxView: View {
 
     private func startSandboxDictation(_ trigger: YapDictationTrigger) {
         sandbox.showsResultActions = false
-        model.sandboxStart(trigger: trigger) { dictated in
+        model.sandboxStart(trigger: trigger, isPrivateMode: sandbox.session.isPrivateMode) { dictated in
             sandbox.insert(dictated + " ")
             sandbox.showsResultActions = true
-            sandbox.flash(model.settings.autoCopyDictations ? "Inserted · Copied" : "Inserted")
+            let isCopied = model.settings.autoCopyDictations && !sandbox.session.isPrivateMode
+            sandbox.flash(isCopied ? "Inserted · Copied" : "Inserted")
         }
     }
 }

@@ -72,7 +72,7 @@ struct TracePlacesView: View {
             .disabled(trace.isNaming || trace.access == .denied || trace.access == .notAsked)
             .accessibilityIdentifier("trace_places_name_here")
         } footer: {
-            Text(trace.message ?? "A place is named by being there. Yap keeps a code only this iPhone can read to know it again, and no address or position.")
+            Text(trace.message ?? "A place is named by being there. alo keeps a code only this iPhone can read to know it again, and no address or position.")
         }
         if !trace.places.isEmpty {
             Section {
@@ -86,6 +86,7 @@ struct TracePlacesView: View {
                     }
                     .swipeActions {
                         Button("Delete", role: .destructive) { deleting = place }
+                            .tint(.red)
                         Button("Move Here") { trace.nameHere(place) }.tint(.gray)
                     }
                     .contextMenu {
@@ -94,7 +95,7 @@ struct TracePlacesView: View {
                     }
                 }
             } footer: {
-                Text("Never Record leaves nothing at all of a visit. Pause Ambient ends Ambient Listening when you arrive; it is back when you open Yap after leaving.")
+                Text("Never Record leaves nothing at all of a visit. Pause Ambient ends Ambient Listening when you arrive; it is back when you open alo after leaving.")
             }
         }
     }

@@ -18,6 +18,26 @@ public enum YapRecordingPauseReason: String, Codable, CaseIterable, Hashable, Se
     case interruption
     /// The Mac's lid was closed. Never an iPhone's own reason: only a Mac's timeline has it.
     case lidClosed
+
+    // The four below come from a paired watch, and are only ever in the gaps of this iPhone's own
+    // timeline. A capture is held by the watch as it is by a flip (`YapAmbientHolds`), and a meeting
+    // never is, so that no recording's clock has one of them: that goes to a paired Mac, and one from
+    // before them could not read it.
+
+    /// The wearer walked away from this iPhone, and left it lying there.
+    case awayFromPhone
+    /// The wearer is asleep. That, and nothing about the sleep.
+    case asleep
+    case watchOffWrist
+    case watchOnCharger
+
+    /// What the watch says, and no reason for a recording's clock to stand still.
+    public var isFromWatch: Bool {
+        switch self {
+        case .user, .dictation, .interruption, .lidClosed: return false
+        case .awayFromPhone, .asleep, .watchOffWrist, .watchOnCharger: return true
+        }
+    }
 }
 
 // MARK: - The Gate
@@ -164,6 +184,9 @@ public struct YapAmbientCaptureCore: Sendable {
     private var peakLevel: Double = 0
     /// Samples handed to the segmenter since `begin`.
     public private(set) var ingestedSampleCount = 0
+    /// The last moments of the same audio, read while they are being said. An utterance is only
+    /// handed over once its speaker has paused, or after 18 seconds.
+    public private(set) var live = YapLiveSpeechScan()
 
     public init(config: YapUtteranceSegmenterConfig = YapUtteranceSegmenterConfig()) {
         segmenter = YapUtteranceSegmenter(config: config)
@@ -199,6 +222,8 @@ public struct YapAmbientCaptureCore: Sendable {
         segmenter.reset()
         peakLevel = 0
         ingestedSampleCount = 0
+        live.restart()
+        defer { followGate() }
         return gate.begin(pausedFor: reasons)
     }
 
@@ -206,13 +231,15 @@ public struct YapAmbientCaptureCore: Sendable {
     public mutating func end() -> Captured? {
         let last = gate.isOpen ? finishCurrent() : nil
         gate.end()
+        followGate()
         peakLevel = 0
         return last
     }
 
     /// The microphone went away: hands over what was being said and starts clean.
     public mutating func flush() -> Captured? {
-        gate.isOpen ? finishCurrent() : nil
+        live.clear()
+        return gate.isOpen ? finishCurrent() : nil
     }
 
     /// Pauses for `reason`, or lifts that pause. Returns what was being said when the
@@ -224,6 +251,7 @@ public struct YapAmbientCaptureCore: Sendable {
     ) -> Captured? {
         let wasAdmitting = gate.admitsAudio
         guard gate.setPaused(paused, reason: reason) else { return nil }
+        followGate()
         guard wasAdmitting, !gate.admitsAudio else { return nil }
         peakLevel = 0
         let last = finishCurrent()
@@ -242,16 +270,47 @@ public struct YapAmbientCaptureCore: Sendable {
 
     /// One buffer of 16 kHz audio. Returns the utterances it finished; nothing, and
     /// nothing kept, while the capture is closed or paused.
-    public mutating func append(_ samples: UnsafeBufferPointer<Float>, level: Double = 0) -> [Captured] {
+    ///
+    /// - Parameter endedAt: when the last of it was said.
+    public mutating func append(
+        _ samples: UnsafeBufferPointer<Float>, level: Double = 0, endingAt endedAt: Date = Date()
+    ) -> [Captured] {
         guard gate.admitsAudio else { return [] }
         ingestedSampleCount += samples.count
         peakLevel = max(peakLevel, level)
         let id = meetingId
-        return segmenter.append(samples).map { Captured(utterance: $0, meetingId: id) }
+        let finished = segmenter.append(samples).map { Captured(utterance: $0, meetingId: id) }
+        live.append(
+            Array(samples), isSpeech: segmenter.heardSpeech(within: Double(samples.count) / config.sampleRate),
+            endingAt: endedAt, streamEnd: nextSampleTime)
+        return finished
     }
 
-    public mutating func append(_ samples: [Float], level: Double = 0) -> [Captured] {
-        samples.withUnsafeBufferPointer { append($0, level: level) }
+    // MARK: Live
+
+    /// Whatever stops the capture stops the live reading: a dictation above all, which is what
+    /// speech recognition is for while it lasts.
+    private mutating func followGate() {
+        live.setPaused(!gate.admitsAudio, for: .closed)
+        live.setPaused(gate.pauseReasons.contains(.dictation), for: .dictation)
+    }
+
+    public mutating func setLivePaused(_ isPaused: Bool, for reason: YapLiveSpeechScan.Pause) {
+        live.setPaused(isPaused, for: reason)
+    }
+
+    public mutating func clearLive() { live.clear() }
+
+    public mutating func nextLiveProbe() -> YapLiveSpeechProbe? { live.nextProbe() }
+
+    public mutating func finishLive(
+        _ probe: YapLiveSpeechProbe, text: String?, took seconds: TimeInterval
+    ) -> YapLiveSpeechWindowEvent? {
+        live.finish(probe, text: text, took: seconds)
+    }
+
+    public mutating func append(_ samples: [Float], level: Double = 0, endingAt endedAt: Date = Date()) -> [Captured] {
+        samples.withUnsafeBufferPointer { append($0, level: level, endingAt: endedAt) }
     }
 
     /// The loudest buffer since this was last asked. Zero while nothing is taken in.

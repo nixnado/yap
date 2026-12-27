@@ -1,7 +1,7 @@
 import SwiftUI
 import YapCore
 
-/// Natural, the four shapes, and the way to the recipes. Every key is 44 points to the touch.
+/// Natural, the frame shapes, and the way to the recipes. Every key is 44 points to the touch.
 struct YapCameraCraftStrip: View {
     let state: YapCameraCraftState
     let actions: YapCameraCraftActions
@@ -17,7 +17,7 @@ struct YapCameraCraftStrip: View {
                 mark
                 ForEach(YapCameraAspectRatio.allCases, id: \.self) { ratio in
                     key(ratio.label, isOn: state.ratio == ratio) { actions.setRatio(ratio) }
-                        .accessibilityLabel(ratio == .panorama ? "Panorama, 65 to 24" : ratio.label.replacingOccurrences(of: ":", with: " to "))
+                        .accessibilityLabel(ratio.spoken)
                         .accessibilityIdentifier("camera_ratio_\(ratio.label)")
                 }
                 if hasRecipes {

@@ -23,20 +23,25 @@ public enum YapMacParityEndpoint: String, CaseIterable, Sendable {
     case search = "/v1/compute/search"
     case voiceprints = "/v1/sync/voiceprints"
     case coverArt = "/v1/compute/cover-art"
+    case reconstructSpace = "/v1/compute/reconstruct-space"
     case fireHook = "/v1/remote/hooks/fire"
     case agentPanels = "/v1/remote/agent-panels"
     /// Only ever over a transport that seals everything: `YapperHandoffClient`.
     case yapperID = "/v1/sync/yapper-id"
+    /// The same: `YapSealedParcelClient`.
+    case watchKey = "/v1/sync/watch-key"
 
     /// The most bytes the Mac takes. The same as `PhoneSyncParityExtraRoute.maxBodyBytes` there.
     public var maxBodyBytes: Int {
         switch self {
         case .isolateVoice, .moodRibbon: return (YapParityAudio.maxBytes + 2) / 3 * 4 + 256 * 1024
+        case .reconstructSpace: return 25 * 1024 * 1024
         case .meetingIntel: return 2 * 1024 * 1024
         case .voiceprints: return 4 * 1024 * 1024
         case .agentPanels: return 512 * 1024
         case .search, .coverArt, .fireHook: return 16 * 1024
         case .yapperID: return YapperHandoff.maxBodyBytes
+        case .watchKey: return YapSealedParcel.maxBodyBytes
         }
     }
 
@@ -45,10 +50,11 @@ public enum YapMacParityEndpoint: String, CaseIterable, Sendable {
         switch self {
         // The Mac takes a meeting of up to an hour.
         case .isolateVoice: return 600
+        case .reconstructSpace: return 240
         case .moodRibbon: return 180
         case .meetingIntel, .coverArt: return 120
         case .agentPanels: return 60
-        case .search, .voiceprints: return 10
+        case .search, .voiceprints, .watchKey: return 10
         case .fireHook: return 6
         case .yapperID: return YapperHandoffClient.timeout
         }
@@ -57,7 +63,7 @@ public enum YapMacParityEndpoint: String, CaseIterable, Sendable {
     /// Asked only of a Mac with "Use for Compute" on.
     public var needsCompute: Bool {
         switch self {
-        case .voiceprints, .fireHook, .yapperID: return false
+        case .voiceprints, .fireHook, .yapperID, .watchKey: return false
         default: return true
         }
     }
@@ -156,8 +162,8 @@ public enum YapMacParityExtraFailure: Error, Equatable, Sendable {
         case .busy: return "\(mac) is busy"
         case .unavailable: return "\(mac) doesn't have the model for this"
         case .timeout: return "\(mac) took too long"
-        case .unsupported, .updateRequired(.mac): return "Update Yap on \(mac)"
-        case .updateRequired(.iPhone): return "Update Yap on this iPhone"
+        case .unsupported, .updateRequired(.mac): return "Update alo on \(mac)"
+        case .updateRequired(.iPhone): return "Update alo on this iPhone"
         case .macLocked, .disabled, .notAllowed, .paused: return "\(mac) doesn't allow this right now"
         case .privacyLocked: return "Privacy Lock is on"
         case .invalid: return "Couldn't read this meeting"
@@ -231,6 +237,44 @@ public struct YapMacParityClient: Sendable {
               let answer = try? JSONDecoder().decode(type, from: response.body)
         else { throw YapMacParityExtraFailure.badResponse }
         return answer
+    }
+
+    /// Sends raw binary bytes to `mac` and reads the raw binary response (used for `.yapscan` -> `.ply`).
+    /// Privacy Lock is checked before sending and again before returning the response.
+    public func postBinary(
+        _ endpoint: YapMacParityEndpoint, _ body: Data, to mac: YapPairedMac, timeout: TimeInterval? = nil
+    ) async throws -> Data {
+        try requireUnlocked()
+        guard !mac.token.isEmpty else { throw YapMacParityExtraFailure.unauthorized }
+        guard !endpoint.needsCompute || mac.computeEnabled else { throw YapMacParityExtraFailure.disabled }
+        guard !body.isEmpty, body.count <= endpoint.maxBodyBytes else {
+            throw body.isEmpty ? YapMacParityExtraFailure.invalid : YapMacParityExtraFailure.tooLarge
+        }
+        let req = YapHTTPRequest(
+            method: "POST", path: endpoint.rawValue,
+            headers: ["Authorization": "Bearer \(mac.token)", "Content-Type": "application/octet-stream"],
+            body: body
+        )
+        let response = try await exchange(req, with: mac, timeout: timeout ?? endpoint.timeout)
+        try requireUnlocked()
+        if let failure = YapMacParityExtraFailure(status: response.status, body: response.body) { throw failure }
+        guard !response.body.isEmpty, response.body.count <= Self.maxAnswerBytes else {
+            throw YapMacParityExtraFailure.badResponse
+        }
+        return response.body
+    }
+
+    /// Sends a `.yapscan` capture bundle to a paired Mac for pure-Metal 3DGS reconstruction and returns
+    /// the resulting binary `.ply` splat cloud. Strictly fail-closed under Privacy Lock.
+    public func reconstructSpace(yapscan: Data, on mac: YapPairedMac) async throws -> Data {
+        guard yapscan.count >= 12, yapscan.prefix(4).elementsEqual("YSCN".utf8) else {
+            throw YapMacParityExtraFailure.invalid
+        }
+        let ply = try await postBinary(.reconstructSpace, yapscan, to: mac)
+        guard ply.count >= 16, ply.prefix(3).elementsEqual("ply".utf8) else {
+            throw YapMacParityExtraFailure.badResponse
+        }
+        return ply
     }
 
     private func exchange(

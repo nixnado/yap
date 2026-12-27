@@ -10,6 +10,9 @@ enum YapRecencyDecay {
     static let halfLifeDays: Float = 30
     /// No weight grows past this, however often something is typed.
     static let maximumWeight: Float = 1_000
+    /// Under this, what is left of a weight that was taken back is the rounding: once is one, less
+    /// what a day makes of it.
+    static let leastWeight: Float = 0.3
 
     /// Days since 2001, which is what every table stamps its entries with.
     static func day(of date: Date) -> UInt16 {
@@ -137,6 +140,21 @@ struct YapWeightTable<Key: FixedWidthInteger & UnsignedInteger & Sendable>: Equa
         keys.removeLast(keys.count - kept)
         weights.removeLast(weights.count - kept)
         days.removeLast(days.count - kept)
+    }
+
+    /// Takes from a weight, and drops the key once next to nothing is left of it.
+    mutating func subtract(_ amount: Float, from key: Key, today: UInt16) {
+        let place = lowerBound(key)
+        guard place < keys.count, keys[place] == key else { return }
+        let left = weight(at: place, today: today) - amount
+        if left > YapRecencyDecay.leastWeight {
+            weights[place] = left
+            days[place] = max(days[place], today)
+        } else {
+            keys.remove(at: place)
+            weights.remove(at: place)
+            days.remove(at: place)
+        }
     }
 
     /// Renames every key, dropping those `rename` gives nothing for. The new names must
@@ -306,7 +324,20 @@ struct YapPersonalVocabulary: Equatable, Sendable {
     ///
     /// - Returns: each old number's new one, `nil` for a word that went. The order holds.
     mutating func evict(_ number: Int, today: UInt16) -> [UInt16?] {
-        let dropped = YapEviction.lightest(number, of: (0..<count).map { weight($0, today: today) })
+        drop(YapEviction.lightest(number, of: (0..<count).map { weight($0, today: today) }))
+    }
+
+    /// Takes from what a word weighs.
+    ///
+    /// - Returns: what is left.
+    mutating func subtract(_ amount: Float, from id: Int, today: UInt16) -> Float {
+        weights[id] = max(weight(id, today: today) - amount, 0)
+        days[id] = max(days[id], today)
+        return weights[id]
+    }
+
+    /// Drops the words that are marked. Returns what `evict` does.
+    mutating func drop(_ dropped: [Bool]) -> [UInt16?] {
         var renamed = [UInt16?](repeating: nil, count: count)
         var kept = 0
         var end = 0

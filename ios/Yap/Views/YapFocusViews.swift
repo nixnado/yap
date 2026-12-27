@@ -2,85 +2,8 @@ import SwiftUI
 import UIKit
 import YapCore
 
-// Focusing by hand, peaking, zebras and the long exposure, as they are on the screen: a second row under
-// the button at the top, the wheel over the deck, the loupe, and how much of an exposure is left.
-
-// MARK: - The Row
-
-/// Under the row with Natural, the shapes and the recipes (`YapCameraCraftStrip`). Every key is 44 points
-/// to the touch.
-struct YapCameraAssistStrip: View {
-    @ObservedObject var assist: YapCameraAssist
-    /// This camera can be told where to put its lens.
-    let canFocus: Bool
-    /// The saved Privacy Lock, read again for every key.
-    let isLockedNow: () -> Bool
-    let toggleFocus: () -> Void
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 2) {
-                if canFocus {
-                    key(YapFocusMode.manual.rawValue, isOn: assist.focus.isManual, action: toggleFocus)
-                        .accessibilityLabel("Manual Focus")
-                        .accessibilityIdentifier("camera_manual_focus")
-                    mark
-                }
-                key("Peaking", isOn: assist.showsPeaks) { assist.showsPeaks.toggle() }
-                    .accessibilityHint("Marks what is in focus")
-                    .accessibilityIdentifier("camera_peaking")
-                key("Zebras", isOn: assist.showsZebras) { assist.showsZebras.toggle() }
-                    .accessibilityHint("Marks what is too bright")
-                    .accessibilityIdentifier("camera_zebras")
-                mark
-                Image(systemName: "timer")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.white.opacity(assist.exposure == .off ? 0.72 : 1))
-                    .padding(.leading, 9)
-                    .accessibilityHidden(true)
-                ForEach(YapLongExposureLength.choices, id: \.self) { length in
-                    // The one that is on is switched off by its own key.
-                    key(length.label, isOn: assist.exposure == length) { assist.exposure = assist.exposure == length ? .off : length }
-                        .accessibilityLabel("Long Exposure, \(length.spoken)")
-                        .accessibilityIdentifier("camera_exposure_\(length.label)")
-                }
-            }
-            .padding(.horizontal, 6)
-        }
-        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-        .frame(height: 44)
-        .clipShape(Capsule())
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Focus and Exposure")
-        .accessibilityIdentifier("camera_assist_strip")
-    }
-
-    private var mark: some View {
-        Rectangle().fill(Color.white.opacity(0.2)).frame(width: 1, height: 18).accessibilityHidden(true)
-    }
-
-    private func key(_ title: String, isOn: Bool, action: @escaping () -> Void) -> some View {
-        Button {
-            guard !isLockedNow() else { return }
-            YapHaptics.light()
-            action()
-        } label: {
-            Text(title)
-                .lineLimit(1)
-                .fixedSize()
-                .font(.footnote.weight(.semibold))
-                .monospacedDigit()
-                .foregroundStyle(.white.opacity(isOn ? 1 : 0.72))
-                .padding(.horizontal, 9)
-                .frame(height: 34)
-                .background(Color.white.opacity(isOn ? 0.24 : 0), in: Capsule())
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isOn ? .isSelected : [])
-    }
-}
+// Focusing by hand and the long exposure, as they are on the screen: the wheel over the deck, the loupe, and how
+// much of an exposure is left. The keys that begin them are on the rail (`YapCameraControlRail`).
 
 // MARK: - The Wheel
 
@@ -108,7 +31,10 @@ struct YapFocusWheel: View {
         case .plate: return YapCameraInk.plateOrange
         case .lightMeter: return YapCameraInk.amber
         case .limeGrid: return YapCameraInk.lime
-        case .classic, .slipstream, .glass, .dataBack: return Color(hex: 0xFF5A1F)
+        case .heritage: return YapCameraInk.vermilion
+        // As the one on its tape: its red is for clips, and its blue for what is on them.
+        case .reel: return .white.opacity(0.92)
+        case .classic, .slipstream, .glass, .dataBack: return Color(hex: 0x1561FE)
         }
     }
 
@@ -176,12 +102,13 @@ struct YapFocusWheel: View {
                 let x = middle + YapFocusScale.offset(ofMark: mark, at: position)
                 guard x > -2, x < size.width + 2 else { continue }
                 // They turn away towards the sides, as on a wheel.
-                let away = min(1, abs(x - middle) / middle)
+                let away = Double(min(1, abs(x - middle) / middle))
                 let isLong = mark.isMultiple(of: 5)
                 let height: CGFloat = isLong ? 15 : 9
+                let y: CGFloat = 27 - height / 2 + 6
                 context.fill(
-                    Path(CGRect(x: x - 0.75, y: 27 - height / 2 + 6, width: 1.5, height: height)),
-                    with: .color(deck.ink.opacity((isLong ? 0.85 : 0.45) * (1 - away * 0.75))))
+                    Path(CGRect(x: x - 0.75, y: y, width: 1.5, height: height)),
+                    with: .color(deck.ink.opacity((isLong ? 0.85 : 0.45) * (1.0 - away * 0.75))))
             }
             context.fill(
                 Path(roundedRect: CGRect(x: middle - 1.25, y: 21, width: 2.5, height: 24), cornerRadius: 1.25), with: .color(needleOnDeck))
@@ -277,7 +204,7 @@ struct YapLongExposureProgress: View {
                     .fill(Color.white.opacity(0.22))
                     .frame(width: 96, height: 4)
                     .overlay(alignment: .leading) {
-                        Capsule().fill(Color(hex: 0xFF5A1F)).frame(width: 96 * past / shot.duration, height: 4)
+                        Capsule().fill(Color(hex: 0x1561FE)).frame(width: 96 * past / shot.duration, height: 4)
                     }
                 Text(String(format: "%.1f", shot.duration - past) + "s")
                     .font(.footnote.weight(.semibold))

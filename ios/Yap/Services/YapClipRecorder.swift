@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import UIKit
 import YapCore
+import YapVision
 
 /// A clip as the camera hands it over: a movie in the temporary directory.
 struct YapRecordedClip {
@@ -32,6 +33,11 @@ final class YapClipRecorder: NSObject, AVCaptureFileOutputRecordingDelegate {
     /// Whether Yap has the microphone right now. Asked on the main thread. Until the
     /// camera screen says otherwise the answer is yes, and no clip takes the microphone.
     var isMicrophoneInUse: () -> Bool = { true }
+    /// Somebody nearby is in Ghost Mode, or this iPhone is, or there is no telling. Asked on the main thread. Until the
+    /// camera screen says otherwise the answer is yes, and no clip has sound.
+    var isGhostNearby: () -> Bool = { true }
+    /// Somebody came near in the middle of a clip: all of it is kept without sound. Main thread.
+    private(set) var losesSound = false
     /// Has the audio session switched on in turn with everything else that switches it on or
     /// off, by the work it is handed, and waits for it. Called on the session queue. Until the
     /// camera screen says otherwise it is refused.
@@ -62,16 +68,20 @@ final class YapClipRecorder: NSObject, AVCaptureFileOutputRecordingDelegate {
     func plannedTrack() -> YapClipAudio.Track {
         YapClipAudio.track(
             isMicrophoneInUse: isMicrophoneInUse(),
-            isMicrophoneAuthorized: AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+            isMicrophoneAuthorized: AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
+            isGhostNearby: isGhostNearby()
         )
     }
+
+    /// Somebody nearby is in Ghost Mode as of now. The clip that is running has no sound once it is over.
+    func somebodyIsOut() { losesSound = true }
 
     /// Settles whether a clip has sound, asking for the microphone when Yap never has.
     /// It is never asked for while Yap is using the microphone: then there is no question.
     /// `then` is called on the main thread.
     func resolveTrack(_ then: @escaping (YapClipAudio.Track) -> Void) {
         let status = AVCaptureDevice.authorizationStatus(for: .audio)
-        guard !isMicrophoneInUse(), status == .notDetermined else {
+        guard !isMicrophoneInUse(), !isGhostNearby(), status == .notDetermined else {
             then(plannedTrack())
             return
         }
@@ -80,7 +90,7 @@ final class YapClipRecorder: NSObject, AVCaptureFileOutputRecordingDelegate {
                 // Looked at again: something may have started listening meanwhile.
                 then(YapClipAudio.track(
                     isMicrophoneInUse: self?.isMicrophoneInUse() ?? true,
-                    isMicrophoneAuthorized: granted
+                    isMicrophoneAuthorized: granted, isGhostNearby: self?.isGhostNearby() ?? true
                 ))
             }
         }
@@ -231,6 +241,7 @@ final class YapClipRecorder: NSObject, AVCaptureFileOutputRecordingDelegate {
         let started = Date()
         DispatchQueue.main.async {
             self.startedAt = started
+            self.losesSound = false
             self.onStart?()
             self.onStart = nil
         }
@@ -261,9 +272,17 @@ final class YapClipRecorder: NSObject, AVCaptureFileOutputRecordingDelegate {
                 completion?(nil)
                 return
             }
-            completion?(YapRecordedClip(
-                url: outputFileURL, startedAt: self.startedAt ?? Date(), hasAudio: self.hasSound
-            ))
+            let startedAt = self.startedAt ?? Date()
+            guard self.hasSound, self.losesSound || self.isGhostNearby() else {
+                completion?(YapRecordedClip(url: outputFileURL, startedAt: startedAt, hasAudio: self.hasSound))
+                return
+            }
+            // Somebody asked not to be recorded. There is a clip without sound, or there is none.
+            Task { @MainActor in
+                let silent = await YapSessionReelWriter.silent(outputFileURL)
+                try? FileManager.default.removeItem(at: outputFileURL)
+                completion?(silent.map { YapRecordedClip(url: $0, startedAt: startedAt, hasAudio: false) })
+            }
         }
     }
 }
@@ -283,7 +302,9 @@ enum YapVisualVideoProcessor {
     }
 
     /// `nil` when the file is not a movie with a picture in it, or is too short to be one.
-    static func prepare(movieAt url: URL) async -> Prepared? {
+    ///
+    /// - Parameter posterTime: where the poster is taken from, when not a moment in.
+    static func prepare(movieAt url: URL, posterTime: Double? = nil) async -> Prepared? {
         let asset = AVURLAsset(url: url)
         guard let duration = try? await asset.load(.duration),
               let track = try? await asset.loadTracks(withMediaType: .video).first,
@@ -299,7 +320,12 @@ enum YapVisualVideoProcessor {
             width: YapVisualImageProcessor.maxLongEdge, height: YapVisualImageProcessor.maxLongEdge
         )
         // A moment in, where the camera has settled on its exposure.
-        let at = CMTime(seconds: min(0.15, seconds / 2), preferredTimescale: 600)
+        let at = CMTime(seconds: posterTime ?? min(0.15, seconds / 2), preferredTimescale: 600)
+        if posterTime != nil {
+            // That frame, and not a keyframe near it, which can be a black one.
+            generator.requestedTimeToleranceBefore = .zero
+            generator.requestedTimeToleranceAfter = .zero
+        }
         guard let frame = try? await generator.image(at: at).image,
               let poster = YapVisualImageProcessor.prepare(cgImage: frame) else { return nil }
         let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0

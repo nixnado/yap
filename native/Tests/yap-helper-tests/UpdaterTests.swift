@@ -217,7 +217,7 @@ final class UpdaterTests: XCTestCase {
         XCTAssertFalse(store.showsUpdateBanner)
 
         store.updateStatus = .available(release)
-        XCTAssertEqual(store.updateHeadline, "Yap v0.1.4 is available")
+        XCTAssertEqual(store.updateHeadline, "alo v0.1.4 is available")
         XCTAssertEqual(store.updatePrimaryAction, .install)
         XCTAssertTrue(store.showsUpdateBanner)
 
@@ -227,7 +227,7 @@ final class UpdaterTests: XCTestCase {
 
         store.updateStatus = .waitingForIdle(release)
         XCTAssertEqual(store.updatePrimaryAction, .restart)
-        XCTAssertEqual(store.updateHeadline, "Yap v0.1.4 is ready to install")
+        XCTAssertEqual(store.updateHeadline, "alo v0.1.4 is ready to install")
         store.isTranscribing = true
         XCTAssertEqual(store.updateHeadline, "Waiting to finish dictating…")
         store.isTranscribing = false
@@ -519,7 +519,23 @@ final class UpdaterTests: XCTestCase {
         XCTAssertThrowsError(try Updater.verifySignature(of: fake.deletingLastPathComponent(), requirement: "anchor apple generic"))
     }
 
-    func testFindsYapInTheDiskImage() throws {
+    func testFindsAloInTheDiskImage() throws {
+        let root = try temporaryDirectory()
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("Yap.app"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("alo.app"), withIntermediateDirectories: true)
+        XCTAssertEqual(Updater.findApp(in: root, bundleID: "com.yap-dictate.app")?.lastPathComponent, "alo.app")
+    }
+
+    /// Yap 0.1.102 and earlier look for `Yap.app`, and then for any app with their own identifier.
+    /// That is how they find the first alo, so it must not change.
+    func testAnAppWithTheSameIdentifierIsFoundUnderAnyName() throws {
+        let root = try temporaryDirectory()
+        try Self.makeApp(at: root.appendingPathComponent("Another.app"), version: "9.0.0", identifier: "com.example.other")
+        try Self.makeApp(at: root.appendingPathComponent("Third name.app"), version: "0.1.103")
+        XCTAssertEqual(Updater.findApp(in: root, bundleID: "com.yap-dictate.app")?.lastPathComponent, "Third name.app")
+    }
+
+    func testFindsAnAppFromBeforeTheRename() throws {
         let root = try temporaryDirectory()
         XCTAssertNil(Updater.findApp(in: root, bundleID: "com.yap-dictate.app"))
         try FileManager.default.createDirectory(at: root.appendingPathComponent("Yap.app"), withIntermediateDirectories: true)
@@ -603,6 +619,232 @@ final class UpdaterTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.staged.path), "the staged copy was moved into place")
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.backup.path), "the old app is gone")
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.workDir.path), "the work folder is cleaned up")
+    }
+
+    // MARK: - Yap.app becomes alo.app
+
+    /// An update of `Yap.app` goes in as `alo.app`, and one app is left.
+    func testSwapGivesTheAppItsNewName() throws {
+        let fixture = try SwapFixture(in: temporaryDirectory().appendingPathComponent("My Apps", isDirectory: true))
+        let home = AppRename.home(for: fixture.target)
+        XCTAssertEqual(home.lastPathComponent, "alo.app")
+        XCTAssertEqual(try fixture.run(home: home), 0)
+        XCTAssertEqual(try fixture.marker(of: home), "new")
+        XCTAssertEqual(try fixture.apps(), ["alo.app"], "no Yap.app beside it, and nothing hidden left over")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.workDir.path))
+        XCTAssertEqual(AppRename.home(for: home), home, "the next update stays where it is")
+    }
+
+    func testAFailedRenameLeavesYapWhereItWas() throws {
+        let fixture = try SwapFixture(in: temporaryDirectory().appendingPathComponent("My Apps", isDirectory: true))
+        try FileManager.default.removeItem(at: fixture.staged)
+        XCTAssertEqual(try fixture.run(home: AppRename.home(for: fixture.target)), 1)
+        XCTAssertEqual(try fixture.targetMarker(), "old")
+        XCTAssertEqual(try fixture.apps(), ["Yap.app"])
+    }
+
+    /// An app that will not open is taken out again, and the old one is back under its own name.
+    func testAnUpdateThatDoesNotOpenIsTakenOutAgain() throws {
+        let fixture = try SwapFixture(in: temporaryDirectory().appendingPathComponent("My Apps", isDirectory: true))
+        XCTAssertEqual(try fixture.run(home: AppRename.home(for: fixture.target), opensWith: "/usr/bin/false"), 1)
+        XCTAssertEqual(try fixture.targetMarker(), "old")
+        XCTAssertEqual(try fixture.apps(), ["Yap.app"])
+    }
+
+    /// Something took the name between the download and the restart. It is neither overwritten nor
+    /// moved into.
+    func testTheSwapNeverTakesANameThatIsInUse() throws {
+        let fixture = try SwapFixture(in: temporaryDirectory().appendingPathComponent("My Apps", isDirectory: true))
+        let home = AppRename.home(for: fixture.target)
+        try Self.makeApp(at: home, version: "1.0.0", identifier: "com.example.other")
+        XCTAssertEqual(try fixture.run(home: home), 0)
+        XCTAssertEqual(try fixture.targetMarker(), "new", "updated under the name it has")
+        XCTAssertEqual(AppRename.bundleIdentifier(of: home), "com.example.other")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home.path), ["Contents"])
+    }
+
+    func testOnlyYapAppIsRenamedAndOnlyToAFreeName() throws {
+        let folder = try temporaryDirectory()
+        let yap = folder.appendingPathComponent("Yap.app", isDirectory: true)
+        for name in ["alo.app", "Yap 2.app", "Dictation.app"] {
+            let app = folder.appendingPathComponent(name, isDirectory: true)
+            XCTAssertEqual(AppRename.home(for: app), app, name)
+        }
+        XCTAssertEqual(AppRename.home(for: yap).lastPathComponent, "alo.app")
+        // A link that leads nowhere is something as well.
+        let alo = folder.appendingPathComponent("alo.app")
+        try FileManager.default.createSymbolicLink(at: alo, withDestinationURL: folder.appendingPathComponent("gone"))
+        XCTAssertEqual(AppRename.home(for: yap), yap)
+    }
+
+    /// Put in place as `Yap.app` by the updater of an earlier Yap, the first alo renames itself, once.
+    func testTheFirstAloRenamesItselfAndNeverTriesTwice() throws {
+        let app = try temporaryDirectory().appendingPathComponent("Yap.app", isDirectory: true)
+        try Self.makeApp(at: app, version: "0.1.103")
+        func destination(official: Bool = true, launched: Bool = true, tried: String? = nil) -> String? {
+            AppRename.destinationAtLaunch(
+                app: app, version: "0.1.103", isOfficial: official, fromLaunchServices: launched, triedVersion: tried)?.lastPathComponent
+        }
+        XCTAssertEqual(destination(), "alo.app")
+        XCTAssertEqual(destination(tried: "0.1.102"), "alo.app", "a later version may try again")
+        XCTAssertNil(destination(tried: "0.1.103"), "it would restart itself for ever")
+        XCTAssertNil(destination(official: false), "a local build")
+        XCTAssertNil(destination(launched: false), "run from a terminal")
+        let folder = app.deletingLastPathComponent()
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+        XCTAssertNil(destination(), "a folder it may not write to")
+    }
+
+    func testTheRenameHelperMovesTheAppAndOpensItWithTheSameArguments() throws {
+        for (opens, name) in [(true, "alo.app"), (false, "Yap.app")] {
+            let folder = try temporaryDirectory().appendingPathComponent("My Apps", isDirectory: true)
+            let yap = folder.appendingPathComponent("Yap.app", isDirectory: true)
+            try Self.makeApp(at: yap, version: "0.1.103")
+            // Stands in for /usr/bin/open: writes down what it was asked, and refuses alo.app when told to.
+            let open = folder.appendingPathComponent("open.sh"), asked = folder.appendingPathComponent("asked")
+            let refuses = opens ? "" : "case \"$2\" in */alo.app) exit 1;; esac\n"
+            try Data("#!/bin/sh\necho \"$@\" >> \"\(asked.path)\"\n\(refuses)exit 0\n".utf8).write(to: open)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: open.path)
+
+            let helper = Process()
+            helper.executableURL = URL(fileURLWithPath: "/bin/sh")
+            helper.arguments = [
+                "-c", AppRename.script, "alo-rename", String(try SwapFixture.endedProcess()), yap.path,
+                folder.appendingPathComponent("alo.app").path, open.path, "--background",
+            ]
+            try helper.run()
+            helper.waitUntilExit()
+            XCTAssertEqual(helper.terminationStatus, opens ? 0 : 1)
+            XCTAssertEqual(
+                try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".app") }, [name], "one app, always")
+            let last = try String(contentsOf: asked, encoding: .utf8).split(separator: "\n").last
+            XCTAssertEqual(last.map(String.init), "-n \(folder.path)/\(name) --args --background")
+        }
+    }
+
+    func testStartAtLoginSurvivesTheRename() throws {
+        let suite = "yap.tests.rename.\(UUID().uuidString)", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let yap = URL(fileURLWithPath: "/Apps/Yap.app"), alo = URL(fileURLWithPath: "/Apps/alo.app")
+        var enabled = 0
+        func restore(_ app: URL, isEnabled: Bool) {
+            AppRename.restoreLoginItem(app: app, defaults: defaults, isEnabled: { isEnabled }, enable: { enabled += 1 })
+        }
+        AppRename.rememberLoginItem(defaults: defaults, isEnabled: { false })
+        restore(alo, isEnabled: false)
+        XCTAssertEqual(enabled, 0, "it was off, and stays off")
+        AppRename.rememberLoginItem(defaults: defaults, isEnabled: { true })
+        restore(yap, isEnabled: false)
+        XCTAssertEqual(enabled, 0, "not renamed yet")
+        restore(alo, isEnabled: false)
+        XCTAssertEqual(enabled, 1)
+        restore(alo, isEnabled: false)
+        XCTAssertEqual(enabled, 1, "switched off since, it is left alone")
+        AppRename.rememberLoginItem(defaults: defaults, isEnabled: { true })
+        restore(alo, isEnabled: true)
+        XCTAssertEqual(enabled, 1, "macOS kept it")
+    }
+
+    /// Somebody dragged alo.app in beside Yap.app. Only the same app, no newer, is a former copy.
+    func testOnlyAnOlderCopyOfTheSameAppIsAFormerCopy() throws {
+        let folder = try temporaryDirectory()
+        let alo = folder.appendingPathComponent("alo.app", isDirectory: true), yap = folder.appendingPathComponent("Yap.app", isDirectory: true)
+        try Self.makeApp(at: alo, version: "0.1.103")
+        XCTAssertNil(AppRename.formerCopy(beside: alo, isOfficial: { _ in true }))
+        for (version, identifier, isFormer) in [
+            ("0.1.102", "com.yap-dictate.app", true), ("0.1.104", "com.yap-dictate.app", false), ("0.1.102", "com.example.yap", false),
+        ] {
+            try? FileManager.default.removeItem(at: yap)
+            try Self.makeApp(at: yap, version: version, identifier: identifier)
+            XCTAssertEqual(AppRename.formerCopy(beside: alo, isOfficial: { _ in true }) != nil, isFormer, "\(version) \(identifier)")
+            XCTAssertNil(AppRename.formerCopy(beside: alo, isOfficial: { $0 == alo }), "not signed by us")
+            XCTAssertNil(AppRename.formerCopy(beside: yap, isOfficial: { _ in true }), "alo.app is nobody's former copy")
+        }
+    }
+
+    // MARK: - The renamed repository
+
+    func testTheFormerRepositoryIsAskedOnlyWhenTheNewOneIsNotThere() async throws {
+        XCTAssertEqual(Updater.feedURLs.map(\.absoluteString), [
+            "https://api.github.com/repos/xrehpicx/alo/releases/latest", "https://api.github.com/repos/xrehpicx/yap/releases/latest",
+        ])
+        let release = Self.sampleRelease(), asked = Asked()
+        let found = try await Updater.fetchLatestRelease(userAgent: "test") { url, _ in
+            await asked.add(url)
+            if url.path.contains("/alo/") { throw UpdateError.httpStatus(404) }
+            return release
+        }
+        XCTAssertEqual(found, release)
+        let both = await asked.urls
+        XCTAssertEqual(both, Updater.feedURLs)
+        // Rate limits and a server that is down are answers too. Asking twice makes them worse.
+        do {
+            _ = try await Updater.fetchLatestRelease(userAgent: "test") { url, _ in
+                await asked.add(url)
+                throw UpdateError.httpStatus(403)
+            }
+            XCTFail("it should have thrown")
+        } catch { XCTAssertEqual(error as? UpdateError, .httpStatus(403)) }
+        let all = await asked.urls
+        XCTAssertEqual(all.count, 3)
+    }
+
+    /// What the release script calls the disk image is what a Yap before the rename looks for.
+    func testTheRenamedDiskImageIsReadAsBefore() throws {
+        let hash = String(repeating: "cd", count: 32), name = "alo-0.1.103-arm64.dmg"
+        let release = try XCTUnwrap(UpdateParser.parseGitHubRelease(Self.releaseJSON(
+            tag: "v0.1.103", assets: [Self.asset("SHA256SUMS.txt"), Self.asset(name, digest: "sha256:" + hash)])))
+        XCTAssertEqual(release.dmgName, name)
+        XCTAssertEqual(release.dmgSHA256, hash)
+        XCTAssertNotNil(release.checksumURL)
+        XCTAssertEqual(UpdateParser.parseSHA256("\(hash)  \(name)\n", forAsset: name), hash)
+    }
+
+    // MARK: - "Yap is now alo"
+
+    func testTheNoticeIsForThoseWhoHadYapAndComesOnce() throws {
+        let suite = "yap.tests.notice.\(UUID().uuidString)", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertNil(RenameNotice.state(in: defaults))
+        XCTAssertTrue(RenameNotice.settle(defaults: defaults, hadYap: { true }))
+        XCTAssertEqual(RenameNotice.state(in: defaults), .pending)
+        XCTAssertFalse(RenameNotice.settle(defaults: defaults, hadYap: { true }), "decided once")
+        XCTAssertEqual(RenameNotice.state(in: defaults), .pending, "it is kept until it was on screen")
+        RenameNotice.finish(defaults: defaults)
+        XCTAssertFalse(RenameNotice.settle(defaults: defaults, hadYap: { true }))
+        XCTAssertEqual(RenameNotice.state(in: defaults), .done)
+    }
+
+    func testANewInstallNeverHearsOfYap() throws {
+        let suite = "yap.tests.notice.\(UUID().uuidString)", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let home = try temporaryDirectory(), config = home.appendingPathComponent("config.json"), support = home.appendingPathComponent("yap")
+        func hadYap() -> Bool { RenameNotice.hasEarlierData(config: config, support: support, defaults: defaults) }
+        XCTAssertFalse(RenameNotice.settle(defaults: defaults, hadYap: hadYap))
+        XCTAssertEqual(RenameNotice.state(in: defaults), .done)
+        // The next launch finds what the first one wrote, and still says nothing.
+        try Data("{}".utf8).write(to: config)
+        XCTAssertTrue(hadYap())
+        XCTAssertFalse(RenameNotice.settle(defaults: defaults, hadYap: hadYap))
+        XCTAssertEqual(RenameNotice.state(in: defaults), .done)
+    }
+
+    func testAnyTraceOfAnEarlierVersionCounts() throws {
+        for trace in ["config", "history.jsonl", "state.json", "Meetings", "mark"] {
+            let suite = "yap.tests.notice.\(UUID().uuidString)", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let home = try temporaryDirectory(), config = home.appendingPathComponent("config.json"), support = home.appendingPathComponent("yap")
+            try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+            func hadYap() -> Bool { RenameNotice.hasEarlierData(config: config, support: support, defaults: defaults) }
+            XCTAssertFalse(hadYap(), "an empty folder is made by every first launch")
+            switch trace {
+            case "config": try Data("{}".utf8).write(to: config)
+            case "mark": defaults.set(true, forKey: Config.defaultLocalPolishMigrationKey)
+            default: try Data().write(to: support.appendingPathComponent(trace))
+            }
+            XCTAssertTrue(hadYap(), trace)
+        }
     }
 
     func testSwapScriptPutsTheOldAppBackWhenTheSwapFails() throws {
@@ -721,6 +963,19 @@ final class UpdaterTests: XCTestCase {
         return asset
     }
 
+    /// An app as far as its Info.plist goes.
+    fileprivate static func makeApp(at url: URL, version: String, identifier: String = "com.yap-dictate.app") throws {
+        let contents = url.appendingPathComponent("Contents", isDirectory: true)
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        let info = ["CFBundleIdentifier": identifier, "CFBundleShortVersionString": version, "CFBundlePackageType": "APPL"]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: contents.appendingPathComponent("Info.plist"))
+    }
+
+    private actor Asked {
+        private(set) var urls: [URL] = []
+        func add(_ url: URL) { urls.append(url) }
+    }
+
     private static func releaseJSON(
         tag: String = "v0.1.4", draft: Bool = false, prerelease: Bool = false, assets: [[String: Any]]? = nil
     ) -> Data {
@@ -760,25 +1015,36 @@ private struct SwapFixture {
         try fm.createDirectory(at: workDir, withIntermediateDirectories: true)
     }
 
-    func targetMarker() throws -> String {
-        try String(contentsOf: target.appendingPathComponent("Contents/marker"), encoding: .utf8)
+    func targetMarker() throws -> String { try marker(of: target) }
+
+    func marker(of app: URL) throws -> String {
+        try String(contentsOf: app.appendingPathComponent("Contents/marker"), encoding: .utf8)
     }
 
-    /// Runs the real script against a process that has already exited, without relaunching.
-    func run() throws -> Int32 {
-        let script = workDir.appendingPathComponent("swap.sh")
-        try Data(Updater.swapScript.utf8).write(to: script)
+    /// Every app in the folder, those with a dot in front included.
+    func apps() throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: target.deletingLastPathComponent().path).filter { $0.hasSuffix(".app") }
+    }
 
+    static func endedProcess() throws -> Int32 {
         let exited = Process()
         exited.executableURL = URL(fileURLWithPath: "/usr/bin/true")
         try exited.run()
         exited.waitUntilExit()
+        return exited.processIdentifier
+    }
+
+    /// Runs the real script against a process that has already exited. It relaunches only with a
+    /// stand-in for `/usr/bin/open`.
+    func run(home: URL? = nil, opensWith open: String? = nil) throws -> Int32 {
+        let script = workDir.appendingPathComponent("swap.sh")
+        try Data(Updater.swapScript.replacingOccurrences(of: "/usr/bin/open", with: open ?? "/usr/bin/false").utf8).write(to: script)
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/bin/sh")
         proc.arguments = [
-            script.path, String(exited.processIdentifier), staged.path, target.path, backup.path, workDir.path, "0", "0",
-        ]
+            script.path, String(try Self.endedProcess()), staged.path, target.path, backup.path, workDir.path, open == nil ? "0" : "1", "0",
+        ] + (home.map { [$0.path] } ?? [])
         try proc.run()
         proc.waitUntilExit()
         return proc.terminationStatus

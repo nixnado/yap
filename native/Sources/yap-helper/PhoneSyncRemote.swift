@@ -176,8 +176,8 @@ struct PhoneSyncRemoteHost {
 /// told that nothing started must not have a Mac that starts listening later.
 struct PhoneSyncRemoteAmbientStart {
     static let meetingIsRecording = "A meeting is already recording."
-    static let yapIsOff = "Yap is switched off on this Mac."
-    static let needsMicrophoneAccess = "Yap needs microphone access on this Mac."
+    static let yapIsOff = "alo is switched off on this Mac."
+    static let needsMicrophoneAccess = "alo needs microphone access on this Mac."
     static let noMicrophone = "No microphone is available on this Mac."
     static let changedOnThisMac = "Ambient was paused or turned off on this Mac."
 

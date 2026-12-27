@@ -353,7 +353,7 @@ public struct YapUnderglow: Codable, Equatable, Hashable, Sendable {
         let period: Double
         let floor: Double
         switch phase {
-        case .listening: (color, period, floor) = (YapThemeColor(0xFF5A1F), 3.2, 0.55)
+        case .listening: (color, period, floor) = (YapThemeColor(0x1561FE), 3.2, 0.55)
         case .connecting: (color, period, floor) = (YapThemeColor(0xF7A531), 1.4, 0.25)
         case .processing: (color, period, floor) = (YapThemeColor(0x4F8DF7), 1.8, 0.35)
         case .ready, .needsWake, .needsFullAccess: return nil

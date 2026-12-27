@@ -44,7 +44,7 @@ public struct YapTripOverview: Equatable, Sendable {
 
 public enum YapTripLedgerExporter {
     /// All that is ever exported under Privacy Lock.
-    public static let lockedMessage = "This trip is hidden by Privacy Lock. Turn it off in Yap to share who owes whom."
+    public static let lockedMessage = "This trip is hidden by Privacy Lock. Turn it off in alo to share who owes whom."
 
     /// "Who owes whom", ready to paste.
     ///

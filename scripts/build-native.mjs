@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Builds the Swift native app and packages it as a signed macOS app bundle (Yap.app).
+// Builds the Swift native app and packages it as a signed macOS app bundle (alo.app).
 //
 // Usage:
-//   node scripts/build-native.mjs              # builds dist/Yap.app
-//   node scripts/build-native.mjs --install    # builds and installs to /Applications/Yap.app
+//   node scripts/build-native.mjs              # builds dist/alo.app
+//   node scripts/build-native.mjs --install    # builds and installs to /Applications/alo.app
 //   YAP_APP_DIR=/custom/dir node scripts/build-native.mjs
 //   YAP_CODESIGN_IDENTITY="..." node scripts/build-native.mjs
 //   YAP_SKIP_MLX=1 node scripts/build-native.mjs   # skip the MLX helper (llama-server fallback only)
@@ -32,19 +32,20 @@ import { sourceHash } from './source-hash.mjs'
 const args = new Set(process.argv.slice(2))
 const installMode = args.has('--install')
 if (args.has('--help') || args.has('-h')) {
-  console.log('usage: node scripts/build-native.mjs [--install]\n\nBuilds dist/Yap.app, or /Applications/Yap.app with --install.')
+  console.log('usage: node scripts/build-native.mjs [--install]\n\nBuilds dist/alo.app, or /Applications/alo.app with --install.')
   process.exit(0)
 }
 
 const root = path.resolve(import.meta.dirname, '..')
 const native = path.join(root, 'native')
 const outDir = process.env.YAP_APP_DIR ?? (installMode ? '/Applications' : path.join(root, 'dist'))
-const target = path.join(outDir, 'Yap.app')
+const target = path.join(outDir, 'alo.app')
 const support = path.join(homedir(), 'Library', 'Application Support', 'yap')
+const useWMO = process.env.YAP_WMO === '1' || process.env.YAP_WMO === 'true'
 // Keep Swift's build folder in Caches so incremental rebuilds stay fast.
-const scratch = path.join(homedir(), 'Library', 'Caches', 'yap', 'build')
+const scratch = path.join(homedir(), 'Library', 'Caches', 'yap', useWMO ? 'build' : 'build-fast')
 const staging = path.join(tmpdir(), `yap-build-${process.pid}`)
-const app = path.join(staging, 'Yap.app')
+const app = path.join(staging, 'alo.app')
 const { version: pkgVersion } = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'))
 const version = process.env.YAP_VERSION || pkgVersion
 const requireSigning = process.env.YAP_REQUIRE_SIGNING === '1' || process.env.YAP_REQUIRE_SIGNING === 'true'
@@ -69,19 +70,27 @@ const quickLookEntitlements = path.join(native, 'Resources', 'YapQuickLook.entit
 const constValues = path.join(scratch, 'yap-intents.swiftconstvalues')
 const constProtocols = path.join(scratch, 'yap-intents-protocols.json')
 mkdirSync(scratch, { recursive: true })
-writeFileSync(
-  constProtocols,
+const constProtocolsContent =
   JSON.stringify([
     'AnyResolverProviding', 'AppEntity', 'AppEnum', 'AppExtension', 'AppIntent', 'AppIntentsPackage',
     'AppShortcutProviding', 'AppShortcutsProvider', 'AppUnionValue', 'AppUnionValueCasesProviding', 'DynamicMigration_v1',
     'DynamicOptionsProvider', 'EntityQuery', 'ExtensionPointDefining', 'IntentValueQuery', 'Resolver', 'StaticMigration_v1',
     'TransientEntity', '_AssistantIntentsProvider', '_GenerativeFunctionExtractable', '_IntentValueRepresentable',
-  ]) + '\n',
-)
-const buildEnv = { ...process.env, YAP_CONST_VALUES: constValues, YAP_CONST_PROTOCOLS: constProtocols }
+  ]) + '\n'
+if (!existsSync(constProtocols) || readFileSync(constProtocols, 'utf8') !== constProtocolsContent) {
+  writeFileSync(constProtocols, constProtocolsContent)
+}
+const buildEnv = useWMO
+  ? { ...process.env, YAP_CONST_VALUES: constValues, YAP_CONST_PROTOCOLS: constProtocols }
+  : { ...process.env, YAP_CONST_PROTOCOLS: constProtocols }
 
 // `--product yap-helper` skips the CLI/test products, so app rebuilds compile only what ships.
-const buildArgs = ['build', '-c', 'release', '--arch', 'arm64', '--product', 'yap-helper', '--scratch-path', scratch]
+// Per-file `-O` (`--build-system native -Xswiftc -no-whole-module-optimization`) avoids Swift's
+// single-threaded WMO SIL pass (5-7+ min on 1 core) and keeps incremental Release rebuilds ~25s.
+const buildArgs = [
+  'build', '-c', 'release', '--arch', 'arm64', '--product', 'yap-helper', '--scratch-path', scratch,
+  ...(useWMO ? [] : ['--build-system', 'native', '-Xswiftc', '-incremental', '-Xswiftc', '-no-whole-module-optimization']),
+]
 const build = spawnSync('swift', buildArgs, { cwd: native, stdio: 'inherit', env: buildEnv })
 if (build.error?.code === 'ENOENT') {
   console.error('yap: `swift` was not found. Install the Xcode Command Line Tools: xcode-select --install')
@@ -140,6 +149,9 @@ function buildMLXHelper() {
       '-skipMacroValidation',
       '-skipPackagePluginValidation',
       '-quiet',
+      // mlx 0.33 checks every registered buffer before each GPU op unless NDEBUG is set, and SwiftPM's
+      // Release configuration does not set it.
+      'GCC_PREPROCESSOR_DEFINITIONS=$(inherited) NDEBUG=1',
       'build',
     ],
     { cwd: mlxPackage, stdio: 'inherit' },
@@ -153,7 +165,7 @@ function buildMLXHelper() {
       console.error(`yap: ${why} building yap-mlx (required for this build). ${hint}`)
       process.exit(1)
     }
-    console.warn(`yap: ${why} building yap-mlx; Yap will use llama-server for local AI instead. ${hint}`)
+    console.warn(`yap: ${why} building yap-mlx; alo will use llama-server for local AI instead. ${hint}`)
     return null
   }
   rmSync(mlxProducts, { recursive: true, force: true })
@@ -161,7 +173,7 @@ function buildMLXHelper() {
   cpSync(path.join(release, 'yap-mlx'), path.join(mlxProducts, 'yap-mlx'))
   chmodSync(path.join(mlxProducts, 'yap-mlx'), 0o755)
   spawnSync('strip', [path.join(mlxProducts, 'yap-mlx')], { encoding: 'utf8' })
-  // Beside the binary for dev runs (MLX's first lookup); the bundles are what Yap.app ships.
+  // Beside the binary for dev runs (MLX's first lookup); the bundles are what alo.app ships.
   cpSync(metallib, path.join(mlxProducts, 'mlx.metallib'))
   for (const bundle of ['mlx-swift_Cmlx.bundle', 'swift-transformers_Hub.bundle']) {
     cpSync(path.join(release, bundle), path.join(mlxProducts, bundle), { recursive: true })
@@ -178,6 +190,10 @@ mkdirSync(path.join(contents, 'Resources'), { recursive: true })
 
 // Regenerate with `swift scripts/make-icon.swift`.
 cpSync(path.join(root, 'CHANGELOG.md'), path.join(contents, 'Resources', 'CHANGELOG.md'))
+// alo and alo Ink for Pebble, to be shared from Settings (scripts/build-pebble.mjs).
+for (const name of ['alo-pebble.pbw', 'alo-ink-watchface.pbw']) {
+  cpSync(path.join(native, 'Resources', name), path.join(contents, 'Resources', name))
+}
 cpSync(path.join(native, 'Resources', 'AppIcon.icns'), path.join(contents, 'Resources', 'AppIcon.icns'))
 for (const name of ['caramel-voice.py', 'install-caramel.sh']) {
   cpSync(path.join(root, 'scripts', name), path.join(contents, 'Resources', name))
@@ -187,7 +203,7 @@ if (existsSync(multilingualWorker)) {
   cpSync(multilingualWorker, path.join(contents, 'Resources', 'meeting-multilingual-asr.py'))
 }
 
-// Bundle the trained 65M int8 Core ML neural formatter inside Yap.app when present so fresh
+// Bundle the trained 65M int8 Core ML neural formatter inside alo.app when present so fresh
 // DMG installs ship with full neural formatting out of the box (no external download required).
 const cachedFormatter = path.join(homedir(), 'Library', 'Application Support', 'FluidAudio', 'Models', 'yap-formatter-65m-coreml')
 const hasFormatter = existsSync(path.join(cachedFormatter, 'YapFormatter.mlmodelc')) && existsSync(path.join(cachedFormatter, 'vocab.txt'))
@@ -250,8 +266,8 @@ writeFileSync(
 <plist version="1.0">
 <dict>
   <key>CFBundleIdentifier</key><string>${BUNDLE_ID}</string>
-  <key>CFBundleName</key><string>Yap</string>
-  <key>CFBundleDisplayName</key><string>Yap</string>
+  <key>CFBundleName</key><string>alo</string>
+  <key>CFBundleDisplayName</key><string>alo</string>
   <key>CFBundleExecutable</key><string>${EXECUTABLE}</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
@@ -261,16 +277,16 @@ writeFileSync(
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSMicrophoneUsageDescription</key><string>Yap records while you hold the dictation hotkey and transcribes the audio on this Mac.</string>
-  <key>NSCameraUsageDescription</key><string>Yap uses the camera only while Quick Capture or Scan to Cursor is open, to attach a photo or a short clip to your Ambient timeline or the meeting you are recording, or to read text for you to insert. It stays on this Mac.</string>
-  <key>NSRemindersFullAccessUsageDescription</key><string>Yap adds selected meeting tasks to your default list. If enabled, Yap automatically adds your tasks and reads and updates completion for linked reminders. Your account may sync this list.</string>
-  <key>NSCalendarsWriteOnlyAccessUsageDescription</key><string>Yap adds a meeting's scheduled events to Calendar when you click Add to Calendar. Yap can only add events, it cannot read your calendar.</string>
-  <key>NSRemindersUsageDescription</key><string>Yap adds selected meeting tasks to your default list. If enabled, Yap automatically adds your tasks and reads and updates completion for linked reminders. Your account may sync this list.</string>
-  <key>NSAudioCaptureUsageDescription</key><string>Yap captures system meeting audio alongside your microphone to separate you from remote speakers on this Mac.</string>
-  <key>NSLocalNetworkUsageDescription</key><string>Yap finds your other Macs running Yap nearby so you can sync Voice IDs and record one meeting with several microphones, end-to-end encrypted, syncs with Yap on your paired iPhone, and lets you chat directly with the devices of your contacts. Everything stays on your local network.</string>
-  <key>NSLocationUsageDescription</key><string>With Places on, Yap on a MacBook checks once where it is when it wakes or changes networks, so your Ambient timeline can say where a moment happened. Only the place's name is kept, never your position. If Neighbourhood Names is on, a position blurred to about a kilometre is sent to Apple Maps to look up the name.</string>
-  <key>NSLocationWhenInUseUsageDescription</key><string>With Places on, Yap on a MacBook checks once where it is when it wakes or changes networks, so your Ambient timeline can say where a moment happened. Only the place's name is kept, never your position. If Neighbourhood Names is on, a position blurred to about a kilometre is sent to Apple Maps to look up the name.</string>
-  <key>NSBonjourServices</key><array><string>_yap-meeting._tcp</string><string>_yap-sync._tcp</string><string>_yap-mesh._tcp</string></array>
+  <key>NSMicrophoneUsageDescription</key><string>alo records while you hold the dictation hotkey and transcribes the audio on this Mac.</string>
+  <key>NSCameraUsageDescription</key><string>alo uses the camera only while Quick Capture or Scan to Cursor is open, to attach a photo or a short clip to your Ambient timeline or the meeting you are recording, or to read text for you to insert. It stays on this Mac.</string>
+  <key>NSRemindersFullAccessUsageDescription</key><string>alo adds selected meeting tasks to your default list. If enabled, alo automatically adds your tasks and reads and updates completion for linked reminders. Your account may sync this list.</string>
+  <key>NSCalendarsWriteOnlyAccessUsageDescription</key><string>alo adds a meeting's scheduled events to Calendar when you click Add to Calendar. alo can only add events, it cannot read your calendar.</string>
+  <key>NSRemindersUsageDescription</key><string>alo adds selected meeting tasks to your default list. If enabled, alo automatically adds your tasks and reads and updates completion for linked reminders. Your account may sync this list.</string>
+  <key>NSAudioCaptureUsageDescription</key><string>alo captures system meeting audio alongside your microphone to separate you from remote speakers on this Mac.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>alo finds your other Macs running alo nearby so you can sync Voice IDs and record one meeting with several microphones, end-to-end encrypted, syncs with alo on your paired iPhone, lets you chat directly with the devices of your contacts, and shares the Spaces you choose with people nearby. Everything stays on your local network.</string>
+  <key>NSLocationUsageDescription</key><string>With Places on, alo on a MacBook checks once where it is when it wakes or changes networks, so your Ambient timeline can say where a moment happened. Only the place's name is kept, never your position. If Neighbourhood Names is on, a position blurred to about a kilometre is sent to Apple Maps to look up the name.</string>
+  <key>NSLocationWhenInUseUsageDescription</key><string>With Places on, alo on a MacBook checks once where it is when it wakes or changes networks, so your Ambient timeline can say where a moment happened. Only the place's name is kept, never your position. If Neighbourhood Names is on, a position blurred to about a kilometre is sent to Apple Maps to look up the name.</string>
+  <key>NSBonjourServices</key><array><string>_yap-meeting._tcp</string><string>_yap-sync._tcp</string><string>_yap-mesh._tcp</string><string>_yap-space._tcp</string></array>
   <key>NSUserActivityTypes</key><array><string>com.yap-dictate.activity.meeting-playback</string></array>
 </dict>
 </plist>
@@ -303,14 +319,29 @@ function writeIntentsMetadata() {
   const xcode = run('xcodebuild', ['-version'])?.match(/Build version (\S+)/)?.[1]
   const sdk = run('xcrun', ['--sdk', 'macosx', '--show-sdk-path'])
   if (!processor || !xcode || !sdk) return 'it takes Xcode, and only the Command Line Tools were found'
-  if (!existsSync(constValues)) return `the compiler left no ${constValues}; delete ${scratch} and build again`
+  let constValueFiles = []
+  if (useWMO) {
+    if (!existsSync(constValues)) return `the compiler left no ${constValues}; delete ${scratch} and build again`
+    constValueFiles = [constValues]
+  } else {
+    const buildIntermediates = path.join(binDir, 'yap_helper.build')
+    if (existsSync(buildIntermediates)) {
+      constValueFiles = readdirSync(buildIntermediates, { recursive: true })
+        .filter((name) => name.endsWith('.swiftconstvalues'))
+        .sort()
+        .map((name) => path.join(buildIntermediates, name))
+    }
+    if (constValueFiles.length === 0) {
+      return `the compiler left no .swiftconstvalues in ${buildIntermediates}; delete ${scratch} and build again`
+    }
+  }
 
   const sources = path.join(native, 'Sources', 'yap-helper')
   const sourceList = path.join(staging, 'intents-sources.txt')
   const valuesList = path.join(staging, 'intents-values.txt')
   const swiftFiles = readdirSync(sources, { recursive: true }).filter((name) => name.endsWith('.swift')).sort()
   writeFileSync(sourceList, swiftFiles.map((name) => path.join(sources, name)).join('\n') + '\n')
-  writeFileSync(valuesList, constValues + '\n')
+  writeFileSync(valuesList, constValueFiles.join('\n') + '\n')
   const result = spawnSync(
     processor,
     [
@@ -463,6 +494,19 @@ if (!noIntents) {
   console.log(`yap: ${JSON.parse(check.stdout).actions.length} Shortcuts actions`)
 }
 
+// The folder may have an app of that name that is not this one: `ALO.app` is the same file as
+// `alo.app` on most Macs. And it may have this one under its former name, which goes with the swap.
+function bundleIdentifier(bundle) {
+  const read = spawnSync('plutil', ['-extract', 'CFBundleIdentifier', 'raw', path.join(bundle, 'Contents', 'Info.plist')], {
+    encoding: 'utf8',
+  })
+  return read.status === 0 ? read.stdout.trim() : null
+}
+if (existsSync(target) && ![BUNDLE_ID, null].includes(bundleIdentifier(target))) {
+  stop(`${target} is another app (${bundleIdentifier(target)}). Move it, or set YAP_APP_DIR to another folder.`)
+}
+const former = path.join(outDir, 'Yap.app')
+
 mkdirSync(outDir, { recursive: true })
 const backup = path.join(outDir, `.Yap.previous-${process.pid}`)
 const siblingStage = path.join(outDir, `.Yap.staging-${process.pid}`)
@@ -483,6 +527,7 @@ try {
   if (existsSync(target)) renameSync(target, backup)
   renameSync(readyApp, target)
   rmSync(backup, { recursive: true, force: true })
+  if (bundleIdentifier(former) === BUNDLE_ID) rmSync(former, { recursive: true, force: true })
 } catch (err) {
   rmSync(siblingStage, { recursive: true, force: true })
   if (!existsSync(target) && existsSync(backup)) renameSync(backup, target)
@@ -491,7 +536,7 @@ try {
   rmSync(staging, { recursive: true, force: true })
 }
 
-if (installMode || path.resolve(target) === '/Applications/Yap.app') {
+if (installMode || path.resolve(target) === '/Applications/alo.app') {
   mkdirSync(support, { recursive: true })
   writeFileSync(
     path.join(support, 'build.json'),

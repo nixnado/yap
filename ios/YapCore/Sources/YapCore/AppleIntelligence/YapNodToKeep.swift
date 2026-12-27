@@ -8,7 +8,7 @@ import Foundation
 
 public enum YapNodToKeep {
     public static let title = "Nod to Keep"
-    public static let explanation = "When something to do is said while Yap is listening, it asks whether to keep it. With AirPods in, nod to mark the moment or shake your head to let it go. Head motion is read only while Yap is asking, and never leaves this iPhone. Off while Privacy Lock is on."
+    public static let explanation = "When something to do is said while alo is listening, it asks whether to keep it. With AirPods in, nod to mark the moment or shake your head to let it go. Head motion is read only while alo is asking, and never leaves this iPhone. Off while Privacy Lock is on."
 
     /// How things stand, asked every time and not remembered.
     public struct Circumstances: Equatable, Sendable {

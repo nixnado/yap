@@ -303,6 +303,38 @@ final class GhostTests: XCTestCase {
         XCTAssertNotEqual(controller.snapshot.phase, .pausedGhostNearby)
     }
 
+    /// Strike That, from a watch: the minute goes, and Ambient goes on by itself.
+    func testStrikeThatTakesTheEndAndGoesOnListening() {
+        let controller = makeController()
+        let lock = NSLock()
+        var slices: [SealedAudioSlice] = []
+        controller.sliceFinalizerOverride = { slice in
+            lock.withLock { slices.append(slice) }
+            return .discarded(words: 0)
+        }
+        speak(controller, seconds: 60)
+        let done = expectation(description: "off the disk")
+        controller.strike(from: Date().addingTimeInterval(-20)) { done.fulfill() }
+        wait(for: [done], timeout: 10)
+        XCTAssertTrue(controller.waitUntilQuiescentForTesting())
+        let kept = Double(slices.first?.primarySamples.count ?? 0) / 16_000
+        XCTAssertTrue((30...41).contains(kept), "\(kept)")
+        XCTAssertNotEqual(controller.snapshot.phase, .pausedGhostNearby)
+    }
+
+    func testStrikeThatDoesNotEndAPauseForSomebodyNearby() {
+        let controller = makeController()
+        controller.sliceFinalizerOverride = { _ in .discarded(words: 0) }
+        speak(controller, seconds: 60)
+        controller.dropWindow(from: Date().addingTimeInterval(-20))
+        let done = expectation(description: "off the disk")
+        controller.strike(from: Date().addingTimeInterval(-60)) { done.fulfill() }
+        wait(for: [done], timeout: 10)
+        XCTAssertTrue(controller.waitUntilQuiescentForTesting())
+        XCTAssertEqual(controller.snapshot.phase, .pausedGhostNearby)
+        XCTAssertEqual(controller.listeningNow().microphone, .waiting)
+    }
+
     /// Sealed a moment ago, and waiting because a window may still reach it.
     func testASliceWaitsUntilNoWindowCanReachIt() {
         let controller = makeController()
@@ -479,6 +511,32 @@ final class GhostTests: XCTestCase {
         radio.reach = .ready
         XCTAssertTrue(service.isOn)
         XCTAssertFalse(service.isTurningOn)
+    }
+
+    /// Somebody nearby in Ghost Mode never stops a table: it is told, and goes on. Their beacon is looked for as long
+    /// as one is going on, also with nothing else being recorded.
+    @MainActor
+    func testATableSessionIsToldAndGoesOn() {
+        let controller = makeController(), radio = GhostFakeTransport(), visitor = GhostFakeTransport(), meeting = MeetingController()
+        let service = GhostService(
+            ambient: controller, meeting: meeting, transport: radio, tokenHashes: { [] }, file: tmp.appendingPathComponent("ghost.json"))
+        var told: [Date?] = []
+        service.onTable = { told.append($0) }
+        var quiet = controller.snapshot
+        quiet.isEnabled = false
+        service.recordingChanged(ambient: quiet, isMeetingRecording: false)
+        XCTAssertFalse(radio.isListening)
+        service.recordingChanged(ambient: quiet, isMeetingRecording: false, isAtTable: true)
+        XCTAssertTrue(radio.isListening)
+        let frame = GhostKeyring(tokenHashes: [String(repeating: "ab", count: 32)])
+        visitor.announce { frame.frame(isActive: true).data }
+        for _ in 0..<3 { visitor.serve.map { _ in radio.meet(visitor) } }
+        XCTAssertEqual(told.count, 1)
+        XCTAssertNotNil(told.first ?? nil, "from when on it counts")
+        XCTAssertFalse(meeting.isGhostPaused, "there is no meeting, and nothing is paused")
+        service.recordingChanged(ambient: quiet, isMeetingRecording: false)
+        XCTAssertFalse(radio.isListening)
+        XCTAssertNil(told.last ?? nil)
     }
 
     /// Privacy Mute is read anew at the click, before the microphone has closed, and again however it

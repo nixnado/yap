@@ -29,7 +29,7 @@ public enum YapWidgetKind {
 /// What a widget says in place of something Privacy Lock hides.
 public enum YapWidgetPrivacy {
     /// The title of a locked widget.
-    public static let lockedTitle = "Locked in Yap"
+    public static let lockedTitle = "Locked in alo"
     /// On a day Today's Vibe draws without its cover.
     public static let lockIsOn = "Privacy Lock is on"
     /// In place of one paired computer's name.
@@ -53,6 +53,16 @@ public enum YapWidgetPrivacy {
 /// The `yap://` links a widget opens Yap with.
 public enum YapWidgetLink {
     public static let scheme = "yap"
+    /// The scheme under the present name. A link with it means what the same one with `yap` does.
+    public static let currentNameScheme = "alo"
+
+    /// The link as every reader of links here knows it: `alo://notes` is `yap://notes`.
+    public static func canonical(_ url: URL) -> URL {
+        guard url.scheme?.lowercased() == currentNameScheme, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        else { return url }
+        parts.scheme = scheme
+        return parts.url ?? url
+    }
 
     public static let liveSession = url("live-session")
     public static let dictate = url("dictate")

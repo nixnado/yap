@@ -56,7 +56,7 @@ struct YapNoteCardView: View {
             HStack(spacing: 8) {
                 sides
                 messageText(
-                    model.message ?? (model.side == .notes && model.unlisted > 0 ? "\(model.unlisted) more in Yap" : ""))
+                    model.message ?? (model.side == .notes && model.unlisted > 0 ? "\(model.unlisted) more in alo" : ""))
                 if actions.onJot != nil || actions.onDictate != nil {
                     pill(model.side == .drafts ? "New Draft" : "New Note", "square.and.pencil", id: "new") {
                         feedback.tap()
@@ -71,7 +71,7 @@ struct YapNoteCardView: View {
                 YapDrawerMessage(
                     text: model.side == .drafts
                         ? "No drafts. Say something here first, and paste it when it is right."
-                        : "No notes yet. What you write here is in Yap’s Notes too.",
+                        : "No notes yet. What you write here is in alo’s Notes too.",
                     palette: palette
                 )
             } else {
@@ -235,7 +235,7 @@ struct YapNoteCardView: View {
                         ForEach(card.lines) { line($0) }
                         if isDraft, isListening { spoken }
                         if card.text == nil {
-                            Text("The rest of it is in Yap")
+                            Text("The rest of it is in alo")
                                 .font(.system(size: 12))
                                 .foregroundStyle(palette.keySecondaryLabel)
                                 .padding(10)

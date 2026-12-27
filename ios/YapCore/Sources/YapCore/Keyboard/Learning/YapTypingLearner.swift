@@ -17,6 +17,8 @@ final class YapHeldWords: @unchecked Sendable {
         var touches: [Touch]
         /// What a swipe was read as, if it was swiped.
         var swipedAs: String?
+        /// Autocorrect made it of something else.
+        var isCorrected = false
         /// Swipes taken back just before it, which it is the right reading of.
         var refusedSwipes: [String]
     }
@@ -204,7 +206,8 @@ struct YapTypingLearner {
         else { return }
         hold(
             token.text, after: token.prefix, startsAtFieldStart: startsAtFieldStart,
-            isCapsLockActive: isCapsLockActive, traits: traits, touches: correction == nil ? touches : []
+            isCapsLockActive: isCapsLockActive, traits: traits, touches: correction == nil ? touches : [],
+            isCorrected: correction != nil
         )
     }
 
@@ -322,6 +325,7 @@ struct YapTypingLearner {
             if wasSeen { typedLetters = original.count }
         } else if wasSeen, YapPersonalKeyboardModel.term(original) != nil {
             finished?.word = original
+            finished?.isCorrected = false
         } else {
             finished = nil
         }
@@ -373,7 +377,9 @@ struct YapTypingLearner {
         model.ifCurrent(epoch) {
             model.recordWord(
                 word.word, previous: word.previous, beforePrevious: word.beforePrevious,
-                keepsSpelling: word.keepsSpelling, isSensitiveField: isSensitiveField
+                keepsSpelling: word.keepsSpelling,
+                origin: word.swipedAs != nil ? .swiped : word.isCorrected ? .corrected : .typed,
+                isSensitiveField: isSensitiveField
             )
             for touch in word.touches {
                 model.recordTouch(touch.drift, for: touch.letter, isSensitiveField: isSensitiveField)
@@ -397,7 +403,8 @@ struct YapTypingLearner {
         isCapsLockActive: Bool,
         traits: YapTextFieldTraits,
         touches: [Touch] = [],
-        swipedAs: String? = nil
+        swipedAs: String? = nil,
+        isCorrected: Bool = false
     ) {
         let last = finished
         settle()
@@ -434,6 +441,7 @@ struct YapTypingLearner {
             keepsSpelling: isCapsLockActive || isCapitalGiven,
             touches: touches,
             swipedAs: swipedAs,
+            isCorrected: isCorrected,
             refusedSwipes: refusedSwipes.filter { $0 != swipedAs && Self.couldBeOneSwipe($0, word, on: letterKeys) }
         )
     }

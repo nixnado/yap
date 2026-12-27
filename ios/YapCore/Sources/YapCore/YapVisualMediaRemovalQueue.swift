@@ -625,7 +625,8 @@ public extension YapSharedStore {
         let sent = upload.moment
         let current = loadVisualMomentRecords().first { $0.id == sent.id }
         let isAsItWas = current.map {
-            !$0.isLocked && $0.redaction == sent.redaction && $0.protection?.unfinished == nil && !hold.isHeld($0.id, now: now)
+            !$0.isLocked && $0.redaction == sent.redaction && $0.videoRedaction == sent.videoRedaction
+                && $0.protection?.unfinished == nil && !hold.isHeld($0.id, now: now)
         } ?? true
         func ended() { changeMediaUploads { $0.ended(sent.id, macID: upload.macID) } }
         guard upload.wasCalledBack || !isAsItWas else {

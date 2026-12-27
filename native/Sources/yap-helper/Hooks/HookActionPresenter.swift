@@ -15,7 +15,7 @@ enum HookActionPresenter {
 
     static func postNotification(_ notify: HookResponse.Notify, origin: HookActionOrigin) {
         guard isAppBundle else {
-            Log.info("hook \(origin.hookId): notify skipped (not running from Yap.app)")
+            Log.info("hook \(origin.hookId): notify skipped (not running from alo.app)")
             return
         }
         let center = UNUserNotificationCenter.current()

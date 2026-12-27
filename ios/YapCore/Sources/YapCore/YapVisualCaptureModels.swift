@@ -9,8 +9,8 @@ import ImageIO
 // Visual Moments: a photo of a whiteboard, a slide or a moment, taken in Yap.
 //
 //   Record      `YapVisualMoment`, kept by `YapSharedStore` next to turns and bookmarks
-//   Photo       `visual-moments/<id>.jpg` in the App Group: at most 1600 pixels on the long
-//               edge, JPEG quality 0.80, never over 1 MB, with no location or camera metadata
+//   Photo       `visual-moments/<id>.jpg` in the App Group: at most 2048 pixels on the long
+//               edge, adaptive JPEG quality up to 0.88, never over 1 MB, with no location or camera metadata
 //   Text        read off the photo on this iPhone (Apple Vision, in the `YapVision` target)
 //   Catch-Up    a photo's text and voice caption join Quick Catch-Up (`YapVisualCatchUp`)
 //   Vibes       a photo chosen as the day's cover becomes that day's album art
@@ -102,6 +102,8 @@ public struct YapVisualMoment: Identifiable, Codable, Equatable, Sendable {
     public var page: YapVisualPage?
     /// The blocks painted over the photo. `imageFilename` has them in its pixels already.
     public var redaction: YapRedactionRecipe?
+    /// The covers over what moves in a clip. `video` and `imageFilename` have them in their pixels already.
+    public var videoRedaction: YapVideoRedactionRecipe?
     /// What of this moment is in the vault: all of it when it is locked, the photo from
     /// before the blocks when it is redacted.
     public var protection: YapVisualProtection?
@@ -115,6 +117,15 @@ public struct YapVisualMoment: Identifiable, Codable, Equatable, Sendable {
     public var context: YapSnapContext?
     /// Taken with the iPhone locked, in the locked camera. Off in a record from before it.
     public var capturedWhileLocked: Bool
+    /// Who sent it, by name, when it came in a chat and they let it be kept. `nil` for one's own.
+    public var sharedBy: String?
+    /// The picture as the camera took it, and what was done to it. `nil` for a page, a clip, and whatever is
+    /// from before there were negatives.
+    public var negative: YapPhotoNegative?
+    /// What was taken from opening the camera to closing it has the same one (`YapCameraSessionGroup`).
+    public var cameraSessionID: UUID?
+    /// Where it was taken from, as numbers. Of no locked or covered photo.
+    public var place: YapPhotoPlace?
 
     public init(
         id: UUID = UUID(),
@@ -133,12 +144,17 @@ public struct YapVisualMoment: Identifiable, Codable, Equatable, Sendable {
         video: YapVisualVideo? = nil,
         page: YapVisualPage? = nil,
         redaction: YapRedactionRecipe? = nil,
+        videoRedaction: YapVideoRedactionRecipe? = nil,
         protection: YapVisualProtection? = nil,
         look: YapLookRecipe? = nil,
         subject: YapVisualSubject? = nil,
         glimpse: YapGlimpse? = nil,
         context: YapSnapContext? = nil,
         capturedWhileLocked: Bool = false,
+        sharedBy: String? = nil,
+        negative: YapPhotoNegative? = nil,
+        cameraSessionID: UUID? = nil,
+        place: YapPhotoPlace? = nil,
         calendar: Calendar = .current
     ) {
         self.id = id
@@ -160,19 +176,25 @@ public struct YapVisualMoment: Identifiable, Codable, Equatable, Sendable {
         self.video = video
         self.page = page
         self.redaction = redaction
+        self.videoRedaction = videoRedaction
         self.protection = protection
         self.look = look
         self.subject = subject
         self.glimpse = glimpse
         self.context = context
         self.capturedWhileLocked = capturedWhileLocked
+        self.sharedBy = sharedBy
+        self.negative = negative
+        self.cameraSessionID = cameraSessionID
+        self.place = place
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, capturedAt, kind, imageFilename, dateKey, meetingId, caption, ocrText, useAsDayCover
         case dominantPalette, uploadId, syncedToMacAt, macReceipt, video
-        case page, redaction, protection
-        case look, subject, glimpse, context, capturedWhileLocked
+        case page, redaction, videoRedaction, protection
+        case look, subject, glimpse, context, capturedWhileLocked, sharedBy
+        case negative, cameraSessionID, place
     }
 
     /// A record with a field missing or unreadable keeps the rest.
@@ -205,6 +227,11 @@ public struct YapVisualMoment: Identifiable, Codable, Equatable, Sendable {
         let found = try? c.decodeIfPresent(YapVisualPage.self, forKey: .page)
         page = found.flatMap { Self.isValidImageFilename($0.otherFilename) ? $0 : nil }
         redaction = try? c.decodeIfPresent(YapRedactionRecipe.self, forKey: .redaction)
+        if c.contains(.videoRedaction) {
+            // Covers that cannot be read are covers: the clip from before them is not simply there.
+            videoRedaction = (try? c.decodeIfPresent(YapVideoRedactionRecipe.self, forKey: .videoRedaction))
+                ?? YapVideoRedactionRecipe()
+        }
         if c.contains(.protection) {
             // A lock that cannot be read is a lock: nothing of the moment is shown.
             protection = (try? c.decodeIfPresent(YapVisualProtection.self, forKey: .protection))
@@ -217,6 +244,11 @@ public struct YapVisualMoment: Identifiable, Codable, Equatable, Sendable {
         glimpse = motion.flatMap { YapGlimpse.isValidFilename($0.filename) ? $0 : nil }
         context = try? c.decodeIfPresent(YapSnapContext.self, forKey: .context)
         capturedWhileLocked = c.yapBool(.capturedWhileLocked) ?? false
+        sharedBy = c.yapString(.sharedBy)
+        let kept = try? c.decodeIfPresent(YapPhotoNegative.self, forKey: .negative)
+        negative = kept.flatMap { YapPhotoNegative.isValidFilename($0.filename) ? $0 : nil }
+        cameraSessionID = try? c.decodeIfPresent(UUID.self, forKey: .cameraSessionID)
+        place = try? c.decodeIfPresent(YapPhotoPlace.self, forKey: .place)
     }
 
     /// The two times are written as `YapMediaTimestamp` writes them, with their milliseconds,
@@ -241,6 +273,7 @@ public struct YapVisualMoment: Identifiable, Codable, Equatable, Sendable {
         try c.encodeIfPresent(video, forKey: .video)
         try c.encodeIfPresent(page, forKey: .page)
         try c.encodeIfPresent(redaction, forKey: .redaction)
+        try c.encodeIfPresent(videoRedaction, forKey: .videoRedaction)
         try c.encodeIfPresent(protection, forKey: .protection)
         try c.encodeIfPresent(look, forKey: .look)
         try c.encodeIfPresent(subject, forKey: .subject)
@@ -248,6 +281,10 @@ public struct YapVisualMoment: Identifiable, Codable, Equatable, Sendable {
         try c.encodeIfPresent(context, forKey: .context)
         // Only of one that was: every other record stays as it is.
         if capturedWhileLocked { try c.encode(true, forKey: .capturedWhileLocked) }
+        try c.encodeIfPresent(sharedBy, forKey: .sharedBy)
+        try c.encodeIfPresent(negative, forKey: .negative)
+        try c.encodeIfPresent(cameraSessionID, forKey: .cameraSessionID)
+        try c.encodeIfPresent(place, forKey: .place)
     }
 
     /// A video clip, not a photo.
@@ -261,9 +298,9 @@ public struct YapVisualMoment: Identifiable, Codable, Equatable, Sendable {
         protection?.isLocked ?? false
     }
 
-    /// Blocks were painted over it.
+    /// Blocks were painted over it, or covers over what moves in it.
     public var isRedacted: Bool {
-        redaction?.isEmpty == false
+        redaction?.isEmpty == false || videoRedaction != nil
     }
 
     /// Whether this moment goes to the paired Mac. A photo does, unless it is locked. A clip
@@ -301,6 +338,7 @@ public struct YapVisualMoment: Identifiable, Codable, Equatable, Sendable {
         if let video { all.append(video.filename) }
         if let page { all.append(page.otherFilename) }
         if let glimpse { all.append(glimpse.filename) }
+        if let negative { all.append(negative.filename) }
         all += protection?.filenames ?? []
         return all
     }
@@ -389,6 +427,15 @@ public struct YapVisualMoment: Identifiable, Codable, Equatable, Sendable {
         moments.filter { !$0.becomesCoverOnMac } + moments.filter(\.becomesCoverOnMac)
     }
 
+    /// The same photo with nothing left to develop it from.
+    var withoutNegative: YapVisualMoment {
+        var moment = self
+        moment.negative = nil
+        moment.protection?.negative = nil
+        moment.protection?.originalNegative = nil
+        return moment
+    }
+
     public var isSyncedToMac: Bool {
         syncedToMacAt != nil
     }
@@ -419,6 +466,9 @@ public struct YapVisualVideo: Codable, Equatable, Sendable {
     /// microphone has none: the camera leaves the microphone to them.
     public var hasAudio: Bool
     public var byteCount: Int
+    /// Its file has sound that is not to be heard, and is not to be opened before it has been written without
+    /// (`YapSharedStore.silenceClips`).
+    public var awaitsSilence: Bool
 
     public init(
         filename: String,
@@ -426,7 +476,8 @@ public struct YapVisualVideo: Codable, Equatable, Sendable {
         pixelWidth: Int = 0,
         pixelHeight: Int = 0,
         hasAudio: Bool = false,
-        byteCount: Int = 0
+        byteCount: Int = 0,
+        awaitsSilence: Bool = false
     ) {
         self.filename = filename
         self.durationSeconds = durationSeconds.isFinite ? max(0, durationSeconds) : 0
@@ -434,10 +485,11 @@ public struct YapVisualVideo: Codable, Equatable, Sendable {
         self.pixelHeight = max(0, pixelHeight)
         self.hasAudio = hasAudio
         self.byteCount = max(0, byteCount)
+        self.awaitsSilence = awaitsSilence
     }
 
     private enum CodingKeys: String, CodingKey {
-        case filename, durationSeconds, pixelWidth, pixelHeight, hasAudio, byteCount
+        case filename, durationSeconds, pixelWidth, pixelHeight, hasAudio, byteCount, awaitsSilence
     }
 
     /// A record with a field missing or unreadable keeps the rest.
@@ -449,8 +501,21 @@ public struct YapVisualVideo: Codable, Equatable, Sendable {
             pixelWidth: (try? c.decodeIfPresent(Int.self, forKey: .pixelWidth)) ?? 0,
             pixelHeight: (try? c.decodeIfPresent(Int.self, forKey: .pixelHeight)) ?? 0,
             hasAudio: (try? c.decodeIfPresent(Bool.self, forKey: .hasAudio)) ?? false,
-            byteCount: (try? c.decodeIfPresent(Int.self, forKey: .byteCount)) ?? 0
+            byteCount: (try? c.decodeIfPresent(Int.self, forKey: .byteCount)) ?? 0,
+            awaitsSilence: c.contains(.awaitsSilence) && (try? c.decodeIfPresent(Bool.self, forKey: .awaitsSilence)) != false
         )
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(filename, forKey: .filename)
+        try c.encode(durationSeconds, forKey: .durationSeconds)
+        try c.encode(pixelWidth, forKey: .pixelWidth)
+        try c.encode(pixelHeight, forKey: .pixelHeight)
+        try c.encode(hasAudio, forKey: .hasAudio)
+        try c.encode(byteCount, forKey: .byteCount)
+        // Every other record stays as it is.
+        if awaitsSilence { try c.encode(true, forKey: .awaitsSilence) }
     }
 
     public static func filename(for id: UUID) -> String {
@@ -915,6 +980,7 @@ public extension YapSharedStore {
     func stageVisualMoment(
         _ moment: YapVisualMoment, inTemporary temporary: URL = FileManager.default.temporaryDirectory
     ) -> YapStagedMoment? {
+        guard moment.video?.awaitsSilence != true else { return nil }
         let name = moment.video?.filename ?? moment.imageFilename
         guard moment.isVideo ? YapVisualVideo.isValidFilename(name) : YapVisualMoment.isValidImageFilename(name) else {
             return nil
@@ -971,20 +1037,28 @@ public extension YapSharedStore {
     /// neither is kept.
     ///
     /// - Parameter otherJPEG: the other picture of its page (`YapVisualPage.otherFilename`).
+    /// - Parameter negativeJPEG: the picture as the camera took it (`YapPhotoNegative`).
     @discardableResult
-    func addVisualMoment(_ moment: YapVisualMoment, jpegData: Data, otherJPEG: Data? = nil) -> Bool {
+    func addVisualMoment(_ moment: YapVisualMoment, jpegData: Data, otherJPEG: Data? = nil, negativeJPEG: Data? = nil) -> Bool {
         guard !jpegData.isEmpty, YapVisualMoment.isValidImageFilename(moment.imageFilename) else { return false }
         var moment = moment
         if otherJPEG?.isEmpty ?? true { moment.page = nil }
+        if negativeJPEG?.isEmpty ?? true { moment.negative = nil }
         do {
             let saved: Void? = try withSubfolder(Self.visualMomentsDirectoryName, creating: true) {
                 try $0.save(jpegData, as: moment.imageFilename, replacingLinks: true)
                 if let otherJPEG, let page = moment.page, YapVisualMoment.isValidImageFilename(page.otherFilename) {
                     try $0.save(otherJPEG, as: page.otherFilename, replacingLinks: true)
                 }
+                if let negativeJPEG, let negative = moment.negative, YapPhotoNegative.isValidFilename(negative.filename) {
+                    try $0.save(negativeJPEG, as: negative.filename, replacingLinks: true)
+                }
             }
             guard saved != nil else { return false }
         } catch {
+            // Whichever of them was written, and only what no record names.
+            let named = Set(loadVisualMomentRecords().flatMap(\.filenames))
+            removeVisualMomentFiles(moment.filenames.filter { !named.contains($0) })
             return false
         }
         // Records that cannot be made out are written over here. Their photos are lost and were
@@ -1032,6 +1106,7 @@ public extension YapSharedStore {
             moment.ocrText = nil
             moment.subject = nil
             moment.context = nil
+            moment.place = nil
             moment.useAsDayCover = false
         }
         guard moment != before else { return moment }
@@ -1175,6 +1250,7 @@ public extension YapSharedStore {
         rememberPhotoCoverVersions(of: removed)
         guard saveVisualMomentRecords(moments) else { return false }
         removed.forEach(removeVisualMomentImage)
+        settleCameraSessions(keys: nil)
         return true
     }
 
@@ -1201,6 +1277,7 @@ public extension YapSharedStore {
         rememberPhotoCoverVersions(of: removed)
         guard saveVisualMomentRecords([]) else { return false }
         removeSubfolder(Self.visualMomentsDirectoryName)
+        clearCameraSessions()
         takeBackPhotosThatAreGone()
         return true
     }
@@ -1317,7 +1394,8 @@ public extension YapSharedStore {
         maxCount: Int = YapSharedStore.visualMomentLimit,
         maxBytes: Int = YapSharedStore.visualMomentByteLimit,
         maxVideoCount: Int = YapSharedStore.visualVideoLimit,
-        maxVideoBytes: Int = YapSharedStore.visualVideoByteLimit
+        maxVideoBytes: Int = YapSharedStore.visualVideoByteLimit,
+        maxNegativeBytes: Int = YapSharedStore.visualNegativeByteLimit
     ) -> [UUID] {
         let moments = loadVisualMomentRecords()
         let files = visualMomentFiles()
@@ -1335,19 +1413,34 @@ public extension YapSharedStore {
         var bytes = 0
         var clips = 0
         var clipBytes = 0
+        var negativeBytes = 0
+        var withoutNegative = Set<UUID>()
         for moment in ranked {
             // A photo, or a clip's poster, counts against the room photos have. The clip
             // itself has room of its own: one clip is larger than every photo together.
-            let clipFiles = Set([moment.video?.filename, moment.protection?.clip].compactMap { $0 })
-            let size = moment.filenames.filter { !clipFiles.contains($0) }.reduce(0) { $0 + (sizes[$1] ?? 0) }
+            let original = moment.protection?.originalClip
+            let clipFiles = Set([moment.video?.filename, moment.protection?.clip, original].compactMap { $0 })
+            // And so do the negatives, of which each is larger than its photo.
+            let negatives = Set([moment.negative?.filename, moment.protection?.negative, moment.protection?.originalNegative].compactMap { $0 })
+            let size = moment.filenames.filter { !clipFiles.contains($0) && !negatives.contains($0) }.reduce(0) { $0 + (sizes[$1] ?? 0) }
             var fits = survivors.count < max(0, maxCount) && bytes + size <= max(0, maxBytes)
-            let clipSize = moment.video.map { video in clipFiles.compactMap { sizes[$0] }.max() ?? video.byteCount } ?? 0
+            // One that was covered is there twice: as it is shown, and in the vault as it was filmed.
+            let clipSize = moment.video.map { video in
+                (clipFiles.filter { $0 != original }.compactMap { sizes[$0] }.max() ?? video.byteCount)
+                    + (original.flatMap { sizes[$0] } ?? 0)
+            } ?? 0
             if moment.isVideo {
                 fits = fits && clips < max(0, maxVideoCount) && clipBytes + clipSize <= max(0, maxVideoBytes)
             }
             if moment.id == kept || fits || moment.protection?.unfinished != nil {
                 survivors.insert(moment.id)
                 bytes += size
+                let negativeSize = negatives.reduce(0) { $0 + (sizes[$1] ?? 0) }
+                if negativeSize > 0, moment.id != kept, negativeBytes + negativeSize > max(0, maxNegativeBytes) {
+                    withoutNegative.insert(moment.id)
+                } else {
+                    negativeBytes += negativeSize
+                }
                 if moment.isVideo {
                     clips += 1
                     clipBytes += clipSize
@@ -1361,10 +1454,15 @@ public extension YapSharedStore {
             guard (try? leaveMediaUploadsOnMac(Set(removed.map(\.id)))) != nil else { return [] }
             rememberPrivateCovers(of: removed)
             rememberPhotoCoverVersions(of: removed)
-            guard saveVisualMomentRecords(moments.filter { survivors.contains($0.id) }) else { return [] }
         }
-        let named = Set(moments.filter { survivors.contains($0.id) }.flatMap(\.filenames))
+        // The photo stays as it was developed. It can only no longer be developed another way.
+        let left = moments.filter { survivors.contains($0.id) }.map { withoutNegative.contains($0.id) ? $0.withoutNegative : $0 }
+        if left != moments {
+            guard saveVisualMomentRecords(left) else { return [] }
+        }
+        let named = Set(left.flatMap(\.filenames))
         removeVisualMomentFiles(files.map(\.name).filter { !named.contains($0) })
+        if !removed.isEmpty { settleCameraSessions(keys: nil) }
         return removed.map(\.id)
     }
 
@@ -1372,7 +1470,7 @@ public extension YapSharedStore {
     private func removeVisualMomentImage(_ moment: YapVisualMoment) {
         removeVisualMomentFiles(moment.filenames.filter {
             YapVisualMoment.isValidImageFilename($0) || YapVisualVideo.isValidFilename($0)
-                || YapVisualProtection.isValidFilename($0) || YapGlimpse.isValidFilename($0)
+                || YapVisualProtection.isValidFilename($0) || YapGlimpse.isValidFilename($0) || YapPhotoNegative.isValidFilename($0)
         })
     }
 
@@ -1603,10 +1701,10 @@ public extension YapLocalVibesBuilder {
 /// Turns what the camera took into the photo Yap keeps, and reads its colors.
 public enum YapVisualImageProcessor {
     /// The long edge of a stored photo, in pixels.
-    public static let maxLongEdge = 1_600
-    public static let jpegQuality = 0.80
-    /// No stored photo is larger. Its Base64 then fits the Mac's 2 MB request limit with
-    /// room for the text.
+    public static let maxLongEdge = 2_048
+    public static let jpegQuality = 0.88
+    /// Includes the color profile. Leave room for Base64, captions and OCR in the phone's
+    /// 2 MiB request body (YapMediaUploadRequest.maxBodyBytes).
     public static let maxBytes = 1_000_000
 
     public struct Prepared: Equatable, Sendable {
@@ -1615,47 +1713,33 @@ public enum YapVisualImageProcessor {
         public var pixelHeight: Int
     }
 
-    private static let fallbackEdges = [1_600, 1_280, 1_024, 800]
-    private static let fallbackQualities = [0.80, 0.70, 0.60, 0.50, 0.40]
-
-    /// From the camera's own file (HEIC or JPEG): turned upright, scaled down to
-    /// `maxLongEdge`, and encoded again as JPEG at `jpegQuality`. Encoding from pixels
-    /// leaves the location and camera metadata behind. A photo that is still over
-    /// `maxBytes` is compressed harder, then made smaller, until it fits.
+    /// Decode upright once, bounding the intermediate even for 48 MP files. Give the final
+    /// high-quality resample up to two source pixels per axis for fine lettering and foliage.
+    /// Always encode from pixels so location, camera metadata and embedded previews stay out.
     public static func prepare(imageData: Data) -> Prepared? {
-        guard !imageData.isEmpty,
-              let source = CGImageSourceCreateWithData(
-                  imageData as CFData, [kCGImageSourceShouldCache: false] as CFDictionary
-              ),
-              CGImageSourceGetCount(source) > 0 else { return nil }
-        return fit { edge in
-            let options: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceShouldCacheImmediately: true,
-                kCGImageSourceThumbnailMaxPixelSize: edge,
-            ]
-            return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-        }
+        guard let image = decode(imageData, maxPixel: 2 * maxLongEdge) else { return nil }
+        return prepare(cgImage: image)
     }
 
-    /// As above, for an image that is already decoded and upright.
+    /// The same downsampling for a film print, a flattened page or an ordinary camera photo.
+    /// Reduce dimensions before resorting to heavy JPEG compression. Always resize the source,
+    /// never a previous JPEG, and never retry the same dimensions for a small input.
     public static func prepare(cgImage: CGImage) -> Prepared? {
-        fit { edge in scaled(cgImage, longEdge: edge) }
-    }
-
-    private static func fit(_ image: (Int) -> CGImage?) -> Prepared? {
-        for edge in fallbackEdges {
-            guard let scaled = image(edge) else { return nil }
-            for quality in fallbackQualities {
-                guard let data = jpegData(scaled, quality: quality) else { continue }
+        let longest = max(cgImage.width, cgImage.height)
+        var edge = min(maxLongEdge, longest)
+        while edge > 0 {
+            guard let image = scaled(cgImage, longEdge: edge) else { return nil }
+            for quality in [jpegQuality, 0.82, 0.74] {
+                guard let data = jpegData(image, quality: quality) else { continue }
                 if data.count <= maxBytes {
-                    return Prepared(jpegData: data, pixelWidth: scaled.width, pixelHeight: scaled.height)
+                    return Prepared(jpegData: data, pixelWidth: image.width, pixelHeight: image.height)
                 }
+                // The lowest quality here saves less than half: only fewer pixels can help.
+                if data.count > 2 * maxBytes { break }
             }
+            guard edge > 800 else { break }
+            edge = max(800, edge * 4 / 5)
         }
-        // Nothing fit. Not something a photo does at 800 pixels; refuse it instead of
-        // storing more than the limit.
         return nil
     }
 
@@ -1684,19 +1768,34 @@ public enum YapVisualImageProcessor {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
+    /// At most `longEdge`, in colors an 8-bit JPEG can carry: the image's own, or Display P3 for one
+    /// that goes beyond them (HDR, or a print drawn in extended range).
     private static func scaled(_ image: CGImage, longEdge: Int) -> CGImage? {
         let long = max(image.width, image.height)
-        guard long > longEdge, long > 0 else { return image }
-        let scale = Double(longEdge) / Double(long)
+        let isRGB = image.colorSpace?.model == .rgb
+        let isExtended = image.colorSpace.map { CGColorSpaceUsesExtendedRange($0) || CGColorSpaceUsesITUR_2100TF($0) } ?? false
+        guard long > 0, long > longEdge || isExtended else { return image }
+        let scale = min(1, Double(longEdge) / Double(long))
         let width = max(1, Int((Double(image.width) * scale).rounded()))
         let height = max(1, Int((Double(image.height) * scale).rounded()))
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(
-                  data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                  space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-              ) else { return nil }
+        let space: CGColorSpace
+        if isRGB, !isExtended, let own = image.colorSpace {
+            space = own
+        } else {
+            guard let named = CGColorSpace(name: isRGB ? CGColorSpace.displayP3 : CGColorSpace.sRGB) else { return nil }
+            space = named
+        }
+        guard let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ) else { return nil }
+        let frame = CGRect(x: 0, y: 0, width: width, height: height)
+        // A JPEG has no clear pixels. White, as ImageIO has it: black would swallow the ink of a
+        // drawing that was brought in.
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(frame)
         context.interpolationQuality = .high
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        context.draw(image, in: frame)
         return context.makeImage()
     }
 

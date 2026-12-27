@@ -18,6 +18,8 @@ actor MLXEngine: ChatEngine {
     private var trimTask: Task<Void, Never>?
     private let scheduler = GPUScheduler()
     private let cacheState = PrefixCacheState()
+    /// Built by the first image or clip, dropped by the idle trim. Used only under a GPU lease.
+    private var multimodal: MultimodalModel?
 
     /// Whether this model is a Mixture-of-Experts architecture where large verify batches activate
     /// many more experts per layer than dense models.
@@ -42,7 +44,9 @@ actor MLXEngine: ChatEngine {
     }
 
     /// Releases unreferenced Metal allocator buffers after a short quiet period without evicting
-    /// model weights or warm KV prefixes. Acquires the GPU scheduler so it never races a forward pass.
+    /// the language model's weights or warm KV prefixes. Also drops the image and audio encoders, so
+    /// dictation goes back to its text-only footprint. Acquires the GPU scheduler so it never races a
+    /// forward pass.
     private func scheduleIdleTrim(delaySeconds: UInt64 = 15) {
         trimTask?.cancel()
         trimTask = Task { [weak self] in
@@ -56,6 +60,7 @@ actor MLXEngine: ChatEngine {
         guard container != nil else { return }
         if let lease = try? await scheduler.acquire(priority: .speculative) {
             if !lease.cancelFlag.isCancelled, container != nil {
+                multimodal = nil
                 Memory.clearCache()
             }
             await scheduler.release(lease)
@@ -101,11 +106,13 @@ actor MLXEngine: ChatEngine {
         // Wait for any running generation so its arrays are not freed underneath it.
         if let lease = try? await scheduler.acquire(priority: .final) {
             cacheState.clear()
+            multimodal = nil
             container = nil
             Memory.clearCache()
             await scheduler.release(lease)
         } else {
             cacheState.clear()
+            multimodal = nil
             container = nil
             Memory.clearCache()
         }
@@ -118,18 +125,24 @@ actor MLXEngine: ChatEngine {
         let container = try await loadedContainer()
         let lease = try await scheduler.acquire(priority: .speculative)
         let cacheState = self.cacheState
-        let cachedCount: Int = await container.perform { (context: ModelContext) in
-            let tokenized = Self.tokenizeRequest(request, context: context, cacheState: cacheState)
-            let cut = tokenized.staticPrefixEnd > 0 ? tokenized.staticPrefixEnd : tokenized.tokens.count
-            guard cut >= 16 else { return 0 }
-            let prefixTokens = Array(tokenized.tokens[0..<cut])
-            if cacheState.hasExactPrefix(prefixTokens) {
+        let cachedCount: Int
+        do {
+            cachedCount = try await container.perform { (context: ModelContext) in
+                let tokenized = Self.tokenizeRequest(request, context: context, cacheState: cacheState)
+                let cut = tokenized.staticPrefixEnd > 0 ? tokenized.staticPrefixEnd : tokenized.tokens.count
+                guard cut >= 16 else { return 0 }
+                let prefixTokens = Array(tokenized.tokens[0..<cut])
+                if cacheState.hasExactPrefix(prefixTokens) {
+                    return prefixTokens.count
+                }
+                let cache = try context.model.newCache(parameters: nil)
+                Self.prefillChunks(prefixTokens, model: context.model, cache: cache)
+                cacheState.storeKVPrefix(tokens: prefixTokens, caches: cache)
                 return prefixTokens.count
             }
-            let cache = context.model.newCache(parameters: nil)
-            Self.prefillChunks(prefixTokens, model: context.model, cache: cache)
-            cacheState.storeKVPrefix(tokens: prefixTokens, caches: cache)
-            return prefixTokens.count
+        } catch {
+            await scheduler.release(lease)
+            throw error
         }
         // Release temporary prefill activation buffers right away while keeping the warm KV cache.
         Memory.clearCache()
@@ -140,6 +153,7 @@ actor MLXEngine: ChatEngine {
     func generate(_ request: ChatCompletionRequest) async throws -> AsyncThrowingStream<String, Error> {
         cancelIdleTrim()
         let container = try await loadedContainer()
+        if request.hasMedia { return try await generateMultimodal(request, container: container) }
         let lease = try await scheduler.acquire(
             priority: request.priority, group: request.requestGroup, seq: request.requestSeq)
         let scheduler = self.scheduler
@@ -190,7 +204,7 @@ actor MLXEngine: ChatEngine {
                 topP: Float(request.topP))
             stream = try await container.perform { (context: ModelContext) in
                 let tokenized = Self.tokenizeRequest(request, context: context, cacheState: cacheState)
-                let (workingCache, remainingTokens, _) = Self.prepareCache(
+                let (workingCache, remainingTokens, _) = try Self.prepareCache(
                     tokens: tokenized.tokens,
                     staticPrefixEnd: tokenized.staticPrefixEnd,
                     model: context.model,
@@ -234,6 +248,74 @@ actor MLXEngine: ChatEngine {
         }
     }
 
+    // MARK: - Images and audio
+
+    /// One request with images or clips. No prefix cache and no prompt lookup: the prompt is mostly soft
+    /// tokens that no later request shares.
+    ///
+    /// The answer has its own KV cache, so it can hand the GPU to a dictation between two tokens and go
+    /// on afterwards. Encoding and prefill cannot be interrupted: under a second for one image or clip,
+    /// about five for 4 images with 2 long clips.
+    private func generateMultimodal(
+        _ request: ChatCompletionRequest, container: ModelContainer
+    ) async throws -> AsyncThrowingStream<String, Error> {
+        let started = CFAbsoluteTimeGetCurrent()
+        let lease = try await scheduler.acquire(priority: request.priority)
+        let run: MultimodalRun
+        do {
+            let model = try await multimodalModel(container)
+            run = try await MultimodalRun(request, model: model)
+            if lease.cancelFlag.isCancelled || Task.isCancelled { throw CancellationError() }
+        } catch {
+            await scheduler.release(lease)
+            scheduleIdleTrim()
+            throw error
+        }
+        let scheduler = self.scheduler
+        return AsyncThrowingStream { continuation in
+            // Detached: this loop blocks its thread, which must not be the engine's.
+            let task = Task.detached { [weak self] in
+                var lease = lease
+                var failure: Error?
+                do {
+                    while let text = run.next() {
+                        if !text.isEmpty { continuation.yield(text) }
+                        try Task.checkCancellation()
+                        if scheduler.shouldYield(at: request.priority) {
+                            await scheduler.release(lease)
+                            lease = try await scheduler.acquire(priority: request.priority)
+                        }
+                    }
+                    let tail = run.finish()
+                    if !tail.isEmpty { continuation.yield(tail) }
+                } catch {
+                    failure = error
+                }
+                if ProcessInfo.processInfo.environment["YAP_MLX_TRACE"] == "1" {
+                    let line = String(
+                        format: "yap-mlx-trace: media total=%.0fms prompt=%d out=%d first=%.0fms\n",
+                        (CFAbsoluteTimeGetCurrent() - started) * 1000, run.promptTokens, run.outputTokens,
+                        (run.ready - started) * 1000)
+                    FileHandle.standardError.write(Data(line.utf8))
+                }
+                await scheduler.release(lease)
+                await self?.scheduleIdleTrim()
+                continuation.finish(throwing: failure)
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    private func multimodalModel(_ container: ModelContainer) async throws -> MultimodalModel {
+        if let multimodal { return multimodal }
+        let directory = ModelCacheLayout.directory(for: modelID, in: cacheDir)
+        let model = try await container.perform { (context: ModelContext) in
+            try await MultimodalModel(text: context, directory: directory)
+        }
+        multimodal = model
+        return model
+    }
+
     // MARK: - Greedy Prompt-Lookup Speculative Decoding
 
     private static func runGreedy(
@@ -251,7 +333,7 @@ actor MLXEngine: ChatEngine {
         guard !tokenized.tokens.isEmpty else { return "" }
         let tTok = CFAbsoluteTimeGetCurrent()
 
-        let (initialCache, remainingTokens, prefixHitLen) = prepareCache(
+        let (initialCache, remainingTokens, prefixHitLen) = try prepareCache(
             tokens: tokenized.tokens,
             staticPrefixEnd: tokenized.staticPrefixEnd,
             model: context.model,
@@ -524,7 +606,7 @@ actor MLXEngine: ChatEngine {
         staticPrefixEnd: Int,
         model: any LanguageModel,
         cacheState: PrefixCacheState
-    ) -> (cache: [KVCache], remainingTokens: [Int], prefixHitLen: Int) {
+    ) throws -> (cache: [KVCache], remainingTokens: [Int], prefixHitLen: Int) {
         // 1) Look for the longest cached KV prefix that strictly precedes `tokens`.
         if let match = cacheState.matchLongestPrefix(for: tokens) {
             return (match.caches.map { $0.copy() }, Array(tokens[match.prefixLength...]), match.prefixLength)
@@ -532,7 +614,7 @@ actor MLXEngine: ChatEngine {
 
         // 2) Cache miss: prefill and checkpoint the static prefix (e.g. system + 7-shot header)
         //    so every subsequent call with this prompt skips prefilling those ~340 tokens.
-        let cache = model.newCache(parameters: nil)
+        let cache = try model.newCache(parameters: nil)
         if staticPrefixEnd >= 16 && staticPrefixEnd < tokens.count {
             let prefixTokens = Array(tokens[0..<staticPrefixEnd])
             prefillChunks(prefixTokens, model: model, cache: cache)
@@ -563,7 +645,7 @@ actor MLXEngine: ChatEngine {
         return PromptLookupDrafter.Candidate(tokens: tokens, normalizedPieces: pieces)
     }
 
-    private static func buildStopTokenIds(context: ModelContext) -> Set<Int> {
+    static func buildStopTokenIds(context: ModelContext) -> Set<Int> {
         var stopTokenIds = context.configuration.eosTokenIds
         if let tokenizerEOS = context.tokenizer.eosTokenId {
             stopTokenIds.insert(tokenizerEOS)

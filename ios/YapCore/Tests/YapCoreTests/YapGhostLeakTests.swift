@@ -40,14 +40,14 @@ final class YapGhostLeakTests: XCTestCase {
         return ""
     }
 
-    /// Bluetooth is the app's alone, and in one file of it.
+    /// Bluetooth is the app's alone: one file for Ghost Mode, and one for the user's watch.
     func testNoExtensionAndNothingTheyShareKnowsOfBluetooth() throws {
         let folders = [
             "ios/YapKeyboard", "ios/YapLiveActivity", "ios/YapShareExtension", "ios/YapLockedCameraCapture", "ios/Shared",
             "ios/YapCore/Sources",
         ]
         let elsewhere = try (swiftFiles(in: "ios/Yap") + swiftFiles(in: "native/Sources"))
-            .filter { !["YapGhostBluetooth.swift", "GhostBluetooth.swift"].contains(($0 as NSString).lastPathComponent) }
+            .filter { !["YapGhostBluetooth.swift", "GhostBluetooth.swift", "AloWatchBluetooth.swift"].contains(($0 as NSString).lastPathComponent) }
         for file in try folders.flatMap({ folder in
             let files = try swiftFiles(in: folder)
             XCTAssertFalse(files.isEmpty, folder)
@@ -92,7 +92,7 @@ final class YapGhostLeakTests: XCTestCase {
             let info = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
             XCTAssertEqual(
                 info["NSBluetoothAlwaysUsageDescription"] as? String,
-                "Ghost Mode asks people nearby who use Yap not to record you, and lets this \(device) notice when they ask the same. Yap uses Bluetooth for that and nothing else. It never sends your name or anything that says who you are.")
+                "Ghost Mode asks people nearby who use alo not to record you, and lets this \(device) notice when they ask the same. alo also uses it to connect to your Pebble, if you pair one. It never sends your name or anything that says who you are.")
         }
     }
 
@@ -211,7 +211,11 @@ final class YapGhostLeakTests: XCTestCase {
         XCTAssertFalse(steps[2].contains("await "), "nobody turns up in between")
         // Those three are called from nowhere else that Ambient Listening has.
         XCTAssertEqual(speech.components(separatedBy: "Self.measureVoice(").count, 2)
-        XCTAssertEqual(speech.components(separatedBy: "await transcribeOnPairedMac(").count, 2)
+        XCTAssertEqual(speech.components(separatedBy: "await transcribeOnPairedMac(").count, 3, "and from a table, which waits as well")
+        let table = try body("    func readAtTable(_ samples: [Float], preferred: YapSpeechEngine) async -> String? {", in: speech)
+        XCTAssertLessThan(
+            try XCTUnwrap(table.range(of: "await ambientWindow.settled()")).lowerBound,
+            try XCTUnwrap(table.range(of: "await transcribeOnPairedMac(")).lowerBound)
 
         let model = try text("ios/Yap/Services/YapDictationBridge.swift")
         let end = try body("    private func endAmbientListening() {", in: model)

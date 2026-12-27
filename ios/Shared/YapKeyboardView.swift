@@ -324,6 +324,8 @@ public struct YapKeyboardActions {
     public var onLayoutChange: ((_ isQwerty: Bool, _ drawerOpen: Bool) -> Void)?
     /// The lip-reading tile in the drawers: the host opens it in Yap. `nil` hides the tile.
     public var onLipRead: (() -> Void)?
+    /// Opens Yap's iOS Stickers importer so the user can bring in stickers saved in Apple's iOS keyboard.
+    public var onImportStickers: (() -> Void)?
     /// The microphone on the note card: speaks into that note, or finishes it. `nil` hides it.
     public var onDictateNote: ((UUID) -> Void)?
     /// What the bar does with Scratchpad drafts, and with a dictation that was cancelled. `nil` where
@@ -350,11 +352,13 @@ public struct YapKeyboardActions {
         onNextKeyboard: (() -> Void)? = nil,
         onLayoutChange: ((_ isQwerty: Bool, _ drawerOpen: Bool) -> Void)? = nil,
         onLipRead: (() -> Void)? = nil,
+        onImportStickers: (() -> Void)? = nil,
         onDictateNote: ((UUID) -> Void)? = nil,
         drafts: YapKeyboardDraftActions? = nil
     ) {
         self.drafts = drafts
         self.onDictateNote = onDictateNote
+        self.onImportStickers = onImportStickers
         self.onVoiceTap = onVoiceTap
         self.onVoiceHoldBegan = onVoiceHoldBegan
         self.onVoiceHoldEnded = onVoiceHoldEnded
@@ -493,6 +497,7 @@ struct YapRepeatingKey<Label: View>: View {
     let palette: YapKeyboardPalette
     var isFunction: Bool = true
     var tone: YapKeycapTone? = nil
+    var drawsKeycap: Bool = true
     var insets: EdgeInsets
     let action: () -> Void
     var acceleratedAction: (() -> Void)? = nil
@@ -505,9 +510,21 @@ struct YapRepeatingKey<Label: View>: View {
 
     var body: some View {
         label()
-            .foregroundStyle(tone?.label ?? (isFunction ? palette.functionKeyLabel : palette.keyLabel))
+            .foregroundStyle(
+                drawsKeycap
+                    ? (tone?.label ?? (isFunction ? palette.functionKeyLabel : palette.keyLabel))
+                    : (isDown ? palette.label : palette.secondaryLabel)
+            )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(YapKeycapShape(palette: palette, isFunction: isFunction, isPressed: isDown, tone: tone))
+            .background {
+                if drawsKeycap {
+                    YapKeycapShape(palette: palette, isFunction: isFunction, isPressed: isDown, tone: tone)
+                } else if isDown {
+                    Circle()
+                        .fill(palette.activeCandidateFill)
+                        .frame(width: 30, height: 30)
+                }
+            }
             .padding(insets)
             .contentShape(Rectangle())
             .gesture(
@@ -733,6 +750,9 @@ public struct YapKeyboardView: View {
     @State private var isBoundForDraft = false
     @State private var holdTask: Task<Void, Never>?
     @GestureState private var isVoiceDown = false
+    /// A word on the bar is held, and has been forgotten for it.
+    @GestureState private var isHoldingWord = false
+    @State private var hasForgotten = false
 
     private let recapEngine: YapQuickRecapEngine
 
@@ -798,12 +818,13 @@ public struct YapKeyboardView: View {
     /// A theme held to Light or Dark in Settings overrules both, and a theme whose tray is
     /// dark in its Light (Analog Orange's black chassis) has its bar drawn for a dark one.
     private var resolvedScheme: ColorScheme {
-        if isSafelit { return .dark }
+        if isSafelit || typing.isPrivateMode { return .dark }
         return themeVariant.trayIsDark ? .dark : .light
     }
 
     /// The theme chosen in Settings → Keyboard → Theme, in the Light or Dark it is in now.
     private var themeVariant: YapKeyboardThemeVariant {
+        if typing.isPrivateMode { return YapKeyboardTheme.privateMode }
         let variant = typing.settings.themeVariant(field: typing.field.appearance, fallbackIsDark: colorScheme == .dark)
         let craft = customization.craft
         // The theme is what it says for as long as the Studio has no colorway of its own.
@@ -811,7 +832,7 @@ public struct YapKeyboardView: View {
     }
 
     private var customization: YapKeyboardCustomization { typing.settings.customization }
-    private var isSafelit: Bool { studio.profile?.isSafelit ?? false }
+    private var isSafelit: Bool { !typing.isPrivateMode && studio.profile?.isSafelit ?? false }
 
     /// System Glass in the extension, on the system's own keyboard glass, for a user who
     /// has asked for neither less transparency nor more contrast. Not while the theme is
@@ -836,6 +857,10 @@ public struct YapKeyboardView: View {
     /// solid, and so does anyone who has asked for less transparency or more contrast. A
     /// theme of Yap's own brings its tray and its caps, and is never let through.
     private var palette: YapKeyboardPalette {
+        // Private Mode looks like nothing else, whatever the theme and the hour.
+        if typing.isPrivateMode {
+            return YapKeyboardPalette.resolve(YapKeyboardTheme.privateMode, increaseContrast: colorSchemeContrast == .increased)
+        }
         // The safelight is a dark keyboard, whatever the theme is in: black ink has no red.
         if isSafelit { return YapKeyboardPalette.resolve(.dark).safelit }
         let variant = themeVariant
@@ -918,6 +943,7 @@ public struct YapKeyboardView: View {
                     onDelete: actions.onDeleteBackward,
                     onDeleteWord: actions.onDeleteWord,
                     onLipRead: actions.onLipRead,
+                    onImportStickers: actions.onImportStickers,
                     onJot: typing.canJot ? { typing.beginJotting() } : nil,
                     onDictateNote: actions.onDictateNote,
                     onPasteDraft: actions.drafts?.onPaste,
@@ -1147,7 +1173,21 @@ public struct YapKeyboardView: View {
                     onPress: { followUps.pressed($0) }, onTap: { typing.followUpTapped(slot: $0) }
                 )
             } else if let state = quickTypeState {
-                quickTypeBar(state)
+                if !offeredSelectionPills.isEmpty, !studio.isShowingSelectionTools {
+                    HStack(spacing: 0) {
+                        quickTypeBar(state)
+                        selectionEditToggleButton(labeled: false)
+                    }
+                } else {
+                    quickTypeBar(state)
+                }
+            } else if !offeredSelectionPills.isEmpty, !studio.isShowingSelectionTools {
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    selectionEditToggleButton(labeled: true)
+                    Spacer(minLength: 0)
+                }
+                .frame(height: barHeight)
             } else {
                 yapControlsBar
             }
@@ -1340,15 +1380,61 @@ public struct YapKeyboardView: View {
         case pills([YapSelectionPill])
     }
 
+    /// Formatting and edit pills available for the currently selected text.
+    private var offeredSelectionPills: [YapSelectionPill] {
+        guard barMode == .standard, !privacyLockEnabled, statusText.isEmpty else { return [] }
+        let active = studio.selection ?? typing.selectedText
+        return YapSelectionPill.offered(
+            customization.commandBar.selectionPills, selection: active, hasFullAccess: drawers.hasStorage,
+            isSensitiveField: typing.policy.isRestricted
+        )
+    }
+
+    /// A single button shown beside word suggestions when text is selected; tapping it expands
+    /// the full row of formatting and edit options (Bold, Case, Cut, Copy, etc.).
+    private func selectionEditToggleButton(labeled: Bool) -> some View {
+        Button {
+            typing.feedback.tap()
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                studio.isShowingSelectionTools = true
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "textformat")
+                    .font(.system(size: 13, weight: .semibold))
+                if labeled {
+                    Text("Edit")
+                        .font(.system(size: 14, weight: .medium))
+                }
+            }
+            .foregroundStyle(palette.label)
+            .padding(.horizontal, labeled ? 12 : 9)
+            .frame(minWidth: 34)
+            .frame(height: candidateCapsuleHeight)
+            .background(Capsule().fill(palette.functionKey))
+            .frame(height: barHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.trailing, labeled ? 0 : 4)
+        .accessibilityLabel("Edit Options")
+        .accessibilityHint("Shows bold, case, cut, copy and other formatting options")
+        .accessibilityIdentifier("yap_bar_selection_options")
+    }
+
     private var takeover: Takeover? {
         guard barMode == .standard else { return nil }
         if studio.proof.state != .empty { return .proof }
         if let panel = studio.panel { return .panel(panel) }
-        let pills = YapSelectionPill.offered(
-            customization.commandBar.selectionPills, selection: studio.selection, hasFullAccess: drawers.hasStorage,
-            isSensitiveField: typing.policy.isRestricted
-        )
-        return pills.isEmpty ? nil : .pills(pills)
+        // On QWERTY (non-Reed), keep word replacement suggestions visible by default and reveal
+        // edit pills when the user taps the Edit button. On Voice-Only / Reed (which have no
+        // QuickType word bar), show the edit pills directly so formatting remains reachable.
+        let revealsPills = studio.isShowingSelectionTools || !isQwerty || isReed
+        if revealsPills {
+            let pills = offeredSelectionPills
+            if !pills.isEmpty { return .pills(pills) }
+        }
+        return nil
     }
 
     @ViewBuilder
@@ -1361,7 +1447,12 @@ public struct YapKeyboardView: View {
                 chips: pills.map { pill in
                     .init(id: pill.rawValue, title: pill.title, symbol: pill.symbolName) { studio.perform(pill) }
                 },
-                palette: palette, height: barHeight, feedback: typing.feedback
+                palette: palette, height: barHeight, feedback: typing.feedback,
+                onClose: {
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                        studio.isShowingSelectionTools = false
+                    }
+                }
             )
         case .panel(.snippets):
             YapBarChips(
@@ -1371,7 +1462,7 @@ public struct YapKeyboardView: View {
                         actions.onInsertText(snippet.expansion + " ")
                     }
                 },
-                emptyText: "No snippets yet. Add some in Yap.", palette: palette, height: barHeight, feedback: typing.feedback,
+                emptyText: "No snippets yet. Add some in alo.", palette: palette, height: barHeight, feedback: typing.feedback,
                 onClose: { studio.panel = nil }
             )
         case .panel(.catchUp):
@@ -1391,16 +1482,12 @@ public struct YapKeyboardView: View {
         }
     }
 
-    /// What the indicator says, in words, and what there is to do about it: hide the indicator,
-    /// pause the learning, or choose what to remember for fields like this one.
+    /// Whether Yap learns here, in words, and what there is to do about it: pause the learning, or
+    /// choose what to remember for fields like this one.
     private var fieldProfileBar: some View {
         let isBlocked = typing.policy.isRestricted || typing.isPrivacyLocked
         var chips: [YapBarChips.Chip] = []
-        if customization.fields.showsLearningLamp {
-            // First, and with no symbol: on the narrowest iPhone it is there without scrolling.
-            chips.append(.init(id: "field_hide_indicator", title: "Hide Indicator") { studio.hideLearningIndicator() })
-        }
-        if !isBlocked {
+        if !isBlocked, !typing.isPrivateMode {
             let isPaused = studio.profile?.learning == .paused
             chips.append(.init(
                 id: "field_learning", title: isPaused ? "Resume Learning" : "Pause Learning", symbol: isPaused ? "play" : "pause"
@@ -1418,15 +1505,16 @@ public struct YapKeyboardView: View {
         )
     }
 
-    /// The learning indicator where it was asked for, and the Exact one for whoever uses Reed.
+    private var privateModeKey: some View {
+        YapPrivateModeKey(state: typing.privacyState, palette: palette, height: barHeight) {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { typing.togglePrivateMode() }
+        }
+    }
+
+    /// The Private Mode key, and the Exact lamp for whoever uses Reed.
     @ViewBuilder
     private var lamps: some View {
-        if customization.fields.showsLearningLamp, !phase.isCapturing, let learning = studio.profile?.learning {
-            YapLearningLampView(state: learning, palette: palette, height: barHeight) {
-                typing.feedback.tap()
-                studio.toggle(.fieldProfile)
-            }
-        }
+        if !phase.isCapturing { privateModeKey }
         if isQwerty, typing.showsExactLamp, !phase.isCapturing {
             YapExactLampView(palette: palette, height: barHeight)
         }
@@ -1584,10 +1672,19 @@ public struct YapKeyboardView: View {
         isReed && (barMode != .standard || takeover != nil || wideChip != nil || hasPassingStatus)
     }
 
-    /// The microphone, where Reed's strip leaves room for it, and nothing else until there is
-    /// something to say: the words, Delete and the lamp are `YapReedStripView`'s.
+    /// The Private Mode key and the microphone, where Reed's strip leaves room for them, and nothing
+    /// else until there is something to say: the words, Delete and the lamp are `YapReedStripView`'s.
+    /// The key stays whatever else there is: Reed has no space bar to say that it is on.
     private var reedBar: some View {
         HStack(spacing: 0) {
+            if !isReedBarBusy {
+                Color.clear
+                    .frame(width: YapReedController.lampWidth)
+                    .accessibilityHidden(true)
+            }
+            privateModeKey
+                // The Loupe's letters are spread over it.
+                .opacity(typing.isLoupeOpen ? 0 : 1)
             Group {
                 if let takeover {
                     takeoverBar(takeover)
@@ -1824,6 +1921,14 @@ public struct YapKeyboardView: View {
             }
             .padding(.horizontal, 4)
             .frame(height: barHeight)
+            .onChange(of: isHoldingWord) { _, isHolding in
+                // The button hears of the same lift, and may hear of it after this.
+                guard !isHolding else { return }
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(80))
+                    hasForgotten = false
+                }
+            }
             .opacity(studio.isBarSlim ? 0.6 : 1)
             .animation(reduceMotion ? nil : .easeInOut(duration: YapBreathingBar.transition), value: studio.isBarSlim)
         }
@@ -1869,10 +1974,32 @@ public struct YapKeyboardView: View {
         return height
     }
 
+    /// A word the user taught the keyboard is forgotten by holding it. Until the finger lifts nothing
+    /// else comes of it.
+    private func forgetHold(_ candidate: YapQuickTypeCandidate) -> some Gesture {
+        LongPressGesture(minimumDuration: 0.6, maximumDistance: 12)
+            .onEnded { _ in
+                hasForgotten = true
+                typing.forget(candidate)
+                Task { @MainActor in
+                    // Whatever becomes of the gesture, the bar does not stay deaf.
+                    try? await Task.sleep(for: .seconds(3))
+                    hasForgotten = false
+                }
+            }
+            .sequenced(before: DragGesture(minimumDistance: 0))
+            .updating($isHoldingWord) { value, state, _ in
+                if case .second = value { state = true }
+            }
+    }
+
     @ViewBuilder
     private func quickTypeSlot(_ candidate: YapQuickTypeCandidate?, slot: Int) -> some View {
         if let candidate {
+            let canForget = typing.canForget(candidate)
             Button {
+                // The finger that held it has only now lifted: that was no tap.
+                guard !hasForgotten else { return }
                 typing.suggestionTapped(slot: slot)
             } label: {
                 let dress = customization.craft.suggestionDress
@@ -1928,8 +2055,12 @@ public struct YapKeyboardView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .simultaneousGesture(forgetHold(candidate), including: canForget ? .all : .subviews)
             .accessibilityLabel(candidate.displayText)
             .accessibilityAddTraits(candidate.willAutoApply ? .isSelected : [])
+            .accessibilityActions {
+                if canForget { Button("Forget Word") { typing.forget(candidate) } }
+            }
             .accessibilityIdentifier("yap_keyboard_quicktype_\(slot)")
         } else {
             Color.clear
@@ -2220,7 +2351,7 @@ public struct YapKeyboardView: View {
         case .talkIntoDraft:
             stripButton(control, hint: "Takes the words out of the field and into a draft") { actions.drafts?.onTalkInto() }
         case .continueInYap:
-            stripButton(control, hint: "Opens Yap, and keeps it as a draft") { actions.drafts?.onContinueInYap() }
+            stripButton(control, hint: "Opens alo, and keeps it as a draft") { actions.drafts?.onContinueInYap() }
         }
     }
 
@@ -2266,7 +2397,7 @@ public struct YapKeyboardView: View {
                 ForEach(Array(draft.actions.enumerated()), id: \.element) { index, action in
                     if index > 0, draft.actions[index - 1] != .continueInYap { barDivider }
                     if action == .continueInYap {
-                        stripButton(.continueInYap, hint: "Opens the draft in Yap") { actions.drafts?.onBar(action) }
+                        stripButton(.continueInYap, hint: "Opens the draft in alo") { actions.drafts?.onBar(action) }
                     } else {
                         barButton(
                             action.title, systemImage: nil, compact: false, isOn: action == .paste || action == .undo,
@@ -2524,7 +2655,7 @@ public struct YapKeyboardView: View {
     @ViewBuilder
     private func catchUpBody(_ summary: YapCatchUpSummary) -> some View {
         if summary.isPrivacyLocked {
-            Label("Privacy Lock is on. Turn it off in Yap to see Catch-Up.", systemImage: "lock.fill")
+            Label("Privacy Lock is on. Turn it off in alo to see Catch-Up.", systemImage: "lock.fill")
                 .font(.system(size: 13))
                 .foregroundStyle(palette.secondaryLabel)
         } else if summary.isEmpty {
@@ -2553,7 +2684,7 @@ public struct YapKeyboardView: View {
     private var snippetsDrawer: some View {
         Group {
             if snippets.isEmpty {
-                Text("No snippets yet. Add some in Yap → Settings.")
+                Text("No snippets yet. Add some in alo → Settings.")
                     .font(.system(size: 13))
                     .foregroundStyle(palette.secondaryLabel)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -2646,7 +2777,7 @@ public struct YapKeyboardView: View {
                 onDown: { typing.feedback.keyDown(.space) },
                 action: { actions.onInsertText(" ") }
             ) {
-                Text("space")
+                Text(typing.isPrivateMode ? YapKeyboardTypingSession.privateLegend : "space")
                     .font(.system(size: 16))
                     .foregroundStyle(palette.spaceTone?.caption ?? palette.keySecondaryLabel)
             }
@@ -2848,7 +2979,7 @@ public struct YapKeyboardView: View {
             padIdle(
                 symbol: phase.micKey.symbolName,
                 showsDot: true,
-                title: "Open Yap to Wake Mic",
+                title: "Open alo to Wake Mic",
                 caption: "One tap, then come straight back and hold to talk"
             )
         case .needsFullAccess:
@@ -2856,7 +2987,7 @@ public struct YapKeyboardView: View {
                 symbol: phase.micKey.symbolName,
                 showsDot: true,
                 title: "Allow Full Access",
-                caption: "Settings → Keyboards → Yap Keyboard"
+                caption: "Settings → Keyboards → alo Keyboard"
             )
         case .connecting:
             padProgress(caption: "Starting…")

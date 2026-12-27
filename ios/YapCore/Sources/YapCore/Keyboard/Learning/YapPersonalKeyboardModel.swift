@@ -122,6 +122,8 @@ public final class YapPersonalKeyboardModel: @unchecked Sendable {
     private var learningEnabled: Bool
     private var privacyLocked: Bool
     private var hasUnsavedChanges = false
+    /// Nobody knows whether Privacy Lock is on: see `suspendUntilLockIsKnown()`.
+    private var isSuspended = false
     /// Privacy Lock emptied `state`, and the file has not been taken in again since. Until it
     /// is, `state` must not be written over the file.
     private var wasWipedByLock = false
@@ -140,25 +142,35 @@ public final class YapPersonalKeyboardModel: @unchecked Sendable {
     /// How long to wait for another process that is using the files, in seconds. Set before
     /// the model is shared.
     var fileLockTimeout: TimeInterval = 2
+    /// Says what was learned lately, so that it can be taken back. Set before the model is shared.
+    var journal: YapKeyboardLearningJournal?
+    /// Whether Privacy Lock is off, as it is saved right now. Asked before the file is read or
+    /// written.
+    private let isUnlocked: @Sendable () -> Bool
 
     /// Reads the saved model, if there is one. A few milliseconds when it is full, so make
     /// it off the main thread.
     ///
-    /// - Parameter now: The clock the weights fade by. Tests pass their own.
+    /// - Parameters:
+    ///   - loadsNow: `false` reads nothing, and can be made anywhere. `refresh` reads it later.
+    ///   - now: The clock the weights fade by. Tests pass their own.
     public init(
         storageURL: URL?,
         limits: Limits = Limits(),
         isLearningEnabled: Bool = true,
         isPrivacyLocked: Bool = false,
+        loadsNow: Bool = true,
+        isUnlocked: @escaping @Sendable () -> Bool = { true },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.storageURL = storageURL
         self.limits = limits
+        self.isUnlocked = isUnlocked
         self.now = now
         learningEnabled = isLearningEnabled
         privacyLocked = isPrivacyLocked
         state = State(limits: limits)
-        refresh()
+        if loadsNow { refresh() }
     }
 
     /// Where the model lives inside the shared container: a folder of its own.
@@ -190,24 +202,50 @@ public final class YapPersonalKeyboardModel: @unchecked Sendable {
     /// locked; the first `refresh` or `flush` after that takes it in again. To delete it too,
     /// use `resetAllLearnedData()`.
     public var isPrivacyLocked: Bool {
-        get { read { _ in privacyLocked } }
+        get { read { _ in privacyLocked || isSuspended } }
         set {
             lock.lock()
             defer { lock.unlock() }
-            guard privacyLocked != newValue else { return }
+            guard privacyLocked != newValue || isSuspended else { return }
+            isSuspended = false
+            if newValue, !privacyLocked { wipe() }
             privacyLocked = newValue
-            if newValue {
-                state = State(limits: limits)
-                hasUnsavedChanges = false
-                wasWipedByLock = true
-            }
             beginEpoch()
         }
     }
 
+    /// The keyboard goes away, and nobody will know whether Privacy Lock is on until it is back.
+    /// Until `isPrivacyLocked` is set it counts as on. It may well be off, so nothing is lost for it:
+    /// what was learned stays in memory, and what `flush` was just handed is still saved.
+    public func suspendUntilLockIsKnown() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !isSuspended, !privacyLocked else { return }
+        isSuspended = true
+        beginEpoch()
+    }
+
+    /// Call with `lock` held.
+    private func wipe() {
+        state = State(limits: limits)
+        hasUnsavedChanges = false
+        wasWipedByLock = true
+        journal?.wipeMemory()
+    }
+
+    /// Asks what is saved. With Privacy Lock on there, or no telling, whatever is in memory goes too.
+    private func confirmsUnlocked() -> Bool {
+        if isUnlocked() { return true }
+        lock.lock()
+        defer { lock.unlock() }
+        wipe()
+        beginEpoch()
+        return false
+    }
+
     /// Whether something typed in a field may be learned right now.
     public func allowsLearning(isSensitiveField: Bool) -> Bool {
-        read { _ in !isSensitiveField && learningEnabled && !privacyLocked }
+        read { _ in !isSensitiveField && mayLearn }
     }
 
     private struct WeakHeld {
@@ -221,8 +259,11 @@ public final class YapPersonalKeyboardModel: @unchecked Sendable {
 
     /// The epoch, and whether something typed right now may be learned, read together.
     var learningConditions: (epoch: Int, allowsLearning: Bool) {
-        read { _ in (currentEpoch, learningEnabled && !privacyLocked) }
+        read { _ in (currentEpoch, mayLearn) }
     }
+
+    /// Call with `lock` held. The same goes for whether what was learned may be shown.
+    private var mayLearn: Bool { learningEnabled && !privacyLocked && !isSuspended }
 
     /// Clears `words` at the moment an epoch ends, without waiting for the next key.
     func watch(_ words: YapHeldWords) {
@@ -257,7 +298,7 @@ public final class YapPersonalKeyboardModel: @unchecked Sendable {
         let today = YapRecencyDecay.day(of: now())
         lock.lock()
         defer { lock.unlock() }
-        guard learningEnabled, !privacyLocked else { return nil }
+        guard mayLearn else { return nil }
         return body(state, today)
     }
 
@@ -267,7 +308,7 @@ public final class YapPersonalKeyboardModel: @unchecked Sendable {
         let today = YapRecencyDecay.day(of: now())
         lock.lock()
         defer { lock.unlock() }
-        guard !isSensitiveField, learningEnabled, !privacyLocked else { return false }
+        guard !isSensitiveField, mayLearn else { return false }
         guard body(&state, today) else { return false }
         hasUnsavedChanges = true
         return true
@@ -281,6 +322,7 @@ public final class YapPersonalKeyboardModel: @unchecked Sendable {
     ///   - previous: The word before it in the same sentence, and `beforePrevious` the one
     ///     before that.
     ///   - keepsSpelling: Its capitals are the sentence's or Caps Lock's, not its own.
+    ///   - origin: For what is made of it besides (`YapTextingStyleProfile`).
     /// - Returns: whether it was learned.
     @discardableResult
     public func recordWord(
@@ -288,14 +330,17 @@ public final class YapPersonalKeyboardModel: @unchecked Sendable {
         previous: String? = nil,
         beforePrevious: String? = nil,
         keepsSpelling: Bool = false,
+        origin: YapTypedWordOrigin = .typed,
         isSensitiveField: Bool
     ) -> Bool {
         guard let term = Self.term(word) else { return false }
         return learn(isSensitiveField: isSensitiveField) { state, today in
-            addWord(
+            guard addWord(
                 term, previous: previous, beforePrevious: beforePrevious,
                 keepsSpelling: keepsSpelling, to: &state, today: today
-            )
+            ) else { return false }
+            journal?.note(.word(term.display, previous: previous, beforePrevious: beforePrevious, origin: origin))
+            return true
         }
     }
 
@@ -320,7 +365,11 @@ public final class YapPersonalKeyboardModel: @unchecked Sendable {
     /// pair and triple they were in.
     private func makeRoom(for term: Term, in state: inout State, today: UInt16) {
         guard state.words.count >= state.words.capacity, state.words.id(of: term.key) == nil else { return }
-        let renamed = state.words.evict(max(state.words.capacity / 20, 1), today: today)
+        Self.rename(state.words.evict(max(state.words.capacity / 20, 1), today: today), in: &state)
+    }
+
+    /// The words have other numbers now, and those without one are gone.
+    private static func rename(_ renamed: [UInt16?], in state: inout State) {
         state.bigrams.remap { key in
             guard let a = renamed[Int(key >> 16)], let b = renamed[Int(key & 0xFFFF)] else { return nil }
             return Self.pair(Int(a), Int(b))
@@ -331,6 +380,33 @@ public final class YapPersonalKeyboardModel: @unchecked Sendable {
             else { return nil }
             return Self.triple(Int(a), Int(b), Int(c))
         }
+    }
+
+    /// Whether the word is one of those learned.
+    public func knows(_ word: String) -> Bool {
+        guard let term = Self.term(word) else { return false }
+        return suggest { state, _ in state.words.id(of: term.key) != nil } ?? false
+    }
+
+    /// Known this well, a word in lowercase is no slip that happened twice.
+    static let ownWordWeight: Float = 3
+
+    /// How the user writes a word that autocorrection must leave alone: a name they have typed or said
+    /// more than once, or any word they type often. `nil` for every other.
+    func ownSpelling(of word: String) -> String? {
+        guard let term = Self.term(word) else { return nil }
+        return suggest { state, today in
+            guard let id = state.words.id(of: term.key) else { return nil }
+            let weight = state.words.weight(id, today: today)
+            guard weight >= Self.suggestionWeight else { return nil }
+            let shown = Self.shown(state.words.word(id))
+            return shown != term.key || weight >= Self.ownWordWeight ? shown : nil
+        } ?? nil
+    }
+
+    /// Names and terms of the user's own, no everyday words, the most used first.
+    public func ownTerms(limit: Int) -> [String] {
+        frequentWords(limit: limit) { !YapEverydayWords.contains($0) }
     }
 
     /// How much a word counts today: about how often it was typed lately. Zero if unknown.
@@ -377,14 +453,26 @@ public final class YapPersonalKeyboardModel: @unchecked Sendable {
     }
 
     /// The most used words, for a glide lexicon of the user's own.
-    public func frequentWords(limit: Int) -> [String] {
+    ///
+    /// - Parameter isWanted: Which of them. It is asked of the most used first, and of no more than it
+    ///   takes: whoever has a list of everyday words already asks for the others here, or a few names
+    ///   among thousands of words would never make it into `limit`.
+    public func frequentWords(limit: Int, where isWanted: (String) -> Bool = { _ in true }) -> [String] {
         guard limit > 0 else { return [] }
-        return suggest { state, today in
+        // Asked with the lock let go of: it may take a while.
+        let (words, order): (YapPersonalVocabulary, [Int]) = suggest { state, today in
             let found = (0..<state.words.count)
                 .map { (id: $0, score: state.words.weight($0, today: today)) }
                 .filter { $0.score >= Self.suggestionWeight }
-            return Self.best(found, limit: limit).map { Self.shown(state.words.word($0)) }
-        } ?? []
+            return (state.words, Self.best(found, limit: found.count))
+        } ?? (YapPersonalVocabulary(capacity: 4), [])
+        var wanted: [String] = []
+        for id in order {
+            let word = Self.shown(words.word(id))
+            if isWanted(word) { wanted.append(word) }
+            if wanted.count == limit { break }
+        }
+        return wanted
     }
 
     /// A word as it is offered. The pronoun may have been filed in lowercase: it began a
@@ -444,6 +532,7 @@ public final class YapPersonalKeyboardModel: @unchecked Sendable {
                 state.swipePairs.add(1 - standing, to: pair, today: today)
             }
             state.swipePicks.add(1, to: intended.key, today: today)
+            journal?.note(.swipe(predicted: predicted.key, intended: intended.key))
             return true
         }
     }
@@ -475,6 +564,7 @@ public final class YapPersonalKeyboardModel: @unchecked Sendable {
         guard !key.isEmpty, key.utf8.count <= 64 else { return false }
         learn(isSensitiveField: isSensitiveField) { state, today in
             state.refusals.count(key, today: today)
+            journal?.note(.refusal(key))
             return true
         }
         return isAllowlisted(original)
@@ -521,6 +611,7 @@ public final class YapPersonalKeyboardModel: @unchecked Sendable {
         else { return false }
         return learn(isSensitiveField: isSensitiveField) { state, today in
             state.emoji.add(1, to: YapWeightedStrings.pair(term.key, emoji), today: today)
+            journal?.note(.emoji(emoji, after: term.key))
             return true
         }
     }
@@ -538,6 +629,89 @@ public final class YapPersonalKeyboardModel: @unchecked Sendable {
             found.sort { $0.weight != $1.weight ? $0.weight > $1.weight : $0.emoji < $1.emoji }
             return found.prefix(limit).map(\.emoji)
         } ?? []
+    }
+
+    // MARK: - Forgetting
+
+    /// Takes back what was learned lately, as often as it was learned, here and on the disk. Of a word
+    /// that was known before, what was known of it stays.
+    ///
+    /// - Returns: whether it holds on the disk too, and for every other process.
+    @discardableResult
+    func unlearn(_ facts: [YapLearnedFact: Int]) -> Bool {
+        rewrite { state, today in
+            var gone = Set<Int>()
+            for case (.word(let word, let previous, let beforePrevious, _), let count) in facts {
+                guard let id = Self.term(word).flatMap({ state.words.id(of: $0.key) }) else { continue }
+                let amount = Float(count)
+                if let first = previous.flatMap(Self.term).flatMap({ state.words.id(of: $0.key) }) {
+                    state.bigrams.subtract(amount, from: Self.pair(first, id), today: today)
+                    if let second = beforePrevious.flatMap(Self.term).flatMap({ state.words.id(of: $0.key) }) {
+                        state.trigrams.subtract(amount, from: Self.triple(second, first, id), today: today)
+                    }
+                }
+                if state.words.subtract(amount, from: id, today: today) <= YapRecencyDecay.leastWeight { gone.insert(id) }
+            }
+            Self.drop(gone, from: &state)
+            for (fact, count) in facts {
+                let amount = -Float(count)
+                switch fact {
+                case .swipe(let predicted, let intended):
+                    state.swipePairs.add(amount, to: YapWeightedStrings.pair(predicted, intended), today: today)
+                    state.swipePicks.add(amount, to: intended, today: today)
+                case .refusal(let word): state.refusals.add(amount, to: word, today: today)
+                case .emoji(let emoji, let word):
+                    state.emoji.add(amount, to: YapWeightedStrings.pair(word, emoji), today: today)
+                case .word, .sentence, .followUp, .message: break
+                }
+            }
+        }
+    }
+
+    /// Forgets all there is of one word, here and on the disk.
+    ///
+    /// - Returns: what `unlearn` does.
+    @discardableResult
+    func forget(word: String) -> Bool {
+        guard let term = Self.term(word) else { return true }
+        return rewrite { state, _ in
+            if let id = state.words.id(of: term.key) { Self.drop([id], from: &state) }
+            state.swipePicks.remove(term.key)
+            state.refusals.remove(term.key)
+            for path in [\State.swipePairs, \.emoji] {
+                for key in state[keyPath: path].entries.keys {
+                    guard let (first, second) = YapWeightedStrings.halves(of: key),
+                          first == term.key || second == term.key else { continue }
+                    state[keyPath: path].remove(key)
+                }
+            }
+        }
+    }
+
+    /// The words go, and every pair and triple they were in.
+    private static func drop(_ ids: Set<Int>, from state: inout State) {
+        guard !ids.isEmpty else { return }
+        rename(state.words.drop((0..<state.words.count).map(ids.contains)), in: &state)
+    }
+
+    /// Takes in what another model has. The larger weight wins.
+    func takeIn(_ other: YapPersonalKeyboardModel) {
+        let theirs = other.read { $0 }
+        learn(isSensitiveField: false) { state, today in
+            merge(theirs, into: &state, today: today)
+            return true
+        }
+    }
+
+    /// In memory only, at once: "Reset Keyboard Dictionary" while the file waits its turn.
+    /// `resetAllLearnedData` has to follow.
+    func forgetForReset() {
+        lock.lock()
+        defer { lock.unlock() }
+        state = State(limits: limits)
+        hasUnsavedChanges = false
+        beginEpoch()
+        journal?.wipeMemory()
     }
 
     // MARK: - Size
@@ -704,8 +878,57 @@ extension YapPersonalKeyboardModel {
         lock.lock()
         let changed = hasUnsavedChanges
         lock.unlock()
-        guard changed else { return false }
+        guard changed else {
+            // What says how the user writes is learned with no word being new.
+            if journal?.hasPending == true, confirmsUnlocked() { try journal?.save() }
+            return false
+        }
         return try withFiles { try save() } ?? false
+    }
+
+    /// Makes a change that holds for every process. The file gets a new stamp: another one that has
+    /// what was there before in memory drops it, and does not write it back.
+    private func rewrite(_ change: (inout State, UInt16) -> Void) -> Bool {
+        diskLock.lock()
+        defer { diskLock.unlock() }
+        func changed() -> State {
+            let today = YapRecencyDecay.day(of: now())
+            lock.lock()
+            defer { lock.unlock() }
+            change(&state, today)
+            beginEpoch()
+            return state
+        }
+        guard storageURL != nil else {
+            _ = changed()
+            return true
+        }
+        do {
+            return try withFiles {
+                try catchUp()
+                lock.lock()
+                let isLoaded = !privacyLocked && !wasWipedByLock
+                lock.unlock()
+                // Under Privacy Lock nothing was taken in, and there is nothing to write.
+                guard isLoaded, let storageURL, let stampURL else { return false }
+                let next = changed(), stamp = UUID()
+                try Data(stamp.uuidString.utf8).write(
+                    to: stampURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+                )
+                resetStamp = stamp
+                try Self.encode(next, resetStamp: stamp).write(
+                    to: storageURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+                )
+                lock.lock()
+                hasUnsavedChanges = false
+                lock.unlock()
+                knownFile = Self.identity(of: storageURL)
+                return true
+            } ?? false
+        } catch {
+            _ = changed()
+            return false
+        }
     }
 
     /// The stamp is checked, the file taken in and the new one written under one file lock: a
@@ -713,6 +936,9 @@ extension YapPersonalKeyboardModel {
     private func save() throws -> Bool {
         guard let storageURL else { return false }
         try catchUp()
+        guard confirmsUnlocked() else { return false }
+        // First: what is in the model and not in the journal could not be taken back.
+        try journal?.save()
 
         lock.lock()
         guard hasUnsavedChanges, !wasWipedByLock else {
@@ -741,7 +967,7 @@ extension YapPersonalKeyboardModel {
     /// Saves off the calling thread, for when the keyboard goes away.
     public func flushInBackground() {
         lock.lock()
-        let changed = hasUnsavedChanges
+        let changed = hasUnsavedChanges || journal?.hasPending == true
         lock.unlock()
         guard changed, storageURL != nil else { return }
         #if os(iOS)
@@ -817,10 +1043,12 @@ extension YapPersonalKeyboardModel {
             state = State(limits: limits)
             beginEpoch()
             hasUnsavedChanges = false
+            journal?.dropPending()
             lock.unlock()
             knownFile = nil
         }
         // Under Privacy Lock what was saved stays on the disk.
+        guard confirmsUnlocked() else { return }
         lock.lock()
         let isLocked = privacyLocked
         if !isLocked, wasWipedByLock {

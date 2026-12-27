@@ -66,9 +66,12 @@ final class MeetingSearchIndex: @unchecked Sendable {
     }
 
     /// `doc` was saved in `directory`, and `record` is its summary.
-    func upsert(_ record: MeetingSessionRecord, doc: MeetingTranscriptDocument, in directory: URL) {
+    func upsert(
+        _ record: MeetingSessionRecord, doc: MeetingTranscriptDocument, in directory: URL,
+        mayIndex: (@Sendable () -> Bool)? = nil
+    ) {
         forget(record.id, now: record)
-        index.upsertSession(doc, in: directory)
+        index.upsertSession(doc, in: directory, mayIndex: mayIndex)
     }
 
     /// Only the record is at hand.
@@ -77,12 +80,17 @@ final class MeetingSearchIndex: @unchecked Sendable {
         index.upsertSession(record, body: record.searchIndexText.isEmpty ? record.previewText : record.searchIndexText)
     }
 
+    /// Posted with the session's id when it may not be quoted any more: it was deleted, by hand or because it was
+    /// kept long enough, or the Ambient Vault sealed it. Any thread.
+    static let didDelete = Notification.Name("yap.meetingSearch.didDelete")
+
     func remove(id: String) { remove(ids: [id]) }
 
     /// Off the disk when this returns, and not found from the moment it is called.
     func remove(ids: Set<String>) {
         for id in ids { forget(id) }
         index.removeSessionSync(ids: ids)
+        for id in ids { NotificationCenter.default.post(name: Self.didDelete, object: id) }
     }
 
     /// Reads what changed on disk since it was indexed, in the background.

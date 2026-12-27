@@ -3,11 +3,11 @@ import Foundation
 
 // Who may see that somebody is near. Nothing here has a radio: it is what one would be told.
 
-/// What the user chose. Contacts Only until they choose otherwise.
+/// What the user chose. Everyone (public nearby) by default unless they narrow it to Contacts Only or Ghost.
 public struct YapperVisibility: Codable, Equatable, Sendable {
     public enum Mode: String, Codable, Sendable, CaseIterable {
         case contactsOnly
-        /// For ten minutes, then Contacts Only again.
+        /// Always visible to nearby Yaps (zero extra radio overhead vs. Contacts Only).
         case everyone = "public"
         case ghost
     }
@@ -15,24 +15,26 @@ public struct YapperVisibility: Codable, Equatable, Sendable {
     public static let publicDuration: TimeInterval = 10 * 60
 
     private var chosen: Mode
-    /// Only for Public, which is the one that ends.
+    /// Retained for Codable compatibility with earlier vaults; Public no longer expires.
     private var openedAt: Date?
 
-    public init(_ mode: Mode = .contactsOnly, at now: Date = Date()) {
+    public init(_ mode: Mode = .everyone, at now: Date = Date()) {
         chosen = mode
-        openedAt = mode == .everyone ? now : nil
+        openedAt = nil
     }
 
-    /// What it is now. A clock that was set back does not make Public last longer.
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.chosen == rhs.chosen
+    }
+
+    /// What it is now.
     public func mode(at now: Date = Date()) -> Mode {
-        guard chosen == .everyone else { return chosen }
-        guard let openedAt, (0..<Self.publicDuration).contains(now.timeIntervalSince(openedAt)) else { return .contactsOnly }
-        return .everyone
+        chosen
     }
 
-    /// When Public ends. Nil when it is not on.
+    /// Public no longer expires automatically, so there is no countdown end date.
     public func publicUntil(now: Date = Date()) -> Date? {
-        mode(at: now) == .everyone ? openedAt?.addingTimeInterval(Self.publicDuration) : nil
+        nil
     }
 
     /// - Parameters:
@@ -42,6 +44,54 @@ public struct YapperVisibility: Codable, Equatable, Sendable {
     public func broadcast(isPrivacyLocked: Bool?, isAmbientRecording: Bool, now: Date = Date()) -> YapperBroadcast {
         guard isPrivacyLocked == false, mode(at: now) != .ghost else { return isAmbientRecording ? .listeningOnly : .nothing }
         return mode(at: now) == .everyone ? .everyone : .contacts
+    }
+}
+
+/// Who Can Find You: the one setting the user sees. Behind it are two things that are kept, what was picked
+/// (`YapperVisibility`) and the say-so to use the radio at all, which is given by a tap and by nothing else.
+public enum YapperReach: String, CaseIterable, Sendable {
+    case everyone
+    case contactsOnly
+    case nobody
+
+    public var label: String {
+        switch self {
+        case .everyone: return "Everyone"
+        case .contactsOnly: return "Contacts Only"
+        case .nobody: return "Nobody (Ghost)"
+        }
+    }
+
+    public var mode: YapperVisibility.Mode {
+        switch self {
+        case .contactsOnly: return .contactsOnly
+        case .everyone: return .everyone
+        case .nobody: return .ghost
+        }
+    }
+
+    /// What picking it makes of the say-so: given by the two that can be found, and left as it was by the
+    /// one that hides. Nothing ever takes it for given.
+    public var givesConsent: Bool { self != .nobody }
+
+    /// Everybody who is near, by name: "Maya is nearby", "Maya, Dev and Sana are nearby". Nobody is left out
+    /// or counted: whoever reads it wants to know who.
+    public static func nearbyLine(_ names: [String]) -> String {
+        switch names.count {
+        case 0: return ""
+        case 1: return "\(names[0]) is nearby"
+        default: return "\(names.dropLast().joined(separator: ", ")) and \(names[names.count - 1]) are nearby"
+        }
+    }
+
+    /// What is shown as picked. Without the say-so nobody can find this device, whatever was picked before.
+    public static func shown(_ visibility: YapperVisibility, hasConsent: Bool, now: Date = Date()) -> YapperReach {
+        guard hasConsent else { return .nobody }
+        switch visibility.mode(at: now) {
+        case .contactsOnly: return .contactsOnly
+        case .everyone: return .everyone
+        case .ghost: return .nobody
+        }
     }
 }
 

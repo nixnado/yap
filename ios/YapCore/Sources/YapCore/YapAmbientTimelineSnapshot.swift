@@ -29,14 +29,22 @@ public struct YapAmbientTimelineSnapshot: Equatable, Sendable {
         var places: [String: String] = [:]
         /// There is something to show of the day under Privacy Lock.
         var isShownUnderPrivacyLock = false
+        /// What was playing during each moment, by its id.
+        var songs: [String: [YapSongStampCard]] = [:]
 
-        init(key: String, items: [YapAmbientTimelineItem], gaps: [YapTimelineGapSpan], trace: YapAmbientTraceDay?) {
+        init(key: String, items: [YapAmbientTimelineItem], gaps: [YapTimelineGapSpan], trace: YapAmbientTraceDay?, watch: YapWatchDay?) {
             all = YapAmbientTimeline.rows(items, gaps: gaps, filter: .all)
             bookmarked = YapAmbientTimeline.rows(items, gaps: gaps, filter: .bookmarked)
             visuals = YapAmbientTimeline.rows(items, gaps: gaps, filter: .visuals)
+            if let watch, !watch.songs.isEmpty {
+                let episodes = items.compactMap { item -> YapAmbientEpisode? in if case .episode(let episode) = item { return episode } else { return nil } }
+                for placement in YapSongStampTimeline.place(watch.songs, in: episodes) {
+                    if let episode = placement.episodeID { songs[episode, default: []].append(placement.card) }
+                }
+            }
             defer {
                 blocks = [
-                    .all: YapAmbientJournal.blocks(all), .bookmarked: YapAmbientJournal.blocks(bookmarked),
+                    .all: YapAmbientJournal.blocks(all, watch: watch), .bookmarked: YapAmbientJournal.blocks(bookmarked),
                     .visuals: YapAmbientJournal.blocks(visuals), .activity: YapAmbientJournal.blocks(activity),
                 ]
                 places = YapAmbientJournal.places(in: blocks[.all] ?? [])
@@ -83,6 +91,8 @@ public struct YapAmbientTimelineSnapshot: Equatable, Sendable {
     private var dayIndexByKey: [String: Int] = [:]
     private var gaps: [String: [YapTimelineGapSpan]] = [:]
     private var trace: [String: YapAmbientTraceDay] = [:]
+    /// What a paired watch said of each day.
+    private var watch: [String: YapWatchDay] = [:]
     /// What each moment was tagged with, by its id. None under Privacy Lock.
     private var tags: [String: [String]] = [:]
     private var rails: [String: Rail] = [:]
@@ -140,6 +150,17 @@ public struct YapAmbientTimelineSnapshot: Equatable, Sendable {
         return changed
     }
 
+    /// Takes what a paired watch said of each day (`YapAmbientTimeline.watchByDay`). It never makes a day of its
+    /// own. Returns the days whose rows were worked out again: none when nothing is different.
+    @discardableResult
+    public mutating func update(watch next: [String: YapWatchDay]) -> Set<String> {
+        let changed = Self.changedKeys(watch, next)
+        guard !changed.isEmpty else { return [] }
+        watch = next
+        rebuild(changed)
+        return changed
+    }
+
     /// Takes what the moments are tagged with (`YapShelfTags.words`). Returns the days that were
     /// searched again: none when nothing is different, or nothing is searched for.
     @discardableResult
@@ -172,7 +193,7 @@ public struct YapAmbientTimelineSnapshot: Equatable, Sendable {
             let kept = daysByKey[key]?.items ?? []
             let missing = gaps[key] ?? []
             let rail = kept.isEmpty && missing.isEmpty && trace[key] == nil
-                ? nil : Rail(key: key, items: kept, gaps: missing, trace: trace[key])
+                ? nil : Rail(key: key, items: kept, gaps: missing, trace: trace[key], watch: watch[key])
             rails[key] = rail
             if isListed(key) != (dayIndexByKey[key] != nil) { daysCameOrWent = true }
         }
@@ -218,6 +239,21 @@ public struct YapAmbientTimelineSnapshot: Equatable, Sendable {
     public func dayKey(ofItem id: String) -> String? {
         days.first { $0.items.contains { $0.id == id } }?.key
     }
+
+    /// What was playing during a moment, oldest first. None under Privacy Lock.
+    public func songs(during episodeID: String, on key: String) -> [YapSongStampCard] { rails[key]?.songs[episodeID] ?? [] }
+
+    /// When nothing was recorded on a day, and why. None under Privacy Lock.
+    func gaps(on key: String) -> [YapTimelineGapSpan] { gaps[key] ?? [] }
+
+    /// When Yap was not to record between two times: paused by hand, or for somebody in Ghost Mode. Of whichever
+    /// day it began on: a pause that went on past midnight is only among the gaps of the day before.
+    func pauses(from start: Date, to end: Date) -> [YapTimelineGapSpan] {
+        gaps.values.joined().filter { $0.reason == .user && $0.startDate <= end && $0.endDate > start }
+    }
+
+    /// What Trace has of a day. None under Privacy Lock.
+    public func traceEvents(on key: String) -> [YapTraceEvent] { trace[key]?.events ?? [] }
 
     public var hasGaps: Bool {
         !gaps.isEmpty

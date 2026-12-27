@@ -168,6 +168,14 @@ struct YapSyncAmbientTurn: Codable, Equatable, Sendable {
     var source: String
 }
 
+struct YapSyncMeeting: Codable, Equatable, Sendable {
+    struct Turn: Codable, Equatable, Sendable { var id: String; var speaker: String; var text: String; var start: Double; var end: Double }
+    var id: String; var title: String; var createdAt: Double; var endedAt: Double?; var duration: Double
+    var source: String; var deviceId: String; var revision: String; var notes: String
+    var summary: String?; var keyPoints: [String]; var actionItems: [String]; var turns: [Turn]; var marks: [Double]
+    var audioHash: String?; var audioBytes: Int?
+}
+
 /// One learned sound-alike correction ("this speaker says `heard` and means `intended`"), as
 /// `/v1/sync` carries it in `learnedCorrections`. Only corrections a device trusts travel, plus
 /// the removal of ones it stopped trusting.
@@ -1846,6 +1854,7 @@ struct PhoneSyncHTTPResponse: Equatable, Sendable {
         case 409: return "Conflict"
         case 411: return "Length Required"
         case 413: return "Content Too Large"
+        case 423: return "Locked"
         case 426: return "Upgrade Required"
         case 431: return "Request Header Fields Too Large"
         case 500: return "Internal Server Error"
@@ -2110,6 +2119,8 @@ struct PhoneSyncConnectionInfo: Equatable, Sendable {
     var isLinkLocal = false
     /// Over peer-to-peer Wi-Fi, or a link that cannot be told from it: on no network they share.
     var isPeerToPeer = false
+    /// Over Tailscale, or from this Mac itself: nobody else reads what is sent.
+    var isEncrypted = false
     /// Both ends have an address on the same small local network, so they are in the same place.
     var isSameNetwork = false
 }
@@ -2147,8 +2158,13 @@ final class PhoneSyncEngine: @unchecked Sendable {
         var compute = PhoneSyncComputeHost()
         /// What this Mac's other models do for a paired iPhone. Closed until the app says otherwise.
         var parity = PhoneSyncParityHost()
+        /// Makima's computer control, for what an iPhone asks of her. Off and locked until the app says otherwise.
+        var makima = PhoneSyncMakimaHost()
         /// The meeting or Ambient session on this Mac, for an iPhone to watch and steer.
         var remote = PhoneSyncRemoteHost()
+        /// This Mac's saved meetings, to be listened to on an iPhone. Closed until the app says otherwise.
+        var meetingAudio = PhoneSyncMeetingAudioHost()
+        var meetingUpload = PhoneSyncMeetingUploadHost()
         /// What is selected on this Mac, for Reach. Until the app supplies the real thing there
         /// is nothing to read.
         var selectionEnvironment: PhoneSyncSelectionEnvironment = .nowhere
@@ -2156,6 +2172,8 @@ final class PhoneSyncEngine: @unchecked Sendable {
         var trace: PhoneSyncTraceHost? = nil
         /// Who the user of this Mac is, for an iPhone to be too. Nil answers as a Mac from before that.
         var yapperID: YapperHandoffHost? = nil
+        /// The key of the user's watch. Nil answers as a Mac from before there was one.
+        var watchKey: WatchKeyHost? = nil
         /// A paired iPhone's resource samples were just kept, so Settings → Models can
         /// show them.
         var phoneTelemetryReceived: @MainActor (PhoneResourceDeviceInfo) -> Void = { _ in }
@@ -2170,6 +2188,8 @@ final class PhoneSyncEngine: @unchecked Sendable {
         var versionGate = YapSyncVersionGate.lenient
         /// Yap's own version, as an iPhone shows it.
         var appVersion: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+        /// Yap for a Pebble. Locked until the app says otherwise.
+        var wearables = WearableHost()
         /// Yap's updater, for a paired iPhone to follow and to start. Nil: this Mac cannot be asked.
         var updates: PhoneSyncUpdateHost?
     }
@@ -2196,6 +2216,11 @@ final class PhoneSyncEngine: @unchecked Sendable {
     let computeJobs = PhoneSyncComputeJobs()
     /// Voice isolation and cover art. In the same slot as transcribing, so neither runs beside it.
     private(set) lazy var parity = PhoneSyncParityHandler(host: host.parity, jobs: computeJobs)
+    /// Saved meetings, a piece at a time. See `PhoneSyncMeetingAudio.swift`.
+    private(set) lazy var meetingAudio = PhoneSyncMeetingAudioHandler(host: host.meetingAudio)
+    private(set) lazy var meetingUpload = PhoneSyncMeetingUploadHandler(host: host.meetingUpload)
+    /// One command at a time, and none of them needs a model.
+    private(set) lazy var remoteMakima = PhoneSyncRemoteMakimaHandler(host: host.makima, macName: macName)
     /// Audio paired iPhones are sending a piece at a time. See `PhoneSyncCompute.swift`.
     let streams: PhoneSyncStreamStore
     /// What paired iPhones changed on this Mac, and the way back. Beside the sync state.
@@ -2205,7 +2230,10 @@ final class PhoneSyncEngine: @unchecked Sendable {
     /// Which paired iPhones cannot sync until one of the two is updated. See `PhoneSyncUpdates.swift`.
     let versions = PhoneSyncVersionBook()
     let approvals = PhoneSyncPairingApprovals()
+    let chatProgress = PhoneSyncChatProgress()
     let identity: PhoneSyncIdentity
+    /// Paired watches, on the same listener and with nothing else in common. See `Wearables/`.
+    let wearables: WearableEngine
     private let persistQueue = DispatchQueue(label: "yap.phone-sync.state", qos: .utility)
 
     init(
@@ -2225,9 +2253,14 @@ final class PhoneSyncEngine: @unchecked Sendable {
             directory: stateURL.deletingLastPathComponent().appendingPathComponent("sync-ledger", isDirectory: true),
             now: host.now)
         self.pairing = pairing ?? PhoneSyncPairing(now: host.now)
+        let folder = stateURL.deletingLastPathComponent()
+        wearables = WearableEngine(
+            host: host.wearables, store: WearableStore(url: folder.appendingPathComponent("wearables.json")),
+            folder: folder.appendingPathComponent("wearable-audio", isDirectory: true), now: host.now)
         streams = PhoneSyncStreamStore(now: host.now)
         identity = PhoneSyncIdentity(url: stateURL.deletingLastPathComponent().appendingPathComponent("phone-sync-identity"))
         approvals.onChange = { [weak self] in self?.onChange?() }
+        wearables.onChange = { [weak self] in self?.onChange?() }
         media.onKept = { [ledger] id, device in
             // A photo that is here is kept whether or not the history could say so.
             _ = try? ledger.record(
@@ -2243,6 +2276,7 @@ final class PhoneSyncEngine: @unchecked Sendable {
         // Yap on iPhone never sends `Origin`; a web page does. That keeps a page open in some
         // browser on this network from guessing codes or probing the server.
         guard request.headers["origin"] == nil else { return .error(403, "Forbidden") }
+        if WearableRoute.isWatch(request.path) { return await wearables.respond(to: request, connection: connection) }
         if Self.needsPairedDevice(request.path) || Self.isSealed(request), !devices.isReadable { return Self.devicesUnreadable }
         // Opened, answered by this same function, and the answer sealed.
         if Self.isSealed(request) { return await respondSealed(to: request, connection: connection) }
@@ -2318,8 +2352,16 @@ final class PhoneSyncEngine: @unchecked Sendable {
             return await trace(request, device: device, connection: connection)
         case YapperHandoff.path:
             return await respondToHandoff(request)
+        case YapSealedParcel.path:
+            return await respondToWatchKey(request)
         case let path where PhoneSyncParityExtraRoute.isServed(path):
             return await parity.respond(to: request, device: authenticate(request))
+        case PhoneSyncMeetingAudio.playbackPath, PhoneSyncMeetingAudio.audioPath:
+            return await meetingAudio.respond(to: request, device: authenticate(request))
+        case PhoneSyncMeetingUpload.metadataPath:
+            return await meetingUpload.respondMetadata(to: request, device: authenticate(request))
+        case let path where PhoneSyncMeetingUpload.isAudioPath(path):
+            return await meetingUpload.respondAudio(to: request, device: authenticate(request))
         case PhoneSyncMedia.path:
             return await media.respond(to: request, device: authenticate(request), now: host.now())
         case "/v1/paste":
@@ -2360,12 +2402,50 @@ final class PhoneSyncEngine: @unchecked Sendable {
                 return .error(401, "Unauthorized", headers: ["WWW-Authenticate": "Bearer"])
             }
             return await computeMeetingTitle(request)
+        case PhoneSyncComputeRoute.chat:
+            guard request.method == "POST" else { return .error(405, "Method not allowed", headers: ["Allow": "POST"]) }
+            guard authenticate(request) != nil else {
+                return .error(401, "Unauthorized", headers: ["WWW-Authenticate": "Bearer"])
+            }
+            // What Ambient heard is in it. An old pairing is no excuse: a Yap that can ask this can seal it.
+            guard request.openedFor != nil else { return Self.needsEncryption }
+            return await computeChat(request)
+        case PhoneSyncComputeRoute.chatProgress:
+            guard request.method == "POST" else { return .error(405, "Method not allowed", headers: ["Allow": "POST"]) }
+            guard authenticate(request) != nil else {
+                return .error(401, "Unauthorized", headers: ["WWW-Authenticate": "Bearer"])
+            }
+            guard let device = request.openedFor else { return Self.needsEncryption }
+            return await computeChatProgress(request, device: device)
+        case PhoneSyncMakimaSearch.path:
+            guard request.method == "POST" else { return .error(405, "Method not allowed", headers: ["Allow": "POST"]) }
+            guard authenticate(request) != nil else {
+                return .error(401, "Unauthorized", headers: ["WWW-Authenticate": "Bearer"])
+            }
+            // What this Mac heard is in the answer.
+            guard request.openedFor != nil else { return Self.needsEncryption }
+            return await PhoneSyncMakimaSearch.respond(to: request, host: host.makima)
+        case PhoneSyncParityRoute.makima:
+            guard request.method == "POST" else { return .error(405, "Method not allowed", headers: ["Allow": "POST"]) }
+            guard authenticate(request) != nil else {
+                return .error(401, "Unauthorized", headers: ["WWW-Authenticate": "Bearer"])
+            }
+            // Whoever listens on the network could read a token in the clear, and command this Mac with it.
+            guard let device = request.openedFor else { return Self.needsEncryption }
+            return await remoteMakima.respond(to: request, device: device)
         case PhoneSyncComputeRoute.streamChunk, PhoneSyncComputeRoute.streamFinish, PhoneSyncComputeRoute.streamCancel:
             guard request.method == "POST" else { return .error(405, "Method not allowed", headers: ["Allow": "POST"]) }
             guard let device = authenticate(request) else {
                 return .error(401, "Unauthorized", headers: ["WWW-Authenticate": "Bearer"])
             }
             return await computeStream(request, device: device)
+        case WearableRoute.pairViaPhone, WearableRoute.list:
+            guard authenticate(request) != nil else {
+                return .error(401, "Unauthorized", headers: ["WWW-Authenticate": "Bearer"])
+            }
+            // What is answered lets a watch in.
+            guard request.openedFor != nil else { return Self.needsEncryption }
+            return await wearables.respondToPhone(request)
         case PhoneSyncRemoteRoute.status:
             guard request.method == "GET" else { return .error(405, "Method not allowed", headers: ["Allow": "GET"]) }
             guard authenticate(request) != nil else {
@@ -2748,7 +2828,8 @@ final class PhoneSyncEngine: @unchecked Sendable {
     /// else can make this Mac hold either. A piece of a stream gets no more than anything else
     /// (2 MB), whoever sends it. Called on the server's queue, before any of the body is read.
     func bodyLimit(for head: PhoneSyncHTTPRequest) -> Int {
-        contentsLimit(for: head) + Self.sealedAllowance(for: head)
+        if WearableRoute.isWatch(head.path) { return WearableEngine.bodyLimit(for: head.path) }
+        return contentsLimit(for: head) + Self.sealedAllowance(for: head)
     }
 
     /// The same for what is inside a sealed request, once it is open.
@@ -2764,6 +2845,10 @@ final class PhoneSyncEngine: @unchecked Sendable {
         case PhoneSyncComputeRoute.streamChunk:
             return min(PhoneSyncProtocol.maxStreamChunkBodyBytes, PhoneSyncProtocol.maxBodyBytes)
         case PhoneSyncComputeRoute.meetingTitle: return PhoneSyncProtocol.maxMeetingTitleBodyBytes
+        case PhoneSyncComputeRoute.chat: return PhoneSyncChatRequest.maxBodyBytes
+        case PhoneSyncComputeRoute.chatProgress: return PhoneSyncChatProgressRequest.maxBodyBytes
+        case PhoneSyncMakimaSearch.path: return PhoneSyncMakimaSearch.maxBodyBytes
+        case PhoneSyncParityRoute.makima: return PhoneSyncParityRoute.maxBodyBytes(head.path)
         // Neither has anything to say in its body.
         case YapMacUpdateReport.statusPath, YapMacUpdateReport.triggerPath: return PhoneSyncUpdateHost.maxBodyBytes
         // Resource samples are small. Nobody gets more than half a megabyte for them.
@@ -2771,6 +2856,10 @@ final class PhoneSyncEngine: @unchecked Sendable {
             return min(PhoneSyncTelemetry.maxBodyBytes, PhoneSyncProtocol.maxBodyBytes)
         case AmbientTraceSyncRequest.path: return AmbientTraceSyncRequest.maxBodyBytes
         case YapperHandoff.path: return min(YapperHandoff.maxBodyBytes, PhoneSyncProtocol.maxBodyBytes)
+        case YapSealedParcel.path: return YapSealedParcel.maxBodyBytes
+        case PhoneSyncMeetingAudio.playbackPath, PhoneSyncMeetingAudio.audioPath: return PhoneSyncMeetingAudio.maxBodyBytes
+        case PhoneSyncMeetingUpload.metadataPath: return PhoneSyncMeetingUpload.maxMetadataBytes
+        case let path where PhoneSyncMeetingUpload.isAudioPath(path): return PhoneSyncMeetingUpload.maxChunkBytes
         default: return PhoneSyncProtocol.maxBodyBytes
         }
         guard head.method == "POST", head.headers["origin"] == nil, authenticateHead(head) != nil
@@ -2785,6 +2874,7 @@ final class PhoneSyncEngine: @unchecked Sendable {
     /// again, however much it said it would send.
     func refusalBeforeBody(for head: PhoneSyncHTTPRequest) -> PhoneSyncHTTPResponse? {
         guard head.headers["origin"] == nil else { return .error(403, "Forbidden") }
+        if WearableRoute.isWatch(head.path) { return wearables.refusalBeforeBody(for: head) }
         guard Self.needsPairedDevice(head.path) || Self.isSealed(head) else { return nil }
         guard devices.isReadable else { return Self.devicesUnreadable }
         guard authenticateHead(head) == nil else { return nil }
@@ -2804,10 +2894,12 @@ final class PhoneSyncEngine: @unchecked Sendable {
     static func needsPairedDevice(_ path: String) -> Bool {
         switch path {
         case "/v1/sync", "/v1/logs", "/v1/paste", "/v1/vibes", PhoneSyncMedia.path, PhoneSyncTelemetry.path,
-             AmbientTraceSyncRequest.path, YapperHandoff.path,
+             AmbientTraceSyncRequest.path, YapperHandoff.path, YapSealedParcel.path,
+             PhoneSyncMeetingAudio.playbackPath, PhoneSyncMeetingAudio.audioPath,
              PhoneSyncComputeRoute.capabilities, PhoneSyncComputeRoute.transcribe, PhoneSyncComputeRoute.polish,
-             PhoneSyncComputeRoute.meetingTitle, PhoneSyncComputeRoute.streamChunk, PhoneSyncComputeRoute.streamFinish, PhoneSyncComputeRoute.streamCancel,
+             PhoneSyncComputeRoute.meetingTitle, PhoneSyncComputeRoute.chat, PhoneSyncComputeRoute.chatProgress, PhoneSyncMakimaSearch.path, PhoneSyncParityRoute.makima, PhoneSyncComputeRoute.streamChunk, PhoneSyncComputeRoute.streamFinish, PhoneSyncComputeRoute.streamCancel,
              PhoneSyncRemoteRoute.status, PhoneSyncRemoteRoute.action, PhoneSyncRemoteRoute.selection,
+             WearableRoute.pairViaPhone, WearableRoute.list,
              YapMacUpdateReport.statusPath, YapMacUpdateReport.triggerPath:
             return true
         default:
@@ -2833,8 +2925,13 @@ final class PhoneSyncEngine: @unchecked Sendable {
     }
 
     private func computeCapabilities(enabled: Bool) async -> PhoneSyncComputeCapabilities {
-        PhoneSyncComputeCapabilities(
+        var capabilities = PhoneSyncComputeCapabilities(
             enabled: enabled, macName: macName, status: await host.compute.status(), busy: await computeIsBusy())
+        var idle = await host.makima.state()
+        idle.dictating = false
+        let why = PhoneSyncParityPolicy.control.refusal(idle)?.rawValue
+        capabilities.__KEEP_MAKIMA_REMOTE__ = .init(available: why == nil, reason: why)
+        return capabilities
     }
 
     private static let computeDisabled = PhoneSyncHTTPResponse.computeError(
@@ -2994,6 +3091,23 @@ final class PhoneSyncEngine: @unchecked Sendable {
 
     /// Runs an iPhone's audio through this Mac's dictation pipeline. The audio is only ever in
     /// memory, and the log hears how long it was and how long it took, never what was said.
+    /// A voice note from a watch. It waits its turn like an iPhone's take, and longer: somebody is looking
+    /// at their wrist, and has nothing else to fall back on.
+    func transcribeForWearable(_ samples: [Float]) async throws -> String {
+        guard await MainActor.run(body: { host.compute.isReady() }) else { throw PhoneSyncComputeFailure.unavailable }
+        guard let id = await admitCompute(.transcribe, wait: 8, slotWait: 20) else { throw PhoneSyncComputeFailure.busy }
+        let compute = host.compute
+        let outcome = await runCompute(id) { checkpoint in
+            try await compute.transcribe(PhoneSyncTranscribeJob(
+                samples: samples, options: PhoneSyncComputeOptions(enablePolish: false), checkpoint: checkpoint))
+        }
+        switch outcome {
+        case .finished(let output): return output.formattedText
+        case .interrupted: throw PhoneSyncComputeFailure.busy
+        case .failed(let error): throw error
+        }
+    }
+
     private func computeTranscribe(_ request: PhoneSyncHTTPRequest) async -> PhoneSyncHTTPResponse {
         let started = Date()
         guard request.body.count <= PhoneSyncProtocol.maxComputeBodyBytes else {
@@ -3181,6 +3295,56 @@ final class PhoneSyncEngine: @unchecked Sendable {
             Log.info("phone sync: compute meeting title failed (\(type(of: error)))")
             return .computeError(500, "Titling failed on this Mac", code: "failed")
         }
+    }
+
+    /// Writes an answer of Makima's for an iPhone, from the lines the iPhone sent and nothing else: no archive of this
+    /// Mac's is opened for it. Nothing of it is kept, and the log hears how long it took.
+    ///
+    /// Held to E2EE and `phoneSyncComputeEnabled` alone, like transcribe and polish: only `/v1/remote/makima/search` reads this Mac's archive, and so only that one asks `PhoneSyncParityPolicy`.
+    private func computeChat(_ request: PhoneSyncHTTPRequest) async -> PhoneSyncHTTPResponse {
+        let started = Date()
+        guard await MainActor.run(body: { host.readConfig().phoneSyncComputeEnabled }) else { return Self.computeDisabled }
+        guard request.body.count <= PhoneSyncChatRequest.maxBodyBytes else {
+            return .computeError(413, "Request body is larger than 128 KB", code: "too_large")
+        }
+        guard let asked = try? JSONDecoder().decode(PhoneSyncChatRequest.self, from: request.body), let job = asked.job else {
+            return .computeError(400, "Invalid request", code: "invalid_request")
+        }
+        let (progress, device, stream) = (chatProgress, request.openedFor, asked.streamId)
+        if let device, let stream { progress.begin(stream, for: device) }
+        defer { if let device, let stream { progress.end(stream, for: device) } }
+        guard let id = await admitCompute(.chat) else {
+            Log.info("phone sync: compute chat declined (busy)")
+            return Self.computeBusy
+        }
+        let compute = host.compute
+        switch await runCompute(id, { _ in
+            let (text, model) = try await compute.chat(job) { text in
+                if let device, let stream { progress.write(text, stream, for: device) }
+            }
+            return PhoneSyncChatResponse(content: text, llmModel: model, ms: PhoneSyncComputePipeline.milliseconds(since: started))
+        }) {
+        case .finished(let answer):
+            Log.info("phone sync: compute chat in \(answer.ms)ms")
+            return .json(200, answer)
+        case .interrupted:
+            Log.info("phone sync: compute chat \(Self.interruption())")
+            return Self.computeBusy
+        case .failed(PhoneSyncComputeFailure.unavailable):
+            return .computeError(503, "No language model is ready on this Mac", code: "unavailable")
+        case .failed(let error):
+            Log.info("phone sync: compute chat failed (\(type(of: error)))")
+            return .computeError(500, "That did not work on this Mac", code: "failed")
+        }
+    }
+
+    /// How far the answer is that this iPhone waits for. Shut as soon as the iPhone may not use this Mac.
+    private func computeChatProgress(_ request: PhoneSyncHTTPRequest, device: PhoneSyncDevice) async -> PhoneSyncHTTPResponse {
+        guard await MainActor.run(body: { host.readConfig().phoneSyncComputeEnabled }) else { return Self.computeDisabled }
+        guard request.body.count <= PhoneSyncChatProgressRequest.maxBodyBytes,
+              let asked = try? JSONDecoder().decode(PhoneSyncChatProgressRequest.self, from: request.body), asked.have >= 0
+        else { return .computeError(400, "Invalid request", code: "invalid_request") }
+        return .json(200, await chatProgress.next(asked.streamId, for: device, past: asked.have))
     }
 
     /// Waits for pending state writes. Tests only.

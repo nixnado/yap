@@ -1238,4 +1238,43 @@ extension FormatterTests {
         assertFormats("Dear team. new line go", "Dear team,\nGo")
         assertFormats("Dear team new line go", "Dear team,\nGo")
     }
+
+    func testSameSubjectVerbRestartCollapsesWithoutFalsePositives() {
+        // Exact dictation regressions reported on real speech.
+        assertFormats(
+            "But also have that pairing flow that we paired we planned.",
+            "But also have that pairing flow that we planned."
+        )
+        assertFormats(
+            "But also have that pairing flow that we pairing we planned.",
+            "But also have that pairing flow that we planned."
+        )
+        assertFormats(
+            "But also have that pairing flow that we pairing we plan.",
+            "But also have that pairing flow that we plan."
+        )
+        assertFormats(
+            "Maybe we can we should ship it today.",
+            "Maybe we should ship it today."
+        )
+        assertFormats(
+            "We tested we shipped the fix.",
+            "We shipped the fix."
+        )
+        // Must NEVER collapse complement-taking verbs, conditionals, or bare-noun relatives.
+        for keep in [
+            "I think I can do it.",
+            "I thought I sent it yesterday.",
+            "We knew we had to fix that.",
+            "They said they wanted it.",
+            "If I can I will.",
+            "When we need we ask.",
+            "The book we read we loved.",
+            "He said \"we paired we planned\" in the note.",
+        ] {
+            assertFormats(keep, keep)
+        }
+        // Regression check for formatter rule safety on comma-heavy "I mean" clause.
+        XCTAssertFalse(Formatter.format("It's true, I mean, the dogs and cats, stuff,").isEmpty)
+    }
 }

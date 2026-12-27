@@ -130,6 +130,7 @@ public final class YapKeyDeckSurfaceView: UIView {
     private var pressedKeys: [UInt64: YapKeyID] = [:]
 
     private var timer: Timer?
+    private var scheduledDeadline: TimeInterval?
     private var backspaceDeadline: TimeInterval?
     private var idleDeadline: TimeInterval?
     /// The layer to go back to once no finger is down: the user has switched off the
@@ -156,6 +157,7 @@ public final class YapKeyDeckSurfaceView: UIView {
         var returnKey: YapReturnKeyState
         var voicePhase: YapKeyboardVoicePhase
         var isControlOn: Bool
+        var isPrivateMode: Bool
     }
     /// How deep `apply` is nested: a key typed inside it comes back through `absorb`,
     /// which may have effects of its own. The deck is drawn once, when the outermost ends.
@@ -183,7 +185,8 @@ public final class YapKeyDeckSurfaceView: UIView {
             themeAppearance: session.settings.themeAppearance,
             blendsWithDock: session.settings.blendWithBottomDock,
             glideTrailColor: session.settings.glideTrailColor,
-            craft: session.settings.customization.craft
+            craft: session.settings.customization.craft,
+            isPrivateMode: session.isPrivateMode
         )
         super.init(frame: .zero)
 
@@ -312,7 +315,6 @@ public final class YapKeyDeckSurfaceView: UIView {
         // Reed is up: the keys under it are drawn when they come back.
         guard !isShowingReed else { return }
         let snapshot = arbiter.snapshot
-        let scale = max(traitCollection.displayScale, 1)
         let state = DrawnState(
             shiftState: session.shiftState,
             isShiftHeld: arbiter.isShiftHeld,
@@ -320,8 +322,13 @@ public final class YapKeyDeckSurfaceView: UIView {
             layer: snapshot.layer,
             returnKey: snapshot.returnKey,
             voicePhase: session.voicePhase,
-            isControlOn: session.studio.control.state != .off
+            isControlOn: session.studio.control.state != .off,
+            isPrivateMode: session.isPrivateMode
         )
+        // Fast path on every keystroke/move: avoid deep-comparing the full 30-key layout
+        // snapshot when nothing marked the deck dirty and none of the drawn states changed.
+        guard needsRender || needsFullRender || state != drawn else { return }
+        let scale = max(traitCollection.displayScale, 1)
         let geometryChanged = lastRenderedSnapshot != snapshot
         let scaleChanged = lastRenderedScale != scale
         guard needsFullRender || geometryChanged || scaleChanged || state != drawn else {
@@ -353,6 +360,8 @@ public final class YapKeyDeckSurfaceView: UIView {
             renderState.spaceLegend = palette.craft.spacebar.legend(language: session.language)
             renderState.isControlOn = state.isControlOn
         }
+        // Whatever the bar has on it by now.
+        if state.isPrivateMode { renderState.spaceLegend = YapKeyboardTypingSession.privateLegend }
 
         if hadFullRender, let prev = previousDrawn, let prevSnap = previousSnapshot {
             if !geometryChanged {
@@ -360,7 +369,7 @@ public final class YapKeyDeckSurfaceView: UIView {
                     || state.isShiftHeld != prev.isShiftHeld
                     || state.isUppercase != prev.isUppercase
                 let voiceChanged = state.voicePhase != prev.voicePhase
-                if state.isControlOn != prev.isControlOn {
+                if state.isControlOn != prev.isControlOn || state.isPrivateMode != prev.isPrivateMode {
                     // Ctrl is on the deck only of someone who put it there: the whole is drawn.
                 } else if shiftChanged && !voiceChanged {
                     // Common 120Hz hot path: one-shot Shift arm/release updates ONLY Shift + letter labels.
@@ -428,7 +437,8 @@ public final class YapKeyDeckSurfaceView: UIView {
             glideTrailColor: trail.color,
             glideTrailStyle: trail.style,
             craft: craft,
-            isSafelit: session.studio.profile?.isSafelit ?? false
+            isSafelit: session.studio.profile?.isSafelit ?? false,
+            isPrivateMode: session.isPrivateMode
         )
         guard resolved != palette else { return }
         palette = resolved
@@ -763,11 +773,15 @@ public final class YapKeyDeckSurfaceView: UIView {
                 samples = coalesced
             }
             for sample in samples {
-                let prior = arbiter.touches
                 let moved = YapTouchEvent(
                     touchID: touchID, point: sample.location(in: self), timestamp: sample.timestamp
                 )
-                apply(arbiter.touchMoved(moved), now: sample.timestamp, prior: prior)
+                let effects = arbiter.touchMoved(moved)
+                if !effects.isEmpty {
+                    apply(effects, now: sample.timestamp, prior: [])
+                } else {
+                    reschedule()
+                }
                 drag.moved(touchID, to: moved.point, time: moved.timestamp)
             }
         }
@@ -1037,26 +1051,40 @@ public final class YapKeyDeckSurfaceView: UIView {
     /// Types what a finger committed, minus what the user has switched off.
     private func type(_ commit: YapCharacterCommit, now: TimeInterval, prior: [YapActiveTouch]) {
         let settings = session.settings
-        if !settings.slideChords, let touch = prior.first(where: { $0.id == commit.touchID }) {
+        let priorTouch = prior.first(where: { $0.id == commit.touchID })
+        let isModifierSlide: Bool
+        if let touch = priorTouch {
             switch touch.role {
             case .shiftChord, .layerChord:
-                // Slid from Shift or `123` onto this key. With slide chords off that types
-                // nothing; the modifier itself still does what a tap on it does.
-                return
+                isModifierSlide = true
             default:
-                break
+                isModifierSlide = false
             }
+        } else {
+            isModifierSlide = false
+        }
+        if !settings.slideChords, isModifierSlide {
+            // Slid from Shift or `123` onto this key. With slide chords off that types
+            // nothing; the modifier itself still does what a tap on it does.
+            return
         }
         var text = commit.base
         if commit.isAlternate, !settings.longPressAlternates {
             // No row was shown, so the key types its own character.
             text = arbiter.snapshot.key(commit.key)?.output ?? commit.base
         }
-        if session.silent.takes(.text(text), at: landingPoint(of: commit.touchID, prior), now: now) { return }
+        let landing = landingPoint(of: commit.touchID, prior)
+        if session.silent.takes(.text(text), at: landing, now: now) { return }
         canvas?.noteKeystroke(at: now)
         noteKey(commit.key)
         if isStudied, !session.isTypingElsewhere, session.studio.underControl(text) { return }
-        session.character(text, isShiftChord: commit.isShiftChord, now: now)
+        var touchDrift: YapThumbDrift?
+        if !commit.isAlternate, !isModifierSlide, arbiter.snapshot.layer == .letters,
+           priorTouch?.role == .character, priorTouch?.startKey == commit.key,
+           let key = arbiter.snapshot.key(commit.key), key.isLetter {
+            touchDrift = YapThumbDrift(touch: landing, on: key, in: arbiter.snapshot)
+        }
+        session.character(text, isShiftChord: commit.isShiftChord, touchDrift: touchDrift, now: now)
     }
 
     private static func isSweepDelete(_ event: YapTypingResult.Event) -> Bool {
@@ -1240,6 +1268,10 @@ public final class YapKeyDeckSurfaceView: UIView {
         if watchesGestures, let d = studioGestures.nextDeadline, earliest == nil || d < earliest! { earliest = d }
         if let d = drag.nextDeadline, earliest == nil || d < earliest! { earliest = d }
         if let d = overlay?.nextDeadline, earliest == nil || d < earliest! { earliest = d }
+        if earliest == scheduledDeadline, earliest == nil || timer != nil {
+            return
+        }
+        scheduledDeadline = earliest
         guard let earliest else {
             timer?.fireDate = .distantFuture
             return
@@ -1249,6 +1281,7 @@ public final class YapKeyDeckSurfaceView: UIView {
     }
 
     private func timerFired() {
+        scheduledDeadline = nil
         let now = YapKeyboardTypingSession.now()
         if let deadline = arbiter.nextDeadline, deadline <= now {
             let prior = arbiter.touches
@@ -1345,6 +1378,7 @@ public final class YapKeyDeckSurfaceView: UIView {
         cancelInteraction()
         timer?.invalidate()
         timer = nil
+        scheduledDeadline = nil
     }
 
     public override func didMoveToWindow() {
@@ -1378,6 +1412,7 @@ public final class YapKeyDeckSurfaceView: UIView {
                     ? session.voicePhase.micKey.accessibilityLabel
                     : Self.accessibilityLabel(for: key, uppercase: arbiter.isUppercase)
                 element.accessibilityIdentifier = "yap_key_\(key.id.rawValue)"
+                if key.role == .space, session.isPrivateMode { element.accessibilityValue = "Private Mode" }
                 element.accessibilityTraits = key.isEnabled ? .keyboardKey : [.keyboardKey, .notEnabled]
                 return element
             }

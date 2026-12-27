@@ -601,15 +601,17 @@ public enum YapWidgetSnapshotBuilder {
         case .keyboard: return "keyboard"
         case .actionButton: return "mic.badge.plus"
         case .mac: return "desktopcomputer"
+        case .watch: return "watch.analog"
         }
     }
 
     static func sourceLabel(_ source: YapDictationSource) -> String {
         switch source {
-        case .app, .simulatorDemo: return "Yap"
+        case .app, .simulatorDemo: return "alo"
         case .keyboard: return "Keyboard"
         case .actionButton: return "Quick Dictate"
         case .mac: return "Computer"
+        case .watch: return "Watch"
         }
     }
 

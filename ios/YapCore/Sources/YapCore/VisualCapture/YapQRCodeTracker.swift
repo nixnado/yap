@@ -163,3 +163,43 @@ public struct YapQRCodeTracker: Sendable {
         purge(at: now)
     }
 }
+
+/// Decides whether a freshly sighted QR code should launch immediately without a tap.
+///
+/// Strictly limited to UPI payment QR codes (`action.kind == .upi`); links, Wi-Fi, contacts, and
+/// plain text always wait for a tap. Remembers the most recently auto-opened UPI payload in memory
+/// only for the current camera session so returning from the payment app while still aimed at the
+/// same standee does not loop, and forgets everything immediately on `reset()`.
+public struct YapUPIAutoOpenGate: Sendable {
+    /// Minimum time between consecutive auto-opens of different UPI codes.
+    public static let switchCooldown: TimeInterval = 1.5
+
+    private var lastPayload: String?
+    private var lastOpenedAt: TimeInterval = -.infinity
+
+    public init() {}
+
+    /// Returns `true` only for a UPI QR code when auto-open is enabled and not already launched in
+    /// this camera session. Records the launch so returning from the UPI app does not re-trigger.
+    public mutating func shouldAutoOpen(
+        action: YapQRCodeAction,
+        payload: String,
+        isEnabled: Bool,
+        at now: TimeInterval
+    ) -> Bool {
+        guard isEnabled, action.kind == .upi else { return false }
+        let normalized = payload.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty else { return false }
+        if lastPayload == normalized { return false }
+        if now - lastOpenedAt < Self.switchCooldown { return false }
+        lastPayload = normalized
+        lastOpenedAt = now
+        return true
+    }
+
+    /// Forgets the last auto-opened code (camera closed, Privacy Lock, or setting turned off).
+    public mutating func reset() {
+        lastPayload = nil
+        lastOpenedAt = -.infinity
+    }
+}

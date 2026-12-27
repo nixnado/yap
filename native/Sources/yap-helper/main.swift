@@ -528,6 +528,8 @@ case "meeting-preview":
         struct PreviewReq: Decodable {
             let op: String?
             let wavPath: String?
+            /// The audio itself, for Ambient's live window: 16 kHz mono, never in a file.
+            let pcm16: Data?
             let bleedWavPath: String?
             let channel: String?
             let startSeconds: Double?
@@ -645,8 +647,8 @@ case "meeting-preview":
             // Legacy single-shot ASR path (`{"wavPath":"..."}`).
             var outText = ""
             var outWords: [QuickRecapLiveASRWord] = []
-            if let wavPath = req.wavPath,
-               let samples = try? PCM16WAVFile.readFloats(from: URL(fileURLWithPath: wavPath)),
+            if let samples = req.pcm16.map(MeetingPreviewWorkerClient.PreviewReq.samples)
+                ?? req.wavPath.flatMap({ try? PCM16WAVFile.readFloats(from: URL(fileURLWithPath: $0)) }),
                !samples.isEmpty
             {
                 var padded = samples
@@ -698,10 +700,10 @@ case "meeting":
             hookDepth: hookDepth
         )
         guard let resp = MeetingIPC.send(req) else {
-            fail("Yap is not running. Launch Yap first (`yap start`) before starting a meeting.")
+            fail("alo is not running. Launch alo first (`alo start`) before starting a meeting.")
         }
         guard resp.ok else {
-            fail(resp.error ?? "Yap refused to start meeting recording.")
+            fail(resp.error ?? "alo refused to start meeting recording.")
         }
         printJSON([
             "started": true,
@@ -712,7 +714,7 @@ case "meeting":
     case "stop":
         let req = MeetingIPCRequest(command: "stop", title: nil, mode: nil, lang: nil, hookDepth: hookDepth)
         guard let resp = MeetingIPC.send(req) else {
-            fail("Yap is not running.")
+            fail("alo is not running.")
         }
         guard resp.ok else {
             fail(resp.error ?? "No meeting is currently recording.")
@@ -739,7 +741,7 @@ case "meeting":
         let sessions = MeetingStore.listSessions()
         let match = resolveUniqueSession(prefix, in: sessions)
         guard let doc = MeetingStore.loadTranscript(in: URL(fileURLWithPath: match.directoryPath)) else {
-            fail("meeting \"\(match.id)\" has not been finalized yet (run `yap meeting recover`)")
+            fail("meeting \"\(match.id)\" has not been finalized yet (run `alo meeting recover`)")
         }
         if format == "json" {
             let encoder = JSONEncoder()
@@ -810,7 +812,7 @@ case "ambient":
             else { fail(resp.error ?? "failed to enable ambient") }
         } else {
             Config.persist("ambientEnabled", true)
-            printJSON(["ok": true, "message": "Ambient enabled in config (will start when Yap launches)."])
+            printJSON(["ok": true, "message": "Ambient enabled in config (will start when alo launches)."])
         }
     case "off":
         let req = MeetingIPCRequest(command: "ambient-off")
@@ -825,14 +827,14 @@ case "ambient":
         let mins = rest.first.flatMap(Int.init)
         let req = MeetingIPCRequest(command: "ambient-pause", minutes: mins)
         guard let resp = MeetingIPC.send(req) else {
-            fail("Yap daemon is not running. Start it with `yap start` first.")
+            fail("alo daemon is not running. Start it with `alo start` first.")
         }
         if resp.ok { printJSON(["ok": true, "message": resp.message ?? "Ambient privacy-muted."]) }
         else { fail(resp.error ?? "failed to pause ambient") }
     case "resume":
         let req = MeetingIPCRequest(command: "ambient-resume")
         guard let resp = MeetingIPC.send(req) else {
-            fail("Yap daemon is not running.")
+            fail("alo daemon is not running.")
         }
         if resp.ok { printJSON(["ok": true, "message": resp.message ?? "Ambient resumed."]) }
         else { fail(resp.error ?? "failed to resume ambient") }
@@ -844,7 +846,7 @@ case "ambient":
             else { fail(resp.error ?? "failed to forget ambient audio") }
         } else if MeetingIPC.isDaemonListening() {
             // The daemon is alive but slow: it owns the open episode, so never race it on disk.
-            fail("Yap is busy and did not confirm the forget in time. Try again in a moment.")
+            fail("alo is busy and did not confirm the forget in time. Try again in a moment.")
         } else {
             // Offline forget (daemon not running): delete every ambient episode whose span
             // overlaps the window, then prune cues, open loops, and the agent context file.
@@ -1054,11 +1056,17 @@ case "speakers", "speaker":
 case "sync":
     SyncCLI.run(Array(arguments.dropFirst()))
 
-case "lyla":
-    LylaCLI.run(Array(arguments.dropFirst()))
+case "makima", "lyla":
+    MakimaCLI.run(Array(arguments.dropFirst()))
+
+case "journal":
+    JournalCLI.run(Array(arguments.dropFirst()))
 
 case "hook", "hooks":
     HookCLI.run(Array(arguments.dropFirst()))
+
+case "event", "events":
+    MacAmbientEventCLI.run(Array(arguments.dropFirst()))
 
 case "loops", "loop":
     LoopsCLI.run(Array(arguments.dropFirst()))
@@ -1108,13 +1116,18 @@ case nil, "daemon", "--background":
     if let bundleID = Bundle.main.bundleIdentifier {
         let others = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
             .filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
-        if !others.isEmpty {
-            Log.info("Yap is already running (pid \(others[0].processIdentifier)); bringing window to front")
+        // Yap.app still runs beside the alo.app that was just opened: it makes way.
+        let isRecording = (try? JSONSerialization.jsonObject(with: Data(contentsOf: Paths.state)) as? [String: Any])?["meetingRecording"] as? Bool
+        if !others.isEmpty, !others.allSatisfy({ AppRename.retire($0, isRecording: isRecording == true) }) {
+            Log.info("alo is already running (pid \(others[0].processIdentifier)); bringing window to front")
             DistributedNotificationCenter.default().postNotificationName(
                 reopenNotification, object: nil, userInfo: nil, deliverImmediately: true)
             exit(0)
         }
     }
+    if arguments.first != "daemon" { AppRename.moveIfNeeded(arguments: arguments) }
+    // Before anything of a first launch is written, which would look like somebody who had Yap.
+    RenameNotice.settle()
     let app = NSApplication.shared
     let delegate = AppDelegate()
     app.delegate = delegate

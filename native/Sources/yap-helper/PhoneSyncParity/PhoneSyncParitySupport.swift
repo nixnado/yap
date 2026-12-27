@@ -1,7 +1,8 @@
 import Foundation
 
-// Compute parity: what this Mac's local models can do, for a paired iPhone. The handlers in this
-// folder are complete but not yet reachable: `PhoneSyncEngine.respond` has to route to them.
+// Compute parity: what this Mac's local models can do, for a paired iPhone. Of the handlers in this
+// folder only Makima's is reachable (`PhoneSyncParityRoute.makima`): `PhoneSyncEngine.respond` has to route
+// to the others first.
 //
 // What every handler here keeps to:
 // - It takes a `PhoneSyncDevice`, which only `authenticate` hands out, so an unpaired caller
@@ -20,9 +21,9 @@ enum PhoneSyncParityRoute {
     static let enrich = "/v1/compute/enrich"
     static let ask = "/v1/compute/ask"
     static let resolveOpenLoops = "/v1/compute/open-loops/resolve"
-    static let lyla = "/v1/remote/lyla"
+    static let makima = "/v1/remote/lyla"
 
-    static let all = [speak, image, enrich, ask, resolveOpenLoops, lyla]
+    static let all = [speak, image, enrich, ask, resolveOpenLoops, makima]
 
     /// Every one of them keeps its caller waiting for a model or for this Mac's screen, so the
     /// server should treat them as it does `PhoneSyncComputeRoute.isWork`.
@@ -45,7 +46,7 @@ enum PhoneSyncParityRoute {
 struct PhoneSyncParityState: Equatable, Sendable {
     /// "Allow iPhone compute offload" is on.
     var offloadEnabled = false
-    /// LYLA and its computer control are both on.
+    /// MAKIMA and its computer control are both on.
     var lylaEnabled = false
     /// Yap itself is switched off.
     var paused = true
@@ -83,7 +84,7 @@ enum PhoneSyncParityRefusal: String, Codable, CaseIterable, Sendable {
     var message: String {
         switch self {
         case .disabled: return "This is switched off on this Mac."
-        case .paused: return "Yap is switched off on this Mac."
+        case .paused: return "alo is switched off on this Mac."
         case .privacyLocked: return "Privacy Mute is on, so this Mac keeps to itself."
         case .vaultLocked: return "The Ambient Vault is on, so this Mac keeps what was said to itself."
         case .screenLocked: return "This Mac is locked."

@@ -59,9 +59,27 @@ extension YapAppModel {
             // Shut because the saved lock could not be read for a moment, which no switch will undo: asked again.
             if self.yapper.isLocked, !self.settings.privacyLockEnabled { self.setYapperLocked(false) }
             self.yapperSync.request(always: true)
+            self.watch.syncKey()
         }
         sync.onYapperMacsUnpaired = { [weak self] in self?.yapperSync.forget($0) }
         remoteMac.onYapperStamps = { [weak self] in self?.yapperSync.note(stamps: $0) }
+        // Who is which contact is in the contact book, which another device may have changed. Published before
+        // it is set, so a turn later.
+        people.onLinksDue = { [weak self] in
+            guard let self else { return }
+            self.people.reconcileLinks(with: self.yapper)
+        }
+        yapperLinks = yapper.$snapshot.map(\.book).removeDuplicates().dropFirst().receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.people.onLinksDue() }
+    }
+
+    /// Once after Yap is opened, and only with Privacy Lock off: the pages that show who the user is have it
+    /// to draw. Whatever cannot be read stays unread, and they show nobody.
+    func loadYapperOnce() {
+        guard !yapper.hasLoaded, !settings.privacyLockEnabled else { return }
+        // What is saved counts as well: this opens nothing while that says locked.
+        if yapper.isLocked { setYapperLocked(false) }
+        if !yapper.isLocked { yapper.reload() }
     }
 
     /// A `yap://id` or `https://yap.raj.how/id` link, or a `.yapper` file. Whether it was one of them.
@@ -82,7 +100,7 @@ extension YapAppModel {
     }
 
     /// Never more than a card can be. The copy iOS made for Yap is not kept.
-    private static func readYapperFile(_ url: URL) -> Data {
+    static func readYapperFile(_ url: URL) -> Data {
         let isScoped = url.startAccessingSecurityScopedResource()
         defer { if isScoped { url.stopAccessingSecurityScopedResource() } }
         let data = (try? FileHandle(forReadingFrom: url)).flatMap { file -> Data? in
@@ -101,8 +119,10 @@ extension YapAppModel {
         yapperLock.say(locked)
         // What is saved counts as well: an unlock that could not be saved yet opens nothing.
         let isShut = yapperLock.isLocked
-        // Before the page lets go: nobody is written to or heard from while it does.
+        // Before the page lets go: nobody is written to or heard from while it does. The table first, which hears.
+        if isShut { spaces.setLocked(true) }
         chats.setLocked(isShut)
+        if !isShut { spaces.setLocked(false) }
         let wasHolding = yapper.isHolding
         yapper.setLocked(isShut)
         if wasHolding, !yapper.isLocked, !yapper.isHolding { openSettings(.yapperID) }
@@ -160,7 +180,7 @@ struct YapYapperKitPage: Transferable {
             draw("Yapper ID Recovery Kit", .systemFont(ofSize: 24, weight: .bold), y: 56, height: 34)
             draw("\(name) · \(Date().formatted(date: .long, time: .omitted))", .systemFont(ofSize: 13), y: 92, height: 20)
             draw(
-                "Lost your devices? Open Yap on a new one, choose Restore from a Recovery Kit, and scan this code. "
+                "Lost your devices? Open alo on a new one, choose Restore from a Recovery Kit, and scan this code. "
                     + "It opens only with your passphrase. Write the passphrase down somewhere else.",
                 .systemFont(ofSize: 12), y: 124, height: 50)
             if let code = YapQRCodeImage.make(text) {

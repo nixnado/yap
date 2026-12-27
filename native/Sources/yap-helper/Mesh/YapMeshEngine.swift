@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 #if canImport(YapCore)
 import YapCore
@@ -7,10 +8,18 @@ import YapCore
 public struct YapMeshPeople: Sendable, YapperSecret {
     public var keys: YapperMeshKeys
     public var contacts: [YapperCard]
+    /// The identity keys of those of them who were met in person. Only they can be put into a group.
+    public var met: Set<Data>
 
-    public init(keys: YapperMeshKeys, contacts: [YapperCard]) {
+    public init(keys: YapperMeshKeys, contacts: [YapperCard], met: Set<Data>) {
         self.keys = keys
         self.contacts = contacts
+        self.met = met
+    }
+
+    public init(keys: YapperMeshKeys, contacts: [YapperContact]) {
+        self.init(
+            keys: keys, contacts: contacts.map(\.card), met: Set(contacts.filter { $0.trust != .addedViaLink }.map(\.card.identityKey)))
     }
 }
 
@@ -35,6 +44,8 @@ public final class YapMeshEngine: @unchecked Sendable {
     private static let maxQueued = 24 * 1_024 * 1_024
     /// How often it is told that somebody is typing, and how long that holds.
     private static let livePace: TimeInterval = 3
+    /// How long a last word may take. After that the link is cut, whether or not it arrived.
+    private static let partingTime: TimeInterval = 1
     private static let liveTime: TimeInterval = 6
 
     /// All that there is while the store is open. Only touched on the queue, as is `Link`.
@@ -43,19 +54,51 @@ public final class YapMeshEngine: @unchecked Sendable {
         let mailroom: YapMeshMailroom
         var contacts: [YapperCard]
         var candidates: [YapMeshCandidate]
+        /// Those a link may be made with: the contacts, and who is in a group with them.
+        var others: [YapperCard]
         var links: [Data: Link] = [:]
+        /// At the same table as this person, and neither contacts nor in a group. Only asides go to and fro (`setGuests`).
+        private(set) var guests: [YapperCard] = []
+        private var tableCards: [YapperCard] = []
 
         init(store: YapMeshStore, mailroom: YapMeshMailroom, people: YapMeshPeople) {
             self.store = store
             self.mailroom = mailroom
             contacts = people.contacts
-            candidates = Self.candidates(people)
+            others = []
+            candidates = []
+            _ = findOthers()
         }
 
-        static func candidates(_ people: YapMeshPeople) -> [YapMeshCandidate] {
-            [YapMeshCandidate(identityKey: people.keys.card.identityKey, shared: people.keys.ownDevicesKey())]
-                + people.contacts.compactMap { card in
-                    (try? people.keys.pairKey(with: card)).map { YapMeshCandidate(identityKey: card.identityKey, shared: $0) }
+        /// Whether they are not the same as before.
+        func findOthers() -> Bool {
+            let found = contacts + mailroom.companions.values.sorted { $0.yapperID < $1.yapperID }
+            let nextGuests = filterGuests(tableCards, among: found)
+            guard found != others || nextGuests != guests || candidates.isEmpty else { return false }
+            others = found
+            guests = nextGuests
+            rebuildCandidates()
+            return true
+        }
+
+        func setGuests(_ cards: [YapperCard]) {
+            tableCards = cards
+            guests = filterGuests(cards, among: others)
+            rebuildCandidates()
+        }
+
+        func isGuest(_ identity: Data) -> Bool { guests.contains { $0.identityKey == identity } }
+
+        private func filterGuests(_ cards: [YapperCard], among known: [YapperCard]) -> [YapperCard] {
+            let me = mailroom.keys.card.identityKey
+            return cards.filter { card in card.identityKey != me && !known.contains { $0.identityKey == card.identityKey } }
+        }
+
+        private func rebuildCandidates() {
+            let keys = mailroom.keys
+            candidates = [YapMeshCandidate(identityKey: keys.card.identityKey, shared: keys.ownDevicesKey())]
+                + (others + guests).compactMap { card in
+                    (try? keys.pairKey(with: card)).map { YapMeshCandidate(identityKey: card.identityKey, shared: $0) }
                 }
         }
     }
@@ -63,12 +106,16 @@ public final class YapMeshEngine: @unchecked Sendable {
     private final class Link: @unchecked Sendable {
         let channel: YapMeshChannel
         let exchange: YapMeshExchange
+        let kind: YapperDeviceKind
+        let isGuest: Bool
         var cipher: YapMeshLinkCipher
         /// The device that dialled.
         let dialler: Data
         var token: Data
         let outbox: AsyncStream<Data>.Continuation
         var tasks: [Task<Void, Never>] = []
+        /// It only waits for its last word to arrive. Nothing that comes over it is looked at any more.
+        var isLeaving = false
         private let lock = NSLock()
         private var queued = 0
 
@@ -84,10 +131,12 @@ public final class YapMeshEngine: @unchecked Sendable {
         /// What this side has told last of what is done here, and when.
         var told = (live: YapMeshLive.nothing, at: Date.distantPast)
 
-        init(channel: YapMeshChannel, exchange: YapMeshExchange, cipher: YapMeshLinkCipher, dialler: Data, token: Data,
-             outbox: AsyncStream<Data>.Continuation) {
+        init(channel: YapMeshChannel, exchange: YapMeshExchange, kind: YapperDeviceKind, isGuest: Bool, cipher: YapMeshLinkCipher,
+             dialler: Data, token: Data, outbox: AsyncStream<Data>.Continuation) {
             self.channel = channel
             self.exchange = exchange
+            self.kind = kind
+            self.isGuest = isGuest
             self.cipher = cipher
             self.dialler = dialler
             self.token = token
@@ -125,7 +174,7 @@ public final class YapMeshEngine: @unchecked Sendable {
     private let transport: YapMeshTransport
     private let app: String
     private let now: @Sendable () -> Date
-    private let queue = DispatchQueue(label: "app.yap.mesh.engine", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "app.yap.mesh.engine", qos: .userInitiated, autoreleaseFrequency: .workItem)
 
     // All of this on `queue`.
     private var session: Session?
@@ -148,6 +197,13 @@ public final class YapMeshEngine: @unchecked Sendable {
     private var changed: (@Sendable () -> Void)?
     private var statusChanged: (@Sendable (YapMeshStatus) -> Void)?
     private var arrived: (@Sendable ([YapMeshArrival]) -> Void)?
+    private var overheard: (@Sendable (YapMeshAside) -> Void)?
+    /// Whoever is at the same table. Gone with the lock.
+    private var guests: [YapperCard] = []
+    /// What is said when Ghost Mode comes on, and to whom (`setParting`).
+    private var parting: (data: Data, topic: UInt8, devices: Set<Data>)?
+    /// Links that are over, except for that.
+    private var leaving: [Link] = []
     private var expiry: DispatchWorkItem?
     /// Counts what contacts are doing, so that an old one that runs out does not end a new one.
     private var liveCount = 0
@@ -176,6 +232,7 @@ public final class YapMeshEngine: @unchecked Sendable {
         transport.stop()
         dials.values.forEach { $0.task.cancel() }
         session?.links.values.forEach { $0.end() }
+        leaving.forEach { $0.end() }
         session?.store.close()
     }
 
@@ -190,6 +247,50 @@ public final class YapMeshEngine: @unchecked Sendable {
             self.arrived = arrived
             statusChanged = status
             status(self.status)
+        }
+    }
+
+    // MARK: - Beside the chats
+
+    /// What comes that is not about chats, on a queue of the engine's.
+    public func observeAsides(_ body: (@Sendable (YapMeshAside) -> Void)?) { queue.sync { overheard = body } }
+
+    /// Only over a link that is up, never kept and never carried.
+    ///
+    /// - Parameter devices: nil for every device that is linked now.
+    public func tell(_ data: Data, topic: UInt8, to devices: Set<Data>? = nil) {
+        guard data.count <= YapMeshAside.maxBytes else { return }
+        queue.async { [weak self] in
+            guard let self, let session = self.mayLink() else { return }
+            for (device, link) in session.links where devices?.contains(device) != false { self.send(.aside(topic, data), link) }
+        }
+    }
+
+    /// The last thing these devices hear from this one when Ghost Mode comes on, and the only one: whoever turns it on
+    /// takes something back, and by the time anybody could say so there is no link any more. So it is left here
+    /// beforehand, and goes out in the moment in which the engine falls silent, whoever noticed first. Nothing else
+    /// sends it, and Privacy Lock takes it away.
+    public func setParting(_ data: Data?, topic: UInt8, to devices: Set<Data>) {
+        guard (data?.count ?? 0) <= YapMeshAside.maxBytes else { return }
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.parting = self.gate.isLocked || devices.isEmpty ? nil : data.map { ($0, topic, devices) }
+        }
+    }
+
+    /// The cards of those who are at the same table, for as long as they are. A link can be made with them then. Each
+    /// shows the other who it is, as in any link, and after that nothing but asides goes over it: no chat, and nothing
+    /// about them is written down.
+    public func setGuests(_ cards: [YapperCard]) {
+        queue.async { [weak self] in
+            guard let self, !self.gate.isLocked, self.guests != cards else { return }
+            self.guests = cards
+            guard let session = self.session else { return }
+            session.setGuests(cards)
+            for link in session.links.values where link.isGuest && !session.isGuest(link.exchange.identity) { self.end(link) }
+            // The tags are for them as well now, or not any more.
+            self.tokenMade = .distantPast
+            self.settle()
         }
     }
 
@@ -211,7 +312,7 @@ public final class YapMeshEngine: @unchecked Sendable {
     }
 
     /// Something that decides whether this device may be noticed is another now, or a contact came or went.
-    /// Going silent is done when this returns.
+    /// Going silent is done when this returns, but for a last word that is on its way (`setParting`).
     public func refresh() {
         queue.sync {
             guard !gate.isLocked else { return shut() }
@@ -250,14 +351,16 @@ public final class YapMeshEngine: @unchecked Sendable {
             let people = try people()
             let store = try YapMeshStore(folder: folder, secrets: secrets, owner: people.keys.card.identityKey, now: now())
             do {
-                let mailroom = try YapMeshMailroom(store: store, keys: people.keys, contacts: people.contacts, now: now)
+                let mailroom = try YapMeshMailroom(store: store, keys: people.keys, contacts: people.contacts, met: people.met, now: now)
                 guard !gate.isLocked else {
                     store.close()
                     shut()
                     return nil
                 }
                 mailroom.isLocked = { [gate] in gate.isLocked }
+                mailroom.freeSpace = { [blobs = store.blobs] in blobs.freeSpace() }
                 let new = Session(store: store, mailroom: mailroom, people: people)
+                new.setGuests(guests)
                 session = new
                 status.isOpen = true
                 status.trouble = nil
@@ -277,6 +380,9 @@ public final class YapMeshEngine: @unchecked Sendable {
     private func shut() {
         // First what others can see and hear, then the file, then what is in memory.
         silence()
+        leaving.forEach { $0.end() }
+        leaving = []
+        parting = nil
         timer?.cancel()
         timer = nil
         expiry?.cancel()
@@ -287,6 +393,7 @@ public final class YapMeshEngine: @unchecked Sendable {
             session.store.close()
         }
         session = nil
+        if gate.isLocked { guests = [] }
         token = Data()
         lastToken = nil
         usedKeys = []
@@ -296,6 +403,7 @@ public final class YapMeshEngine: @unchecked Sendable {
 
     /// No transport, no link, and nobody known to be near.
     private func silence() {
+        let last = isGhost ? parting : nil
         if isRunning { transport.stop() }
         isRunning = false
         shown = nil
@@ -306,13 +414,36 @@ public final class YapMeshEngine: @unchecked Sendable {
         dials = [:]
         strangers.values.forEach { $0.close() }
         strangers = [:]
-        session?.links.values.forEach { $0.end() }
+        let links = session?.links ?? [:]
         session?.links = [:]
+        for (device, link) in links {
+            if let last, last.devices.contains(device) { part(link, saying: last.data, last.topic) } else { link.end() }
+        }
         status.presence = .silent
         status.linked = []
         status.linkedDevices = []
+        status.near = []
         status.live = [:]
         status.isNetworkUnavailable = false
+    }
+
+    /// Known to be on. What cannot be told is a reason to be silent, and none to take anything back.
+    private var isGhost: Bool {
+        guard !gate.isLocked, parting != nil else { return false }
+        let conditions = conditions()
+        return conditions.isPrivacyLocked == false
+            && (conditions.isGhostModeOn == true || conditions.visibility.mode(at: now()) == .ghost)
+    }
+
+    /// The other side closes it once it has heard that: only then is it sure that nothing got lost on the way.
+    private func part(_ link: Link, saying data: Data, _ topic: UInt8) {
+        link.isLeaving = true
+        leaving.append(link)
+        link.exchange.finish()
+        send(.aside(topic, data), link)
+        send(.bye, link)
+        link.outbox.finish()
+        queue.asyncAfter(deadline: .now() + Self.partingTime) { [weak self] in self?.end(link) }
     }
 
     // MARK: - Being near
@@ -354,7 +485,7 @@ public final class YapMeshEngine: @unchecked Sendable {
         if isStale || shown == nil || shown?.name != name || !isRunning || status.isNetworkUnavailable {
             let tags: [Data]
             if let shown, !isStale { tags = shown.tags } else {
-                tags = (try? keys.tags(for: session.contacts, token: token, now: now)) ?? []
+                tags = (try? keys.tags(for: session.guests + session.others, token: token, now: now)) ?? []
             }
             let next = YapMeshAdvertisement(token: token, ownTag: keys.ownDeviceTag(token: token, now: now), tags: tags, name: name)
             shown = next
@@ -429,7 +560,7 @@ public final class YapMeshEngine: @unchecked Sendable {
         where keys.ownDeviceTag(token: seen.token, now: now.addingTimeInterval(shift)) == seen.ownTag {
             return session.candidates.first
         }
-        guard let card = keys.matches(seen.tags, among: session.contacts, token: seen.token, now: now).first else { return nil }
+        guard let card = keys.matches(seen.tags, among: session.guests + session.others, token: seen.token, now: now).first else { return nil }
         return session.candidates.first { $0.identityKey == card.identityKey }
     }
 
@@ -581,7 +712,8 @@ public final class YapMeshEngine: @unchecked Sendable {
         _ channel: YapMeshChannel, _ peer: YapMeshPeer, _ handshake: YapMeshHandshake, isDialler: Bool, _ session: Session
     ) throws {
         // They may have been taken off the contacts since the first message.
-        guard peer.identityKey == session.mailroom.keys.card.identityKey || session.mailroom.isContact(peer.identityKey)
+        let isGuest = session.isGuest(peer.identityKey)
+        guard peer.identityKey == session.mailroom.keys.card.identityKey || session.mailroom.isKnown(peer.identityKey) || isGuest
         else { throw YapMeshLinkProblem.stranger }
         let mine = session.mailroom.keys.deviceID, dialler = isDialler ? mine : peer.device
         if let old = session.links[peer.device] {
@@ -598,8 +730,10 @@ public final class YapMeshEngine: @unchecked Sendable {
         status.wrongIdentity.remove(id)
         let (stream, outbox) = AsyncStream<Data>.makeStream()
         let link = Link(
-            channel: channel, exchange: try session.mailroom.begin(peer, over: channel.kind), cipher: try handshake.cipher(now: now()),
-            dialler: dialler, token: peer.hello.token, outbox: outbox)
+            channel: channel,
+            exchange: isGuest ? session.mailroom.visit(peer, over: channel.kind) : try session.mailroom.begin(peer, over: channel.kind),
+            kind: peer.hello.certificate.kind, isGuest: isGuest,
+            cipher: try handshake.cipher(now: now()), dialler: dialler, token: peer.hello.token, outbox: outbox)
         session.links[peer.device] = link
         showLinks(session)
         link.tasks = [
@@ -610,7 +744,7 @@ public final class YapMeshEngine: @unchecked Sendable {
                         link?.count(-message.count)
                     }
                 } catch {}
-                self?.queue.async { [weak self] in if let link { self?.end(link) } }
+                self?.queue.async { [weak self] in if let link, !link.isLeaving { self?.end(link) } }
             },
             Task.detached(priority: .utility) { [weak self, weak link] in
                 do {
@@ -636,6 +770,7 @@ public final class YapMeshEngine: @unchecked Sendable {
 
     private func end(_ link: Link) {
         link.end()
+        leaving.removeAll { $0 === link }
         guard let session, session.links[link.exchange.device] === link else { return }
         session.links[link.exchange.device] = nil
         showLinks(session)
@@ -645,9 +780,16 @@ public final class YapMeshEngine: @unchecked Sendable {
     }
 
     private func showLinks(_ session: Session) {
-        status.linked = Set(session.links.values.map { YapperID.id(of: $0.exchange.identity) })
-        status.linkedDevices = Set(session.links.keys)
+        let known = session.links.filter { !$0.value.isGuest }
+        status.linked = Set(known.values.map { YapperID.id(of: $0.exchange.identity) })
+        status.linkedDevices = Set(known.keys)
+        status.near = session.links.values.map(Self.near).sorted { $0.device.lexicographicallyPrecedes($1.device) }
         status.live = status.live.filter { status.linked.contains($0.key) }
+    }
+
+    private static func near(_ link: Link) -> YapMeshNear {
+        YapMeshNear(
+            identity: link.exchange.identity, device: link.exchange.device, kind: link.kind, isOwn: link.exchange.isOwn, isGuest: link.isGuest)
     }
 
     /// It holds for six seconds, unless it is told again.
@@ -670,8 +812,10 @@ public final class YapMeshEngine: @unchecked Sendable {
         let told = arrivals.compactMap { id -> YapMeshArrival? in
             guard let message = try? session.store.message(id, me: me), message.isUnread, let muted,
                   let chat = try? session.store.chat(message.conversation) else { return nil }
+            let isGroup = chat.manifest != nil
             return YapMeshArrival(
-                message: message, peer: YapperID.id(of: chat.peer), title: chat.card.name,
+                message: message, peer: isGroup ? YapMeshGroup.key(chat.id) : YapperID.id(of: chat.peer), title: chat.title,
+                author: isGroup ? message.authorName : nil,
                 isMuted: muted.contains { $0.chat == message.conversation && $0.value.first == 1 })
         }
         if !told.isEmpty, !gate.isLocked { arrived(told) }
@@ -689,11 +833,23 @@ public final class YapMeshEngine: @unchecked Sendable {
     }
 
     private func receive(_ message: Data, _ link: Link) {
+        guard !link.isLeaving else { return }
         guard let session = mayLink(), session.links[link.exchange.device] === link else { return link.end() }
         do {
             guard let data = try link.cipher.open(message) else { return }
             let frame = try YapMeshFrame(data: data)
             if case .token(let token) = frame { link.token = token }
+            if case .aside(let topic, let data) = frame {
+                guard data.count <= YapMeshAside.maxBytes else { return end(link) }
+                guard !gate.isLocked else { return shut() }
+                overheard?(YapMeshAside(topic: topic, data: data, from: Self.near(link)))
+                return
+            }
+            // Nothing of what a guest says is for the chats.
+            guard !link.isGuest else {
+                if case .bye = frame { end(link) }
+                return
+            }
             let answer = try session.mailroom.handle(frame, link.exchange)
             // The lock may have come on while this was being opened. Nothing of it is said or shown then.
             guard !gate.isLocked else { return shut() }
@@ -704,6 +860,7 @@ public final class YapMeshEngine: @unchecked Sendable {
             if case .bye = frame { return end(link) }
             if case .want = frame { pump(link, session) }
             guard answer.hasChanged else { return }
+            followGroups(session)
             // Somebody was taken off a list: also this device, or one that is linked now.
             if case .roster = frame { dropRemoved(session) }
             pumpSoon()
@@ -722,6 +879,7 @@ public final class YapMeshEngine: @unchecked Sendable {
     }
 
     private func pump(_ link: Link, _ session: Session) {
+        guard !link.isGuest else { return }
         do { for frame in try session.mailroom.pump(link.exchange) { send(frame, link) } } catch { end(link) }
     }
 
@@ -783,13 +941,30 @@ public final class YapMeshEngine: @unchecked Sendable {
             // Nobody any more, or somebody else.
             return shut()
         }
-        guard people.contacts != session.contacts else { return }
+        guard people.contacts != session.contacts || people.met != session.mailroom.met else { return }
         session.contacts = people.contacts
-        session.candidates = Session.candidates(people)
-        session.mailroom.setContacts(people.contacts)
-        for link in session.links.values where !link.exchange.isOwn && !session.mailroom.isContact(link.exchange.identity) { end(link) }
+        session.mailroom.setContacts(people.contacts, met: people.met)
+        session.setGuests(guests)
+        followGroups(session)
+        // A guest who is known by now is linked anew, and so is somebody who is only a guest now or unknown.
+        for link in session.links.values where !link.exchange.isOwn
+            && ((link.isGuest && !session.isGuest(link.exchange.identity))
+                || (!link.isGuest && !session.mailroom.isKnown(link.exchange.identity)))
+        { end(link) }
         // The tags are for those who are contacts now.
         tokenMade = .distantPast
+    }
+
+    /// Somebody may be in a group with this person now who was not, or not any more.
+    private func followGroups(_ session: Session) {
+        guard session.findOthers() else { return }
+        for link in session.links.values where !link.exchange.isOwn
+            && ((link.isGuest && !session.isGuest(link.exchange.identity))
+                || (!link.isGuest && !session.mailroom.isKnown(link.exchange.identity)))
+        { end(link) }
+        // The tags are for those who may know now.
+        tokenMade = .distantPast
+        settlePresence()
     }
 
     // MARK: - For the screen
@@ -821,6 +996,7 @@ public final class YapMeshEngine: @unchecked Sendable {
         try await perform(isKept: true) { [weak self] session in
             guard let self else { throw YapMesh.Failure.closed }
             let value = try body(session)
+            self.followGroups(session)
             self.pumpSoon()
             self.changed?()
             return value
@@ -829,51 +1005,211 @@ public final class YapMeshEngine: @unchecked Sendable {
 
     /// The id of the message.
     @discardableResult
-    public func send(_ text: String, to contact: YapperCard, replyTo: Data? = nil) async throws -> Data {
-        try await keep { try $0.mailroom.send(text, to: contact.identityKey, replyTo: replyTo) }
+    public func send(_ text: String, to address: YapMeshAddress, replyTo: Data? = nil) async throws -> Data {
+        try await keep { try $0.mailroom.send(text, to: address.identity, replyTo: replyTo) }
     }
 
-    /// The file is sealed first, and is only on the disk as it travels.
     @discardableResult
-    public func send(_ outgoing: YapMeshOutgoing, to contact: YapperCard, replyTo: Data? = nil) async throws -> Data {
-        try await keep { [weak self] session in
+    public func send(_ text: String, to contact: YapperCard, replyTo: Data? = nil) async throws -> Data {
+        try await send(text, to: .person(contact), replyTo: replyTo)
+    }
+
+    private static func attachment(_ outgoing: YapMeshOutgoing, _ bytes: Int, id: Data, key: Data, digest: Data, _ keys: YapperMeshKeys) -> YapMeshAttachment {
+        var attachment = YapMeshAttachment(
+            id: id, kind: outgoing.kind, mime: outgoing.mime, bytes: bytes, digest: digest, key: key,
+            width: outgoing.width, height: outgoing.height, duration: outgoing.duration, thumbnail: outgoing.thumbnail,
+            waveform: outgoing.waveform, transcript: outgoing.transcript,
+            attribution: .init(
+                owner: keys.card.identityKey, source: outgoing.source, time: outgoing.time, device: keys.certificate.kind,
+                title: outgoing.title, start: outgoing.start, end: outgoing.end, voices: outgoing.voices, names: outgoing.names),
+            expires: outgoing.expires)
+        attachment.maySave = outgoing.maySave
+        attachment.name = YapMeshWords.fileName(outgoing.name)
+        attachment.headBytes = min(outgoing.headBytes, bytes)
+        return attachment
+    }
+
+    /// The file is sealed first, and is only on the disk as it travels. One at a URL is read and sealed piece by piece,
+    /// however long it is, with the lock asked before each.
+    ///
+    /// - Parameter progress: how much of it is ready. On any thread.
+    @discardableResult
+    public func send(
+        _ outgoing: YapMeshOutgoing, to address: YapMeshAddress, replyTo: Data? = nil, progress: (@Sendable (Double) -> Void)? = nil
+    ) async throws -> Data {
+        if outgoing.url != nil || outgoing.kind.isLater {
+            let sent = try await host(outgoing, to: [address], replyTo: replyTo, progress)
+            guard let id = sent[address.key] else { throw YapMesh.Failure.gone }
+            return id
+        }
+        return try await keep { [weak self] session in
             guard outgoing.file.count <= YapMeshAttachment.maxBytes else { throw YapMesh.Failure.tooLarge }
-            let keys = session.mailroom.keys, id = YapMesh.randomBytes(16), key = YapMesh.randomBytes(YapMesh.keyBytes)
+            let id = YapMesh.randomBytes(16), key = YapMesh.randomBytes(YapMesh.keyBytes)
             let sealed = try YapMeshBlob.seal(outgoing.file, id: id, key: key)
-            let attachment = YapMeshAttachment(
-                id: id, kind: outgoing.kind, mime: outgoing.mime, bytes: outgoing.file.count, digest: sealed.digest, key: key,
-                width: outgoing.width, height: outgoing.height, duration: outgoing.duration, thumbnail: outgoing.thumbnail,
-                waveform: outgoing.waveform, transcript: outgoing.transcript,
-                attribution: .init(
-                    owner: keys.card.identityKey, source: outgoing.source, time: outgoing.time, device: keys.certificate.kind,
-                    title: outgoing.title, start: outgoing.start, end: outgoing.end, voices: outgoing.voices, names: outgoing.names),
-                expires: outgoing.expires)
+            let attachment = Self.attachment(outgoing, outgoing.file.count, id: id, key: key, digest: sealed.digest, session.mailroom.keys)
             let message = try session.mailroom.send(
-                attachment, sealed.pieces, caption: outgoing.caption, to: contact.identityKey, replyTo: replyTo)
+                attachment, sealed.pieces, caption: outgoing.caption, to: address.identity, replyTo: replyTo)
             self?.watchExpiry()
             return message
         }
     }
 
-    private static func chat(_ session: Session, _ contact: YapperCard) -> Data {
-        YapMesh.conversation(session.mailroom.keys.card.identityKey, contact.identityKey)
+    @discardableResult
+    public func send(_ outgoing: YapMeshOutgoing, to contact: YapperCard, replyTo: Data? = nil) async throws -> Data {
+        try await send(outgoing, to: .person(contact), replyTo: replyTo)
+    }
+
+    /// The same to each of them, in a message of its own. A large file is sealed once, and lies here once.
+    ///
+    /// - Returns: the ids of the messages, by `YapMeshAddress.key`. Whoever is not among them did not get it.
+    @discardableResult
+    public func send(
+        _ outgoing: YapMeshOutgoing, toEach addresses: [YapMeshAddress], progress: (@Sendable (Double) -> Void)? = nil
+    ) async throws -> [String: Data] {
+        if outgoing.url != nil || outgoing.kind.isLater { return try await host(outgoing, to: addresses, replyTo: nil, progress) }
+        var sent: [String: Data] = [:], problem: Error?
+        for address in addresses {
+            do { sent[address.key] = try await send(outgoing, to: address) } catch {
+                if error as? YapMesh.Failure == .locked { throw error }
+                problem = error
+            }
+        }
+        if sent.isEmpty, let problem { throw problem }
+        return sent
+    }
+
+    private func host(
+        _ outgoing: YapMeshOutgoing, to addresses: [YapMeshAddress], replyTo: Data?, _ progress: (@Sendable (Double) -> Void)?
+    ) async throws -> [String: Data] {
+        let id = YapMesh.randomBytes(16), key = YapMesh.randomBytes(YapMesh.keyBytes)
+        let file = try outgoing.url.map { try FileHandle(forReadingFrom: $0) }
+        defer { try? file?.close() }
+        let bytes = try file.map { file -> Int in
+            let end = try file.seekToEnd()
+            try file.seek(toOffset: 0)
+            guard end / UInt64(YapMeshBlob.maxPiece) < UInt64(UInt32.max) else { throw YapMesh.Failure.tooLarge }
+            return Int(end)
+        } ?? outgoing.file.count
+        // Sent as what it is, whichever pieces it goes in.
+        var shape = Self.attachmentShape(outgoing, bytes, id: id, key: key)
+        guard bytes > 0 else { throw YapMesh.Failure.empty }
+        let count = shape.pieces, size = shape.pieceBytes, isLarge = shape.isLarge
+        try await perform { try $0.mailroom.checkRoom(for: Int64(bytes)) }
+        var hash = SHA256()
+        do {
+            for index in 0..<count {
+                try Task.checkCancellation()
+                let length = min(size, bytes - index * size)
+                // Nothing of one piece is left in memory when the next one is read.
+                let sealed = try autoreleasepool {
+                    let plain = try file.map { try $0.read(upToCount: length) ?? Data() } ?? outgoing.file.subdata(
+                        in: outgoing.file.startIndex + index * size..<outgoing.file.startIndex + index * size + length)
+                    // Somebody else wrote into it meanwhile.
+                    guard plain.count == length else { throw YapMesh.Failure.gone }
+                    return try YapMeshBlob.seal(plain, index, of: count, id: id, key: key)
+                }
+                hash.update(data: isLarge ? sealed.suffix(16) : sealed)
+                try await perform { try $0.store.blobs.write(sealed, index, id, pieceBytes: size, isLast: index == count - 1) }
+                progress?(Double(index + 1) / Double(count))
+            }
+            shape.digest = Data(hash.finalize())
+            let digest = shape.digest
+            var sent: [String: Data] = [:], problem: Error?
+            for (index, address) in addresses.enumerated() {
+                do {
+                    sent[address.key] = try await keep { [weak self] session in
+                        let attachment = Self.attachment(outgoing, bytes, id: id, key: key, digest: digest, session.mailroom.keys)
+                        let message = try session.mailroom.send(
+                            hosted: attachment, caption: outgoing.caption, to: address.identity, replyTo: replyTo, isLast: index == addresses.count - 1)
+                        self?.watchExpiry()
+                        return message
+                    }
+                } catch {
+                    if error as? YapMesh.Failure == .locked { throw error }
+                    problem = error
+                }
+            }
+            if problem != nil { queue.async { [weak self] in self?.session?.store.blobs.remove(id) } }
+            if sent.isEmpty, let problem { throw problem }
+            return sent
+        } catch {
+            // Under the lock it is swept away as soon as the store is opened again.
+            queue.async { [weak self] in self?.session?.store.blobs.remove(id) }
+            throw error
+        }
+    }
+
+    private static func attachmentShape(_ outgoing: YapMeshOutgoing, _ bytes: Int, id: Data, key: Data) -> YapMeshAttachment {
+        YapMeshAttachment(
+            id: id, kind: outgoing.kind, mime: outgoing.mime, bytes: bytes, digest: Data(count: 32), key: key,
+            attribution: .init(owner: Data(count: 32), source: outgoing.source, time: outgoing.time, device: .iPhone))
+    }
+
+    private static func chat(_ session: Session, _ address: YapMeshAddress) -> Data {
+        switch address {
+        case .person(let card): return YapMesh.conversation(session.mailroom.keys.card.identityKey, card.identityKey)
+        case .group(let id): return id
+        }
     }
 
     /// The last ones, the oldest first.
-    public func messages(with contact: YapperCard, limit: Int = 60) async throws -> [YapMeshMessage] {
+    public func messages(in address: YapMeshAddress, limit: Int = 60) async throws -> [YapMeshMessage] {
         try await perform { session in
             try session.mailroom.expire()
-            return try session.store.messages(Self.chat(session, contact), me: session.mailroom.keys.card.identityKey, limit: limit)
+            return try session.store.messages(Self.chat(session, address), me: session.mailroom.keys.card.identityKey, limit: limit)
         }
     }
 
+    public func messages(with contact: YapperCard, limit: Int = 60) async throws -> [YapMeshMessage] {
+        try await messages(in: .person(contact), limit: limit)
+    }
+
     /// Only those with something in them that can still be opened.
-    public func media(with contact: YapperCard, limit: Int = 300) async throws -> [YapMeshMessage] {
+    public func media(in address: YapMeshAddress, limit: Int = 300) async throws -> [YapMeshMessage] {
         try await perform { session in
             try session.mailroom.expire()
             return try session.store.messages(
-                Self.chat(session, contact), me: session.mailroom.keys.card.identityKey, limit: limit, onlyMedia: true)
+                Self.chat(session, address), me: session.mailroom.keys.card.identityKey, limit: limit, onlyMedia: true)
         }
+    }
+
+    public func media(with contact: YapperCard, limit: Int = 300) async throws -> [YapMeshMessage] {
+        try await media(in: .person(contact), limit: limit)
+    }
+
+    // MARK: Groups
+
+    public func makeGroup(_ name: String, with members: [YapperCard]) async throws -> Data {
+        try await keep { try $0.mailroom.makeGroup(name, with: members.map(\.identityKey)) }
+    }
+
+    /// The next epoch: who is new reads from there on, or everything when `sharesHistory`.
+    public func changeGroup(
+        _ group: Data, name: String? = nil, adding: [YapperCard] = [], sharesHistory: Bool = false, removing: [YapperCard] = []
+    ) async throws {
+        try await keep {
+            try $0.mailroom.changeGroup(
+                group, name: name, adding: adding.map(\.identityKey), sharesHistory: sharesHistory, removing: removing.map(\.identityKey))
+        }
+    }
+
+    public func joinGroup(_ group: Data) async throws { try await keep { try $0.mailroom.joinGroup(group) } }
+    public func leaveGroup(_ group: Data) async throws { try await keep { try $0.mailroom.leaveGroup(group) } }
+
+    // MARK: Screenshots
+
+    /// Whether they are allowed there. Whoever gets no answer goes by no.
+    public func allowsScreenshots(in address: YapMeshAddress) async throws -> (allowed: Bool, mine: Bool) {
+        try await perform { try $0.store.screenshots(Self.chat($0, address)) }
+    }
+
+    public func allowScreenshots(_ isAllowed: Bool, in address: YapMeshAddress) async throws {
+        try await keep { try $0.mailroom.allowScreenshots(isAllowed, in: Self.chat($0, address), with: address.card) }
+    }
+
+    /// Everybody in the chat is told, signed by this device.
+    public func tellOfScreenshot(in address: YapMeshAddress) async throws {
+        try await keep { try $0.mailroom.tellOfScreenshot(in: Self.chat($0, address)) }
     }
 
     public func conversations() async throws -> [YapMeshConversation] {
@@ -890,8 +1226,38 @@ public final class YapMeshEngine: @unchecked Sendable {
     /// In memory. Whoever asked lets go of it when Privacy Lock goes on.
     public func file(of message: Data) async throws -> Data { try await perform { try $0.mailroom.file(of: message) } }
 
-    /// Fetches a file that is not fetched by itself.
+    /// The beginning of a file: the words of a meeting whose sound is still on its way.
+    public func head(of message: Data) async throws -> Data { try await perform { try $0.mailroom.head(of: message) } }
+
+    /// Opens a file of any size into `url`, piece by piece. Removed again when it did not come to its end, as when
+    /// Privacy Lock goes on.
+    public func open(_ message: Data, into url: URL) async throws {
+        let attachment = try await perform { try $0.mailroom.opening(message) }
+        var options: Data.WritingOptions = [.withoutOverwriting]
+        #if os(iOS)
+        options.insert(.completeFileProtectionUnlessOpen)
+        #endif
+        try await perform { try $0.mailroom.checkRoom(for: Int64(attachment.bytes)) }
+        try Data().write(to: url, options: options)
+        do {
+            let file = try FileHandle(forWritingTo: url)
+            defer { try? file.close() }
+            for index in 0..<attachment.pieces {
+                try Task.checkCancellation()
+                let piece = try await perform { try $0.mailroom.piece(index, of: message, attachment) }
+                try autoreleasepool { try file.write(contentsOf: piece) }
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: url)
+            throw error
+        }
+    }
+
+    /// Fetches a file that is not fetched by itself, now or once its sender is near.
     public func fetch(_ message: Data) async throws { try await keep { try $0.mailroom.want(message) } }
+    /// What is here of it stays.
+    public func pause(_ message: Data) async throws { try await keep { try $0.mailroom.pause(message) } }
+    public func letGo(of message: Data) async throws { try await keep { try $0.mailroom.letGo(message) } }
     public func markPlayed(_ message: Data) async throws { try await keep { try $0.mailroom.markPlayed(message) } }
 
     public func edit(_ message: Data, _ text: String) async throws { try await keep { try $0.mailroom.edit(message, text) } }
@@ -909,9 +1275,10 @@ public final class YapMeshEngine: @unchecked Sendable {
         }
     }
 
-    public func markRead(_ contact: YapperCard) async throws {
+    public func markRead(_ contact: YapperCard) async throws { try await markRead(.person(contact)) }
+    public func markRead(_ address: YapMeshAddress) async throws {
         try await keep { session in
-            let chat = Self.chat(session, contact)
+            let chat = Self.chat(session, address)
             if try session.store.chat(chat) != nil { try session.mailroom.markRead(chat) }
         }
     }
@@ -921,14 +1288,19 @@ public final class YapMeshEngine: @unchecked Sendable {
     /// Everything in it, on one's own devices.
     public func clear(_ chat: Data) async throws { try await keep { try $0.mailroom.clear(chat) } }
 
-    public func draft(for contact: YapperCard) async throws -> String {
-        try await perform { try $0.mailroom.draft(Self.chat($0, contact)) }
+    public func draft(for contact: YapperCard) async throws -> String { try await draft(for: .person(contact)) }
+    public func draft(for address: YapMeshAddress) async throws -> String {
+        try await perform { try $0.mailroom.draft(Self.chat($0, address)) }
+    }
+
+    public func keepDraft(_ text: String, for contact: YapperCard, isDone: Bool = false) async throws {
+        try await keepDraft(text, for: .person(contact), isDone: isDone)
     }
 
     /// - Parameter isDone: the person has left the chat, and their other devices get it.
-    public func keepDraft(_ text: String, for contact: YapperCard, isDone: Bool = false) async throws {
+    public func keepDraft(_ text: String, for address: YapMeshAddress, isDone: Bool = false) async throws {
         try await perform(isKept: true) { [weak self] session in
-            let chat = Self.chat(session, contact)
+            let chat = Self.chat(session, address)
             if try session.mailroom.draft(chat) != text { try session.mailroom.keepDraft(text, in: chat) }
             guard isDone else { return }
             try session.mailroom.tellDraft(chat)
@@ -982,7 +1354,7 @@ public final class YapMeshEngine: @unchecked Sendable {
     var holdings: Holdings {
         queue.sync {
             Holdings(
-                isOpen: session != nil, hasTimer: timer != nil, isRunning: isRunning, links: session?.links.count ?? 0,
+                isOpen: session != nil, hasTimer: timer != nil, isRunning: isRunning, links: (session?.links.count ?? 0) + leaving.count,
                 strangers: strangers.count, dials: dials.count)
         }
     }
