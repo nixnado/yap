@@ -1,0 +1,21 @@
+{
+  "name": "alo-ink",
+  "author": "Raj Sharma",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "keywords": ["pebble-app"],
+  "dependencies": {},
+  "pebble": {
+    "displayName": "alo Ink",
+    "uuid": "293e3bb0-2f15-49ec-868c-b04a9e877bc9",
+    "sdkVersion": "3",
+    "enableMultiJS": true,
+    "targetPlatforms": ["gabbro", "emery"],
+    "watchapp": { "watchface": true },
+    "capabilities": ["configurable"],
+    "usesPermissions": ["LocalNetwork"],
+    "messageKeys": ["Refresh", "Beats", "Style", "IsPaired"],
+    "resources": { "media": [] }
+  }
+}
