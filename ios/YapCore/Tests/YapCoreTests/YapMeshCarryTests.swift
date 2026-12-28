@@ -221,6 +221,74 @@ final class YapMeshCarryTests: XCTestCase {
         ).entries.count, 8)
     }
 
+    func testAndroidDeviceKindAndUnknownFutureKindInRoster() throws {
+        let ada = try YapMeshBench.Person("Ada"), now = YapMeshBench.start
+        let iphone = try ada.keys(.iPhone)
+        let android = try ada.keys(.android)
+        XCTAssertEqual(YapperDeviceKind.android.rawValue, 4)
+        XCTAssertEqual(android.certificate.kind, .android)
+        XCTAssertEqual(YapMeshWords.device(.android), "Android phone")
+
+        let knownEntries: [YapMeshRoster.Entry] = [
+            .init(certificate: iphone.certificate, state: .inUse, since: 10),
+            .init(certificate: android.certificate, state: .inUse, since: 20),
+        ]
+        let knownRoster = try YapMeshRoster(entries: knownEntries, revision: 5, keys: iphone)
+        XCTAssertEqual(try YapMeshRoster(data: knownRoster.data).entries.map(\.certificate.kind), [.iPhone, .android])
+
+        // Build an authentic version-1 cert with an unknown future kind (99), signed by Ada's identity key.
+        let futureDevice = YapperDeviceKeys()
+        var futureBody = Data()
+        futureBody.append(1) // version 1
+        futureBody.append(99) // unknown future kind
+        futureBody.append(futureDevice.deviceID)
+        futureBody.append(Data(repeating: 0x11, count: 32)) // signPublicKey
+        futureBody.append(Data(repeating: 0x22, count: 32)) // boxPublicKey
+        var issuedBE = YapperID.seconds(now).bigEndian
+        var expiresBE = YapperID.seconds(now.addingTimeInterval(365 * 86_400)).bigEndian
+        futureBody.append(Data(bytes: &issuedBE, count: 8))
+        futureBody.append(Data(bytes: &expiresBE, count: 8))
+        let futureSig = try YapperID.sign(ada.card.identityKey + futureBody, with: ada.root.identityKey(), for: "device-cert")
+        let futureCert = futureBody + futureSig
+        XCTAssertEqual(futureCert.count, YapMeshRoster.certificateBytes)
+
+        func makeSignedRoster(with extraCert: Data, extraDeviceState: UInt8 = 1) throws -> Data {
+            var body = Data()
+            body.append(YapMeshRoster.version)
+            body.append(ada.card.identityKey)
+            var revBE = UInt32(6).bigEndian
+            body.append(Data(bytes: &revBE, count: 4))
+            body.append(3) // 2 known + 1 unknown
+            for e in knownEntries {
+                body.append(e.certificate.data)
+                body.append(e.state.rawValue)
+                var sinceBE = e.since.bigEndian
+                body.append(Data(bytes: &sinceBE, count: 8))
+            }
+            body.append(extraCert)
+            body.append(extraDeviceState)
+            var sinceBE = UInt64(30).bigEndian
+            body.append(Data(bytes: &sinceBE, count: 8))
+            return body + (try iphone.signAsIdentity(body, for: "mesh-roster"))
+        }
+
+        let mixedData = try makeSignedRoster(with: futureCert)
+        let decoded = try YapMeshRoster(data: mixedData)
+        XCTAssertEqual(decoded.entries, knownEntries, "unknown future device kind is skipped without rejecting known devices")
+        XCTAssertEqual(decoded.data, mixedData, "signed roster bytes are preserved verbatim")
+
+        // A tampered unknown-kind cert signature must still be rejected as notAuthentic.
+        var forgedFuture = futureCert
+        forgedFuture[forgedFuture.count - 1] ^= 1
+        XCTAssertMeshFailure(.notAuthentic, try YapMeshRoster(data: try makeSignedRoster(with: forgedFuture)))
+
+        // Kind 0 is invalid/malformed even when signed.
+        var zeroKindBody = futureBody
+        zeroKindBody[1] = 0
+        let zeroKindSig = try YapperID.sign(ada.card.identityKey + zeroKindBody, with: ada.root.identityKey(), for: "device-cert")
+        XCTAssertThrowsError(try YapMeshRoster(data: try makeSignedRoster(with: zeroKindBody + zeroKindSig)))
+    }
+
     /// The iPhone sealed it while its certificate still held, and by the time it gets there it does not.
     func testACertificateThatHasEndedBeginsNoSession() throws {
         let day: TimeInterval = 86_400

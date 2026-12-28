@@ -107,6 +107,13 @@ struct NearbyAmbientPresence {
         return [deadlines.values.min(), dismissal].compactMap { $0 }.min()
     }
 
+    /// Drops cached display names and transient stopped notices (e.g. when Privacy Lock turns on or
+    /// contacts change) so resolved contact names never linger after lock or contact removal.
+    mutating func clearCachedNames() {
+        for id in peers.keys { peers[id]?.displayName = nil }
+        notice = nil
+    }
+
     mutating func update(_ snapshot: NearbySnapshot, now: Date) -> [NearbyPeer] {
         guard snapshot.isBrowsing, !snapshot.permissionDenied else {
             self = Self()

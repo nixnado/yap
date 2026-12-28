@@ -357,6 +357,9 @@ final class CollabService: @unchecked Sendable {
 
     func attach(store: AppStore) {
         self.store = store
+        discovery.yapperTagProvider = { [weak store] token, now in
+            store?.yapper.nearbyTags(forToken: token, now: now)
+        }
         // Reading the Trusted Macs list never creates files, so it is fine even with Nearby off.
         let directory = directory
         DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -403,7 +406,8 @@ final class CollabService: @unchecked Sendable {
         freezeToken: Bool = false,
         ambientListening: Bool = false,
         ambientSessionToken: String? = nil,
-        appVersion: String? = nil
+        appVersion: String? = nil,
+        advertiseYapperTags: Bool = false
     ) -> CollabDiscovery.Settings {
         CollabDiscovery.Settings(
             visible: visible,
@@ -415,7 +419,8 @@ final class CollabService: @unchecked Sendable {
             freezeToken: freezeToken,
             ambientListening: ambientListening,
             ambientSessionToken: ambientListening ? ambientSessionToken : nil,
-            appVersion: appVersion
+            appVersion: appVersion,
+            advertiseYapperTags: advertiseYapperTags
         )
     }
 
@@ -459,7 +464,8 @@ final class CollabService: @unchecked Sendable {
             freezeToken: roomSnapshot.isInLiveRoom,
             ambientListening: advertiseAmbient,
             ambientSessionToken: advertiseAmbient ? ambientSessionToken : nil,
-            appVersion: appVersion).limited(to: exposure.allowed)
+            appVersion: appVersion,
+            advertiseYapperTags: store?.yapper.model.snapshot.card != nil).limited(to: exposure.allowed)
         // Without a tag nobody can mute themselves: Yap sends a voice only to the Mac it has heard of.
         // This one is of a key that nobody knows.
         if exposure.isAnonymous, settings.ambientListening { settings.staticPublicKey = passingIdentity.staticPublicKey }
@@ -477,9 +483,25 @@ final class CollabService: @unchecked Sendable {
 
     /// The Yapper ID's visibility changed, or People was locked or unlocked.
     func presenceChanged() {
+        ambientPresence.clearCachedNames()
         reconcileStatus()
-        // What was held back while this Mac was hidden.
-        if discoveryRunning { evaluateNearby(rawNearbySnapshot) }
+        publishNearbySnapshot()
+        if discoveryRunning || store?.nearbyAmbientListeners.isEmpty == false || store?.recentlyStoppedAmbientListener != nil {
+            republishNearbyAmbientListeners()
+        }
+        if discoveryRunning {
+            evaluateNearby(rawNearbySnapshot)
+        }
+    }
+
+    /// The alo ID contact book changed (added, renamed, or removed contact).
+    func yapperContactsChanged() {
+        ambientPresence.clearCachedNames()
+        discovery.refreshYapperTags()
+        publishNearbySnapshot()
+        if discoveryRunning || store?.nearbyAmbientListeners.isEmpty == false {
+            republishNearbyAmbientListeners()
+        }
     }
 
     private func updateDiscovery() {
@@ -857,6 +879,10 @@ final class CollabService: @unchecked Sendable {
                 if let name = trustedNames[deviceId], !name.isEmpty {
                     copy.displayName = name
                 }
+            } else if copy.displayName == nil,
+                      let contactName = store.yapper.recognizeNearbyPeer(
+                        ownTag: peer.yapperOwnTag, tags: peer.yapperTags, token: peer.id) {
+                copy.displayName = contactName
             }
             return copy
         }
@@ -921,10 +947,13 @@ final class CollabService: @unchecked Sendable {
                 autoMuteTargets.append(peer.id)
             }
             peerAmbientMuteStates[peer.id] = state
+            let contactName = trustedPeer == nil && peer.displayName == nil
+                ? store.yapper.recognizeNearbyPeer(ownTag: peer.yapperOwnTag, tags: peer.yapperTags, token: peer.id)
+                : nil
             listeners.append(NearbyAmbientListener(
                 peerId: peer.id,
                 listenerDeviceId: state.listenerDeviceId,
-                displayName: trustedPeer?.displayName ?? peer.displayName ?? "Nearby Mac",
+                displayName: trustedPeer?.displayName ?? peer.displayName ?? contactName ?? "Nearby Mac",
                 sessionToken: sessionToken,
                 firstSeenAt: state.firstSeenAt ?? now,
                 lastSeenAt: now,

@@ -80,17 +80,30 @@ public struct YapMeshRoster: Equatable, Sendable {
         revision = try reader.number()
         let count = Int(try reader.byte())
         guard (1...Self.maxDevices).contains(count) else { throw YapMesh.Failure.malformed }
-        entries = try (0..<count).map { _ in
-            let certificate = try YapperDeviceCert(data: reader.take(Self.certificateBytes))
+        var parsed: [Entry] = []
+        var unknownCerts: [Data] = []
+        var seenDevices = Set<Data>()
+        for _ in 0..<count {
+            let certData = try reader.take(Self.certificateBytes)
             guard let state = State(rawValue: try reader.byte()) else { throw YapMesh.Failure.malformed }
-            return Entry(certificate: certificate, state: state, since: try reader.bounded())
+            let since = try reader.bounded()
+            if let unknownDevice = YapperDeviceCert.unknownKindDeviceID(certData) {
+                seenDevices.insert(unknownDevice)
+                unknownCerts.append(certData)
+            } else {
+                let certificate = try YapperDeviceCert(data: certData)
+                seenDevices.insert(certificate.deviceID)
+                parsed.append(Entry(certificate: certificate, state: state, since: since))
+            }
         }
         let signature = try reader.take(YapMesh.signatureBytes)
         try reader.end()
-        guard Set(entries.map(\.device)).count == count else { throw YapMesh.Failure.malformed }
+        guard seenDevices.count == count else { throw YapMesh.Failure.malformed }
         guard YapperMeshKeys.isSigned(data.dropLast(YapMesh.signatureBytes).bytes, signature, by: identityKey, for: Self.purpose),
-              entries.allSatisfy({ Self.isAuthentic($0.certificate, identityKey) })
+              parsed.allSatisfy({ Self.isAuthentic($0.certificate, identityKey) }),
+              unknownCerts.allSatisfy({ YapperDeviceCert.isAuthenticUnknownKind($0, identityKey: identityKey) })
         else { throw YapMesh.Failure.notAuthentic }
+        entries = parsed
         self.data = data
     }
 

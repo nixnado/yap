@@ -267,6 +267,63 @@ final class MeshTwinTests: XCTestCase {
             reset.data.dropLast(64))
     }
 
+    func testAndroidDeviceKindAndUnknownFutureKindInRoster() throws {
+        let root = YapperRoot()
+        let card = try YapperCard(root: root, name: "Ada", revision: 1)
+        let macDevice = YapperDeviceKeys()
+        let androidDevice = YapperDeviceKeys()
+        let macCert = try macDevice.certificate(kind: .mac, signedBy: root, now: clock)
+        let androidCert = try androidDevice.certificate(kind: .android, signedBy: root, now: clock)
+        let macKeys = try YapperMeshKeys(card: card, certificate: macCert, device: macDevice, root: root)
+        XCTAssertEqual(YapperDeviceKind.android.rawValue, 4)
+        XCTAssertEqual(androidCert.kind, .android)
+        XCTAssertEqual(YapMeshWords.device(.android), "Android phone")
+
+        let entries: [YapMeshRoster.Entry] = [
+            .init(certificate: macCert, state: .inUse, since: 10),
+            .init(certificate: androidCert, state: .inUse, since: 20),
+        ]
+        let roster = try YapMeshRoster(entries: entries, revision: 2, keys: macKeys)
+        XCTAssertEqual(try YapMeshRoster(data: roster.data).entries.map(\.certificate.kind), [.mac, .android])
+
+        // Authentic future device kind (99) is skipped without rejecting known devices.
+        let futureDevice = YapperDeviceKeys()
+        var futureBody = Data()
+        futureBody.append(1)
+        futureBody.append(99)
+        futureBody.append(futureDevice.deviceID)
+        futureBody.append(Data(repeating: 0x33, count: 32))
+        futureBody.append(Data(repeating: 0x44, count: 32))
+        var issuedBE = YapperID.seconds(clock).bigEndian
+        var expiresBE = YapperID.seconds(clock.addingTimeInterval(365 * 86_400)).bigEndian
+        futureBody.append(Data(bytes: &issuedBE, count: 8))
+        futureBody.append(Data(bytes: &expiresBE, count: 8))
+        let futureSig = try YapperID.sign(card.identityKey + futureBody, with: root.identityKey(), for: "device-cert")
+        let futureCert = futureBody + futureSig
+
+        var body = Data()
+        body.append(YapMeshRoster.version)
+        body.append(card.identityKey)
+        var revBE = UInt32(3).bigEndian
+        body.append(Data(bytes: &revBE, count: 4))
+        body.append(3)
+        for e in entries {
+            body.append(e.certificate.data)
+            body.append(e.state.rawValue)
+            var sinceBE = e.since.bigEndian
+            body.append(Data(bytes: &sinceBE, count: 8))
+        }
+        body.append(futureCert)
+        body.append(1)
+        var sinceBE = UInt64(30).bigEndian
+        body.append(Data(bytes: &sinceBE, count: 8))
+        let signed = body + (try macKeys.signAsIdentity(body, for: "mesh-roster"))
+
+        let decoded = try YapMeshRoster(data: signed)
+        XCTAssertEqual(decoded.entries, entries)
+        XCTAssertEqual(decoded.data, signed)
+    }
+
     // MARK: - A session
 
     private func ends(_ a: YapperMeshKeys, _ b: YapperMeshKeys) -> YapMeshEnds {

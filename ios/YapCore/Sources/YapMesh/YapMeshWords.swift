@@ -165,6 +165,7 @@ public enum YapMeshWords {
         case .iPhone: return "iPhone"
         case .iPad: return "iPad"
         case .mac: return "Mac"
+        case .android: return "Android phone"
         }
     }
 

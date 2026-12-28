@@ -1080,7 +1080,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
         store.yapper.onQuestion = { [weak self] in self?.openSettings(tab: .people) }
         store.yapper.onPresenceChanged = { [weak self] in self?.collab.presenceChanged() }
-        store.yapper.onBookChanged = { [weak store] in store?.reconcileYapperVoices() }
+        store.yapper.onBookChanged = { [weak self, weak store] in
+            store?.reconcileYapperVoices()
+            self?.collab.yapperContactsChanged()
+        }
         store.yapper.isPrivacyMuted = { [weak ambientController] in ambientController?.isPrivacyMutedOrAboutToBe ?? true }
         store.yapper.start()
         setUpChats(store)

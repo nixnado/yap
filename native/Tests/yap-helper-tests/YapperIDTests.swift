@@ -482,6 +482,83 @@ final class YapperIDTests: XCTestCase {
         XCTAssertEqual(ended, [first, second, third])
     }
 
+    @MainActor
+    func testNearbyAmbientRecognizesAloIDContactsAndFailsClosedOnLock() throws {
+        let gate = PeoplePrivacyGate(isScreenLocked: false, observing: false)
+        let raj = try nearby(.contactsOnly, gate)
+        let shyamGate = PeoplePrivacyGate(isScreenLocked: false, observing: false)
+        let shyamFile = YapperFile(directory: folder.appendingPathComponent("shyam"))
+        let shyamDesk = YapperDesk(gate: shyamGate) { YapperVault(secrets: YapperMemorySecrets(), file: shyamFile, kind: .mac, isLocked: $0) }
+        XCTAssertNotNil(shyamDesk.model.attempt { try $0.create(name: "Shyam") })
+        let rajShare = try XCTUnwrap(raj.desk.model.snapshot.share)
+        let shyamShare = try XCTUnwrap(shyamDesk.model.snapshot.share)
+        XCTAssertNotNil(raj.desk.model.attempt { try $0.take(shyamShare, trust: .scannedInPerson) })
+        XCTAssertNotNil(shyamDesk.model.attempt { try $0.take(rajShare, trust: .scannedInPerson) })
+
+        let now = Date()
+        let token = "yap-shyam12345"
+        let shyamTags = try XCTUnwrap(shyamDesk.nearbyTags(forToken: token, now: now))
+
+        // Contacts Only beacon omits n= but carries rotating alo ID contact tags (`o`, `t0`).
+        let txt = CollabDiscovery.txtRecord(
+            token: token, status: .idle, staticPublicKey: Data(count: 32), displayName: nil,
+            ambientListening: true, ambientSessionToken: "sess1",
+            yapperOwnTag: shyamTags.ownTag, yapperTags: shyamTags.tags).dictionary
+        XCTAssertNil(txt["n"])
+        XCTAssertNotNil(txt["o"])
+        XCTAssertNotNil(txt["t0"])
+
+        let peer = try XCTUnwrap(CollabDiscovery.peer(serviceName: token, txt: txt, ownTokens: []))
+        XCTAssertNil(peer.displayName)
+        XCTAssertFalse(peer.yapperTags.isEmpty)
+
+        // Raj recognizes Shyam in Nearby Ambient even with empty trusted_peers.json, without elevating isTrusted.
+        raj.service.receiveNearbySnapshot(NearbySnapshot(peers: [peer], isBrowsing: true))
+        XCTAssertEqual(raj.store.nearbyAmbientListeners.map(\.displayName), ["Shyam"])
+        XCTAssertEqual(raj.store.nearbyAmbientListeners.map(\.isTrusted), [false])
+        XCTAssertEqual(raj.store.nearbySnapshot.peers.map(\.displayName), ["Shyam"])
+
+        // Own other Mac is recognized via `o` (`ownDeviceTag`).
+        let ownToken = "yap-rajmac6789"
+        let rajTags = try XCTUnwrap(raj.desk.nearbyTags(forToken: ownToken, now: now))
+        XCTAssertEqual(raj.desk.recognizeNearbyPeer(ownTag: rajTags.ownTag, tags: rajTags.tags, token: ownToken, now: now), "Your Mac")
+
+        // A stranger without Shyam in contacts sees "Nearby Mac" (tags reveal nothing).
+        let strangerGate = PeoplePrivacyGate(isScreenLocked: false, observing: false)
+        let strangerFile = YapperFile(directory: folder.appendingPathComponent("stranger"))
+        let strangerDesk = YapperDesk(gate: strangerGate) { YapperVault(secrets: YapperMemorySecrets(), file: strangerFile, kind: .mac, isLocked: $0) }
+        XCTAssertNotNil(strangerDesk.model.attempt { try $0.create(name: "Stranger") })
+        let strangerStore = AppStore(config: Config(), state: DaemonState())
+        strangerStore.yapper = strangerDesk
+        let strangerService = CollabService(directory: folder.appendingPathComponent("stranger-collab", isDirectory: true))
+        strangerService.attach(store: strangerStore)
+        strangerService.receiveNearbySnapshot(NearbySnapshot(peers: [peer], isBrowsing: true))
+        XCTAssertEqual(strangerStore.nearbyAmbientListeners.map(\.displayName), ["Nearby Mac"])
+
+        // Privacy Lock fails closed immediately: contact name drops back to "Nearby Mac" and tags stop being emitted.
+        gate.setScreenLocked(true)
+        XCTAssertNil(raj.desk.nearbyTags(forToken: ownToken, now: now))
+        XCTAssertEqual(raj.store.nearbyAmbientListeners.map(\.displayName), ["Nearby Mac"])
+        XCTAssertEqual(raj.store.nearbySnapshot.peers.map(\.displayName), [nil])
+        XCTAssertFalse(raj.service.discoverySettings.advertiseYapperTags)
+
+        // Unlock restores recognition cleanly.
+        gate.setScreenLocked(false)
+        XCTAssertEqual(raj.store.nearbyAmbientListeners.map(\.displayName), ["Shyam"])
+        XCTAssertTrue(raj.service.discoverySettings.advertiseYapperTags)
+
+        // Ghost mode strips advertiseYapperTags even in a live room.
+        var roomSettings = CollabService.makeDiscoverySettings(
+            visible: true, hasPeerToPeerBrowseDemand: false, status: .room,
+            staticPublicKey: Data(count: 32), displayName: "Raj", freezeToken: true,
+            ambientListening: true, ambientSessionToken: "abc", advertiseYapperTags: true)
+        XCTAssertTrue(roomSettings.limited(to: .contacts).advertiseYapperTags)
+        XCTAssertFalse(roomSettings.limited(to: .listeningOnly).advertiseYapperTags)
+        XCTAssertFalse(roomSettings.limited(to: .nothing).advertiseYapperTags)
+        roomSettings.freezeToken = false
+        XCTAssertFalse(roomSettings.limited(to: .listeningOnly).advertiseYapperTags)
+    }
+
     // MARK: - Files
 
     func testOnlyAFileItselfIsRead() throws {

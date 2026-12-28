@@ -132,6 +132,7 @@ public enum YapperDeviceKind: UInt8, Codable, Sendable, CaseIterable {
     case iPhone = 1
     case mac = 2
     case iPad = 3
+    case android = 4
 }
 
 /// The keys of this one device. Made here, kept here, and never sent, not even to another device of
@@ -255,6 +256,34 @@ public struct YapperDeviceCert: Equatable, Sendable {
 
     func needsRenewal(now: Date) -> Bool {
         now > YapperID.date(expiresAt).addingTimeInterval(-Self.renewal) || now < YapperID.date(issuedAt)
+    }
+
+    /// Device ID from a version-1 certificate whose `kind` byte is a non-zero future platform this
+    /// build does not know yet (`YapperDeviceKind(rawValue:) == nil`). Nil for known kinds, `0`,
+    /// wrong version, or wrong length.
+    public static func unknownKindDeviceID(_ data: Data) -> Data? {
+        guard data.count == Self.bytes, data.first == Self.version else { return nil }
+        var reader = YapperReader(data.dropFirst())
+        guard let rawKind = try? reader.byte(), rawKind != 0, YapperDeviceKind(rawValue: rawKind) == nil else { return nil }
+        return try? reader.take(16)
+    }
+
+    /// Whether `data` is a well-formed, authentic certificate for an unknown future device kind
+    /// signed by `identityKey` with valid lifetime bounds (ignoring expiry, like `YapMeshRoster.isAuthentic`).
+    public static func isAuthenticUnknownKind(_ data: Data, identityKey: Data) -> Bool {
+        guard data.count == Self.bytes, data.first == Self.version else { return false }
+        var reader = YapperReader(data.dropFirst())
+        guard let rawKind = try? reader.byte(), rawKind != 0, YapperDeviceKind(rawValue: rawKind) == nil,
+              (try? reader.take(16)) != nil,
+              (try? reader.take(32)) != nil,
+              (try? reader.take(32)) != nil,
+              let issuedAt: UInt64 = try? reader.number(),
+              let expiresAt: UInt64 = try? reader.number(),
+              let signature = try? reader.take(YapperID.signatureBytes)
+        else { return false }
+        let body = data.prefix(Self.bytes - YapperID.signatureBytes)
+        guard YapperID.isSigned(identityKey + body, signature, by: identityKey, for: "device-cert") else { return false }
+        return expiresAt > issuedAt && expiresAt - issuedAt <= Self.maxLifetime
     }
 }
 

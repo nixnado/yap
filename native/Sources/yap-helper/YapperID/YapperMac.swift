@@ -33,6 +33,9 @@ final class YapperDesk: ObservableObject, @unchecked Sendable {
     var onPresenceChanged: () -> Void = {}
 
     private let gate: PeoplePrivacyGate
+    /// Unlocked alo ID keys + contacts snapshot for zero-Keychain-hit nearby tag generation and matching.
+    /// Cleared immediately on lock.
+    private let nearbyState = OSAllocatedUnfairLock<(keys: YapperMeshKeys, contacts: [YapperContact])?>(initialState: nil)
     /// Privacy Mute as it is right now, on any thread: names stay, as everywhere in People, and photos
     /// do not. Set when the app starts, before anything is read.
     var isPrivacyMuted: @Sendable () -> Bool {
@@ -76,7 +79,10 @@ final class YapperDesk: ObservableObject, @unchecked Sendable {
         approvals.onChange = { [weak self] in DispatchQueue.main.async { self?.questionChanged() } }
         // Published before it is set, so a turn later.
         bookWatch = model.$snapshot.map(\.book).removeDuplicates().dropFirst().receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.onBookChanged() }
+            .sink { [weak self] _ in
+                self?.refreshNearbyState()
+                self?.onBookChanged()
+            }
         gate.watch { [weak self] in self?.apply(isShut: $0) }
         apply(isShut: gate.isShut)
     }
@@ -89,6 +95,7 @@ final class YapperDesk: ObservableObject, @unchecked Sendable {
     private func apply(isShut shut: Bool) {
         isShut.set(shut)
         if shut {
+            nearbyState.withLock { $0 = nil }
             approvals.answer(false)
             // Now, and not when the main thread gets round to it: it says whose ID is asked about.
             handoff = nil
@@ -98,6 +105,7 @@ final class YapperDesk: ObservableObject, @unchecked Sendable {
             afterBusy = nil
         }
         model.setLocked(shut)
+        refreshNearbyState()
         // One that asked meanwhile was sent away.
         if !shut { ask() }
     }
@@ -249,6 +257,7 @@ final class YapperDesk: ObservableObject, @unchecked Sendable {
     }
 
     private func presenceChanged() {
+        refreshNearbyState()
         publicEnds?.invalidate()
         publicEnds = model.snapshot.visibility.publicUntil().map { end in
             Timer.scheduledTimer(withTimeInterval: max(0, end.timeIntervalSinceNow) + 0.1, repeats: false) { [weak self] _ in
@@ -256,6 +265,57 @@ final class YapperDesk: ObservableObject, @unchecked Sendable {
             }
         }
         onPresenceChanged()
+    }
+
+    private func refreshNearbyState() {
+        guard !isShut.isOn, !model.isLocked, let card = model.snapshot.card else {
+            nearbyState.withLock { $0 = nil }
+            return
+        }
+        let existing = nearbyState.withLock { $0?.keys }
+        let keys: YapperMeshKeys?
+        if let existing, existing.card.identityKey == card.identityKey {
+            keys = existing
+        } else {
+            keys = try? model.vault.meshKeys()
+        }
+        guard !isShut.isOn, !model.isLocked, let keys else {
+            nearbyState.withLock { $0 = nil }
+            return
+        }
+        let contacts = model.snapshot.book.contacts
+        nearbyState.withLock { $0 = (keys, contacts) }
+    }
+
+    /// Rotating alo ID tags for a `_yap-meeting._tcp` Bonjour token, callable from any thread.
+    /// Returns nil while locked or without an alo ID.
+    func nearbyTags(forToken token: String, now: Date = Date()) -> (ownTag: Data, tags: [Data])? {
+        guard !isShut.isOn, let current = nearbyState.withLock({ $0 }), !isShut.isOn else { return nil }
+        let tokenData = Data(token.utf8)
+        let ownTag = current.keys.ownDeviceTag(token: tokenData, now: now)
+        guard let tags = try? current.keys.tags(for: current.contacts.map(\.card), token: tokenData, now: now),
+              !isShut.isOn
+        else { return nil }
+        return (ownTag, tags)
+    }
+
+    /// Resolves a nearby peer's rotating alo ID tags against this user's own ID and mutual contacts.
+    /// Returns `"Your Mac"` for another device of the same alo ID, the contact's name for a unique
+    /// mutual-contact match, or nil when locked, unmatched, or ambiguous.
+    func recognizeNearbyPeer(ownTag: Data?, tags: [Data], token: String, now: Date = Date()) -> String? {
+        guard ownTag != nil || !tags.isEmpty else { return nil }
+        guard !isShut.isOn, !model.isLocked, let current = nearbyState.withLock({ $0 }), !isShut.isOn else { return nil }
+        let tokenData = Data(token.utf8)
+        if let ownTag {
+            let shifts: [TimeInterval] = [0, -YapperTag.bucketSeconds, YapperTag.bucketSeconds]
+            if shifts.contains(where: { current.keys.ownDeviceTag(token: tokenData, now: now.addingTimeInterval($0)) == ownTag }) {
+                return "Your Mac"
+            }
+        }
+        guard !tags.isEmpty else { return nil }
+        let matched = current.keys.matches(tags, among: current.contacts.map(\.card), token: tokenData, now: now)
+        guard matched.count == 1, let card = matched.first, !isShut.isOn, !model.isLocked else { return nil }
+        return current.contacts.first(where: { $0.card.identityKey == card.identityKey })?.name ?? card.name
     }
 }
 
@@ -384,6 +444,7 @@ extension CollabDiscovery.Settings {
         guard let broadcast, broadcast != .everyone else { return self }
         var limited = self
         limited.displayName = nil
+        if broadcast != .contacts { limited.advertiseYapperTags = false }
         guard broadcast != .contacts, !freezeToken else { return limited }
         // Whoever has seen the key knows this Mac by its tag, so a ghost does not send that.
         limited.staticPublicKey = nil

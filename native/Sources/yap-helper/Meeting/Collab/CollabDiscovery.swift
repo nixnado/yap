@@ -32,6 +32,10 @@ struct NearbyPeer: Identifiable, Equatable, Sendable {
     var appVersion: String? = nil
     /// Capabilities advertised via comma-separated TXT `cap` (empty for older builds).
     var capabilities: Set<String> = []
+    /// Rotating own-device alo ID tag (`o`) for recognizing another Mac of the same alo ID.
+    var yapperOwnTag: Data? = nil
+    /// Rotating padded mutual-contact alo ID tags (`t0`..`t2`) for recognizing contacts under Contacts Only.
+    var yapperTags: [Data] = []
     var isCompatible: Bool { protocolVersion == CollabProtocolConstants.version }
     var supportsAmbientPrivacy: Bool { capabilities.contains("amb") }
 }
@@ -78,6 +82,9 @@ final class CollabDiscovery: @unchecked Sendable {
         var appVersion: String? = nil
         /// Capabilities advertised in TXT `cap` (comma-separated).
         var capabilities: [String] = CollabDiscovery.supportedCapabilities
+        /// Advertise rotating padded alo ID contact tags (`o`, `t0`..`t2`) so mutual contacts
+        /// recognize this Mac even when `displayName` is omitted (Contacts Only). Never set for Ghost/Locked.
+        var advertiseYapperTags: Bool = false
 
         /// Demand-gated AWDL flag for the `NWBrowser` (prevents background Wi-Fi channel-hopping).
         var browserIncludesPeerToPeer: Bool { peerToPeer }
@@ -86,7 +93,7 @@ final class CollabDiscovery: @unchecked Sendable {
     }
 
     static let supportedCapabilities: [String] = ["amb"]
-    static let tokenRotationInterval: TimeInterval = 15 * 60
+    static let tokenRotationInterval: TimeInterval = 10 * 60
     static let snapshotInterval: TimeInterval = 0.25
     /// `kDNSServiceErr_PolicyDenied`: Local Network permission is off.
     static let policyDeniedCode: Int32 = -65570
@@ -95,6 +102,8 @@ final class CollabDiscovery: @unchecked Sendable {
     var onSnapshot: ((NearbySnapshot) -> Void)?
     /// Called on the discovery queue with a not-yet-started inbound connection.
     var onIncomingConnection: ((NWConnection) -> Void)?
+    /// Thread-safe provider for rotating alo ID tags when `settings.advertiseYapperTags` is enabled.
+    var yapperTagProvider: ((_ token: String, _ now: Date) -> (ownTag: Data, tags: [Data])?)?
 
     private let queue = DispatchQueue(label: "yap.collab.discovery", qos: .utility)
     private var settings = Settings()
@@ -150,6 +159,7 @@ final class CollabDiscovery: @unchecked Sendable {
                 || previous.ambientSessionToken != settings.ambientSessionToken
                 || previous.appVersion != settings.appVersion
                 || previous.capabilities != settings.capabilities
+                || previous.advertiseYapperTags != settings.advertiseYapperTags
                 || self.token != previousToken
             if browserChanged {
                 restartBrowserLocked()
@@ -191,6 +201,14 @@ final class CollabDiscovery: @unchecked Sendable {
         queue.async { [self] in rotateTokenLocked() }
     }
 
+    /// Re-publishes the listener TXT record (e.g. when alo ID contacts change while advertising tags).
+    func refreshYapperTags() {
+        queue.async { [self] in
+            guard running, settings.visible, settings.advertiseYapperTags else { return }
+            restartListenerLocked()
+        }
+    }
+
     // MARK: Helpers (pure, tested)
 
     static func makeToken() -> String {
@@ -202,7 +220,9 @@ final class CollabDiscovery: @unchecked Sendable {
     /// know a ghost by the name or the tag that came with the same token a moment ago, and the other way
     /// round, so then it has to be another token.
     static func isExposureChanged(from previous: Settings, to next: Settings) -> Bool {
-        previous.staticPublicKey != next.staticPublicKey || (previous.displayName == nil) != (next.displayName == nil)
+        previous.staticPublicKey != next.staticPublicKey
+            || (previous.displayName == nil) != (next.displayName == nil)
+            || previous.advertiseYapperTags != next.advertiseYapperTags
     }
 
     static func makeAmbientSessionToken() -> String {
@@ -253,7 +273,9 @@ final class CollabDiscovery: @unchecked Sendable {
         ambientListening: Bool = false,
         ambientSessionToken: String? = nil,
         appVersion: String? = nil,
-        capabilities: [String] = CollabDiscovery.supportedCapabilities
+        capabilities: [String] = CollabDiscovery.supportedCapabilities,
+        yapperOwnTag: Data? = nil,
+        yapperTags: [Data] = []
     ) -> NWTXTRecord {
         var txt = ["v": String(CollabProtocolConstants.version), "id": token, "st": status.rawValue]
         if let staticPublicKey { txt["hk"] = tag(staticPublicKey: staticPublicKey, token: token) }
@@ -271,6 +293,17 @@ final class CollabDiscovery: @unchecked Sendable {
             txt["amb"] = "1"
             if let cleanSession = sanitizeAmbientSessionToken(ambientSessionToken) {
                 txt["ambSession"] = cleanSession
+            }
+        }
+        if let yapperOwnTag, yapperOwnTag.count == YapperTag.bytes {
+            txt["o"] = yapperOwnTag.map { String(format: "%02x", $0) }.joined()
+        }
+        if !yapperTags.isEmpty {
+            let chunkSize = 45
+            for (index, start) in stride(from: 0, to: yapperTags.count, by: chunkSize).enumerated() {
+                guard index < 3 else { break }
+                let packed = yapperTags[start..<min(start + chunkSize, yapperTags.count)].reduce(Data(), +).base64EncodedString()
+                if packed.utf8.count <= 255 { txt["t\(index)"] = packed }
             }
         }
         return NWTXTRecord(txt)
@@ -304,6 +337,23 @@ final class CollabDiscovery: @unchecked Sendable {
         let ambSession = isAmbient ? sanitizeAmbientSessionToken(txt["ambSession"]) : nil
         let appVersion = sanitizeAppVersion(txt["app"])
         let capabilities = parseCapabilities(txt["cap"])
+        let yapperOwnTag: Data? = txt["o"].flatMap { hex in
+            let chars = Array(hex.utf8)
+            guard chars.count == YapperTag.bytes * 2 else { return nil }
+            var out = Data()
+            for i in stride(from: 0, to: chars.count, by: 2) {
+                guard let byte = UInt8(String(decoding: chars[i...i + 1], as: UTF8.self), radix: 16) else { return nil }
+                out.append(byte)
+            }
+            return out
+        }
+        var yapperTags: [Data] = []
+        for index in 0..<3 {
+            guard let packed = txt["t\(index)"].flatMap({ $0.utf8.count <= 255 ? Data(base64Encoded: $0) : nil }) else { break }
+            for start in stride(from: 0, to: packed.count - packed.count % YapperTag.bytes, by: YapperTag.bytes) {
+                yapperTags.append(packed.subdata(in: start..<start + YapperTag.bytes))
+            }
+        }
         return NearbyPeer(
             id: id,
             status: status,
@@ -313,7 +363,9 @@ final class CollabDiscovery: @unchecked Sendable {
             isAmbientListening: isAmbient,
             ambientSessionToken: ambSession,
             appVersion: appVersion,
-            capabilities: capabilities
+            capabilities: capabilities,
+            yapperOwnTag: yapperOwnTag,
+            yapperTags: yapperTags
         )
     }
 
@@ -419,13 +471,15 @@ final class CollabDiscovery: @unchecked Sendable {
         }
         do {
             let listener = try NWListener(using: Self.listenerParameters(for: settings))
+            let yapper = settings.advertiseYapperTags ? yapperTagProvider?(token, Date()) : nil
             listener.service = NWListener.Service(
                 name: token, type: CollabProtocolConstants.serviceType, domain: nil,
                 txtRecord: Self.txtRecord(
                     token: token, status: settings.status,
                     staticPublicKey: settings.staticPublicKey, displayName: settings.displayName,
                     ambientListening: settings.ambientListening, ambientSessionToken: settings.ambientSessionToken,
-                    appVersion: settings.appVersion, capabilities: settings.capabilities))
+                    appVersion: settings.appVersion, capabilities: settings.capabilities,
+                    yapperOwnTag: yapper?.ownTag, yapperTags: yapper?.tags ?? []))
             listener.stateUpdateHandler = { [weak self, weak listener] state in
                 guard let self, let listener, self.listener === listener else { return }
                 switch state {
