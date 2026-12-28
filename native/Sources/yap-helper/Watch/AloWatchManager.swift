@@ -116,12 +116,27 @@ public final class AloWatchManager: ObservableObject {
         case adding(Double)
         case removing(UUID)
         case failed(AloInstallFailure)
+
+        public var isRunning: Bool {
+            switch self {
+            case .adding, .removing: return true
+            case .failed: return false
+            }
+        }
     }
 
     enum Problem: Error { case ownedElsewhere, unsupported }
 
+    /// Last non-private action seen from the watch (e.g. "Voice note received", "Moment marked").
+    public struct Activity: Equatable, Sendable {
+        public let label: String
+        public let at: Date
+    }
+
     @Published public private(set) var link = Link.none
     @Published public private(set) var pairing: Pairing?
+    /// Optional custom name chosen by the user for this watch. Nil while locked or unset.
+    @Published public private(set) var name: String?
     @Published public private(set) var board: AloWatchBoard?
     /// Of `alo os`. Nil on a watch without it.
     @Published public private(set) var version: AloOSVersion?
@@ -137,6 +152,15 @@ public final class AloWatchManager: ObservableObject {
     @Published public private(set) var mayListen = false
     /// The watch says that it does, and shows a red dot for it.
     @Published public private(set) var isListening = false
+    /// True while the user is actively streaming a voice note from the watch.
+    @Published public private(set) var isRecordingVoiceNote = false
+    /// Feature toggles persisted on this device (all default on except Ambient mic hand-off).
+    @Published public private(set) var allowVoiceNotes = true
+    @Published public private(set) var allowMarks = true
+    @Published public private(set) var allowStrikes = true
+    @Published public private(set) var showDayRing = true
+    /// Last observable watch activity for the settings screen. Cleared when locked.
+    @Published public private(set) var lastActivity: Activity?
 
     public var host: AloWatchHost
 
@@ -231,6 +255,8 @@ public final class AloWatchManager: ObservableObject {
 
     /// Whether there is a watch to speak of. Bluetooth is not touched, nor asked for, before there is.
     public var hasWatch: Bool { record?.key != nil || card.id != nil }
+    /// Custom name if set (and unlocked), otherwise the watch model name.
+    public var displayName: String { name ?? board?.kind.name ?? "Pebble Watch" }
     public var isConnected: Bool { session?.isOpen == true }
     /// Whether this `alo os` knows how to.
     public var canListen: Bool { info?.canListen ?? version.map { $0 >= AloOSVersion(0, 2, 0) } ?? false }
@@ -259,7 +285,8 @@ public final class AloWatchManager: ObservableObject {
             if pairing != nil { cancelPairing() }
             if update.isRunning, expected == nil { work?.cancel() }
             if appWork != nil { work?.cancel() }
-            (board, version, battery, apps, mayListen) = (nil, nil, nil, [], false)
+            (name, board, version, battery, apps, mayListen) = (nil, nil, nil, nil, [], false)
+            (isRecordingVoiceNote, lastActivity) = (false, nil)
             closeProtocol()
         } else {
             show()
@@ -298,10 +325,67 @@ public final class AloWatchManager: ObservableObject {
     }
 
     private func show() {
+        name = card.name
         board = info?.board ?? card.board
         version = info?.version ?? card.version
         apps = shelf.items
         mayListen = card.mayListen == true
+        allowVoiceNotes = card.allowVoiceNotes ?? true
+        allowMarks = card.allowMarks ?? true
+        allowStrikes = card.allowStrikes ?? true
+        showDayRing = card.showDayRing ?? true
+    }
+
+    /// Renames the watch on this device. Empty resets to the default model name.
+    public func setName(_ raw: String) {
+        guard mayGoOn(), hasWatch else { return }
+        let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let next = cleaned.isEmpty ? nil : String(cleaned.prefix(40))
+        guard card.name != next else { return }
+        card.name = next
+        name = next
+    }
+
+    public func setAllowVoiceNotes(_ next: Bool) {
+        guard mayGoOn(), hasWatch else { return }
+        (card.allowVoiceNotes, allowVoiceNotes) = (next, next)
+        settle()
+    }
+
+    public func setAllowMarks(_ next: Bool) {
+        guard mayGoOn(), hasWatch else { return }
+        (card.allowMarks, allowMarks) = (next, next)
+    }
+
+    public func setAllowStrikes(_ next: Bool) {
+        guard mayGoOn(), hasWatch else { return }
+        (card.allowStrikes, allowStrikes) = (next, next)
+    }
+
+    public func setShowDayRing(_ next: Bool) {
+        guard mayGoOn(), hasWatch else { return }
+        (card.showDayRing, showDayRing) = (next, next)
+        if next, let day { send(.enso(day)) }
+    }
+
+    /// Sends a short vibration pattern to the watch so the user can confirm the live link.
+    public func buzzWatch() {
+        guard mayGoOn(), isConnected else { return }
+        send(.haptic([60, 80, 60]))
+        lastActivity = Activity(label: "Watch buzzed", at: now())
+    }
+
+    /// Asks the connected watch for a fresh status reply so the user can verify the link is live.
+    public func refreshWatchStatus() {
+        guard mayGoOn(), isConnected else { return }
+        send(.requestStatus)
+        lastActivity = Activity(label: "Status check sent", at: now())
+    }
+
+    /// Stops an active voice-note recording running on the watch.
+    public func stopVoiceNote() {
+        guard mayGoOn(), isConnected, isRecordingVoiceNote else { return }
+        send(.stopRecording)
     }
 
     // MARK: - Being there
@@ -716,8 +800,14 @@ public final class AloWatchManager: ObservableObject {
         let isDone: Bool
         switch event.kind {
         // Forgetting is what the lock is for, too.
-        case .strike(let seconds): isDone = host.strike(event.date.addingTimeInterval(-seconds), event.date)
-        case .mark: isDone = !host.isLocked() && host.mark(event)
+        case .strike(let seconds):
+            guard card.allowStrikes ?? true else { return }
+            isDone = host.strike(event.date.addingTimeInterval(-seconds), event.date)
+            if isDone, !isLocked { lastActivity = Activity(label: "Last minute struck", at: now()) }
+        case .mark:
+            guard card.allowMarks ?? true else { return }
+            isDone = !host.isLocked() && host.mark(event)
+            if isDone, !isLocked { lastActivity = Activity(label: "Moment marked", at: now()) }
         case .stopAnswer:
             host.stopAnswer()
             isDone = true
@@ -768,14 +858,14 @@ public final class AloWatchManager: ObservableObject {
         guard isConnected, !isLocked, isNew || state != toldState else { return }
         toldState = state
         send(.phoneState(state))
-        if isNew, let day { send(.enso(day)) }
+        if isNew, card.showDayRing ?? true, let day { send(.enso(day)) }
     }
 
     /// The ring of today, or nil for none. Sent again now and then: the watch lets go of an old one.
     public func setDay(_ next: AloEnsoDay?) {
         guard mayGoOn() else { return }
         day = next
-        if let next { send(.enso(next)) }
+        if card.showDayRing ?? true, let next { send(.enso(next)) }
     }
 
     /// The strength of the link is only asked for while Ambient Listening depends on it.
@@ -819,7 +909,9 @@ public final class AloWatchManager: ObservableObject {
 
     /// What the wearer says into the watch is theirs, and needs no Ambient Listening. What the watch hears by itself
     /// needs all of it.
-    private func mayTake(_ kind: AloRecording.Kind) -> Bool { mayKeep && (kind == .jot ? host.takesJots() : state.contains(.mayListen)) }
+    private func mayTake(_ kind: AloRecording.Kind) -> Bool {
+        mayKeep && (kind == .jot ? (host.takesJots() && (card.allowVoiceNotes ?? true)) : state.contains(.mayListen))
+    }
 
     private var mayKeep: Bool { !host.isLocked() && !host.isGhost() && !isWatchGhost }
 
@@ -838,6 +930,10 @@ public final class AloWatchManager: ObservableObject {
         let now = now(), recording = AloRecording(number: new.number, kind: kind, startedAt: abs(now.timeIntervalSince(new.clock)) < 300 ? new.clock : now)
         guard let next = AloAudioStream(recording) else { return send(.stopRecording) }
         stream = next
+        if kind == .jot {
+            isRecordingVoiceNote = true
+            if !isLocked { lastActivity = Activity(label: "Streaming voice note", at: now) }
+        }
         host.audio(.began(recording))
     }
 
@@ -866,6 +962,12 @@ public final class AloWatchManager: ObservableObject {
     private func endRecording(isKept: Bool) {
         guard let ended = stream?.recording else { return }
         stream = nil
+        if ended.kind == .jot {
+            isRecordingVoiceNote = false
+            if !isLocked {
+                lastActivity = Activity(label: isKept && mayKeep ? "Voice note received" : "Voice note discarded", at: now())
+            }
+        }
         host.audio(.ended(ended, isKept: isKept && mayKeep))
     }
 
@@ -983,7 +1085,9 @@ public final class AloWatchManager: ObservableObject {
     private func letGo() {
         shelf.removeAll()
         card = AloWatchCard()
-        (board, version, apps, mayListen) = (nil, nil, [], false)
+        (name, board, version, apps, mayListen) = (nil, nil, nil, [], false)
+        (allowVoiceNotes, allowMarks, allowStrikes, showDayRing) = (true, true, true, true)
+        (isRecordingVoiceNote, lastActivity) = (false, nil)
         setLink(.none)
         // After the watch has heard it.
         later(timing.retry) { [weak self] in

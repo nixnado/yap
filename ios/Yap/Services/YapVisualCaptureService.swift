@@ -1472,6 +1472,21 @@ final class YapVisualCaptureService: ObservableObject {
         mediaSync.uploadPendingSoon(reason: .afterEdit)
     }
 
+    /// Binds local ambient room/Space context into a moment's searchable `YapSnapContext` (zero typing).
+    /// Fails closed under Privacy Lock or when the moment itself is locked.
+    func setAmbientTopic(_ id: UUID, _ topic: String) {
+        guard !isLockedNow() else { return }
+        let trimmed = topic.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, moment(id)?.isLocked != true else { return }
+        change(id) {
+            var next = $0.context ?? YapSnapContext()
+            guard next.topic == nil else { return }
+            next.topic = trimmed
+            $0.context = next
+        }
+        mediaSync.uploadPendingSoon(reason: .afterEdit)
+    }
+
     /// Deletes a photo from this iPhone, and from the Mac when the Mac may have it.
     ///
     /// That the Mac is to be asked is on disk before the photo goes. Returns whether it is gone:

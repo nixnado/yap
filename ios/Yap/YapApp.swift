@@ -25,31 +25,7 @@ struct YapApp: App {
 
     var body: some Scene {
         WindowGroup {
-            YapRootView()
-                // "Mic Ready", across the top, when Yap Keyboard sent the user here to
-                // wake the microphone. Over every page, so no page has to know about it.
-                .yapKeyboardWakeBanner()
-                // A dictation the keyboard sent here to go on with, over every page too.
-                .yapContinuedDraft()
-                .environmentObject(model)
-                .environmentObject(model.sync)
-                .onOpenURL { url in
-                    model.handleIncomingURL(url)
-                }
-                // Tapped in Spotlight.
-                .onContinueUserActivity(CSSearchableItemActionType) { activity in
-                    // An entry that Spotlight has not let go of yet leads nowhere under Privacy
-                    // Lock, a photo's no more than a meeting's, and is asked for back again.
-                    guard !model.isPrivacyLockOnOrUnknown else {
-                        return YapSpotlightService.shared.setPrivacyLocked(true)
-                    }
-                    if let url = YapSpotlightService.link(of: activity) { model.handleIncomingURL(url) }
-                }
-                .onContinueUserActivity(YapLockedCameraHandoff.activityType) { _ in
-                    // "Open Yap" in the locked camera: carry on in Yap's own camera, with
-                    // what was already taken brought in.
-                    YapLockedCameraHandoff.continueInApp()
-                }
+            mainRootView
         }
         .onChange(of: scenePhase) { _, phase in
             // Before anything else: ten seconds of the user's voice are recorded in front or not at all.
@@ -87,6 +63,34 @@ struct YapApp: App {
                 YapLockedCameraHandoff.publishContext(meetingId: model.activeMeeting?.id)
             }
         }
+    }
+
+    private var mainRootView: some View {
+        YapRootView()
+            // "Mic Ready", across the top, when Yap Keyboard sent the user here to
+            // wake the microphone. Over every page, so no page has to know about it.
+            .yapKeyboardWakeBanner()
+            // A dictation the keyboard sent here to go on with, over every page too.
+            .yapContinuedDraft()
+            .environmentObject(model)
+            .environmentObject(model.sync)
+            .onOpenURL { url in
+                model.handleIncomingURL(url)
+            }
+            // Tapped in Spotlight.
+            .onContinueUserActivity(CSSearchableItemActionType) { activity in
+                // An entry that Spotlight has not let go of yet leads nowhere under Privacy
+                // Lock, a photo's no more than a meeting's, and is asked for back again.
+                guard !model.isPrivacyLockOnOrUnknown else {
+                    return YapSpotlightService.shared.setPrivacyLocked(true)
+                }
+                if let url = YapSpotlightService.link(of: activity) { model.handleIncomingURL(url) }
+            }
+            .onContinueUserActivity(YapLockedCameraHandoff.activityType) { _ in
+                // "Open Yap" in the locked camera: carry on in Yap's own camera, with
+                // what was already taken brought in.
+                YapLockedCameraHandoff.continueInApp()
+            }
     }
 }
 

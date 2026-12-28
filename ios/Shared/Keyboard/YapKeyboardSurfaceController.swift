@@ -84,7 +84,7 @@ public final class YapKeyboardSurfaceController: UIViewController {
             layer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         }
 
-        deck.isHidden = !session.isDeckActive || session.drawers.open != nil || session.silent.panel != nil
+        deck.isHidden = !session.isDeckActive || session.drawers.isAnyPanelOpen || session.silent.panel != nil
         // On the bar's own layer, under the keys: a pull is a finger the bar's buttons let go of.
         pull.delegate = self
         pull.maximumNumberOfTouches = 1
@@ -97,8 +97,8 @@ public final class YapKeyboardSurfaceController: UIViewController {
         burstActivity = session.silent.$mode.map { $0 == .burst }.removeDuplicates().dropFirst()
             .sink { [weak self] isBursting in self?.setBursting(isBursting) }
         deckActivity = session.$isDeckActive
-            .combineLatest(session.drawers.$open, session.silent.$panel)
-            .map { isActive, drawer, panel in isActive && drawer == nil && panel == nil }
+            .combineLatest(session.drawers.$open, session.drawers.$isAloMenuOpen, session.silent.$panel)
+            .map { isActive, drawer, isMenuOpen, panel in isActive && drawer == nil && !isMenuOpen && panel == nil }
             .removeDuplicates()
             .dropFirst()
             .sink { [weak self] isActive in
@@ -254,7 +254,7 @@ extension YapKeyboardSurfaceController: UIGestureRecognizerDelegate {
     public func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
         guard recognizer === pull else { return true }
         let reed = session.reed
-        guard reed.onTransition != nil, session.isDeckActive, session.drawers.open == nil, session.silent.panel == nil,
+        guard reed.onTransition != nil, session.isDeckActive, !session.drawers.isAnyPanelOpen, session.silent.panel == nil,
               !session.isJotting, !session.voicePhase.isCapturing
         else { return false }
         let point = pull.location(in: view), moved = pull.translation(in: view), speed = pull.velocity(in: view)

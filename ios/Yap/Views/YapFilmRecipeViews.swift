@@ -430,7 +430,7 @@ struct YapCameraEVOverlay: View {
 
 // MARK: - Film Stocks
 
-/// The films there are, over the live picture: none, the nine that come with Yap, and the tables the user brought in.
+/// The films there are, over the live picture: none, the ones that come with Yap, and the tables the user brought in.
 /// Kits, shapes and borders have keys of their own (`YapCameraControlRail`).
 struct YapCameraFilmStrip: View {
     @ObservedObject var craft: YapCameraCraft

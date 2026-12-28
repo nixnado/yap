@@ -739,7 +739,7 @@ final class YapCameraOpticsTests: XCTestCase {
 
     func testBuiltInFilmStocksGenerateDistinctValid3DLUTs() throws {
         let stocks = YapBuiltInFilmStock.all
-        XCTAssertEqual(stocks.count, 9)
+        XCTAssertEqual(stocks.count, 14)
         XCTAssertEqual(Set(stocks.map(\.id)).count, stocks.count, "Unique stock UUIDs")
         XCTAssertEqual(Set(stocks.map(\.code)).count, stocks.count, "Unique emulsion codes")
         XCTAssertEqual(Set(stocks.map(\.name)).count, stocks.count, "Unique display names")

@@ -1,16 +1,16 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The watch in Settings ▸ iPhone & Nearby. One thing to set, and nothing about the wearer.
+/// Pebble Watch in Settings ▸ iPhone & Nearby. Stateless input client: streams voice and marks, stores nothing on the wrist.
 struct WatchSettingsSection: View {
     let desk: WatchDesk?
 
     var body: some View {
         Section {
             if let desk { WatchRows(watch: desk.manager) } else {
-                LabeledContent("Pebble") { Text("Open this app from the Applications folder to use it").foregroundStyle(.secondary) }
+                LabeledContent("Pebble Watch") { Text("Open this app from the Applications folder to use it").foregroundStyle(.secondary) }
             }
-        } header: { Text("Watch") }
+        } header: { Text("Pebble Watch") }
     }
 }
 
@@ -18,16 +18,18 @@ private struct WatchRows: View {
     @ObservedObject var watch: AloWatchManager
     @State private var isAddingApp = false
     @State private var isForgetting = false
+    @State private var isRenaming = false
+    @State private var draftName = ""
 
     var body: some View {
         if watch.isLocked {
-            LabeledContent("Pebble") { Text("Hidden while Privacy Mute is on").foregroundStyle(.secondary) }
+            LabeledContent("Pebble Watch") { Text("Hidden while Privacy Mute is on").foregroundStyle(.secondary) }
         } else if let pairing = watch.pairing { pair(pairing) } else if watch.hasWatch { known } else {
             LabeledContent {
-                Button("Pair Here…") { watch.beginPairing() }.buttonStyle(MatteButtonStyle())
+                Button("Pair Pebble Watch…") { watch.beginPairing() }.buttonStyle(MatteButtonStyle())
             } label: {
-                Text("Pebble")
-                Text("Pair it on your iPhone, and it shows up here by itself. Pair it here only if you use it without a phone.")
+                Text("Pebble Watch")
+                Text("Acts as a stateless input client — streams voice notes and marks, stores nothing on the watch. Pair on your iPhone and it appears here automatically, or pair here if you don’t use an iPhone.")
             }
         }
     }
@@ -88,10 +90,27 @@ private struct WatchRows: View {
 
     @ViewBuilder private var known: some View {
         LabeledContent {
-            Text(WatchCopy.link(watch.link, battery: watch.battery)).foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                Text(WatchCopy.link(watch.link, battery: watch.battery)).foregroundStyle(.secondary)
+                Button("Rename…") {
+                    draftName = watch.name ?? ""
+                    isRenaming = true
+                }.buttonStyle(MatteButtonStyle())
+            }
         } label: {
-            Text(watch.board?.kind.name ?? "Pebble")
-            if let board = watch.board { Text(board.name) }
+            Text(watch.displayName)
+            if let board = watch.board {
+                let modelText = watch.name != nil ? "\(board.kind.name) · \(board.name)" : board.name
+                Text("\(modelText) · Input client (stores nothing on watch)")
+            }
+        }
+        .onChange(of: watch.isLocked) { _, locked in if locked { isRenaming = false } }
+        .alert("Rename Pebble Watch", isPresented: $isRenaming) {
+            TextField(watch.board?.kind.name ?? "Pebble Watch", text: $draftName)
+            Button("Save") { watch.setName(draftName) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Leave blank to use the default model name.")
         }
         LabeledContent {
             HStack(spacing: 10) {
@@ -99,8 +118,40 @@ private struct WatchRows: View {
                 if watch.canInstall { installing }
             }
         } label: {
-            Text("alo os")
-            if case .failed(let problem) = watch.update { Text(WatchCopy.update(problem)) } else if !watch.canInstall { Text("Your iPhone updates it and adds watchfaces.") }
+            Text("Watch OS (pebbalo os)")
+            if case .failed(let problem) = watch.update {
+                Text(WatchCopy.update(problem))
+            } else if !watch.canInstall {
+                Text("Your iPhone switches between stock PebbleOS and pebbalo os, and adds watchfaces.")
+            } else {
+                Text("Dual-slot safe: keeps watchfaces & data intact. Open alo Record or alo Mark from your watch menu, or use the alo watchface.")
+            }
+        }
+        if watch.isConnected {
+            LabeledContent {
+                Button("Buzz Watch") { watch.buzzWatch() }.buttonStyle(MatteButtonStyle())
+            } label: {
+                Text("Live Activity")
+                if watch.isRecordingVoiceNote {
+                    Text("Streaming voice note from watch…")
+                } else if watch.isListening {
+                    Text("Listening for Ambient on your wrist")
+                } else if let activity = watch.lastActivity {
+                    Text("Last signal: \(activity.label) · \(activity.at.formatted(date: .omitted, time: .shortened))")
+                } else {
+                    Text("Ready for voice notes & marks. Tap Buzz Watch to confirm the link.")
+                }
+            }
+        }
+        if watch.version != nil {
+            Toggle(isOn: Binding { watch.allowVoiceNotes } set: { watch.setAllowVoiceNotes($0) }) {
+                Text("Voice notes from watch")
+                Text("Accept dictations streamed from alo Record, the alo watchface, or Quick Launch.")
+            }
+            Toggle(isOn: Binding { watch.allowStrikes } set: { watch.setAllowStrikes($0) }) {
+                Text("Swipe-down strike")
+                Text("Let a swipe down on the watchface forget the last minute on this Mac.")
+            }
         }
         if watch.canListen {
             Toggle(isOn: Binding { watch.mayListen } set: { watch.setMayListen($0) }) {
@@ -129,8 +180,12 @@ private struct WatchRows: View {
         switch watch.update {
         case .sending: Button("Stop") { watch.cancelUpdate() }.buttonStyle(MatteButtonStyle())
         case .checking, .downloading, .restarting: EmptyView()
-        case .upToDate, .done: Image(systemName: "checkmark").foregroundStyle(.secondary).accessibilityLabel("Up to date")
-        case .idle, .failed: Button(watch.version == nil ? "Install" : "Update") { watch.installOS() }.buttonStyle(MatteButtonStyle())
+        case .upToDate, .done:
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark").foregroundStyle(.secondary).accessibilityLabel("Up to date")
+                Button("Check for Updates") { watch.installOS() }.buttonStyle(MatteButtonStyle())
+            }
+        case .idle, .failed: Button(watch.version == nil ? "Switch to pebbalo os" : "Check for Updates") { watch.installOS() }.buttonStyle(MatteButtonStyle())
         }
     }
 
@@ -191,9 +246,9 @@ enum WatchCopy {
         case .download(let failure):
             switch failure {
             case .locked: return install(.locked)
-            case .nothingThere: return "There’s no alo os for this watch yet."
+            case .nothingThere: return "There’s no pebbalo os for this watch yet."
             case .offline: return "Couldn’t download it. Check your connection and try again."
-            case .notSigned: return "This alo os isn’t signed by its makers, so nothing was sent to the watch."
+            case .notSigned: return "This pebbalo os isn’t signed by its makers, so nothing was sent to the watch."
             case .wrongFile: return "The download was damaged, so nothing was sent to the watch."
             }
         }
@@ -203,7 +258,7 @@ enum WatchCopy {
         switch failure {
         case .locked: return "Privacy Mute is on, so it stopped. The watch hasn’t changed."
         case .unknownWatch: return "The exact model can’t be confirmed, so nothing is installed on it."
-        case .notYet(let board): return "alo os isn’t ready for this model yet (\(board.name))."
+        case .notYet(let board): return "pebbalo os isn’t ready for this model yet (\(board.name))."
         case .wrongBoard: return "That file is for another watch. Nothing was sent."
         case .inRecovery: return "The watch is in recovery. Install PebbleOS from the Pebble app first."
         case .oneSlot: return "This watch has no room for a second system."

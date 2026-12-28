@@ -104,7 +104,7 @@ public enum YapFilmOrderPolicy {
         func score(_ stock: YapBuiltInFilmStock) -> Int {
             let speed = Int(stock.isoLabel.filter(\.isNumber)) ?? 400
             var score = 0
-            if isTungsten, stock.code == "800T" { score += 4 }
+            if isTungsten { score += stock.code == "800T" ? 4 : stock.code == "500T" ? 3 : 0 }
             if isDark { score += speed >= 800 ? 3 : speed >= 400 ? 2 : 0 }
             if isBright { score += speed <= 100 ? 3 : speed <= 200 ? 2 : 0 }
             if !isDark, !isBright { score += speed == 400 ? 1 : 0 }

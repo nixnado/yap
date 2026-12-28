@@ -86,8 +86,12 @@ struct YapCameraControlRail<Spaces: View>: View {
                 panel(open)
                     .padding(.vertical, 6)
                     .frame(maxWidth: 560)
-                    .background(Color.black.opacity(0.42), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .yapCameraGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                            .allowsHitTesting(false)
+                    )
                     .padding(.horizontal, 10)
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 10)))
                     .accessibilityElement(children: .contain)
@@ -96,16 +100,19 @@ struct YapCameraControlRail<Spaces: View>: View {
             keys
         }
         .disabled(isPrivacyLocked)
-        .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.28, dampingFraction: 0.88), value: open)
+        .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.26, dampingFraction: 0.88), value: open)
     }
 
     // MARK: The Row
 
-    private var shown: [YapCameraRailKey] { YapCameraRailKey.allCases.filter { $0 != .look || hasLooks } }
+    private var shown: [YapCameraRailKey] {
+        let order: [YapCameraRailKey] = [.ratio, .film, .exposure, .focus, .look, .long, .border, .kits, .mode, .more]
+        return order.filter { $0 != .look || hasLooks }
+    }
 
     private var keys: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
                 ForEach(shown) { button(for: $0) }
             }
             .padding(.horizontal, 14)
@@ -136,15 +143,30 @@ struct YapCameraControlRail<Spaces: View>: View {
     }
 
     private func face(of key: YapCameraRailKey, value: String?, isOpen: Bool) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: key.symbol).font(.system(size: 13, weight: .semibold))
-            if let value { Text(value).font(.system(size: 12, weight: .semibold).monospacedDigit()).lineLimit(1).fixedSize() }
+        let isLit = value != nil && !(key == .ratio && craft.ratio == .native)
+        return HStack(spacing: 5) {
+            Image(systemName: key.symbol)
+                .font(.system(size: 13, weight: .semibold))
+            if let value {
+                Text(value)
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    .lineLimit(1)
+                    .fixedSize()
+            }
         }
-        .foregroundStyle(isOpen ? Color.black : Color.white)
-        .padding(.horizontal, value == nil ? 0 : 11)
-        .frame(minWidth: 40, minHeight: 34)
-        .background { if isOpen { Capsule().fill(.white) } }
-        .yapCameraGlass(in: Capsule())
+        .foregroundStyle(isOpen ? Color.black : (isLit ? Color(red: 0.99, green: 0.98, blue: 0.95) : Color.white.opacity(0.86)))
+        .padding(.horizontal, value == nil ? 0 : 12)
+        .frame(minWidth: 38, minHeight: 36)
+        .yapCameraTactile(in: Capsule(), isActive: isOpen)
+        .overlay(alignment: .topTrailing) {
+            if isLit && !isOpen {
+                Circle()
+                    .fill(YapDeckInk.orange)
+                    .frame(width: 5, height: 5)
+                    .offset(x: -4, y: 5)
+                    .allowsHitTesting(false)
+            }
+        }
         .frame(minWidth: 44, minHeight: 44)
         .contentShape(Rectangle())
     }
@@ -156,7 +178,7 @@ struct YapCameraControlRail<Spaces: View>: View {
         case .film:
             let state = craft.state(showsName: true)
             return state.recipeName ?? (state.isNatural ? YapNaturalOpticsPlan.label : nil)
-        case .ratio: return craft.ratio.label
+        case .ratio: return craft.ratio == .native ? nil : craft.ratio.label
         case .border: return craft.rebate == .none ? nil : craft.rebate.label
         case .kits: return nil
         case .focus: return assist.focus.isManual ? YapFocusMode.manual.rawValue : assist.showsPeaks ? "Peaking" : nil
@@ -205,17 +227,19 @@ struct YapCameraControlRail<Spaces: View>: View {
                     actions.note(.assist, assist.showsPeaks ? "Peaking" : nil)
                 }
                 chip("Loupe", isOn: assist.usesLoupe, id: "camera_loupe") { assist.toggleLoupe() }
-                word("Tap to focus. Hold and slide to turn it.")
             }
         case .exposure:
             VStack(spacing: 4) {
                 HStack(spacing: 10) {
                     if histogram.isActive { YapCameraHistogramStrip(bins: histogram.bins) }
-                    Slider(value: Binding(get: { exposureBias }, set: actions.setEV), in: YapExposureCompensationPolicy.range)
-                        .tint(YapDeckInk.orange)
-                        .accessibilityLabel("Exposure")
-                        .accessibilityValue(YapExposureCompensationPolicy.label(for: exposureBias))
-                        .accessibilityIdentifier("camera_ev_slider")
+                    VStack(spacing: 3) {
+                        evTickRuler
+                        Slider(value: Binding(get: { exposureBias }, set: actions.setEV), in: YapExposureCompensationPolicy.range)
+                            .tint(YapDeckInk.orange)
+                            .accessibilityLabel("Exposure")
+                            .accessibilityValue(YapExposureCompensationPolicy.label(for: exposureBias))
+                            .accessibilityIdentifier("camera_ev_slider")
+                    }
                 }
                 .padding(.horizontal, 14)
                 strip {
@@ -308,11 +332,27 @@ struct YapCameraControlRail<Spaces: View>: View {
         .frame(height: 44)
     }
 
-    private var mark: some View { Rectangle().fill(Color.white.opacity(0.2)).frame(width: 1, height: 18).accessibilityHidden(true) }
-
-    private func word(_ text: String) -> some View {
-        Text(text).font(.caption).foregroundStyle(.white.opacity(0.7)).fixedSize().padding(.horizontal, 8)
+    private var evTickRuler: some View {
+        let lower = YapExposureCompensationPolicy.range.lowerBound
+        let upper = YapExposureCompensationPolicy.range.upperBound
+        let normalized = max(0, min(1, (exposureBias - lower) / max(0.001, upper - lower)))
+        let activeTick = Int((normalized * 20).rounded())
+        return HStack(spacing: 0) {
+            ForEach(0...20, id: \.self) { index in
+                let isMajor = index % 5 == 0
+                let isCurrent = index == activeTick
+                RoundedRectangle(cornerRadius: 0.75, style: .continuous)
+                    .fill(isCurrent ? YapDeckInk.orange : Color.white.opacity(isMajor ? 0.55 : 0.24))
+                    .frame(width: isCurrent ? 2 : 1, height: isCurrent ? 10 : (isMajor ? 7 : 4))
+                if index < 20 { Spacer(minLength: 0) }
+            }
+        }
+        .frame(height: 10)
+        .padding(.horizontal, 6)
+        .accessibilityHidden(true)
     }
+
+    private var mark: some View { Rectangle().fill(Color.white.opacity(0.2)).frame(width: 1, height: 18).accessibilityHidden(true) }
 
     private func chip(_ title: String, symbol: String? = nil, isOn: Bool, id: String, action: @escaping () -> Void) -> some View {
         Button {
@@ -338,7 +378,7 @@ struct YapCameraControlRail<Spaces: View>: View {
     }
 }
 
-/// The light of the camera's reel, beside Close for as long as it rolls. A tap stops it, and nothing of it is kept.
+/// The light of the camera's reel, beside Close for as long as it rolls. A quiet dot; a tap stops it, and nothing of it is kept.
 struct YapReelLight: View {
     @ObservedObject var recorder: YapCameraSessionReelRecorder
     let stop: () -> Void
@@ -348,18 +388,22 @@ struct YapReelLight: View {
         ZStack {
             if recorder.isRolling {
                 Button(action: stop) {
-                    HStack(spacing: 6) {
-                        Circle().fill(YapDeckInk.red).frame(width: 8, height: 8)
-                            .phaseAnimator(reduceMotion ? [1.0] : [1.0, 0.4]) { view, opacity in view.opacity(opacity) } animation: { _ in .easeInOut(duration: 0.9) }
-                        Text(YapSessionReelPolicy.indicator).font(.footnote.weight(.semibold))
-                        if recorder.hasSound { Image(systemName: "waveform").font(.system(size: 10, weight: .bold)) }
+                    ZStack {
+                        Circle()
+                            .fill(YapDeckInk.red.opacity(0.24))
+                            .frame(width: 18, height: 18)
+                        Circle()
+                            .fill(YapDeckInk.red)
+                            .frame(width: 8.5, height: 8.5)
+                            .shadow(color: YapDeckInk.red.opacity(0.55), radius: 4)
                     }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 34)
-                    .yapCameraGlass(in: Capsule())
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+                    .phaseAnimator(reduceMotion ? [1.0] : [1.0, 0.42]) { view, opacity in
+                        view.opacity(opacity)
+                    } animation: { _ in
+                        .easeInOut(duration: 1.0)
+                    }
+                    .frame(width: 44, height: 44)
+                    .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .transition(.opacity)

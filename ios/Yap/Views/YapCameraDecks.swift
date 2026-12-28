@@ -139,6 +139,10 @@ struct YapCameraDeckState: Equatable {
     var understanding = YapCameraUnderstanding.nothing
     /// Snap, Scan and Pages are keys of the deck. In Yap's own camera they are on its rail.
     var showsSurfaces = true
+    /// Full-bleed native feed shows subtle top & bottom edge fades; cropped aspect ratios sit cleanly on black.
+    var showsEdgeGradient = true
+    /// Expressive multi-state Pure Porcelain shutter face (falls back to `understanding.shutter` when nil).
+    var shutterVisualState: YapCameraShutterVisualState? = nil
     var hapticsEnabled = true
     /// The deck's width, and the room under it the home indicator needs.
     var width: CGFloat
@@ -208,6 +212,10 @@ struct YapCameraDeckActions {
     var byHand: () -> Void = {}
     /// The last capture is held down, to say something about it.
     var whisper: (Bool) -> Void = { _ in }
+    /// Shutter flicked left: toggles Physical Privacy Curtain (instant vault lock).
+    var shutterFlickLeft: () -> Void = {}
+    /// Shutter flicked right: arms/disarms Multi-Version Burst / Pre-Roll stack.
+    var shutterFlickRight: () -> Void = {}
 }
 
 /// A deck that is left as it is while its state is the same.
@@ -321,10 +329,13 @@ struct YapCameraShutter<Label: View>: View {
     @GestureState private var isDown = false
     /// The camera has been told so, and not yet that it is over.
     @State private var hasBegun = false
+    /// A horizontal shutter flick (left = Privacy Curtain, right = Burst Arm) consumed this gesture.
+    @State private var didHorizontalFlick = false
 
     var body: some View {
         label
             .scaleEffect(isDown ? 0.95 : 1)
+            .offset(y: isDown ? 1 : 0)
             .animation(.easeOut(duration: 0.12), value: isDown)
             .overlay { if showsRing { YapCameraClipRing(state: state, diameter: ring, tint: ringTint) } }
             .contentShape(touch)
@@ -334,14 +345,37 @@ struct YapCameraShutter<Label: View>: View {
                     .onChanged { value in
                         if !hasBegun {
                             hasBegun = true
+                            didHorizontalFlick = false
+                            YapHaptics.cameraCue(.halfPressDetent, enabled: state.hapticsEnabled)
                             actions.shutter(.began)
                         }
-                        actions.shutter(.moved(up: -Double(value.translation.height)))
+                        guard !didHorizontalFlick else { return }
+                        let axis = YapViewfinderGestureGrammar.classifyShutterAxis(
+                            dx: Double(value.translation.width),
+                            dy: Double(value.translation.height),
+                            isRecording: state.isRecording
+                        )
+                        switch axis {
+                        case .togglePrivacyCurtain:
+                            didHorizontalFlick = true
+                            actions.shutter(.cancelled)
+                            actions.shutterFlickLeft()
+                            return
+                        case .toggleBurstArm:
+                            didHorizontalFlick = true
+                            actions.shutter(.cancelled)
+                            actions.shutterFlickRight()
+                            return
+                        case .lockHandsFreeVideo, .none:
+                            actions.shutter(.moved(up: -Double(value.translation.height)))
+                        }
                     }
                     .onEnded { _ in
                         guard hasBegun else { return }
                         hasBegun = false
-                        actions.shutter(.ended)
+                        let consumed = didHorizontalFlick
+                        didHorizontalFlick = false
+                        if !consumed { actions.shutter(.ended) }
                     }
             )
             .onChange(of: isDown) { _, isDown in
@@ -350,6 +384,7 @@ struct YapCameraShutter<Label: View>: View {
                 Task { @MainActor in
                     guard hasBegun else { return }
                     hasBegun = false
+                    didHorizontalFlick = false
                     actions.shutter(.cancelled)
                 }
             }

@@ -83,6 +83,97 @@ public enum YapWaveformInstrument: String, CaseIterable, Codable, Identifiable, 
     public var id: String { rawValue }
 }
 
+/// Visual style of the top-left `alo` global menu mark on the keyboard bar.
+public enum YapAloWordmarkStyle: String, CaseIterable, Codable, Identifiable, Sendable {
+    /// Clean lowercase rounded bold `alo`.
+    case wordmark
+    /// Monospace typewriter `alo`.
+    case mono
+    /// Italic editorial serif `alo`.
+    case serif
+    /// Compact capsule badge `alo`.
+    case pill
+    /// Minimal `alo` with cobalt dot accent.
+    case dot
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .wordmark: return "Classic"
+        case .mono: return "Mono"
+        case .serif: return "Editorial"
+        case .pill: return "Badge"
+        case .dot: return "Minimal"
+        }
+    }
+
+    public var note: String {
+        switch self {
+        case .wordmark: return "Clean rounded lowercase alo wordmark"
+        case .mono: return "Crisp monospace hardware stamp"
+        case .serif: return "Italic editorial alo signature"
+        case .pill: return "Soft-filled alo capsule pill"
+        case .dot: return "Lowercase alo with accent dot"
+        }
+    }
+}
+
+/// What the top-left button on the keyboard's bar opens on tap.
+public enum YapCommandBarLeadingAction: String, CaseIterable, Codable, Identifiable, Sendable {
+    /// Opens the global alo menu with recents, Private Mode, drawers and tools.
+    case aloMenu
+    /// Goes straight to the Emoji drawer.
+    case emoji
+    /// Goes straight to the Kaomoji drawer.
+    case kaomoji
+    /// Goes straight to the Clipboard drawer (falls back to Emoji under Privacy Lock).
+    case clipboard
+    /// Goes straight to the Notes drawer (falls back to Emoji under Privacy Lock).
+    case notes
+    /// Goes straight to the Stickers drawer (falls back to Emoji under Privacy Lock).
+    case stickers
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .aloMenu: return "alo Menu"
+        case .emoji: return "Emoji"
+        case .kaomoji: return "Kaomoji"
+        case .clipboard: return "Clipboard"
+        case .notes: return "Notes"
+        case .stickers: return "Stickers"
+        }
+    }
+
+    public var note: String {
+        switch self {
+        case .aloMenu: return "Global menu with recents, Private Mode, drawers and tools"
+        case .emoji: return "Open the emoji picker directly"
+        case .kaomoji: return "Open kaomoji directly"
+        case .clipboard: return "Open clipboard history directly"
+        case .notes: return "Open quick notes directly"
+        case .stickers: return "Open custom stickers directly"
+        }
+    }
+
+    public var drawer: YapKeyboardDrawer? {
+        switch self {
+        case .aloMenu: return nil
+        case .emoji: return .emoji
+        case .kaomoji: return .kaomoji
+        case .clipboard: return .clipboard
+        case .notes: return .notes
+        case .stickers: return .stickers
+        }
+    }
+
+    public var symbolName: String {
+        drawer?.symbolName ?? "square.grid.2x2"
+    }
+}
+
 /// The user's bar.
 public struct YapCommandBarLayout: Codable, Equatable, Sendable {
     public static let `default` = YapCommandBarLayout()
@@ -106,8 +197,12 @@ public struct YapCommandBarLayout: Codable, Equatable, Sendable {
     public var drawerTabs: YapDrawerTabLayout
     /// The bar slims while the user is typing fast: `YapBreathingBar`.
     public var breathes: Bool
-    /// The smiley button at the start of the bar for emoji, kaomoji, clipboard and stickers.
+    /// The top-left button on the bar (`alo` global menu or a direct drawer shortcut).
     public var showsDrawerKey: Bool
+    /// What tapping the top-left button opens: the global `alo` menu (default) or a direct drawer.
+    public var leadingAction: YapCommandBarLeadingAction
+    /// Visual style of the `alo` wordmark when `leadingAction == .aloMenu`.
+    public var logoStyle: YapAloWordmarkStyle
 
     public init(
         slots: [YapCommandBarSlot] = YapCommandBarLayout.defaultSlots,
@@ -116,7 +211,9 @@ public struct YapCommandBarLayout: Codable, Equatable, Sendable {
         shelves: YapSnippetShelves = YapSnippetShelves(),
         drawerTabs: YapDrawerTabLayout = YapDrawerTabLayout(),
         breathes: Bool = false,
-        showsDrawerKey: Bool = true
+        showsDrawerKey: Bool = true,
+        leadingAction: YapCommandBarLeadingAction = .aloMenu,
+        logoStyle: YapAloWordmarkStyle = .wordmark
     ) {
         self.slots = Self.complete(slots)
         self.waveform = waveform
@@ -125,10 +222,12 @@ public struct YapCommandBarLayout: Codable, Equatable, Sendable {
         self.drawerTabs = drawerTabs
         self.breathes = breathes
         self.showsDrawerKey = showsDrawerKey
+        self.leadingAction = leadingAction
+        self.logoStyle = logoStyle
     }
 
     private enum CodingKeys: String, CodingKey {
-        case slots, waveform, selectionPills, shelves, drawerTabs, breathes, showsDrawerKey
+        case slots, waveform, selectionPills, shelves, drawerTabs, breathes, showsDrawerKey, leadingAction, logoStyle
     }
 
     public init(from decoder: Decoder) throws {
@@ -140,7 +239,9 @@ public struct YapCommandBarLayout: Codable, Equatable, Sendable {
             shelves: c.value(.shelves, or: YapSnippetShelves()),
             drawerTabs: c.value(.drawerTabs, or: YapDrawerTabLayout()),
             breathes: c.value(.breathes, or: false),
-            showsDrawerKey: c.value(.showsDrawerKey, or: true)
+            showsDrawerKey: c.value(.showsDrawerKey, or: true),
+            leadingAction: c.value(.leadingAction, or: .aloMenu),
+            logoStyle: c.value(.logoStyle, or: .wordmark)
         )
     }
 

@@ -47,10 +47,12 @@ public enum YapKeyboardMetrics {
     ) -> CGFloat {
         if isQwerty {
             if isReed { return YapReedLayoutEngine.preferredHeight(isLandscape: compact) }
-            return YapKeyLayoutEngine.preferredHeight(
+            let base = YapKeyLayoutEngine.preferredHeight(
                 availableWidth: width > 0 ? width : assumedWidth, isCompactLandscape: compact,
                 keyboardType: keyboardType, options: options
             )
+            // When the global `alo` menu is open over QWERTY, give it extra room for recents and tools.
+            return drawerOpen ? base + (compact ? 44 : 68) : base
         }
         if compact {
             return drawerOpen ? compactDrawerDeckHeight : compactVoiceDeckHeight
@@ -908,7 +910,7 @@ public struct YapKeyboardView: View {
 
     /// The letters are folded into Reed's strip. It has a bar of its own, drawn with it, and
     /// this view has the microphone in that and whatever Yap itself has to say.
-    private var isReed: Bool { typing.isReed && isQwerty && drawers.open == nil && silent.panel == nil }
+    private var isReed: Bool { typing.isReed && isQwerty && !drawers.isAnyPanelOpen && silent.panel == nil }
 
     /// A drawer is open. Only ever on the voice-only keyboard: over the letters there is
     /// nowhere for one to go without hiding them.
@@ -916,10 +918,10 @@ public struct YapKeyboardView: View {
         isQwerty ? nil : drawer
     }
 
-    /// Whether the keyboard has to be taller than without a drawer. The ones that take the
-    /// keys' place fit where those were, but for the voice-only keyboard in landscape.
+    /// Whether the keyboard has to be taller than without a drawer. On QWERTY this expands
+    /// slightly when the global `alo` menu is open so recents and quick tools fit comfortably.
     private var needsDrawerRoom: Bool {
-        openDrawer != nil || (isCompact && !isQwerty && drawers.open != nil)
+        openDrawer != nil || drawers.isAloMenuOpen || (isCompact && !isQwerty && drawers.open != nil)
     }
 
     public var body: some View {
@@ -934,7 +936,44 @@ public struct YapKeyboardView: View {
                     .transition(.opacity)
             }
 
-            if drawers.open != nil {
+            if drawers.isAloMenuOpen {
+                YapAloGlobalMenuView(
+                    model: drawers,
+                    tabs: drawerTabs,
+                    logoStyle: customization.commandBar.logoStyle,
+                    privacyState: typing.privacyState,
+                    palette: palette,
+                    feedback: typing.feedback,
+                    isCompact: isCompact,
+                    isPrivacyLocked: privacyLockEnabled,
+                    onInsert: { text in
+                        actions.onInsertText(text)
+                        if text.count <= 8 { drawers.picked(text) }
+                    },
+                    onOpenDrawer: { drawer in
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { drawers.show(drawer) }
+                    },
+                    onTogglePrivateMode: {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { typing.togglePrivateMode() }
+                    },
+                    onOpenSnippets: {
+                        drawers.close()
+                        if isQwerty { studio.toggle(.snippets) } else { drawer = .snippets }
+                    },
+                    onOpenCatchUp: {
+                        drawers.close()
+                        if isQwerty { studio.toggle(.catchUp) } else { drawer = .catchUp }
+                    },
+                    onLipRead: actions.onLipRead,
+                    onClose: {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { drawers.close() }
+                    }
+                )
+                .padding(.leading, isQwerty ? typing.barInsets.left : 0)
+                .padding(.trailing, isQwerty ? typing.barInsets.right : 0)
+                .transition(.opacity)
+                if !isQwerty { utilityStrip }
+            } else if drawers.open != nil {
                 YapKeyboardDrawerPanel(
                     model: drawers, tabs: drawerTabs, thumbnails: typing.stickerThumbnails,
                     palette: palette, feedback: typing.feedback, isCompact: isCompact,
@@ -990,8 +1029,12 @@ public struct YapKeyboardView: View {
             if open != nil, drawer != nil { drawer = nil }
             actions.onLayoutChange?(isQwerty, needsDrawerRoom)
         }
+        .onChange(of: drawers.isAloMenuOpen) { _, isMenu in
+            if isMenu, drawer != nil { drawer = nil }
+            actions.onLayoutChange?(isQwerty, needsDrawerRoom)
+        }
         .onChange(of: isCompact) { _, _ in
-            if drawers.open != nil { actions.onLayoutChange?(isQwerty, needsDrawerRoom) }
+            if drawers.isAnyPanelOpen { actions.onLayoutChange?(isQwerty, needsDrawerRoom) }
         }
         .onChange(of: typing.settings.showToolbarExtras) { _, shows in
             // Switched off in Yap with a drawer open: it has no button left to close it.
@@ -1114,7 +1157,11 @@ public struct YapKeyboardView: View {
                 if showsEmojiBar {
                     YapEmojiTopBar(
                         model: drawers, tabs: drawerTabs, palette: palette, feedback: typing.feedback, height: barHeight,
-                        onSearch: typing.canSearchEmoji ? { typing.beginEmojiSearch() } : nil, onLipRead: actions.onLipRead
+                        onSearch: typing.canSearchEmoji ? { typing.beginEmojiSearch() } : nil, onLipRead: actions.onLipRead,
+                        privacyState: typing.privacyState,
+                        onTogglePrivateMode: {
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { typing.togglePrivateMode() }
+                        }
                     )
                 } else {
                     drawerKey
@@ -1511,10 +1558,11 @@ public struct YapKeyboardView: View {
         }
     }
 
-    /// The Private Mode key, and the Exact lamp for whoever uses Reed.
+    /// Private Mode indicator (only shown on the bar while Private Mode is actively on — the toggle itself
+    /// lives inside the global `alo` menu and Emoji bar to keep the top bar clean) and the Exact lamp.
     @ViewBuilder
     private var lamps: some View {
-        if !phase.isCapturing { privateModeKey }
+        if !phase.isCapturing, typing.privacyState == .privateMode { privateModeKey }
         if isQwerty, typing.showsExactLamp, !phase.isCapturing {
             YapExactLampView(palette: palette, height: barHeight)
         }
@@ -1715,23 +1763,38 @@ public struct YapKeyboardView: View {
 
     // MARK: The Drawers' Key
 
-    /// One small key at the start of the bar for all the drawers, so that the suggestions
-    /// keep their room and the microphone its end. It makes way while a dictation is taken.
+    /// Top-left button on the bar: the `alo` wordmark logo (opening the global menu with recents,
+    /// Private Mode and drawers) or a user-chosen direct drawer button (e.g. Emoji).
     @ViewBuilder
     private var drawerKey: some View {
         if typing.field.allowsDrawers, !phase.isCapturing,
-           customization.commandBar.showsDrawerKey || drawers.open != nil {
-            let isOpen = drawers.open != nil
+           customization.commandBar.showsDrawerKey || drawers.isAnyPanelOpen {
+            let isOpen = drawers.isAnyPanelOpen
+            let action = customization.commandBar.leadingAction
             Button {
                 guard !typing.isEmojiKeyHeld else { return }
                 typing.feedback.tap()
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { typing.toggleDrawer() }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                    typing.toggleLeadingAction(action)
+                }
             } label: {
-                Image(systemName: isOpen ? (isQwerty ? "keyboard" : "chevron.down") : "face.smiling")
-                    .font(.system(size: 18))
-                    .foregroundStyle(isOpen ? palette.label : palette.secondaryLabel)
-                    .frame(width: Self.drawerKeyWidth, height: barHeight)
-                    .contentShape(Rectangle())
+                if action == .aloMenu {
+                    YapAloWordmarkBadge(
+                        style: customization.commandBar.logoStyle,
+                        isOpen: isOpen,
+                        isPrivateMode: typing.privacyState == .privateMode,
+                        isLocked: typing.privacyState.isKeyLocked,
+                        isQwerty: isQwerty,
+                        palette: palette,
+                        height: barHeight
+                    )
+                } else {
+                    Image(systemName: isOpen ? (isQwerty ? "keyboard" : "chevron.down") : action.symbolName)
+                        .font(.system(size: 18))
+                        .foregroundStyle(isOpen ? palette.label : palette.secondaryLabel)
+                        .frame(width: Self.drawerKeyWidth, height: barHeight)
+                        .contentShape(Rectangle())
+                }
             }
             .buttonStyle(.plain)
             // Held, it rolls out the favourites, and held in one place it is about this field:
@@ -1740,7 +1803,7 @@ public struct YapKeyboardView: View {
             .onDisappear { typing.barEmojiFrame = .null }
             .accessibilityAction(named: "Remember for Fields Like This") { studio.toggle(.fieldProfile) }
             .padding(.leading, 4)
-            .accessibilityLabel(isOpen ? "Close Drawer" : "Emoji, Clipboard, Notes and Stickers")
+            .accessibilityLabel(isOpen ? "Close Menu" : (action == .aloMenu ? "alo Menu" : action.title))
             .accessibilityAddTraits(isOpen ? .isSelected : [])
             .accessibilityIdentifier("yap_keyboard_drawer_toggle")
         }

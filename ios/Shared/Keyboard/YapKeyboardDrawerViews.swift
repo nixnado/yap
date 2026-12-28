@@ -217,7 +217,7 @@ private struct YapDrawerTabs: View {
 }
 
 /// The keyboard's bar over the emoji, where the suggestions are over the letters: the way to look
-/// for one, and the other drawers.
+/// for one, the other drawers, and a subtle Private Mode toggle.
 struct YapEmojiTopBar: View {
     @ObservedObject var model: YapKeyboardDrawerModel
     /// The drawers to offer, in the user's order.
@@ -228,17 +228,20 @@ struct YapEmojiTopBar: View {
     /// Looks for an emoji on the letter keys. Without it there are none to look with.
     let onSearch: (() -> Void)?
     let onLipRead: (() -> Void)?
+    var privacyState: YapKeyboardPrivacyState = .normal
+    var onTogglePrivateMode: (() -> Void)? = nil
 
     private static let tabWidth: CGFloat = 34
 
     var body: some View {
         let others = tabs.filter { $0 != .emoji }
+        let extraCount = (onLipRead == nil ? 0 : 1) + (onTogglePrivateMode == nil ? 0 : 1)
         HStack(spacing: 0) {
             if let onSearch {
                 pill(onSearch)
                     .padding(.leading, 8)
                     .padding(.trailing, 4)
-                    .frame(minWidth: 112, maxWidth: .infinity)
+                    .frame(minWidth: 100, maxWidth: .infinity)
                     // The tabs have their width first, but for what it needs to say what it is.
                     .layoutPriority(-1)
             }
@@ -246,8 +249,30 @@ struct YapEmojiTopBar: View {
                 YapDrawerTabs(
                     model: model, tabs: others, height: height, palette: palette, feedback: feedback, onLipRead: onLipRead
                 )
+                if let onTogglePrivateMode {
+                    Button {
+                        feedback.tap()
+                        onTogglePrivateMode()
+                    } label: {
+                        Image(systemName: privacyState.isKeyLocked ? "lock.fill" : "eye.slash")
+                            .font(.system(size: 14, weight: privacyState == .privateMode ? .semibold : .regular))
+                            .foregroundStyle(
+                                privacyState == .privateMode
+                                    ? Color(uiColor: UIColor(YapKeyboardTheme.privateMode.action.fill))
+                                    : palette.secondaryLabel
+                            )
+                            .frame(maxWidth: .infinity)
+                            .frame(height: height)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(privacyState.isKeyLocked)
+                    .accessibilityLabel("Private Mode")
+                    .accessibilityValue(privacyState == .privateMode ? "On" : "Off")
+                    .accessibilityIdentifier("yap_emoji_bar_private_mode")
+                }
             }
-            .frame(maxWidth: onSearch == nil ? .infinity : Self.tabWidth * CGFloat(others.count + (onLipRead == nil ? 0 : 1)))
+            .frame(maxWidth: onSearch == nil ? .infinity : Self.tabWidth * CGFloat(others.count + extraCount))
         }
         .frame(maxWidth: .infinity)
         .frame(height: height)

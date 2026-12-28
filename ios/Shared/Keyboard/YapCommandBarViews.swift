@@ -386,6 +386,348 @@ struct YapPrivateModeKey: View {
     }
 }
 
+/// The top-left `alo` global menu mark on the keyboard bar, rendered in the user's chosen style.
+struct YapAloWordmarkBadge: View {
+    let style: YapAloWordmarkStyle
+    let isOpen: Bool
+    let isPrivateMode: Bool
+    let isLocked: Bool
+    let isQwerty: Bool
+    let palette: YapKeyboardPalette
+    let height: CGFloat
+
+    static func width(for style: YapAloWordmarkStyle, isOpen: Bool) -> CGFloat {
+        if isOpen { return 38 }
+        switch style {
+        case .pill: return 46
+        case .dot: return 44
+        case .wordmark, .mono, .serif: return 42
+        }
+    }
+
+    private var accentColor: Color {
+        if isPrivateMode {
+            return Color(uiColor: UIColor(YapKeyboardTheme.privateMode.action.fill))
+        }
+        return YapTheme.accent
+    }
+
+    var body: some View {
+        Group {
+            if isOpen {
+                Image(systemName: isQwerty ? "keyboard" : "chevron.down")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(palette.label)
+            } else {
+                mark
+            }
+        }
+        .frame(width: Self.width(for: style, isOpen: isOpen), height: height)
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private var mark: some View {
+        let ink = isPrivateMode ? Color(uiColor: UIColor(YapKeyboardTheme.privateMode.action.fill)) : palette.label
+        switch style {
+        case .wordmark:
+            Text("alo")
+                .font(.system(size: 16, weight: .bold, design: .rounded))
+                .tracking(-0.4)
+                .foregroundStyle(ink)
+                .overlay(alignment: .topTrailing) { statusDot }
+        case .mono:
+            Text("alo")
+                .font(.system(size: 14, weight: .bold, design: .monospaced))
+                .tracking(-0.3)
+                .foregroundStyle(ink)
+                .overlay(alignment: .topTrailing) { statusDot }
+        case .serif:
+            Text("alo")
+                .font(.system(size: 17, weight: .semibold, design: .serif))
+                .italic()
+                .foregroundStyle(ink)
+                .overlay(alignment: .topTrailing) { statusDot }
+        case .pill:
+            Text("alo")
+                .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                .tracking(-0.3)
+                .foregroundStyle(isPrivateMode ? Color(uiColor: UIColor(YapKeyboardTheme.privateMode.action.legend)) : palette.label)
+                .padding(.horizontal, 8)
+                .frame(height: min(26, height - 8))
+                .background(
+                    Capsule().fill(
+                        isPrivateMode
+                            ? Color(uiColor: UIColor(YapKeyboardTheme.privateMode.action.fill))
+                            : palette.functionKey.opacity(0.9)
+                    )
+                )
+        case .dot:
+            HStack(alignment: .lastTextBaseline, spacing: 1.5) {
+                Text("alo")
+                    .font(.system(size: 15.5, weight: .semibold, design: .rounded))
+                    .tracking(-0.4)
+                    .foregroundStyle(palette.label)
+                Circle()
+                    .fill(isLocked ? palette.secondaryLabel : accentColor)
+                    .frame(width: 4.5, height: 4.5)
+                    .offset(y: -1)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var statusDot: some View {
+        if isPrivateMode {
+            Circle()
+                .fill(Color(uiColor: UIColor(YapKeyboardTheme.privateMode.action.fill)))
+                .frame(width: 5, height: 5)
+                .offset(x: 4, y: -1)
+        } else if isLocked {
+            Image(systemName: "lock.fill")
+                .font(.system(size: 7.5, weight: .bold))
+                .foregroundStyle(palette.secondaryLabel)
+                .offset(x: 5, y: -2)
+        }
+    }
+}
+
+/// The expanded global `alo` menu that opens from the top-left wordmark: recents,
+/// Private Mode toggle (moved off the main bar), drawers and quick tools.
+struct YapAloGlobalMenuView: View {
+    @ObservedObject var model: YapKeyboardDrawerModel
+    let tabs: [YapKeyboardDrawer]
+    let logoStyle: YapAloWordmarkStyle
+    let privacyState: YapKeyboardPrivacyState
+    let palette: YapKeyboardPalette
+    let feedback: YapKeyboardFeedbackController
+    let isCompact: Bool
+    let isPrivacyLocked: Bool
+    let onInsert: (String) -> Void
+    let onOpenDrawer: (YapKeyboardDrawer) -> Void
+    let onTogglePrivateMode: () -> Void
+    let onOpenSnippets: () -> Void
+    let onOpenCatchUp: () -> Void
+    let onLipRead: (() -> Void)?
+    let onClose: () -> Void
+
+    private var gridColumns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: 8), count: isCompact ? 5 : 4)
+    }
+
+    var body: some View {
+        VStack(spacing: isCompact ? 6 : 10) {
+            headerRow
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: isCompact ? 8 : 12) {
+                    if !isPrivacyLocked {
+                        recentsSection
+                    }
+                    destinationsSection
+                }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 10)
+            }
+            .yapWithoutScrollEdgeEffect()
+        }
+        .padding(.top, isCompact ? 6 : 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("yap_keyboard_alo_menu")
+    }
+
+    private var headerRow: some View {
+        HStack(spacing: 8) {
+            YapAloWordmarkBadge(
+                style: logoStyle,
+                isOpen: false,
+                isPrivateMode: privacyState == .privateMode,
+                isLocked: privacyState.isKeyLocked,
+                isQwerty: true,
+                palette: palette,
+                height: 30
+            )
+            .allowsHitTesting(false)
+
+            Spacer(minLength: 4)
+
+            privateModePill
+
+            Button {
+                feedback.keyDown(.modifier)
+                onClose()
+            } label: {
+                Text("ABC")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(palette.label)
+                    .padding(.horizontal, 10)
+                    .frame(height: 30)
+                    .background(Capsule().fill(palette.functionKey))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Back to Keyboard")
+            .accessibilityIdentifier("yap_alo_menu_close")
+        }
+        .padding(.horizontal, 10)
+    }
+
+    private var privateModePill: some View {
+        let isOn = privacyState == .privateMode
+        let isDisabled = privacyState.isKeyLocked
+        let violet = YapKeyboardTheme.privateMode.action
+        let fillColor: Color = isOn
+            ? Color(uiColor: UIColor(violet.fill))
+            : palette.functionKey
+        let inkColor: Color = isOn
+            ? Color(uiColor: UIColor(violet.legend))
+            : (isDisabled ? palette.secondaryLabel : palette.label)
+
+        return Button {
+            feedback.tap()
+            onTogglePrivateMode()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: isDisabled ? "lock.fill" : "eye.slash")
+                    .font(.system(size: 12, weight: .semibold))
+                Text(privatePillTitle)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(inkColor)
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background(Capsule().fill(fillColor))
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .accessibilityLabel("Private Mode")
+        .accessibilityValue(isOn ? "On" : (isDisabled ? "Locked" : "Off"))
+        .accessibilityHint(isDisabled ? "" : "While on, nothing you type or dictate is remembered")
+        .accessibilityIdentifier("yap_alo_menu_private_mode")
+    }
+
+    private var privatePillTitle: String {
+        switch privacyState {
+        case .privateMode: return "Private On"
+        case .normal: return "Private"
+        case .privacyLocked: return "Locked"
+        case .sensitiveField: return "Private Field"
+        }
+    }
+
+    @ViewBuilder
+    private var recentsSection: some View {
+        let emojiRecents = model.menuRecents
+        let clips = model.isPrivateMode ? [] : Array(model.clipboard.prefix(3))
+        if !emojiRecents.isEmpty || !clips.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                if !emojiRecents.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(emojiRecents, id: \.self) { emoji in
+                                Button {
+                                    feedback.tap()
+                                    onInsert(emoji)
+                                } label: {
+                                    Text(emoji)
+                                        .font(.system(size: 22))
+                                        .frame(width: 36, height: 34)
+                                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.key))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(emoji)
+                            }
+                        }
+                    }
+                    .yapWithoutScrollEdgeEffect()
+                }
+                if !clips.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(clips) { item in
+                                Button {
+                                    feedback.barTap()
+                                    onInsert(item.text)
+                                    onClose()
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Image(systemName: "doc.on.clipboard")
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundStyle(palette.secondaryLabel)
+                                        Text(item.text.replacingOccurrences(of: "\n", with: " "))
+                                            .font(.system(size: 12.5, weight: .medium))
+                                            .foregroundStyle(palette.label)
+                                            .lineLimit(1)
+                                            .frame(maxWidth: 150, alignment: .leading)
+                                    }
+                                    .padding(.horizontal, 9)
+                                    .frame(height: 30)
+                                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.key))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Paste recent clip")
+                            }
+                        }
+                    }
+                    .yapWithoutScrollEdgeEffect()
+                }
+            }
+        }
+    }
+
+    private var destinationsSection: some View {
+        LazyVGrid(columns: gridColumns, spacing: 8) {
+            ForEach(tabs) { drawer in
+                menuTile(title: drawer.title, symbol: drawer.symbolName, id: drawer.rawValue) {
+                    onOpenDrawer(drawer)
+                }
+            }
+            if !isPrivacyLocked {
+                menuTile(title: "Snippets", symbol: "text.badge.plus", id: "snippets") {
+                    onOpenSnippets()
+                }
+                menuTile(title: "Catch-Up", symbol: "sparkles", id: "catch_up") {
+                    onOpenCatchUp()
+                }
+            }
+            if let onLipRead {
+                menuTile(title: "Lip-Read", symbol: "mouth", id: "lip_read") {
+                    onClose()
+                    onLipRead()
+                }
+            }
+        }
+    }
+
+    private func menuTile(title: String, symbol: String, id: String, action: @escaping () -> Void) -> some View {
+        Button {
+            feedback.tap()
+            action()
+        } label: {
+            VStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: isCompact ? 16 : 18, weight: .medium))
+                    .foregroundStyle(palette.label)
+                Text(title)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(palette.secondaryLabel)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: isCompact ? 48 : 58)
+            .background(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(palette.key)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier("yap_alo_menu_\(id)")
+    }
+}
+
 /// Every key counts as it is pressed, and nothing is guessed.
 struct YapExactLampView: View {
     let palette: YapKeyboardPalette

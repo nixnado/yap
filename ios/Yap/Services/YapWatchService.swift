@@ -15,6 +15,14 @@ final class YapWatchService: ObservableObject {
     let manager: AloWatchManager
     /// What the watch said of the last weeks, for the timeline. Whoever shows it asks for the lock.
     @Published private(set) var days = YapWatchDay()
+    /// Transient non-private banner state for watch voice-note capture/save feedback.
+    enum WatchNoteBanner: Equatable {
+        case recording
+        case transcribing
+        case saved
+        case empty
+    }
+    @Published private(set) var watchNoteBanner: WatchNoteBanner?
 
     private unowned let app: YapAppModel
     private let file: YapWatchLedgerFile
@@ -27,9 +35,14 @@ final class YapWatchService: ObservableObject {
     private var pause: (until: Date, isByWatch: Bool)?
     /// What the wearer says into the watch, until it is among their dictations.
     private let jots = AloJots()
+    private var bannerClear: Task<Void, Never>?
     /// Goes up with every Privacy Lock and Ghost Mode.
     private var turn = 0
     private var background: YapBackgroundHold?
+    private var transferBackgroundHold: YapBackgroundHold?
+    private var transferProgress: YapBackgroundProgress?
+    private var transferFinish: CheckedContinuation<Bool, Never>?
+    private var transferActive = false
 
     private var pauseEnds: Task<Void, Never>?
     private var presenceDue: Task<Void, Never>?
@@ -103,6 +116,10 @@ final class YapWatchService: ObservableObject {
             .store(in: &observations)
         manager.$mayListen.removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.hold() }
             .store(in: &observations)
+        manager.$update.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.syncTransferKeepAlive() }
+            .store(in: &observations)
+        manager.$appWork.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.syncTransferKeepAlive() }
+            .store(in: &observations)
         let center = NotificationCenter.default
         center.publisher(for: .NSSystemTimeZoneDidChange).merge(with: center.publisher(for: .NSSystemClockDidChange))
             .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.manager.timeChanged() }.store(in: &observations)
@@ -119,6 +136,7 @@ final class YapWatchService: ObservableObject {
     /// Privacy Lock was switched. The watch locks and opens with this iPhone.
     func lockChanged() {
         if app.isPrivacyLockOnOrUnknown { dropJots() }
+        if app.isPrivacyLockOnOrUnknown { finishTransferKeepAlive(success: false) }
         manager.refreshLock()
         guard app.isPrivacyLockOnOrUnknown else { return drawRing() }
         ledger.pause(at: Date())
@@ -244,14 +262,20 @@ final class YapWatchService: ObservableObject {
             guard recording.kind == .jot else { return app.speechService.watchBegan(at: recording.startedAt) }
             app.speechService.setJotting(true)
             jots.began(recording)
+            showBanner(.recording, clearAfter: nil)
         case .heard(let recording, let samples):
             if recording.kind == .jot { jots.heard(samples) } else { app.speechService.watchHeard(samples) }
         case .ended(let recording, let isKept):
             guard recording.kind == .jot else { return app.speechService.watchEnded(isKept: isKept) }
             app.speechService.setJotting(false)
             jots.ended(isKept: isKept)
-            // This iPhone may be asleep in a pocket, and reading takes a moment.
-            if jots.isReading, background == nil { background = YapBackgroundHold(name: "Yap watch recording") }
+            if jots.isReading {
+                showBanner(.transcribing, clearAfter: nil)
+                // This iPhone may be asleep in a pocket, and reading takes a moment.
+                if background == nil { background = YapBackgroundHold(name: "Yap watch recording") }
+            } else if watchNoteBanner == .recording {
+                showBanner(isKept ? .empty : nil, clearAfter: isKept ? 4 : nil)
+            }
         }
     }
 
@@ -262,14 +286,47 @@ final class YapWatchService: ObservableObject {
             guard let app = self?.app else { return nil }
             return await app.speechService.readJot(samples, preferred: app.settings.speechEngine)
         }
-        jots.keep = { [weak self] in self?.app.keepJot($0, said: $1) }
-        jots.lost = { [weak self] in self?.manager.tellNothingWasKept() }
-        jots.done = { [weak self] in self?.background = nil }
+        jots.keep = { [weak self] words, said in
+            self?.app.keepJot(words, said: said)
+            self?.showBanner(.saved, clearAfter: 5)
+        }
+        jots.lost = { [weak self] in
+            self?.manager.tellNothingWasKept()
+            self?.showBanner(.empty, clearAfter: 4)
+        }
+        jots.done = { [weak self] in
+            self?.background = nil
+            if self?.watchNoteBanner == .transcribing {
+                self?.showBanner(nil, clearAfter: nil)
+            }
+        }
+    }
+
+    private func showBanner(_ next: WatchNoteBanner?, clearAfter seconds: TimeInterval?) {
+        bannerClear?.cancel()
+        bannerClear = nil
+        guard !app.isPrivacyLockOnOrUnknown else {
+            watchNoteBanner = nil
+            return
+        }
+        watchNoteBanner = next
+        if let seconds, next != nil {
+            bannerClear = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(seconds))
+                guard !Task.isCancelled, let self, self.watchNoteBanner == next else { return }
+                self.watchNoteBanner = nil
+            }
+        }
+    }
+
+    func dismissWatchNoteBanner() {
+        showBanner(nil, clearAfter: nil)
     }
 
     private func dropJots() {
         turn += 1
         jots.drop()
+        showBanner(nil, clearAfter: nil)
     }
 
     // MARK: - Pauses
@@ -373,7 +430,103 @@ final class YapWatchService: ObservableObject {
         ownerIsHere()
         manager.refreshLock()
         manager.stateChanged()
+        syncTransferKeepAlive()
         drawRing()
+    }
+
+    // MARK: - Background keep-alive for watch transfers
+
+    /// Keeps firmware and watchface transfers alive when the iPhone sleeps or backgrounds, using
+    /// `BGContinuedProcessingTask` (iOS 26+) plus a `UIApplication` background hold safety net.
+    private func syncTransferKeepAlive() {
+        let isRunning = !app.isPrivacyLockOnOrUnknown && (manager.update.isRunning || manager.appWork?.isRunning == true)
+        guard isRunning else {
+            let succeeded: Bool
+            switch (manager.update, manager.appWork) {
+            case (.done, _), (.upToDate, _): succeeded = !app.isPrivacyLockOnOrUnknown
+            case (.idle, nil): succeeded = !app.isPrivacyLockOnOrUnknown
+            default: succeeded = false
+            }
+            finishTransferKeepAlive(success: succeeded)
+            return
+        }
+
+        let (fraction, subtitle) = transferStatus()
+        if transferBackgroundHold == nil {
+            transferBackgroundHold = YapBackgroundHold(name: "Yap watch update")
+        }
+        transferProgress?.report(fraction, message: subtitle)
+        guard !transferActive else { return }
+        transferActive = true
+
+        Task { @MainActor [weak self] in
+            _ = await YapBackgroundTaskManager.shared.run(
+                .watchUpdate,
+                title: "Updating Pebble Watch",
+                subtitle: subtitle
+            ) { [weak self] progress in
+                guard let self, self.transferActive, !self.app.isPrivacyLockOnOrUnknown else { return false }
+                self.transferProgress = progress
+                let current = self.transferStatus()
+                progress.report(current.fraction, message: current.subtitle)
+                return await withTaskCancellationHandler {
+                    await withCheckedContinuation { continuation in
+                        if !self.transferActive || self.app.isPrivacyLockOnOrUnknown {
+                            continuation.resume(returning: false)
+                        } else {
+                            self.transferFinish = continuation
+                        }
+                    }
+                } onCancel: {
+                    Task { @MainActor [weak self] in
+                        self?.cancelTransferFromSystem()
+                    }
+                }
+            }
+        }
+    }
+
+    private func transferStatus() -> (fraction: Double, subtitle: String) {
+        switch manager.update {
+        case .checking:
+            return (0.02, "Checking for pebbalo os…")
+        case .downloading(let version):
+            return (0.10, "Downloading pebbalo os \(version.description)…")
+        case .sending(let version, let part):
+            let clamped = min(1, max(0, part))
+            return (0.15 + clamped * 0.80, "Sending pebbalo os \(version.description) · \(Int(clamped * 100))%")
+        case .restarting(let version):
+            return (0.97, "Restarting into pebbalo os \(version.description)…")
+        case .idle, .upToDate, .done, .failed:
+            switch manager.appWork {
+            case .adding(let part):
+                let clamped = min(1, max(0, part))
+                return (max(0.05, clamped * 0.95), "Sending watchface · \(Int(clamped * 100))%")
+            case .removing:
+                return (0.50, "Removing watchface…")
+            case .failed, nil:
+                return (0.01, "Preparing watch transfer…")
+            }
+        }
+    }
+
+    private func cancelTransferFromSystem() {
+        manager.cancelUpdate()
+        finishTransferKeepAlive(success: false)
+    }
+
+    private func finishTransferKeepAlive(success: Bool) {
+        let wasActive = transferActive
+        transferActive = false
+        transferProgress = nil
+        if let continuation = transferFinish {
+            transferFinish = nil
+            continuation.resume(returning: success)
+        } else if wasActive {
+            YapBackgroundTaskManager.shared.cancel(.watchUpdate)
+        }
+        transferBackgroundHold?.end()
+        transferBackgroundHold = nil
     }
 
     // MARK: - The ring of the day

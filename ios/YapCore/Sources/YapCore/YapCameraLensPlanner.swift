@@ -44,6 +44,8 @@ public struct YapCameraZoomSetup: Equatable, Sendable {
     public var minRawFactor: Double
     /// As far as a pinch zooms in.
     public var maxPinchRawFactor: Double
+    /// Physical constituent boundaries in device zoom space.
+    public var switchOverRawFactors: [Double]
 
     /// A camera nothing is known about yet: no stops, and no zoom.
     public static let none = YapCameraZoomSetup(
@@ -74,6 +76,7 @@ public struct YapCameraZoomSetup: Equatable, Sendable {
         maxPinchRawFactor = YapCameraLensPlanner.maxPinchZoomFactor(
             wideRawFactor: wideRawFactor, minZoom: minZoom, maxZoom: maxZoom
         )
+        switchOverRawFactors = switchOverZoomFactors.filter { $0.isFinite && $0 > 0 }.sorted()
     }
 
     /// A zoom asked for by a pinch or a stop, kept inside what the camera allows.

@@ -235,14 +235,18 @@ final class YapFocusOpticsTests: XCTestCase {
         let refused = "!self.isRefusedByPrivacyLock()"
         for (part, change) in [
             ("func setFocus(_ command: YapFocusControl.Command) {", "self.heldFocus = position"),
-            ("func selectLens(_ option: YapCameraLensOption) {", "device.ramp("),
-            ("func setPinchZoom(rawFactor: CGFloat) {", "self.setZoom("),
+            ("private func applyZoom(", "self.setZoom("),
             ("    func flip() {", "self.configure(position: next)")
         ] {
             try assertInOrder(["queue.async {", refused, change], in: block(part, in: camera))
         }
-        for part in ["func selectLens(_ option: YapCameraLensOption) {", "    func flip() {"] {
-            try assertInOrder(["YapSharedStore.shared.isPrivacyLockConfirmedOff()", "queue.async {"], in: block(part, in: camera))
+        for (part, change) in [
+            ("func selectLens(_ option: YapCameraLensOption) {", "startOpticalRamp("),
+            ("func advanceOpticalRamp(", "applyZoom("),
+            ("func setPinchZoom(rawFactor: CGFloat) {", "applyZoom("),
+            ("    func flip() {", "queue.async {")
+        ] {
+            try assertInOrder(["YapSharedStore.shared.isPrivacyLockConfirmedOff()", change], in: block(part, in: camera))
         }
         // The viewfinder hears of it, and closes.
         XCTAssertTrue(try block("private func isRefusedByPrivacyLock() -> Bool {", in: camera).contains("return isRefusedByPrivacyLock(activeTicket)"))

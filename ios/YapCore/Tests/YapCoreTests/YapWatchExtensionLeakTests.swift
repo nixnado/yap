@@ -168,15 +168,16 @@ final class YapWatchExtensionLeakTests: XCTestCase {
         XCTAssertTrue(try text("ios/Yap/Services/YapEditorialLibraryModel.swift").contains("YapAmbientTimeline.watchByDay($0, isPrivacyLocked: $1)"))
     }
 
-    /// The page has one thing to set, the watch's microphone, and no figures about the wearer.
+    /// The page has clear input-client feature switches and zero biometric figures about the wearer.
     func testThePageHasOneSwitchAndNoFigures() throws {
         let page = try text("ios/Yap/Views/YapWatchView.swift")
-        XCTAssertEqual(page.components(separatedBy: "Toggle(").count - 1, 1)
         XCTAssertTrue(page.contains("watch.setMayListen($0)"))
+        XCTAssertTrue(page.contains("watch.setAllowVoiceNotes($0)"))
+        XCTAssertTrue(page.contains("watch.setAllowMarks($0)"))
         for word in ["Picker(", "Slider(", "Stepper(", "Chart", "step count", "heart", "sleep"] {
             XCTAssertNil(page.range(of: word, options: .caseInsensitive), word)
         }
         XCTAssertTrue(page.contains("if isLocked {"))
-        XCTAssertTrue(page.contains("private var isLocked: Bool { watch.isLocked || model.settings.privacyLockEnabled }"))
+        XCTAssertTrue(page.contains("private var isLocked: Bool { watch.isLocked || model.isPrivacyLockOnOrUnknown }"))
     }
 }

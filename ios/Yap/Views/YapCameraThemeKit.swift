@@ -77,6 +77,11 @@ enum YapCameraInk {
 // MARK: - Feel
 
 extension YapHaptics {
+    /// Registered by `YapCameraHapticsEngine` in the main app to deliver CoreHaptics mechanical cues;
+    /// extensions (such as Locked Camera Capture) fall back cleanly to UIImpactFeedbackGenerator.
+    @MainActor
+    static var cameraCueHandler: ((YapCameraHapticCue, Bool) -> Void)?
+
     /// A key, the shutter or a clip, as the theme feels.
     static func camera(_ tap: YapCameraThemeFeel.Tap) {
         let style: UIImpactFeedbackGenerator.FeedbackStyle
@@ -88,6 +93,32 @@ extension YapHaptics {
         case .heavy: style = .heavy
         }
         UIImpactFeedbackGenerator(style: style).impactOccurred(intensity: tap.intensity)
+    }
+
+    /// Plays one of alo Camera's mechanical/optical haptic cues.
+    @MainActor
+    static func cameraCue(_ cue: YapCameraHapticCue, enabled: Bool = true) {
+        guard enabled else { return }
+        if let cameraCueHandler {
+            cameraCueHandler(cue, enabled)
+            return
+        }
+        let (style, intensity): (UIImpactFeedbackGenerator.FeedbackStyle, CGFloat) = switch cue {
+        case .halfPressDetent: (.light, 0.55)
+        case .shutterRelease: (.rigid, 0.85)
+        case .lensBarrelClick: (.light, 0.50)
+        case .horizonMagneticSnap: (.rigid, 0.45)
+        case .filmAdvanceRatchet: (.light, 0.65)
+        case .focusRingTick(let c): (.light, CGFloat(0.28 + 0.32 * min(1, max(0, c))))
+        case .focusRingLimit: (.soft, 0.60)
+        case .vaultDoubleLatch: (.medium, 0.78)
+        case .longExposureHeartbeat: (.soft, 0.40)
+        case .preRollMomentRipple: (.light, 0.60)
+        case .modeCycleDetent: (.light, 0.55)
+        case .videoRecordStart: (.medium, 0.80)
+        case .videoRecordStop: (.soft, 0.65)
+        }
+        UIImpactFeedbackGenerator(style: style).impactOccurred(intensity: intensity)
     }
 }
 
@@ -206,6 +237,21 @@ extension View {
         } else {
             background(.ultraThinMaterial, in: shape)
         }
+    }
+
+    /// Lightweight Tactile dark translucent surface for live-video overlays (zero blur-overdraw).
+    func yapCameraTactile<S: InsettableShape>(in shape: S, isActive: Bool = false) -> some View {
+        background(
+            isActive ? Color(red: 0.97, green: 0.96, blue: 0.94) : Color.black.opacity(0.52),
+            in: shape
+        )
+        .overlay(
+            shape.strokeBorder(
+                isActive ? Color.white.opacity(0.35) : Color.white.opacity(0.15),
+                lineWidth: 0.75
+            )
+            .allowsHitTesting(false)
+        )
     }
 }
 
@@ -603,8 +649,7 @@ struct YapCameraZoomControl<Face: View>: View {
                 let next = dial.clamped(atStart + turned)
                 guard next != previous else { return }
                 if dial.detent(from: previous, to: next) != nil {
-                    if state.hapticsEnabled { click.impactOccurred() }
-                    click.prepare()
+                    YapHaptics.cameraCue(.lensBarrelClick, enabled: state.hapticsEnabled)
                 }
                 turnedTo = next
                 actions.zoom(dial.rawZoom(forAngle: next))
@@ -647,7 +692,7 @@ struct YapCameraZoomControl<Face: View>: View {
 
     private func select(_ option: YapCameraLensOption) {
         guard state.isOperable else { return }
-        if state.hapticsEnabled { click.impactOccurred() }
+        YapHaptics.cameraCue(.lensBarrelClick, enabled: state.hapticsEnabled)
         actions.selectLens(option)
     }
 
@@ -982,27 +1027,203 @@ struct YapCameraWaiting: View {
 
 // MARK: - The Shutter's Shape
 
-/// What the shutter is about to do: a photo, a page laid flat, something that is locked as it is taken, or a photo
-/// beside somebody who asked not to be recorded.
+/// What the shutter is about to do: a Pure Porcelain physical disc whose form, rim, and light
+/// express photo readiness, Honest Sensor, Auto Scene Modes, Privacy Vault, Burst/Pre-Roll, and Developing.
 struct YapCameraShutterFace: View {
     let shape: YapCameraShutterShape
+    var visualState: YapCameraShutterVisualState? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var resolvedState: YapCameraShutterVisualState {
+        if let visualState { return visualState }
+        switch shape {
+        case .circle: return .ready(isNatural: false)
+        case .sheet: return .page
+        case .closedLock: return .privateVault
+        case .hollow: return .ghostSilent
+        }
+    }
+
+    private var porcelainGradient: LinearGradient {
+        LinearGradient(
+            colors: [
+                Color(red: 0.99, green: 0.985, blue: 0.965),
+                Color(red: 0.94, green: 0.93, blue: 0.90)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+    }
 
     var body: some View {
         ZStack {
-            switch shape {
-            case .circle:
-                Circle().fill(.white).frame(width: 64, height: 64).transition(.opacity.combined(with: .scale(scale: 0.8)))
-            case .sheet:
-                YapSheetShape().fill(.white, style: FillStyle(eoFill: true)).frame(width: 36, height: 47)
+            switch resolvedState {
+            case .ready(let isNatural):
+                porcelainDisc {
+                    if isNatural {
+                        // Crisp micro-etched optical ring indicating Honest Sensor (Natural) capture.
+                        Circle()
+                            .strokeBorder(Color(white: 0.16).opacity(0.16), lineWidth: 1)
+                            .frame(width: 48, height: 48)
+                    }
+                    Circle()
+                        .fill(Color(red: 0.94, green: 0.36, blue: 0.16))
+                        .frame(width: 6, height: 6)
+                }
+
+            case .portrait:
+                porcelainDisc {
+                    Circle()
+                        .strokeBorder(Color(red: 0.95, green: 0.62, blue: 0.45).opacity(0.75), lineWidth: 2)
+                        .frame(width: 44, height: 44)
+                    Circle()
+                        .fill(Color(red: 0.94, green: 0.46, blue: 0.28))
+                        .frame(width: 7, height: 7)
+                }
+
+            case .night(let progress):
+                ZStack {
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [Color(red: 0.15, green: 0.17, blue: 0.24), Color(red: 0.08, green: 0.09, blue: 0.14)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .overlay(Circle().strokeBorder(Color(red: 0.98, green: 0.78, blue: 0.34).opacity(0.55), lineWidth: 1.5))
+                        .shadow(color: .black.opacity(0.35), radius: 3, y: 1.5)
+                    if let progress {
+                        Circle()
+                            .trim(from: 0, to: max(0.04, progress))
+                            .stroke(
+                                LinearGradient(
+                                    colors: [
+                                        Color(red: 0.98, green: 0.78, blue: 0.34),
+                                        Color(red: 0.25, green: 0.56, blue: 1.0)
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                style: StrokeStyle(lineWidth: 3.2, lineCap: .round)
+                            )
+                            .rotationEffect(.degrees(-90))
+                            .frame(width: 54, height: 54)
+                    }
+                    Image(systemName: "moon.stars.fill")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(Color(red: 0.98, green: 0.84, blue: 0.48))
+                }
+                .frame(width: 64, height: 64)
+                .transition(.opacity.combined(with: .scale(scale: 0.85)))
+
+            case .macro:
+                porcelainDisc {
+                    Circle()
+                        .strokeBorder(Color(red: 0.20, green: 0.68, blue: 0.44).opacity(0.65), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                        .frame(width: 40, height: 40)
+                    Circle()
+                        .fill(Color(red: 0.18, green: 0.64, blue: 0.40))
+                        .frame(width: 7, height: 7)
+                }
+
+            case .page:
+                ZStack {
+                    Circle()
+                        .fill(porcelainGradient)
+                        .frame(width: 64, height: 64)
+                    YapSheetShape()
+                        .fill(Color(white: 0.08), style: FillStyle(eoFill: true))
+                        .frame(width: 24, height: 31)
+                }
+                .transition(.opacity.combined(with: .scale(scale: 0.8)))
+
+            case .privateVault:
+                ZStack {
+                    Circle()
+                        .fill(Color(red: 0.94, green: 0.93, blue: 0.90))
+                        .overlay(Circle().strokeBorder(Color(white: 0.15).opacity(0.28), lineWidth: 2))
+                        .frame(width: 64, height: 64)
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(Color(white: 0.08))
+                }
+                .transition(.opacity.combined(with: .scale(scale: 0.8)))
+
+            case .ghostSilent:
+                Circle()
+                    .strokeBorder(.white, lineWidth: 2)
+                    .frame(width: 60, height: 60)
                     .transition(.opacity.combined(with: .scale(scale: 0.8)))
-            case .closedLock:
-                Image(systemName: "lock.fill").font(.system(size: 34, weight: .semibold)).foregroundStyle(.white)
-                    .transition(.opacity.combined(with: .scale(scale: 0.8)))
-            case .hollow:
-                Circle().strokeBorder(.white, lineWidth: 2).frame(width: 60, height: 60).transition(.opacity.combined(with: .scale(scale: 0.8)))
+
+            case .burstArmed(let count):
+                porcelainDisc {
+                    ForEach(0..<3, id: \.self) { idx in
+                        Capsule()
+                            .fill(Color(white: 0.14).opacity(0.45))
+                            .frame(width: 3, height: 7)
+                            .offset(y: -24)
+                            .rotationEffect(.degrees(Double(idx) * 120))
+                    }
+                    Text("+\(count)")
+                        .font(.system(size: 13, weight: .bold, design: .monospaced))
+                        .foregroundStyle(Color(red: 0.90, green: 0.32, blue: 0.14))
+                }
+
+            case .preRollReady(let depth):
+                porcelainDisc {
+                    ForEach(0..<max(1, min(3, depth)), id: \.self) { idx in
+                        let start = Double(idx) / 3.0 + 0.04
+                        let end = Double(idx + 1) / 3.0 - 0.04
+                        Circle()
+                            .trim(from: start, to: end)
+                            .stroke(Color(red: 0.94, green: 0.36, blue: 0.16).opacity(0.48), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                            .frame(width: 50, height: 50)
+                    }
+                    Circle()
+                        .fill(Color(red: 0.94, green: 0.36, blue: 0.16))
+                        .frame(width: 6, height: 6)
+                }
+
+            case .recording(let isHandsFree):
+                RoundedRectangle(cornerRadius: isHandsFree ? 10 : 8, style: .continuous)
+                    .fill(YapDeckInk.red)
+                    .frame(width: isHandsFree ? 24 : 28, height: isHandsFree ? 32 : 28)
+                    .transition(.scale(scale: 0.75).combined(with: .opacity))
+
+            case .developing:
+                porcelainDisc {
+                    Circle()
+                        .strokeBorder(Color(red: 0.94, green: 0.36, blue: 0.16).opacity(0.65), style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                        .frame(width: 34, height: 34)
+                }
+                .scaleEffect(0.92)
+                .phaseAnimator(reduceMotion ? [1.0] : [1.0, 0.76]) { view, opacity in
+                    view.opacity(opacity)
+                } animation: { _ in .easeInOut(duration: 0.55) }
+
+            case .complete:
+                porcelainDisc {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundStyle(Color(white: 0.14))
+                }
             }
         }
         .frame(width: 64, height: 64)
+    }
+
+    private func porcelainDisc<Overlay: View>(@ViewBuilder overlay: () -> Overlay) -> some View {
+        ZStack {
+            Circle()
+                .fill(porcelainGradient)
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.85), lineWidth: 1))
+                .shadow(color: .black.opacity(0.28), radius: 3, y: 1.5)
+            overlay()
+        }
+        .frame(width: 64, height: 64)
+        .transition(.opacity.combined(with: .scale(scale: 0.85)))
     }
 }
 

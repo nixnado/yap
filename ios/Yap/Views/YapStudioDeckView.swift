@@ -592,10 +592,32 @@ private struct YapStudioModulesPage: View {
                     set: { isOn in session.change { $0.commandBar.showsDrawerKey = isOn } }
                 )) {
                     YapStudioLabel(
-                        title: "Emoji & Drawers Button",
-                        note: "The smiley button on the left for emoji, kaomoji, clipboard and stickers"
+                        title: "Top-Left Button",
+                        note: "Shows the alo global menu (or a direct drawer button) at the start of the bar"
                     )
                 }
+                if session.customization.commandBar.showsDrawerKey {
+                    Picker("Opens", selection: Binding(
+                        get: { session.customization.commandBar.leadingAction },
+                        set: { next in session.change { $0.commandBar.leadingAction = next } }
+                    )) {
+                        ForEach(YapCommandBarLeadingAction.allCases) { action in
+                            Text(action.title).tag(action)
+                        }
+                    }
+                    if session.customization.commandBar.leadingAction == .aloMenu {
+                        Picker("alo Logo Style", selection: Binding(
+                            get: { session.customization.commandBar.logoStyle },
+                            set: { next in session.change { $0.commandBar.logoStyle = next } }
+                        )) {
+                            ForEach(YapAloWordmarkStyle.allCases) { style in
+                                Text(style.title).tag(style)
+                            }
+                        }
+                    }
+                }
+            } footer: {
+                Text("Private Mode now lives inside the alo menu and the Emoji bar instead of taking up space on the top bar.")
             }
             Section {
                 ForEach(session.customization.commandBar.slots, id: \.module) { slot in

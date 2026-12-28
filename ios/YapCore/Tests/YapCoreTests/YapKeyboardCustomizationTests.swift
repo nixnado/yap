@@ -1366,6 +1366,38 @@ final class YapKeyboardCustomizationTests: XCTestCase {
         XCTAssertEqual(studio.layoutOptions(accuracy: YapKeyAccuracyHistory()).keySizeBias, [:])
     }
 
+    func testCommandBarLeadingActionAndAloWordmarkStylesRoundTrip() throws {
+        // Legacy payload without leadingAction/logoStyle decodes to .aloMenu + .wordmark.
+        let legacy = Data(#"{"showsDrawerKey":true,"showsPrivateModeKey":true}"#.utf8)
+        let decodedLegacy = try JSONDecoder().decode(YapCommandBarLayout.self, from: legacy)
+        XCTAssertEqual(decodedLegacy.leadingAction, .aloMenu)
+        XCTAssertEqual(decodedLegacy.logoStyle, .wordmark)
+
+        var layout = YapCommandBarLayout.default
+        layout.leadingAction = .emoji
+        layout.logoStyle = .pill
+        let roundTrip = try JSONDecoder().decode(YapCommandBarLayout.self, from: JSONEncoder().encode(layout))
+        XCTAssertEqual(roundTrip.leadingAction, .emoji)
+        XCTAssertEqual(roundTrip.logoStyle, .pill)
+    }
+
+    @MainActor
+    func testAloGlobalMenuRespectsPrivacyLockFailClosed() {
+        let model = YapKeyboardDrawerModel(store: nil)
+        XCTAssertFalse(model.isAloMenuOpen)
+        model.openAloMenu()
+        XCTAssertTrue(model.isAloMenuOpen)
+        XCTAssertTrue(model.isAnyPanelOpen)
+        model.setPrivacyLocked(true)
+        XCTAssertFalse(model.isAloMenuOpen)
+        XCTAssertFalse(model.isAnyPanelOpen)
+        // Re-opening while locked still opens chrome, but keeps clipboard & recents empty.
+        model.openAloMenu()
+        XCTAssertTrue(model.isAloMenuOpen)
+        XCTAssertTrue(model.menuRecents.isEmpty)
+        XCTAssertTrue(model.clipboard.isEmpty)
+    }
+
     // MARK: - Sources
 
     /// The keyboard extension must stay far below its memory ceiling.

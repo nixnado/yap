@@ -91,6 +91,10 @@ final class YapDrawerTickets: @unchecked Sendable {
 public final class YapKeyboardDrawerModel: ObservableObject {
     /// The drawer over the keys. `nil` when the keys are showing.
     @Published public private(set) var open: YapKeyboardDrawer?
+    /// The global `alo` menu over the keys: recents, Private Mode toggle, drawers and tools.
+    @Published public private(set) var isAloMenuOpen = false
+    /// Either a drawer or the global `alo` menu is currently covering the keys.
+    public var isAnyPanelOpen: Bool { open != nil || isAloMenuOpen }
     @Published public private(set) var isPrivacyLocked = false
     /// Private Mode: what is picked is typed, and not remembered. What there is stays as it was.
     @Published public private(set) var isPrivateMode = false
@@ -216,18 +220,56 @@ public final class YapKeyboardDrawerModel: ObservableObject {
 
     // MARK: Opening And Closing
 
+    /// Quick recent / favourite emoji shown in the global `alo` menu. Empty while locked.
+    public var menuRecents: [String] {
+        guard !isPrivacyLocked else { return [] }
+        let combined = favourites.pinned + recents.recent + favourites.mostUsed
+        var seen = Set<String>()
+        var result: [String] = []
+        for item in combined where seen.insert(item).inserted {
+            result.append(item)
+            if result.count == 12 { break }
+        }
+        return result
+    }
+
+    /// Opens the global `alo` menu over the keys, lazily loading emoji recents and (when unlocked)
+    /// recent clipboard entries off the main thread.
+    public func openAloMenu() {
+        letGo()
+        if open != nil { open = nil }
+        endSearch()
+        isAloMenuOpen = true
+        guard let store, hasStorage else { return }
+        loadShelf()
+        if !isPrivacyLocked && mayUsePrivateContent() {
+            run(onlyWhileOpen: true, {
+                guard !YapDrawerSharedFiles(store: store).isPrivacyLocked else { return [YapClipboardItem]() }
+                return Array(YapClipboardHistoryStore(store: store).items().prefix(3))
+            }) { model, items in
+                guard model.isAloMenuOpen, !model.isPrivacyLocked, model.hasStorage else { return }
+                model.clipboard = items
+            }
+        }
+    }
+
+    public func toggleAloMenu() {
+        if isAloMenuOpen { close() } else { openAloMenu() }
+    }
+
     /// The button in the bar: opens the drawer used last, or puts the keys back.
     public func toggle() {
-        if open == nil {
-            show(available.contains(lastDrawer) ? lastDrawer : .emoji)
-        } else {
+        if isAnyPanelOpen {
             close()
+        } else {
+            show(available.contains(lastDrawer) ? lastDrawer : .emoji)
         }
     }
 
     public func show(_ drawer: YapKeyboardDrawer) {
-        guard available.contains(drawer), open != drawer else { return }
+        guard available.contains(drawer), open != drawer || isAloMenuOpen else { return }
         letGo()
+        if isAloMenuOpen { isAloMenuOpen = false }
         lastDrawer = drawer
         open = drawer
         endSearch()
@@ -246,6 +288,7 @@ public final class YapKeyboardDrawerModel: ObservableObject {
     public func close() {
         letGo()
         if open != nil { open = nil }
+        if isAloMenuOpen { isAloMenuOpen = false }
         endSearch()
     }
 
@@ -263,6 +306,7 @@ public final class YapKeyboardDrawerModel: ObservableObject {
         if isLocked {
             letGo(ofEverything: true)
             if open?.isPrivate == true { open = nil }
+            if isAloMenuOpen { isAloMenuOpen = false }
             if lastDrawer.isPrivate { lastDrawer = .emoji }
         } else if let open {
             load(open)

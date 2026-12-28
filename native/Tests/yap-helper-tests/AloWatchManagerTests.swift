@@ -785,6 +785,35 @@ final class AloWatchManagerTests: XCTestCase {
         XCTAssertEqual(watch.helloVersions, [1])
     }
 
+    func testRenamingPersistsHidesWhenLockedAndClearsWhenForgotten() async throws {
+        let first = try await paired()
+        first.setName("  Wrist Buddy  ")
+        XCTAssertEqual(first.name, "Wrist Buddy")
+        XCTAssertEqual(first.displayName, "Wrist Buddy")
+
+        // Persists across launches.
+        let reloaded = manager()
+        reloaded.start()
+        XCTAssertEqual(reloaded.name, "Wrist Buddy")
+
+        // Privacy Lock fails closed: hides the custom name and refuses changes.
+        isLocked = true
+        reloaded.refreshLock()
+        XCTAssertNil(reloaded.name)
+        reloaded.setName("Ignored While Locked")
+        isLocked = false
+        reloaded.refreshLock()
+        XCTAssertEqual(reloaded.name, "Wrist Buddy")
+
+        // Blank reverts to model default; forget clears it too.
+        reloaded.setName("   ")
+        XCTAssertNil(reloaded.name)
+        reloaded.setName("My Pebble")
+        XCTAssertEqual(reloaded.name, "My Pebble")
+        reloaded.forget()
+        XCTAssertNil(reloaded.name)
+    }
+
     func testAWatchThatStartedAgainGetsANewSession() async throws {
         let manager = try await paired()
         watch.alo?.close()
@@ -917,6 +946,40 @@ final class AloWatchManagerTests: XCTestCase {
         XCTAssertEqual(keyChanges, 1)
         let record = try XCTUnwrap(try AloWatchKeyStore(secrets: secrets).record())
         XCTAssertNil(record.key, "but that it was forgotten stays, for a Mac that was away")
+    }
+
+    func testFeatureTogglesAndBuzzRespectPrivacyLock() async throws {
+        let manager = try await paired()
+        XCTAssertTrue(manager.allowVoiceNotes)
+        XCTAssertTrue(manager.allowMarks)
+        XCTAssertTrue(manager.allowStrikes)
+        XCTAssertTrue(manager.showDayRing)
+
+        manager.setAllowVoiceNotes(false)
+        manager.setAllowMarks(false)
+        manager.setAllowStrikes(false)
+        manager.setShowDayRing(false)
+        XCTAssertFalse(manager.allowVoiceNotes)
+        XCTAssertFalse(manager.allowMarks)
+        XCTAssertFalse(manager.allowStrikes)
+        XCTAssertFalse(manager.showDayRing)
+
+        // Buzz sends a haptic packet when connected & unlocked.
+        let beforeBuzz = watch.commands.count
+        manager.buzzWatch()
+        await until("haptic sent") { self.watch.commands.count > beforeBuzz && self.watch.commands.contains(0x29) }
+        XCTAssertEqual(manager.lastActivity?.label, "Watch buzzed")
+
+        // Under Privacy Lock, buzz and setters are ignored and live state hides.
+        isLocked = true
+        manager.refreshLock()
+        XCTAssertNil(manager.lastActivity)
+        let hapticsBeforeLock = watch.commands.filter { $0 == 0x29 }.count
+        manager.buzzWatch()
+        manager.setAllowVoiceNotes(true)
+        await settle()
+        XCTAssertEqual(watch.commands.filter { $0 == 0x29 }.count, hapticsBeforeLock)
+        XCTAssertFalse(manager.allowVoiceNotes)
     }
 
     // MARK: - The key on several devices

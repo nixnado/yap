@@ -18,7 +18,6 @@ public struct YapBuiltInFilmStock: Identifiable, Equatable, Sendable {
     public let name: String
     public let subtitle: String
     public let isoLabel: String
-    public let isMonochrome: Bool
     /// Accent colors for the visual film-strip chip (top shadow tone, bottom highlight tone).
     public let swatchLow: Swatch
     public let swatchHigh: Swatch
@@ -28,16 +27,8 @@ public struct YapBuiltInFilmStock: Identifiable, Equatable, Sendable {
     public let defaultContrast: Double
     public let defaultWarmth: Double
 
-    // Sensitometric parameters (internal to procedural 3D LUT synthesis)
-    let toe: Float
-    let shoulder: Float
-    let contrast: Float
-    let saturation: Float
-    let shadowTint: (Float, Float, Float)
-    let midTint: (Float, Float, Float)
-    let highlightTint: (Float, Float, Float)
-    let channelMatrix: ((Float, Float, Float), (Float, Float, Float), (Float, Float, Float))
-    let bwWeights: (Float, Float, Float)
+    let emulsion: YapFilmEmulsion
+    public var isMonochrome: Bool { emulsion.silver != nil }
 
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
 
@@ -63,200 +54,190 @@ public struct YapBuiltInFilmStock: Identifiable, Equatable, Sendable {
         )!
     }
 
-    /// Synthesizes a 3D color LUT (`side^3` RGB triplets) in ~1 ms.
+    /// The film as a colour table, `side` colours a side: 17 takes about 1 ms.
     public func lut(side: Int = 17) -> YapCubeLUT {
-        let clampedSide = max(2, min(33, side))
-        let last = Float(clampedSide - 1)
-        var values = [Float](repeating: 0, count: clampedSide * clampedSide * clampedSide * 3)
-        var idx = 0
-        for bIdx in 0..<clampedSide {
-            let bIn = Float(bIdx) / last
-            for gIdx in 0..<clampedSide {
-                let gIn = Float(gIdx) / last
-                for rIdx in 0..<clampedSide {
-                    let rIn = Float(rIdx) / last
-                    let (rOut, gOut, bOut) = transform(r: rIn, g: gIn, b: bIn)
-                    values[idx] = rOut
-                    values[idx + 1] = gOut
-                    values[idx + 2] = bOut
-                    idx += 3
-                }
-            }
-        }
-        return YapCubeLUT(side: clampedSide, values: values)!
+        let side = max(2, min(YapCubeLUT.storedSide, side))
+        return YapCubeLUT(side: side, values: YapFilmSynthesizer(emulsion).table(side: side))!
     }
 
-    private func transform(r: Float, g: Float, b: Float) -> (Float, Float, Float) {
-        // 1. Filmic H&D tone curve (toe lift + midtone S-curve + smooth highlight roll-off)
-        func hdCurve(_ x: Float) -> Float {
-            let lifted = toe + x * (1.0 - toe)
-            let centered = lifted - 0.5
-            let curved = 0.5 + centered * (1.0 + contrast * (1.0 - 4.0 * centered * centered))
-            let rolled = curved > 0.72
-                ? 0.72 + (curved - 0.72) * (1.0 - shoulder * ((curved - 0.72) / 0.28))
-                : curved
-            return min(1.0, max(0.0, rolled))
-        }
-
-        var cr = hdCurve(r), cg = hdCurve(g), cb = hdCurve(b)
-
-        // 2. Color matrix (emulsion dye crosstalk)
-        let mr = channelMatrix.0.0 * cr + channelMatrix.0.1 * cg + channelMatrix.0.2 * cb
-        let mg = channelMatrix.1.0 * cr + channelMatrix.1.1 * cg + channelMatrix.1.2 * cb
-        let mb = channelMatrix.2.0 * cr + channelMatrix.2.1 * cg + channelMatrix.2.2 * cb
-        cr = mr; cg = mg; cb = mb
-
-        // 3. Saturation or Monochrome spectral filter
-        let luma = 0.2126 * cr + 0.7152 * cg + 0.0722 * cb
-        if isMonochrome {
-            let mono = min(1, max(0, bwWeights.0 * cr + bwWeights.1 * cg + bwWeights.2 * cb))
-            cr = mono; cg = mono; cb = mono
-        } else {
-            cr = luma + (cr - luma) * saturation
-            cg = luma + (cg - luma) * saturation
-            cb = luma + (cb - luma) * saturation
-        }
-
-        // 4. Three-zone split toning (shadows / midtones / highlights)
-        let wLow = max(0, 1.0 - luma * 2.0)
-        let wHigh = max(0, (luma - 0.5) * 2.0)
-        let wMid = max(0, 1.0 - wLow - wHigh)
-
-        cr += shadowTint.0 * wLow + midTint.0 * wMid + highlightTint.0 * wHigh
-        cg += shadowTint.1 * wLow + midTint.1 * wMid + highlightTint.1 * wHigh
-        cb += shadowTint.2 * wLow + midTint.2 * wMid + highlightTint.2 * wHigh
-
-        return (min(1, max(0, cr)), min(1, max(0, cg)), min(1, max(0, cb)))
-    }
-
-    // MARK: - Curated Catalog (9 Distinct Stocks)
+    // MARK: - Curated Catalog (9 Stocks, then 5 of alo's Own)
 
     public static let all: [YapBuiltInFilmStock] = [
         // 1. Portra 400 — Warm skin tones, gentle rolled highlights, subtle teal shadows
         YapBuiltInFilmStock(
             id: UUID(uuidString: "A1000001-4F11-4A01-9001-000000000001")!,
             code: "P400", name: "Portra 400", subtitle: "Warm skin & soft highlights", isoLabel: "ISO 400",
-            isMonochrome: false,
             swatchLow: Swatch(0.22, 0.28, 0.27), swatchHigh: Swatch(0.95, 0.80, 0.64),
-            defaultGrain: 0.22, defaultHalation: 0.12, defaultContrast: 0.0, defaultWarmth: 0.0,
-            toe: 0.045, shoulder: 0.24, contrast: 0.12, saturation: 0.94,
-            shadowTint: (-0.015, 0.012, 0.016),
-            midTint: (0.022, 0.008, -0.014),
-            highlightTint: (0.030, 0.014, -0.022),
-            channelMatrix: ((1.03, 0.01, -0.02), (0.01, 1.00, -0.01), (-0.01, 0.02, 0.97)),
-            bwWeights: (0.3, 0.59, 0.11)
+            defaultGrain: 0.18, defaultHalation: 0.06, defaultContrast: 0.0, defaultWarmth: 0.0,
+            emulsion: YapFilmEmulsion(
+                contrast: 1.06, middle: 0.472, black: 0.018, white: 0.980, inset: 0.10, saturation: 0.96,
+                density: 0.12, bleach: 0.55, reds: .init(turn: 3, chroma: 0.96), greens: .init(turn: -6, chroma: 0.84, light: 0.01),
+                blues: .init(turn: -3, chroma: 0.90, light: 0.01), shadows: .init(-0.004, -0.002),
+                middles: .init(0.002, 0.006), highlights: .init(0.002, 0.009), skinChroma: 1.02, skinLight: 0.008
+            )
         ),
         // 2. Gold 200 — Nostalgic golden daylight amber & warm consumer punch
         YapBuiltInFilmStock(
             id: UUID(uuidString: "A1000001-4F11-4A01-9001-000000000002")!,
             code: "G200", name: "Gold 200", subtitle: "Sunny golden nostalgia", isoLabel: "ISO 200",
-            isMonochrome: false,
             swatchLow: Swatch(0.30, 0.22, 0.14), swatchHigh: Swatch(0.98, 0.82, 0.42),
-            defaultGrain: 0.28, defaultHalation: 0.16, defaultContrast: 0.0, defaultWarmth: 0.0,
-            toe: 0.032, shoulder: 0.18, contrast: 0.24, saturation: 1.12,
-            shadowTint: (0.014, 0.002, -0.018),
-            midTint: (0.034, 0.012, -0.030),
-            highlightTint: (0.042, 0.026, -0.042),
-            channelMatrix: ((1.06, 0.02, -0.03), (0.02, 1.01, -0.02), (-0.02, 0.01, 0.94)),
-            bwWeights: (0.3, 0.59, 0.11)
+            defaultGrain: 0.24, defaultHalation: 0.08, defaultContrast: 0.0, defaultWarmth: 0.0,
+            emulsion: YapFilmEmulsion(
+                contrast: 1.14, middle: 0.466, black: 0.012, white: 0.978, inset: 0.08, saturation: 1.05,
+                density: 0.16, bleach: 0.45, reds: .init(turn: 4, chroma: 1.04), greens: .init(turn: -6, chroma: 0.92),
+                blues: .init(turn: -5, chroma: 0.86), shadows: .init(0.002, 0.005), middles: .init(0.003, 0.012),
+                highlights: .init(0.001, 0.015), skinChroma: 1.02, skinLight: 0.010
+            )
         ),
         // 3. CineStill 800T — Tungsten cinema teal shadows + vivid crimson halation
         YapBuiltInFilmStock(
             id: UUID(uuidString: "A1000001-4F11-4A01-9001-000000000003")!,
             code: "800T", name: "CineStill 800T", subtitle: "Tungsten night & red halation", isoLabel: "ISO 800",
-            isMonochrome: false,
             swatchLow: Swatch(0.08, 0.24, 0.32), swatchHigh: Swatch(0.95, 0.34, 0.28),
-            defaultGrain: 0.34, defaultHalation: 0.68, defaultContrast: 0.0, defaultWarmth: 0.0,
-            toe: 0.038, shoulder: 0.16, contrast: 0.30, saturation: 1.08,
-            shadowTint: (-0.032, 0.018, 0.044),
-            midTint: (-0.018, 0.006, 0.024),
-            highlightTint: (0.032, -0.004, -0.018),
-            channelMatrix: ((1.02, -0.02, 0.00), (-0.01, 1.02, 0.02), (0.00, 0.03, 1.04)),
-            bwWeights: (0.3, 0.59, 0.11)
+            defaultGrain: 0.30, defaultHalation: 0.56, defaultContrast: 0.0, defaultWarmth: 0.0,
+            emulsion: YapFilmEmulsion(
+                contrast: 1.12, middle: 0.462, black: 0.016, white: 0.976, inset: 0.12, saturation: 0.98,
+                density: 0.14, bleach: 0.60, reds: .init(turn: -2, chroma: 1.06), greens: .init(turn: 5, chroma: 0.74),
+                blues: .init(turn: -7, chroma: 0.94), shadows: .init(-0.008, -0.011), middles: .init(-0.003, -0.006),
+                highlights: .init(0.003, 0.004), skinChroma: 0.98, skinLight: 0.008
+            )
         ),
         // 4. Tri-X 400 — Classic punchy street monochrome with silver bite
         YapBuiltInFilmStock(
             id: UUID(uuidString: "A1000001-4F11-4A01-9001-000000000004")!,
             code: "TX400", name: "Tri-X 400", subtitle: "Punchy classic street B&W", isoLabel: "ISO 400",
-            isMonochrome: true,
             swatchLow: Swatch(0.09, 0.09, 0.10), swatchHigh: Swatch(0.92, 0.91, 0.89),
-            defaultGrain: 0.44, defaultHalation: 0.08, defaultContrast: 0.0, defaultWarmth: 0.0,
-            toe: 0.015, shoulder: 0.14, contrast: 0.48, saturation: 0.0,
-            shadowTint: (-0.008, -0.008, -0.006),
-            midTint: (0.004, 0.004, 0.002),
-            highlightTint: (0.012, 0.010, 0.006),
-            channelMatrix: ((1, 0, 0), (0, 1, 0), (0, 0, 1)),
-            bwWeights: (0.36, 0.54, 0.10)
+            defaultGrain: 0.38, defaultHalation: 0.00, defaultContrast: 0.0, defaultWarmth: 0.0,
+            emulsion: YapFilmEmulsion(
+                contrast: 1.34, middle: 0.450, black: 0.008, white: 0.982, highlights: .init(0.0005, 0.003),
+                skinLight: 0.020, silver: (0.30, 0.56, 0.14)
+            )
         ),
         // 5. HP5 Soft — Wide-latitude documentary monochrome with silky grays
         YapBuiltInFilmStock(
             id: UUID(uuidString: "A1000001-4F11-4A01-9001-000000000005")!,
             code: "HP5", name: "HP5 Soft", subtitle: "Silky documentary monochrome", isoLabel: "ISO 400",
-            isMonochrome: true,
             swatchLow: Swatch(0.20, 0.21, 0.22), swatchHigh: Swatch(0.84, 0.85, 0.86),
-            defaultGrain: 0.30, defaultHalation: 0.0, defaultContrast: 0.0, defaultWarmth: 0.0,
-            toe: 0.068, shoulder: 0.26, contrast: 0.14, saturation: 0.0,
-            shadowTint: (0.004, 0.006, 0.010),
-            midTint: (0.008, 0.008, 0.008),
-            highlightTint: (-0.006, -0.006, -0.004),
-            channelMatrix: ((1, 0, 0), (0, 1, 0), (0, 0, 1)),
-            bwWeights: (0.28, 0.60, 0.12)
+            defaultGrain: 0.24, defaultHalation: 0.00, defaultContrast: 0.0, defaultWarmth: 0.0,
+            emulsion: YapFilmEmulsion(
+                contrast: 1.04, middle: 0.474, black: 0.030, white: 0.962, shadows: .init(-0.0005, -0.003),
+                highlights: .init(0.0003, 0.002), silver: (0.26, 0.62, 0.12)
+            )
         ),
         // 6. Velvia 50 — Vivid slide chrome, deep emerald & vibrant sunset magenta
         YapBuiltInFilmStock(
             id: UUID(uuidString: "A1000001-4F11-4A01-9001-000000000006")!,
             code: "RVP50", name: "Velvia 50", subtitle: "Vivid slide-film color", isoLabel: "ISO 50",
-            isMonochrome: false,
             swatchLow: Swatch(0.08, 0.30, 0.22), swatchHigh: Swatch(0.94, 0.38, 0.56),
-            defaultGrain: 0.10, defaultHalation: 0.05, defaultContrast: 0.0, defaultWarmth: 0.0,
-            toe: 0.008, shoulder: 0.10, contrast: 0.38, saturation: 1.34,
-            shadowTint: (-0.014, 0.008, 0.014),
-            midTint: (0.010, -0.008, 0.010),
-            highlightTint: (0.018, -0.006, 0.012),
-            channelMatrix: ((1.06, -0.03, 0.00), (-0.02, 1.07, -0.03), (0.01, -0.02, 1.05)),
-            bwWeights: (0.3, 0.59, 0.11)
+            defaultGrain: 0.06, defaultHalation: 0.00, defaultContrast: 0.0, defaultWarmth: 0.0,
+            emulsion: YapFilmEmulsion(
+                contrast: 1.24, middle: 0.446, black: 0.002, white: 0.990, inset: 0.05, saturation: 1.20,
+                density: 0.20, bleach: 0.30, reds: .init(turn: -3, chroma: 1.06), greens: .init(turn: 5, chroma: 1.12, light: -0.01),
+                blues: .init(turn: 0, chroma: 1.04, light: -0.010), shadows: .init(0.002, -0.005),
+                middles: .init(0.002, 0.000), highlights: .init(0.002, 0.002), skinChroma: 1.00, skinLight: 0.022
+            )
         ),
         // 7. Kodachrome 64 — Archival warm crimson, slate shadows, iconic density
         YapBuiltInFilmStock(
             id: UUID(uuidString: "A1000001-4F11-4A01-9001-000000000007")!,
             code: "KR64", name: "Kodachrome 64", subtitle: "Archival reds & slate depth", isoLabel: "ISO 64",
-            isMonochrome: false,
             swatchLow: Swatch(0.16, 0.20, 0.26), swatchHigh: Swatch(0.86, 0.36, 0.24),
-            defaultGrain: 0.16, defaultHalation: 0.08, defaultContrast: 0.0, defaultWarmth: 0.0,
-            toe: 0.020, shoulder: 0.20, contrast: 0.34, saturation: 1.06,
-            shadowTint: (-0.014, -0.006, 0.016),
-            midTint: (0.020, 0.004, -0.012),
-            highlightTint: (0.024, 0.014, -0.020),
-            channelMatrix: ((1.08, -0.02, -0.02), (0.01, 0.99, 0.00), (-0.02, 0.02, 0.96)),
-            bwWeights: (0.3, 0.59, 0.11)
+            defaultGrain: 0.12, defaultHalation: 0.00, defaultContrast: 0.0, defaultWarmth: 0.0,
+            emulsion: YapFilmEmulsion(
+                contrast: 1.20, middle: 0.450, black: 0.006, white: 0.978, inset: 0.07, saturation: 1.04,
+                density: 0.21, bleach: 0.45, reds: .init(turn: -3, chroma: 1.14, light: -0.012),
+                greens: .init(turn: -4, chroma: 0.82, light: -0.01), blues: .init(turn: -3, chroma: 0.92, light: -0.012),
+                shadows: .init(-0.001, -0.006), middles: .init(0.002, 0.005), highlights: .init(0.002, 0.009),
+                skinChroma: 1.00, skinLight: 0.018
+            )
         ),
         // 8. Ektar 100 — Ultra-fine modern punch, crisp azure & bold scarlet
         YapBuiltInFilmStock(
             id: UUID(uuidString: "A1000001-4F11-4A01-9001-000000000008")!,
             code: "EK100", name: "Ektar 100", subtitle: "Crisp fine-grain punch", isoLabel: "ISO 100",
-            isMonochrome: false,
             swatchLow: Swatch(0.10, 0.26, 0.44), swatchHigh: Swatch(0.96, 0.44, 0.28),
-            defaultGrain: 0.08, defaultHalation: 0.06, defaultContrast: 0.0, defaultWarmth: 0.0,
-            toe: 0.018, shoulder: 0.12, contrast: 0.32, saturation: 1.24,
-            shadowTint: (-0.018, 0.004, 0.022),
-            midTint: (0.016, 0.002, -0.008),
-            highlightTint: (0.022, 0.008, -0.012),
-            channelMatrix: ((1.05, -0.02, -0.01), (-0.01, 1.02, 0.00), (-0.01, 0.01, 1.04)),
-            bwWeights: (0.3, 0.59, 0.11)
+            defaultGrain: 0.05, defaultHalation: 0.00, defaultContrast: 0.0, defaultWarmth: 0.0,
+            emulsion: YapFilmEmulsion(
+                contrast: 1.18, middle: 0.460, black: 0.004, white: 0.988, inset: 0.06, saturation: 1.14,
+                density: 0.18, bleach: 0.40, reds: .init(turn: 2, chroma: 1.08), greens: .init(turn: 2, chroma: 1.00),
+                blues: .init(turn: -4, chroma: 1.08), shadows: .init(-0.003, -0.004), middles: .init(0.001, 0.002),
+                highlights: .init(0.001, 0.004), skinChroma: 1.00, skinLight: 0.012
+            )
         ),
         // 9. Superia 400 — Japanese street green-tinted shadows & airy pastel mids
         YapBuiltInFilmStock(
             id: UUID(uuidString: "A1000001-4F11-4A01-9001-000000000009")!,
             code: "S400", name: "Superia 400", subtitle: "Cool green shadows & Tokyo air", isoLabel: "ISO 400",
-            isMonochrome: false,
             swatchLow: Swatch(0.12, 0.28, 0.20), swatchHigh: Swatch(0.84, 0.90, 0.86),
-            defaultGrain: 0.26, defaultHalation: 0.10, defaultContrast: 0.0, defaultWarmth: 0.0,
-            toe: 0.052, shoulder: 0.22, contrast: 0.18, saturation: 0.98,
-            shadowTint: (-0.024, 0.030, 0.008),
-            midTint: (-0.008, 0.014, 0.004),
-            highlightTint: (0.014, 0.012, -0.006),
-            channelMatrix: ((0.98, 0.02, 0.00), (-0.01, 1.04, -0.01), (0.00, 0.02, 1.00)),
-            bwWeights: (0.3, 0.59, 0.11)
+            defaultGrain: 0.22, defaultHalation: 0.05, defaultContrast: 0.0, defaultWarmth: 0.0,
+            emulsion: YapFilmEmulsion(
+                contrast: 1.06, middle: 0.468, black: 0.022, white: 0.976, inset: 0.10, saturation: 0.98,
+                density: 0.12, bleach: 0.50, reds: .init(turn: -4, chroma: 1.00), greens: .init(turn: 4, chroma: 0.96),
+                blues: .init(turn: -5, chroma: 0.94), shadows: .init(-0.009, 0.003), middles: .init(-0.005, 0.001),
+                highlights: .init(-0.001, 0.003), skinChroma: 1.00
+            )
+        ),
+        // 10. Daylight Paper — A clean print for every day. The least there is of a film
+        YapBuiltInFilmStock(
+            id: UUID(uuidString: "A1000002-4F11-4A01-9001-000000000001")!,
+            code: "PAPER", name: "Daylight Paper", subtitle: "Quiet light, alabaster highlights", isoLabel: "ISO 100",
+            swatchLow: Swatch(0.34, 0.32, 0.30), swatchHigh: Swatch(0.80, 0.77, 0.71),
+            defaultGrain: 0.08, defaultHalation: 0.00, defaultContrast: 0.0, defaultWarmth: 0.0,
+            emulsion: YapFilmEmulsion(
+                contrast: 1.05, middle: 0.468, black: 0.008, white: 0.984, inset: 0.08, saturation: 1.00,
+                density: 0.10, bleach: 0.60, greens: .init(turn: -3, chroma: 0.92), blues: .init(turn: -1, chroma: 0.95),
+                middles: .init(0.0005, 0.001), highlights: .init(0.001, 0.005)
+            )
+        ),
+        // 11. Kyoto Mist — Open shadows, muted jade and slate, and skin left alone
+        YapBuiltInFilmStock(
+            id: UUID(uuidString: "A1000002-4F11-4A01-9001-000000000002")!,
+            code: "KYOTO", name: "Kyoto Mist", subtitle: "Jade, slate and rain", isoLabel: "ISO 400",
+            swatchLow: Swatch(0.24, 0.33, 0.34), swatchHigh: Swatch(0.62, 0.74, 0.68),
+            defaultGrain: 0.16, defaultHalation: 0.00, defaultContrast: 0.0, defaultWarmth: 0.0,
+            emulsion: YapFilmEmulsion(
+                contrast: 0.96, middle: 0.486, black: 0.036, white: 0.970, inset: 0.13, saturation: 0.86,
+                density: 0.08, bleach: 0.60, reds: .init(turn: 2, chroma: 0.92), greens: .init(turn: 12, chroma: 0.74, light: 0.01),
+                blues: .init(turn: -2, chroma: 0.74), shadows: .init(-0.005, -0.005), middles: .init(-0.003, -0.001),
+                highlights: .init(-0.001, 0.003), skinChroma: 0.98, skinLight: 0.012
+            )
+        ),
+        // 12. Amber Hour — Late sun on a wall, brown shadows and a little glow
+        YapBuiltInFilmStock(
+            id: UUID(uuidString: "A1000002-4F11-4A01-9001-000000000003")!,
+            code: "AMBER", name: "Amber Hour", subtitle: "Last light, espresso shadows", isoLabel: "ISO 200",
+            swatchLow: Swatch(0.22, 0.13, 0.08), swatchHigh: Swatch(0.92, 0.68, 0.38),
+            defaultGrain: 0.20, defaultHalation: 0.16, defaultContrast: 0.0, defaultWarmth: 0.0,
+            emulsion: YapFilmEmulsion(
+                contrast: 1.10, middle: 0.456, black: 0.012, white: 0.972, inset: 0.10, saturation: 1.00,
+                density: 0.20, bleach: 0.45, reds: .init(turn: 5, chroma: 1.02), greens: .init(turn: -7, chroma: 0.76),
+                blues: .init(turn: -4, chroma: 0.72), shadows: .init(0.005, 0.009), middles: .init(0.004, 0.013),
+                highlights: .init(0.003, 0.018), skinChroma: 1.00, skinLight: 0.012
+            )
+        ),
+        // 13. Silver Gelatin — Little red gets through, as on old plates, and faces are lifted back up
+        YapBuiltInFilmStock(
+            id: UUID(uuidString: "A1000002-4F11-4A01-9001-000000000004")!,
+            code: "AG", name: "Silver Gelatin", subtitle: "Luminous skin, obsidian blacks", isoLabel: "ISO 100",
+            swatchLow: Swatch(0.05, 0.05, 0.05), swatchHigh: Swatch(0.74, 0.73, 0.70),
+            defaultGrain: 0.14, defaultHalation: 0.00, defaultContrast: 0.0, defaultWarmth: 0.0,
+            emulsion: YapFilmEmulsion(
+                contrast: 1.20, middle: 0.456, black: 0.004, white: 0.976, shadows: .init(0.0008, 0.002),
+                middles: .init(0.0008, 0.003), highlights: .init(0.0008, 0.005), skinLight: 0.055, silver: (0.12, 0.62, 0.26)
+            )
+        ),
+        // 14. Midnight 500T — Night cinema with the teal held back. The quiet one beside 800T
+        YapBuiltInFilmStock(
+            id: UUID(uuidString: "A1000002-4F11-4A01-9001-000000000005")!,
+            code: "500T", name: "Midnight 500T", subtitle: "Warm lamps, inked teal", isoLabel: "ISO 500",
+            swatchLow: Swatch(0.06, 0.13, 0.20), swatchHigh: Swatch(0.92, 0.70, 0.42),
+            defaultGrain: 0.26, defaultHalation: 0.34, defaultContrast: 0.0, defaultWarmth: 0.0,
+            emulsion: YapFilmEmulsion(
+                contrast: 1.12, middle: 0.452, black: 0.010, white: 0.974, inset: 0.12, saturation: 0.92,
+                density: 0.16, bleach: 0.60, reds: .init(turn: 3, chroma: 0.98), greens: .init(turn: 4, chroma: 0.70),
+                blues: .init(turn: -6, chroma: 0.84), shadows: .init(-0.007, -0.008), middles: .init(-0.002, -0.002),
+                highlights: .init(0.003, 0.009), skinChroma: 1.00, skinLight: 0.012
+            )
         ),
     ]
 

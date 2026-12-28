@@ -1086,6 +1086,22 @@ public final class YapKeyboardTypingSession: ObservableObject {
         if let open = drawers.open, !tabs.contains(open), let first = tabs.first { drawers.show(first) }
     }
 
+    /// Top-left bar button tapped: toggles either the global `alo` menu or a user-chosen direct drawer.
+    public func toggleLeadingAction(_ action: YapCommandBarLeadingAction) {
+        if drawers.isAnyPanelOpen {
+            drawers.close()
+            return
+        }
+        switch action {
+        case .aloMenu:
+            drawers.openAloMenu()
+        default:
+            let preferred = action.drawer ?? .emoji
+            let target = drawers.available.contains(preferred) ? preferred : .emoji
+            drawers.show(target)
+        }
+    }
+
     // MARK: Delete swipe
 
     /// - Parameter isRelative: the steps are the finger's travel, as the letter deck has them.

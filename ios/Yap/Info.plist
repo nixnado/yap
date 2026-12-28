@@ -131,6 +131,7 @@
 	<array>
 		<string>com.yap-dictate.ios.continued.model-download</string>
 		<string>com.yap-dictate.ios.continued.session-finalize</string>
+		<string>com.yap-dictate.ios.continued.watch-update</string>
 	</array>
 	<key>UIBackgroundModes</key>
 	<array>

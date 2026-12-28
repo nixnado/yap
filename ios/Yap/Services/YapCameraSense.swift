@@ -49,6 +49,8 @@ final class YapCameraSense: ObservableObject {
     private var pageGoneSince: TimeInterval?
     private var lastRead: TimeInterval = 0
     private var lastPrint: TimeInterval = 0
+    private var lastGhostSync: TimeInterval = 0
+    private var lastKnownGhost = false
     private var timer: Timer?
     private let motion = CMMotionManager()
     private var turn = 0.0
@@ -69,12 +71,12 @@ final class YapCameraSense: ObservableObject {
         look.isLocked = { !YapSharedStore.shared.isPrivacyLockConfirmedOff() }
         camera.frames.listen(Self.frameKey) { [look] in look.see($0) }
         if motion.isDeviceMotionAvailable {
-            motion.deviceMotionUpdateInterval = 0.1
+            motion.deviceMotionUpdateInterval = 0.25
             motion.startDeviceMotionUpdates()
         }
         YapTraceService.shared.fetchCurrentPlaceTokensIfAuthorized { [weak self] in self?.placeToken = $0?.first }
-        let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
-        timer.tolerance = 0.03
+        let timer = Timer(timeInterval: 0.35, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
+        timer.tolerance = 0.08
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
@@ -140,7 +142,8 @@ final class YapCameraSense: ObservableObject {
         guard let camera, camera.isOperable, !camera.isRecording, camera.exposure == nil else { return }
         guard !isLocked else { return forget() }
         let now = Self.now
-        watchPage(camera.hasPage, now)
+        var needsSettle = false
+        if watchPage(camera.hasPage, now) { needsSettle = true }
         // Not the user's own turning of it.
         if pickUp.see(lens: camera.isFocusedByHand ? nil : camera.lensPosition, at: now) {
             isPickingUp = pickUp.isHolding
@@ -151,10 +154,23 @@ final class YapCameraSense: ObservableObject {
             // Round the upright, however the iPhone is held.
             turn = rate.x * up.x + rate.y * up.y + rate.z * up.z
             let whole = (rate.x * rate.x + rate.y * rate.y + rate.z * rate.z).squareRoot()
-            if sweep.see(turn: turn, at: now, hasLiDAR: Self.hasLiDAR, isKnownRoom: room != nil, isPrivacyLocked: isLocked) { isRoomOffered = true }
-            if let part = camera.isoFraction { _ = still.see(isoFraction: part, turn: whole, at: now) }
+            if sweep.see(turn: turn, at: now, hasLiDAR: Self.hasLiDAR, isKnownRoom: room != nil, isPrivacyLocked: false) {
+                isRoomOffered = true
+                needsSettle = true
+            }
+            if let part = camera.isoFraction, still.see(isoFraction: part, turn: whole, at: now) {
+                needsSettle = true
+            }
         }
-        settle()
+        if now - lastGhostSync >= 0.7 {
+            lastGhostSync = now
+            let ghostNow = YapVisualCaptureService.shared.isGhostNearby
+            if ghostNow != lastKnownGhost {
+                lastKnownGhost = ghostNow
+                needsSettle = true
+            }
+        }
+        if needsSettle { settle(lockConfirmedOff: true) }
         if now - lastPrint >= 3, !camera.hasPage, wantsPlaces { comparePlaces(now) }
     }
 
@@ -166,7 +182,8 @@ final class YapCameraSense: ObservableObject {
 
     // MARK: Paper That Locks Itself
 
-    private func watchPage(_ hasPage: Bool, _ now: TimeInterval) {
+    @discardableResult
+    private func watchPage(_ hasPage: Bool, _ now: TimeInterval) -> Bool {
         guard hasPage else {
             pageSince = nil
             // A hand over the page takes its edge away for a moment.
@@ -174,13 +191,14 @@ final class YapCameraSense: ObservableObject {
             if let gone = pageGoneSince, now - gone > 0.8, paper.isSensitive || byHand != YapCameraByHand(mode: byHand.mode) {
                 paper.pageLeft()
                 byHand.paperLeft()
+                return true
             }
-            return
+            return false
         }
         pageGoneSince = nil
         if pageSince == nil { pageSince = now }
         guard let pageSince, now - pageSince >= YapSensitivePaperPolicy.settleTime, now - lastRead >= YapSensitivePaperPolicy.interval,
-              !isLookingClosely, let camera else { return }
+              !isLookingClosely, let camera else { return false }
         lastRead = now
         isLookingClosely = true
         let started = generation
@@ -193,6 +211,7 @@ final class YapCameraSense: ObservableObject {
                 self.settle()
             }
         }
+        return false
     }
 
     // MARK: Which Place This Is
@@ -240,11 +259,13 @@ final class YapCameraSense: ObservableObject {
     /// A long exposure is chosen already, or cannot be taken.
     var mayOfferLongExposure = false
 
-    private func settle() {
+    private func settle(lockConfirmedOff: Bool = false) {
         var seen = scene
-        seen.isPrivacyLocked = scene.isPrivacyLocked || isLocked
+        seen.isPrivacyLocked = scene.isPrivacyLocked || (lockConfirmedOff ? false : isLocked)
         // Also when it was switched on from Control Center, which nobody here is told of.
-        seen.isGhostNearby = scene.isGhostNearby || YapVisualCaptureService.shared.isGhostNearby
+        let ghostNow = YapVisualCaptureService.shared.isGhostNearby
+        lastKnownGhost = ghostNow
+        seen.isGhostNearby = scene.isGhostNearby || ghostNow
         seen.hasSensitivePaper = paper.isSensitive
         seen.knownRoom = room?.name
         seen.remarks = [

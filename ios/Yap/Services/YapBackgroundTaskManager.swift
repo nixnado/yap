@@ -31,8 +31,10 @@ final class YapBackgroundTaskManager {
     enum Kind: String, CaseIterable {
         case modelDownload = "com.yap-dictate.ios.continued.model-download"
         case sessionFinalize = "com.yap-dictate.ios.continued.session-finalize"
+        case watchUpdate = "com.yap-dictate.ios.continued.watch-update"
 
         var identifier: String { rawValue }
+        var wantsGPU: Bool { self != .watchUpdate }
     }
 
     /// How the most recent job of a kind was run.
@@ -146,7 +148,7 @@ final class YapBackgroundTaskManager {
             subtitle: job.subtitle
         )
         request.strategy = .queue
-        let wantsGPU = BGTaskScheduler.supportedResources.contains(.gpu)
+        let wantsGPU = kind.wantsGPU && BGTaskScheduler.supportedResources.contains(.gpu)
         // `[]` is Swift's spelling of BGContinuedProcessingTaskRequestResourcesDefault.
         request.requiredResources = wantsGPU ? .gpu : []
 

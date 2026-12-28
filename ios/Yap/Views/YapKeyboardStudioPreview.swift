@@ -513,19 +513,36 @@ struct YapStudioPainter {
         }
     }
 
-    /// The smiling key and the Private Mode key, which make way for a dictation. Returns where
-    /// the rest of the bar begins.
+    /// The top-left `alo` logo (or direct drawer shortcut), which makes way for a dictation.
+    /// Returns where the rest of the bar begins.
     private func drawBarStart(in context: inout GraphicsContext, frame: CGRect, isListening: Bool) -> CGFloat {
         guard !isListening else { return frame.minX }
-        var x = frame.minX
-        if look.customization.commandBar.showsDrawerKey {
-            let drawers = CGRect(x: frame.minX + 4, y: frame.minY, width: Self.drawerKeyWidth, height: frame.height)
-            symbol("face.smiling", at: drawers, size: 18, ink: bar.secondaryLabel, context: &context)
-            x = drawers.maxX
+        let barConfig = look.customization.commandBar
+        guard barConfig.showsDrawerKey else { return frame.minX }
+        if barConfig.leadingAction == .aloMenu {
+            let width = YapAloWordmarkBadge.width(for: barConfig.logoStyle, isOpen: false)
+            let rect = CGRect(x: frame.minX + 4, y: frame.minY, width: width, height: frame.height)
+            if barConfig.logoStyle == .pill {
+                let pillRect = CGRect(x: rect.minX + 2, y: rect.midY - 12, width: rect.width - 4, height: 24)
+                context.fill(Path(roundedRect: pillRect, cornerRadius: 12), with: .color(bar.functionKey.opacity(0.9)))
+            }
+            let font: Font = switch barConfig.logoStyle {
+            case .wordmark: .system(size: 15, weight: .bold, design: .rounded)
+            case .mono: .system(size: 13.5, weight: .bold, design: .monospaced)
+            case .serif: .system(size: 16, weight: .semibold, design: .serif).italic()
+            case .pill: .system(size: 13, weight: .bold, design: .rounded)
+            case .dot: .system(size: 15, weight: .semibold, design: .rounded)
+            }
+            let label = barConfig.logoStyle == .dot ? "alo·" : "alo"
+            context.draw(
+                Text(label).font(font).foregroundStyle(bar.label),
+                at: CGPoint(x: rect.midX, y: rect.midY)
+            )
+            return rect.maxX
         }
-        let key = CGRect(x: x, y: frame.minY, width: Self.privateKeyWidth, height: frame.height)
-        symbol(YapPrivateModeKey.offSymbol, at: key, size: 15, ink: bar.secondaryLabel, context: &context)
-        return key.maxX
+        let drawers = CGRect(x: frame.minX + 4, y: frame.minY, width: Self.drawerKeyWidth, height: frame.height)
+        symbol(barConfig.leadingAction.symbolName, at: drawers, size: 18, ink: bar.secondaryLabel, context: &context)
+        return drawers.maxX
     }
 
     private func drawMiddle(in rect: CGRect, context: inout GraphicsContext, moment: YapStudioMoment) {
