@@ -145,8 +145,9 @@ class YapPillWidget : GlanceAppWidget() {
             // Collected, not read once: a widget that's already running then follows every change.
             val history by repo.history.collectAsState()
             val settings by repo.settings.collectAsState()
+            val locked = settings.privacyLockEnabled
             YapWidgetTheme(settings.look) {
-                PillContent(history.firstOrNull().takeUnless { settings.privacyLockEnabled }, YapWidgets.wordsToday(history), settings.trueBlack)
+                PillContent(history.firstOrNull().takeUnless { locked }, if (locked) 0 else YapWidgets.wordsToday(history), settings.trueBlack)
             }
         }
     }
@@ -219,11 +220,12 @@ class YapDashboardWidget : GlanceAppWidget() {
                 window = settings.defaultCatchUpWindow,
                 privacyLockEnabled = settings.privacyLockEnabled
             )
+            val locked = settings.privacyLockEnabled
             YapWidgetTheme(settings.look) {
                 DashboardContent(
-                    last = history.firstOrNull().takeUnless { settings.privacyLockEnabled },
-                    wordsToday = YapWidgets.wordsToday(history),
-                    dictations = history.size,
+                    last = history.firstOrNull().takeUnless { locked },
+                    wordsToday = if (locked) 0 else YapWidgets.wordsToday(history),
+                    dictations = if (locked) 0 else history.size,
                     ambientListening = listening,
                     macPaired = sync.isPaired,
                     recapHeadline = recap.headline,

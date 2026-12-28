@@ -5,6 +5,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import javax.crypto.KeyGenerator
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -185,6 +189,7 @@ class YapRepositoryTest {
         repo.flushTurns()
         // In memory, and read back from the disk by the next Yap to start.
         for (seen in listOf(repo, repository())) {
+            seen.flushTurns()
             val dictations = seen.history.value.map { it.formattedText }.toSet()
             val words = seen.settings.value.vocabulary.map { it.id }.toSet()
             val turns = seen.turns.value.map { it.text }.toSet()
@@ -390,8 +395,123 @@ class YapRepositoryTest {
         repo.updateSettings { it.copy(privacyLockEnabled = false) }
         assertTrue(repository().settings.value.privacyLockEnabled)
         inTheWay.delete()
+        assertTrue(repo.settings.value.privacyLockEnabled)
         repo.updateSettings { it.copy(ownerName = "Kim B") }
+        assertTrue(repository().settings.value.privacyLockEnabled)
+        repo.updateSettings { it.copy(privacyLockEnabled = false) }
         assertFalse(repository().settings.value.privacyLockEnabled)
+    }
+
+    @Test fun startupAndLockHideDataAndUnlockRestoresIt() {
+        val repo = repository()
+        val item = repo.addDictation("before", "before", YapDictationSource.APP)
+        repo.recordClipboard("kept clip")
+        repo.addBookmark("kept mark")
+        repo.addTurn("phone", timestampMillis = now)
+        repo.mergeSyncResponse(fromMac(now + 1000))
+        val sync = repo.syncState.value
+        repo.updateSettings { it.copy(privacyLockEnabled = true) }
+        repo.flushTurns()
+        val later = repository()
+        for (r in listOf(repo, later)) {
+            assertTrue(r.isPrivacyLocked())
+            assertTrue(r.history.value.isEmpty() && r.days.value.isEmpty())
+            assertTrue(r.clips().isEmpty() && r.turns.value.isEmpty() && r.bookmarks.value.isEmpty())
+            assertNull(r.syncState.value.macName)
+            assertNull(r.recordClipboard("forbidden"))
+            r.clearClipboard()
+            r.clearHistory()
+            r.addTurn("forbidden")
+            r.addBookmark("forbidden")
+            val settings = r.settings.value
+            r.mergeSyncResponse(YapSyncResponse(
+                dictations = listOf(YapSyncDictationWire("new", "new", "new", 1.0, "mac", 1)),
+                vocabulary = listOf(YapSyncVocabularyWire("new", "a", "b", 1.0)),
+                snippets = listOf(YapSyncSnippetWire("new", "c", "d", 1.0)),
+                macName = "another", serverTime = 500.0,
+            ))
+            assertEquals(settings, r.settings.value)
+            assertNull(r.syncState.value.lastSyncedAtSeconds)
+        }
+        later.updateSettings { it.copy(privacyLockEnabled = false) }
+        later.flushTurns()
+        assertEquals(listOf(item), later.history.value)
+        assertEquals(listOf("kept clip"), later.clips())
+        assertEquals("kept mark", later.bookmarks.value.single().note)
+        assertEquals(listOf("phone", "mac ${now + 1000}"), later.heard())
+        assertEquals(sync, later.syncState.value)
+    }
+
+    @Test fun couldntRemoveMarkerSoNothingOpens() {
+        val repo = repository()
+        repo.recordClipboard("before")
+        repo.updateSettings { it.copy(privacyLockEnabled = true) }
+        val mark = File(folder.root, "locked")
+        assertTrue(mark.delete() && mark.mkdir())
+        File(mark, "block").createNewFile()
+        repo.updateSettings { it.copy(privacyLockEnabled = false) }
+        assertTrue(repo.settings.value.privacyLockEnabled && repository().isPrivacyLocked())
+        assertTrue(repo.clips().isEmpty())
+    }
+
+    @Test fun failedClipboardWriteIsNotPublished() {
+        val repo = repository()
+        File(folder.root, "clipboard.json.tmp").mkdir()
+        assertNull(repo.recordClipboard("never saved"))
+        assertTrue(repo.clips().isEmpty())
+    }
+
+    private fun vault(): Vault {
+        val key = KeyGenerator.getInstance("AES").generateKey()
+        return Vault { key }
+    }
+
+    @Test fun migratingPairingAndFailedReplacementKeepTheOriginal() {
+        val vault = vault()
+        val legacy = repository()
+        legacy.updateSyncState { it.copy(token = "fixture-token", identityKey = "fixture-identity", host = "mac.local") }
+        val repo = YapRepository(folder.root, vault)
+        val index = File(folder.root, "sync.json").readText()
+        assertTrue("mac.local" in index && "fixture-" !in index)
+        assertEquals(legacy.syncState.value, repo.syncState.value)
+        File(folder.root, "sync.json.tmp").mkdir()
+        assertFalse(repo.savePairing { it.copy(token = "different") })
+        assertEquals(legacy.syncState.value, YapRepository(folder.root, vault).syncState.value)
+    }
+
+    @Test fun lockedNotesAndStickersStayHiddenAndUnchanged() = runBlocking {
+        var locked = true
+        val vault = vault()
+        val legacy = File(folder.root, "notes.json").apply { writeText("""[{"id":"a","text":"old note"}]""") }
+        val png = File(folder.root, "old.png").apply { createNewFile() }
+        val notes = YapNotes(folder.root, this, vault) { locked }
+        val stickers = StickerBox(folder.root, this) { locked }
+        assertTrue(notes.notes.value.isEmpty() && stickers.all.value.isEmpty())
+        notes.put(YapNote(text = "forbidden"))
+        assertNull(notes.find("a"))
+        assertTrue(legacy.exists())
+        assertNull(stickers.store({ true }) { error("should not encode") })
+        stickers.remove(png)
+        locked = false
+        notes.lockChanged()
+        stickers.lockChanged()
+        assertEquals("old note", notes.find("a")?.text)
+        assertFalse(legacy.exists())
+        withTimeout(5000) { stickers.all.first { it == listOf(png) } }
+        assertNull(stickers.store({ true }) { tmp ->
+            tmp.writeText("interrupted")
+            locked = true
+            stickers.lockChanged()
+            true
+        })
+        notes.lockChanged()
+        assertTrue(notes.notes.value.isEmpty() && stickers.all.value.isEmpty())
+        assertNull(notes.remove("a"))
+        assertTrue(folder.root.listFiles()!!.none { it.extension == "tmp" })
+        locked = false
+        notes.lockChanged()
+        assertEquals("old note", notes.find("a")?.text)
+        assertTrue(png.exists())
     }
 
     // ---------- whose voice ----------

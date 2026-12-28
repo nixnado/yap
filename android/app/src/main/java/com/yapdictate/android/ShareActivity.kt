@@ -72,6 +72,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.IntentCompat
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import com.yapdictate.android.core.NoteText
 import com.yapdictate.android.core.Shared
 import com.yapdictate.android.core.YapNote
@@ -88,9 +92,20 @@ import java.io.File
 
 /** What you share with Yap from another app: words and links go into a note, a picture becomes a sticker. */
 class ShareActivity : ComponentActivity() {
+    private var cutting: Job? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (yap.repository.isPrivacyLocked()) { finish(); return }
+        lifecycleScope.launch {
+            yap.repository.settings.map { it.privacyLockEnabled }.distinctUntilChanged().collect { locked ->
+                if (locked) {
+                    cutting?.cancel()
+                    finish()
+                }
+            }
+        }
         val picture = if (intent.type?.startsWith("image/") == true) IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java) else null
         val text = (intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT) ?: intent.getCharSequenceExtra(Intent.EXTRA_TEXT))?.toString()
         val shared = if (picture == null) Shared.of(text, intent.getStringExtra(Intent.EXTRA_SUBJECT) ?: intent.getStringExtra(Intent.EXTRA_TITLE)) { if (yap.repository.settings.value.tricks.cleanLinks) LinkCleaner.clean(it) else it } else null
@@ -173,10 +188,12 @@ class ShareActivity : ComponentActivity() {
                 }
                 Button(
                     onClick = {
-                        yap.notes.put(YapNote(text = shared.note(line), titled = true, paper = fresh))
-                        yap.notes.flush()
-                        yap.haptics.play(YapHaptic.LANDED)
-                        onDone("Kept as a new note")
+                        if (!yap.repository.isPrivacyLocked()) {
+                            yap.notes.put(YapNote(text = shared.note(line), titled = true, paper = fresh))
+                            yap.notes.flush()
+                            yap.haptics.play(YapHaptic.LANDED)
+                            onDone("Kept as a new note")
+                        }
                     },
                     shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 56.dp)
                 ) {
@@ -191,11 +208,13 @@ class ShareActivity : ComponentActivity() {
                         val paper = notePaper(note.paper)
                         Surface(
                             onClick = {
-                                // As it is now: it may be open in the keyboard as well.
-                                yap.notes.find(note.id)?.let { yap.notes.put(it.copy(text = it.text.trimEnd() + "\n\n" + shared.added(line), updatedAtMillis = System.currentTimeMillis())) }
-                                yap.notes.flush()
-                                yap.haptics.play(YapHaptic.LANDED)
-                                onDone("Added to your note")
+                                if (!yap.repository.isPrivacyLocked()) {
+                                    // As it is now: it may be open in the keyboard as well.
+                                    yap.notes.find(note.id)?.let { yap.notes.put(it.copy(text = it.text.trimEnd() + "\n\n" + shared.added(line), updatedAtMillis = System.currentTimeMillis())) }
+                                    yap.notes.flush()
+                                    yap.haptics.play(YapHaptic.LANDED)
+                                    onDone("Added to your note")
+                                }
                             },
                             shape = carved(20.dp), color = paper.sheet, modifier = Modifier.width(138.dp).heightIn(min = 76.dp)
                         ) { Text(NoteText.title(note.text).ifEmpty { "Empty note" }, Modifier.padding(14.dp), style = MaterialTheme.typography.titleSmallEmphasized, color = paper.ink.text, maxLines = 2, overflow = TextOverflow.Ellipsis) }
@@ -211,7 +230,8 @@ class ShareActivity : ComponentActivity() {
         var working by remember { mutableStateOf(false) }
         var sticker by remember { mutableStateOf<File?>(null) }
         val shown by produceState<ImageBitmap?>(null, sticker) {
-            value = withContext(Dispatchers.IO) {
+            if (yap.repository.isPrivacyLocked()) return@produceState
+            val decoded = withContext(Dispatchers.IO) {
                 runCatching {
                     sticker?.let { BitmapFactory.decodeFile(it.path) } ?: ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver, picture)) { decoder, info, _ ->
                         val most = maxOf(info.size.width, info.size.height)
@@ -219,6 +239,7 @@ class ShareActivity : ComponentActivity() {
                     }
                 }.getOrNull()?.asImageBitmap()
             }
+            if (!yap.repository.isPrivacyLocked()) value = decoded
         }
         Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.heightIn(min = 160.dp, max = 260.dp), contentAlignment = Alignment.Center) {
@@ -229,14 +250,18 @@ class ShareActivity : ComponentActivity() {
             Text("alo cuts out what stands out. You'll find it with the emoji on your keyboard.", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
             Button(
                 onClick = {
-                    working = true
-                    yap.scope.launch {
-                        val made = yap.stickers.add(this@ShareActivity, picture)
-                        working = false
-                        sticker = made
-                        yap.haptics.play(if (made != null) YapHaptic.SPARKLE else YapHaptic.WOBBLE)
-                        if (made != null) delay(900)
-                        onDone(if (made != null) "It's with your stickers" else "alo couldn't open that picture")
+                    if (!yap.repository.isPrivacyLocked()) {
+                        working = true
+                        cutting = lifecycleScope.launch {
+                            val made = yap.stickers.add(this@ShareActivity, picture)
+                            if (yap.repository.isPrivacyLocked()) { working = false; return@launch }
+                            working = false
+                            sticker = made
+                            yap.haptics.play(if (made != null) YapHaptic.SPARKLE else YapHaptic.WOBBLE)
+                            if (made != null) delay(900)
+                            if (yap.repository.isPrivacyLocked()) return@launch
+                            onDone(if (made != null) "It's with your stickers" else "alo couldn't open that picture")
+                        }
                     }
                 },
                 enabled = !working && sticker == null, shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth().padding(top = 14.dp).heightIn(min = 56.dp)

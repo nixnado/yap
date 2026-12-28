@@ -59,6 +59,19 @@ class EditorSessionTest {
         "the connection changes before anyone says so" to { connection = Any() },
     )
 
+    @Test fun lockChangesApplyToTheCurrentEditor() {
+        var locked = false
+        val sessions = EditorSessions(CoroutineScope(Dispatchers.Unconfined + Job()), { locked }) { this }
+        val editor = sessions.enter(ordinary)
+        assertTrue(editor.mayKeep && editor.mayLearn)
+        locked = true
+        assertTrue(editor.isCurrent)
+        assertFalse(editor.mayLearn || editor.mayKeep || editor.mayUseCloud)
+        locked = false
+        assertTrue(editor.mayKeep && editor.mayLearn)
+        sessions.leave()
+    }
+
     @Test fun suggestionsAndSwipesDontFollowYouToAnotherField() {
         for ((way, leave) in waysOut) for (stubborn in listOf(false, true)) {
             val keyboard = Keyboard().apply { go(ordinary) }

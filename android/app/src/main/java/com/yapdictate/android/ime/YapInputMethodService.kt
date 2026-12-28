@@ -146,7 +146,7 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
     /** What the keyboard looks like. What it may do is up to [editor], which knows when it's over. */
     var field by mutableStateOf(FieldInfo())
         private set
-    private val editors = EditorSessions(scope) { currentInputConnection }
+    private val editors = EditorSessions(scope, { yap.repository.isPrivacyLocked() }) { currentInputConnection }
     /** The field being typed into, and all that may be done with what's typed, swiped or said there. */
     val editor: EditorSession get() = editors.current
     var voiceMode by mutableStateOf(false)
@@ -325,6 +325,7 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
     }
 
     fun openChat() {
+        if (yap.repository.isPrivacyLocked()) return
         yap.haptics.play(YapHaptic.THOCK)
         stay()
         if (noteOpen) noteGone()
@@ -362,7 +363,11 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
     internal val earHost by lazy {
         object : EarHost(yap) {
             override fun hasDraft(who: YapPerson) = draftFor(who.id).text.isNotBlank()
-            override fun leave(who: YapPerson, text: String) = draftFor(who.id).edit { append(if (length == 0 || charAt(length - 1).isWhitespace()) text else " $text") }
+            override fun send(who: YapPerson, text: String) = !yap.repository.isPrivacyLocked() && super.send(who, text)
+            override fun leave(who: YapPerson, text: String) {
+                if (yap.repository.isPrivacyLocked()) return
+                draftFor(who.id).edit { append(if (length == 0 || charAt(length - 1).isWhitespace()) text else " $text") }
+            }
             override fun say(what: String) = this@YapInputMethodService.say(what)
         }
     }
@@ -370,7 +375,7 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
         // It outlives the keyboard, so that an answer you saw going still goes.
         EarTalk(yap.scope, object : EarTalk.Mic {
             override val isActive get() = speech.isActive
-            override fun start() { yap.haptics.startListening(); speech.start(com.yapdictate.android.service.SoundCue.LATCH) }
+            override fun start() { if (yap.repository.isPrivacyLocked()) return; yap.haptics.startListening(); speech.start(com.yapdictate.android.service.SoundCue.LATCH) }
             override fun stop() = speech.stop()
             override fun cancel() = speech.cancel()
             override fun reset() = speech.reset()
@@ -384,6 +389,7 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
         internal set
 
     fun openCamera() {
+        if (yap.repository.isPrivacyLocked()) return
         yap.haptics.play(YapHaptic.THOCK)
         val takes = currentInputEditorInfo?.contentMimeTypes.orEmpty().any { android.content.ClipDescription.compareMimeTypes("image/jpeg", it) }
         startActivity(CameraActivity.fromKeyboard(this, app, takes = takes && !chatOpen, person = person?.id, over = chatOpen))
@@ -397,12 +403,12 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
      */
     private fun takeBrought() {
         val got = yap.brought?.takeIf { it.app != null } ?: return
-        if (got.isStale) { yap.brought = null; return }
+        if (yap.repository.isPrivacyLocked() || got.isStale) { yap.brought = null; return }
         if (got.app != app) return
         bringing?.cancel()
         bringing = scope.launch {
             delay(BRING_MS)
-            if (yap.brought !== got || got.app != app || field.isPassword) return@launch
+            if (yap.repository.isPrivacyLocked() || yap.brought !== got || got.app != app || field.isPassword) return@launch
             yap.brought = null
             val who = got.person?.let { id -> everyone.firstOrNull { it.id == id } }
             if (who != null && got.words != null && canChat(who)) {
@@ -432,6 +438,7 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
      * clipboard as the chat opens. Either way nothing has been sent until you do it there.
      */
     fun sendInChat(who: YapPerson, chat: ChatLink): Sent {
+        if (yap.repository.isPrivacyLocked()) return Sent.REFUSED
         // What's still being said belongs to this message, not to the next.
         if (speech.isActive) exitVoiceMode()
         val draft = draftFor(who.id)
@@ -846,6 +853,31 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
         speech = YapSpeechEngine(this, policy = { SpeechPolicy.of(yap.repository.settings.value, privateField = !editor.mayUseCloud) }, tag = "keyboard", mac = yap.macCompute, sounds = yap.sounds)
         scope.launch { speech.state.collect(::onSpeechState) }
         scope.launch {
+            yap.repository.settings.map { it.privacyLockEnabled }.distinctUntilChanged().collect { locked ->
+                if (locked) {
+                    dictation = null
+                    ear.cancel()
+                    voiceMode = false
+                    lastLiveText = ""
+                    bringing?.cancel()
+                    drafts.clear()
+                    stranger = null
+                    linked = null
+                    askingId = null
+                    personId = null
+                    trying = null
+                    tricks.closeReply()
+                    tricks.dropProof()
+                    if (chatOpen) chatGone()
+                    if (noteOpen) noteGone()
+                    drawer = KeyboardDrawer.None
+                    pendingPolish = null
+                    strip = null
+                    standing = null
+                }
+            }
+        }
+        scope.launch {
             withContext(Dispatchers.IO) { yap.people }
             yap.chats.sense.onOpened = ::heardWhoItIs
             // Locked, there's nobody here.
@@ -929,7 +961,7 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
     /** Raise to talk in any app: dictates into the field you're in, inserts when lowered. */
     private val gestures = object : YapGestures.Target {
         override fun onRaised(): Boolean {
-            if (voiceMode || !editor.mayDictate || !hasMicPermission()) return false
+            if (voiceMode || !editor.mayDictate || !hasMicPermission() || yap.repository.isPrivacyLocked()) return false
             // With somebody's conversation up, it's them you're lifting it for.
             val who = person?.takeIf { chatOpen && !chatLeaving && canChat(it) && tricks.reply == null }
             if (who != null && yap.earVoice.isPossible) return ear.raised(who)
@@ -964,7 +996,7 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
         keepMacFresh?.cancel()
         yap.gestures.detach(gestures)
         // Settle newly learned reachability weights while off-screen so keys never jitter during rise.
-        if (settings.keyboardAdaptiveMode != com.yapdictate.android.core.AdaptiveKeyMode.OFF) {
+        if (!yap.repository.isPrivacyLocked() && settings.keyboardAdaptiveMode != com.yapdictate.android.core.AdaptiveKeyMode.OFF) {
             YapKeyReachability.commitSessionLayout(immediate = false)
         }
         super.onWindowHidden()
@@ -1058,9 +1090,11 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
         drawer = KeyboardDrawer.None
         val ctx = applicationContext
         scope.launch(Dispatchers.IO) {
-            YapWords.saveUser(ctx)
-            EmojiHistory.save(ctx)
-            YapKeyReachability.saveIfDirty()
+            if (!yap.repository.isPrivacyLocked()) {
+                YapWords.saveUser(ctx)
+                EmojiHistory.save(ctx)
+                YapKeyReachability.saveIfDirty()
+            }
         }
     }
 
@@ -1224,7 +1258,7 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
                     // Only a real fix ticks — capitalising "i" or similar stays quiet.
                     if (!fix.equals(word, ignoreCase = true)) {
                         yap.haptics.play(YapHaptic.AUTOCORRECT)
-                        if (settings.keyboardAdaptiveMode != com.yapdictate.android.core.AdaptiveKeyMode.OFF) {
+                        if (editor.mayLearn && settings.keyboardAdaptiveMode != com.yapdictate.android.core.AdaptiveKeyMode.OFF) {
                             YapKeyReachability.recordAutocorrect(word, fix)
                         }
                     }
@@ -2061,11 +2095,12 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
 
     /** Ask Gemini Nano to proofread what we just inserted; offer the result as a ✨ chip. */
     private fun offerPolish(dictationId: String?, text: String, editor: EditorSession) {
-        if (dictationId == null || !yap.repository.settings.value.aiPolishDictations) return
+        if (dictationId == null || !editor.mayKeep || !yap.repository.settings.value.aiPolishDictations) return
+        val pass = yap.repository.openCapture() ?: return
         if (!com.yapdictate.android.ai.YapNano.isReady || !editor.maySuggest) return
         editor.launch { editor ->
             val better = editor.still { com.yapdictate.android.ai.YapNano.polish(this@YapInputMethodService, text) } ?: return@launch
-            if (!textBefore(text.length + 1).endsWith(text + " ")) return@launch // user moved on
+            if (!pass.isOpen || !textBefore(text.length + 1).endsWith(text + " ")) return@launch // user moved on
             pendingPolish = PendingPolish(dictationId, text, better)
             strip = SuggestionStrip(StripKind.Polish, listOf(Suggestion(better, emphasized = true)))
             yap.haptics.keyTick()

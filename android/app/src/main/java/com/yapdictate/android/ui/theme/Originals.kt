@@ -159,12 +159,12 @@ internal fun finish(r: Ribbon, dark: Boolean, black: Boolean): Finish {
     )
 }
 
-private val schemes = HashMap<Pair<YapThemeMode, Boolean>, ColorScheme>()
+private val schemes = java.util.concurrent.ConcurrentHashMap<Pair<YapThemeMode, Boolean>, ColorScheme>()
 
 internal fun originalScheme(context: Context, mode: YapThemeMode, dark: Boolean): ColorScheme =
     if (mode == YapThemeMode.DYNAMIC) ribbonOf(context, mode).scheme(dark) else originalScheme(mode, dark)
 
-internal fun originalScheme(mode: YapThemeMode, dark: Boolean): ColorScheme = schemes.getOrPut(mode to dark) { ribbonOf(mode).scheme(dark) }
+internal fun originalScheme(mode: YapThemeMode, dark: Boolean): ColorScheme = schemes.computeIfAbsent(mode to dark) { ribbonOf(mode).scheme(dark) }
 
 /** The lightest it can be at this hue, up to [from], and still be read against [on]. */
 private fun readable(from: Double, chroma: Double, hue: Double, on: Color, contrast: Float = 4.9f): Color {

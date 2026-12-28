@@ -174,6 +174,19 @@ class EarTalk(
         }
     }
 
+    /** Privacy Lock teardown. Drops all in-flight audio without placing anything in the message bar. */
+    fun cancel() {
+        phase = Ear.Quiet
+        job?.cancel()
+        job = null
+        voice.hush()
+        mic.cancel()
+        before = null
+        live = ""
+        began = false
+        isAway = false
+    }
+
     /** You touched it: it's yours to change. */
     fun hold() {
         val going = phase as? Ear.Going ?: return

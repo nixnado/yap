@@ -30,6 +30,7 @@ import java.net.NetworkInterface
 import java.net.Proxy
 import java.net.Socket
 import java.util.concurrent.Executors
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -460,7 +461,7 @@ class YapMacSyncClient(
         if (!SealedPairing.PrivateKey.isSupported) throw PairingCantBeSealed(SealedPairingClient.OLDER_PHONE)
         val state = repository.syncState.value
         val identity = state.identityKey?.let(SealedPairing.PrivateKey::decoded) ?: SealedPairing.PrivateKey().also { new ->
-            repository.updateSyncState { it.copy(identityKey = new.encoded()) }
+            check(repository.savePairing { it.copy(identityKey = new.encoded()) }) { "Could not save the pairing key." }
         }
         val paired = SealedPairingClient { request -> transport.sendOpen(request, host, port) }
             .pair(identity, pin, state.deviceId, deviceName, confirm)
@@ -483,7 +484,7 @@ class YapMacSyncClient(
         val req = YapSyncPairRequest(pin = pin, deviceName = deviceName, deviceId = repository.syncState.value.deviceId)
         val answer = transport.sendOpen(MacRequest("POST", "/v1/pair", json.encodeToString(req).toByteArray()), host, port)
         val resp = json.decodeFromString<YapSyncPairResponse>(textOf(answer, refused = SealedPairingClient.WRONG_PIN))
-        repository.updateSyncState {
+        val saved = repository.savePairing {
             it.copy(
                 macName = resp.macName,
                 // The address that just worked. The Mac may report a different one (e.g. Tailscale).
@@ -496,6 +497,7 @@ class YapMacSyncClient(
                 lastErrorMessage = null
             )
         }
+        check(saved) { "Could not save the pairing." }
         resp
     }
 
@@ -548,10 +550,31 @@ class YapMacSyncClient(
         }
     }
 
+    // Transport may negotiate or retry before sending the payload. Check the original
+    // permission at each HTTP attempt and let a lock interrupt an open socket.
+    private val pending = ConcurrentHashMap<MacCall, () -> Boolean>()
+
+    internal fun cancelPending() {
+        pending.keys.forEach { it.cancel() }
+    }
+
+    private fun sendChecked(path: String, bytes: ByteArray, token: String, host: String, port: Int, allowed: () -> Boolean): MacAnswer {
+        val call = MacCall()
+        pending[call] = allowed
+        try {
+            check(allowed()) { "Privacy Lock is on" }
+            val request = MacRequest("POST", path, bytes, SYNC_VERSION_HEADERS, call = call)
+            return transport.send(request, token, host, port).also { check(allowed()) { "Privacy Lock is on" } }
+        } finally {
+            pending.remove(call)
+        }
+    }
+
     suspend fun syncNow(full: Boolean = false): Result<YapSyncResponse> = sync(full, quiet = false)
 
-    private suspend fun sync(full: Boolean, quiet: Boolean): Result<YapSyncResponse> =
-        withContext(Dispatchers.IO) {
+    private suspend fun sync(full: Boolean, quiet: Boolean): Result<YapSyncResponse> {
+        val pass = repository.openCapture() ?: return Result.failure(IllegalStateException("Privacy Lock is on"))
+        return withContext(Dispatchers.IO) {
             val state = repository.syncState.value
             val host = state.host
             val token = state.token
@@ -560,6 +583,7 @@ class YapMacSyncClient(
             }
             if (!quiet) _activity.value = SyncActivity.Syncing
             val result = runCatching {
+                check(pass.isOpen) { "Privacy Lock is on" }
                 val settings = repository.settings.value
                 val payload = YapSyncPayload(
                     deviceId = state.deviceId,
@@ -594,10 +618,17 @@ class YapMacSyncClient(
                         )
                     }
                 )
-                val request = MacRequest("POST", "/v1/sync", json.encodeToString(payload).toByteArray(), SYNC_VERSION_HEADERS)
-                val resp = json.decodeFromString<YapSyncResponse>(textOf(transport.send(request, token, host, state.port)))
-                repository.mergeSyncResponse(resp)
-                resp
+                val answer = sendChecked("/v1/sync", json.encodeToString(payload).toByteArray(), token, host, state.port) { pass.isOpen }
+                val resp = json.decodeFromString<YapSyncResponse>(textOf(answer))
+                pass.keep {
+                    check(repository.syncState.value.token == token) { "Pairing changed" }
+                    repository.mergeSyncResponse(resp)
+                    resp
+                } ?: error("Privacy Lock is on")
+            }
+            if (!pass.isOpen) {
+                if (!quiet) _activity.value = SyncActivity.Idle
+                return@withContext Result.failure(IllegalStateException("Privacy Lock is on"))
             }
             // It did work, so what went wrong before is over.
             if (quiet) { if (result.isSuccess && _activity.value is SyncActivity.Failed) _activity.value = SyncActivity.Idle }
@@ -605,15 +636,20 @@ class YapMacSyncClient(
                 onSuccess = { SyncActivity.Idle },
                 onFailure = { err ->
                     val msg = err.message ?: "Couldn't reach Mac"
-                    repository.updateSyncState { it.copy(lastErrorMessage = msg) }
+                    pass.keep { repository.updateSyncState { it.copy(lastErrorMessage = msg) } }
                     SyncActivity.Failed(msg)
                 }
             )
             result
         }
+    }
 
-    suspend fun pasteToMac(item: YapDictationItem): Result<YapMacPasteResponse> =
-        withContext(Dispatchers.IO) {
+    suspend fun pasteToMac(item: YapDictationItem): Result<YapMacPasteResponse> {
+        val generation = repository.timesLocked
+        fun allowed() = generation == repository.timesLocked && (!repository.isPrivacyLocked() || repository.settings.value.macWhileLocked)
+        if (!allowed()) return Result.failure(IllegalStateException("Privacy Lock is on"))
+        return withContext(Dispatchers.IO) {
+            if (!allowed()) return@withContext Result.failure(IllegalStateException("Privacy Lock is on"))
             val state = repository.syncState.value
             val host = state.host
             val token = state.token
@@ -628,10 +664,11 @@ class YapMacSyncClient(
                     source = item.source.wireValue,
                     deviceName = deviceName
                 )
-                val request = MacRequest("POST", "/v1/paste", json.encodeToString(req).toByteArray(), SYNC_VERSION_HEADERS)
-                json.decodeFromString<YapMacPasteResponse>(textOf(transport.send(request, token, host, state.port)))
+                val answer = sendChecked("/v1/paste", json.encodeToString(req).toByteArray(), token, host, state.port, ::allowed)
+                json.decodeFromString<YapMacPasteResponse>(textOf(answer))
             }
         }
+    }
 
     /** Whether the paired Mac would read a dictation for this phone right now. Blocking. */
     internal fun canDictate(): Boolean {
@@ -700,6 +737,7 @@ class YapMacSyncClient(
     private fun http(request: MacRequest, host: String, port: Int): MacAnswer {
         // Without it, looking up a .local name fails before the address is known.
         check(hasLocalNetworkAccess || !isLocalNetworkHost(host)) { LOCAL_NETWORK_BLOCKED }
+        request.call?.let { check(pending[it]?.invoke() != false) { "Privacy Lock is on" } }
         return lan.send(request, host, port)
     }
 

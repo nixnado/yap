@@ -284,7 +284,7 @@ private fun After(activity: CameraActivity) {
         LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
             item { Tool(Icons.Rounded.Refresh, "Again") { activity.yap.haptics.lightClick(); activity.again() } }
             item { Tool(Icons.Rounded.Download, "Save", onClick = activity::save) }
-            item { Tool(Icons.Rounded.ContentCut, "Sticker", onClick = activity::sticker) }
+            if (!locked) item { Tool(Icons.Rounded.ContentCut, "Sticker", onClick = activity::sticker) }
             if (activity.takesWords && nano == NanoStatus.Ready && written == null) item { Tool(Icons.Rounded.AutoAwesome, "Describe", busy = activity.isWriting, onClick = activity::write) }
             if (activity.takesPicture || who != null) item { Tool(Icons.Rounded.Share, "Share", onClick = activity::share) }
         }

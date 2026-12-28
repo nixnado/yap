@@ -67,7 +67,8 @@ import com.yapdictate.android.core.Fresh
 import com.yapdictate.android.service.EarVoice
 import com.yapdictate.android.service.YapHaptic
 import com.yapdictate.android.service.YapChats
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -129,11 +130,11 @@ class YapApplication : Application() {
     val macVoices by lazy { MacVoices(File(filesDir, "yap_store/people"), Vault(), scope) }
     /** Your alo ID, and the people whose card you have. */
     val yapper by lazy {
-        val vault = YapperVault(File(filesDir, "yap_store/id/yapper.sealed"), Vault(), { repository.settings.value.privacyLockEnabled })
+        val vault = YapperVault(File(filesDir, "yap_store/id/yapper.sealed"), Vault(), { repository.isPrivacyLocked() })
         YapperDesk(vault, YapperMac(vault, syncClient::idPairing, syncClient::handOff), scope, say = ::emit)
     }
     val chats by lazy { YapChats(this, repository, people, faces, scope, ChatSense(), ChatBook(File(filesDir, "yap_store/people"), Vault(), scope)) }
-    internal val writing by lazy { WritingAids(File(filesDir, "yap_store/writing"), Vault(), { repository.settings.value.privacyLockEnabled }, scope) }
+    internal val writing by lazy { WritingAids(File(filesDir, "yap_store/writing"), Vault(), { repository.isPrivacyLocked() }, scope) }
     /** What's new from whoever's conversation is up. */
     val fresh = Fresh()
     val earVoice by lazy { EarVoice(this) }
@@ -143,7 +144,7 @@ class YapApplication : Application() {
     val unsent = mutableStateMapOf<String, String>()
     /** From the camera, for the keyboard or somebody's message bar to take. */
     @Volatile var brought: Brought? = null
-    val stickers by lazy { StickerBox(File(filesDir, "yap_store/stickers"), scope) }
+    val stickers by lazy { StickerBox(File(filesDir, "yap_store/stickers"), scope, isLocked = { repository.isPrivacyLocked() }) }
 
     private val _tricks = MutableSharedFlow<Trick>(extraBufferCapacity = 16)
     /** What the keyboard has just done, as it does it. The Playground is watching. */
@@ -178,14 +179,14 @@ class YapApplication : Application() {
     private var askingForVoices = false
     /** Asks the Mac who it knows by voice, if it's time to or you've just asked for the latest. One that can't say is asked again another time. */
     suspend fun learnVoices(now: Boolean = false) {
-        if (askingForVoices || !repository.syncState.value.isSealed || repository.settings.value.privacyLockEnabled) return
+        if (askingForVoices || !repository.syncState.value.isSealed || repository.isPrivacyLocked()) return
         val known = withContext(Dispatchers.IO) { macVoices }
         if (!now && !known.isDue(repository.turns.value, System.currentTimeMillis())) return
         askingForVoices = true
         try {
             syncClient.voices().onSuccess { records ->
                 // It may have been locked, or unpaired, while the Mac was answering.
-                if (repository.syncState.value.isSealed && !repository.settings.value.privacyLockEnabled) known.learned(records, System.currentTimeMillis())
+                if (repository.syncState.value.isSealed && !repository.isPrivacyLocked()) known.learned(records, System.currentTimeMillis())
             }
         } finally {
             askingForVoices = false
@@ -206,6 +207,7 @@ class YapApplication : Application() {
         private set
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val dictations = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
     /** Short user-facing status messages ("Pasted on Mac", …) for snackbars. */
@@ -223,7 +225,7 @@ class YapApplication : Application() {
         tts = YapTtsSpeaker(this)
         sounds = YapSounds(this, scope)
         scope.launch { repository.settings.map { s -> SoundPack.of(s.soundPack).takeIf { s.sounds } }.distinctUntilChanged().collect(sounds::use) }
-        knocks = KnockListener(this) { repository.settings.value.privacyLockEnabled }
+        knocks = KnockListener(this) { repository.isPrivacyLocked() }
         haptics.onBuzz = { knocks.ignore(300) }
         ghost = openGhost()
         scope.launch { YapGhostService.follow(this@YapApplication) }
@@ -257,20 +259,30 @@ class YapApplication : Application() {
             }
         }
         scope.launch {
-            withContext(Dispatchers.IO) { writing }
-            repository.settings.map { it.privacyLockEnabled }.distinctUntilChanged().drop(1).collect { locked ->
-                writing.lockChanged()
+            var initial = true
+            repository.settings.map { it.privacyLockEnabled }.distinctUntilChanged().collect { locked ->
+                val starting = initial
+                initial = false
+                if (starting && !locked) return@collect
+                if (locked) {
+                    dictations.coroutineContext.cancelChildren()
+                    syncClient.cancelPending()
+                    clipboard.consumeFresh()
+                }
+                notes.lockChanged()
+                stickers.lockChanged()
                 if (locked) {
                     tts.stop()
                     earVoice.forget()
                     unsent.clear()
                     brought = null
-                    withContext(Dispatchers.IO) { CameraActivity.sweep(this@YapApplication, all = true) }
+                    launch(Dispatchers.IO) { CameraActivity.sweep(this@YapApplication, all = true) }
                     YapAmbientService.hideWords(this@YapApplication)
                 }
+                writing.lockChanged()
                 yapper.lockChanged(locked)
                 ghost.refresh()
-                YapWidgets.refresh(this@YapApplication)
+                launch { YapWidgets.refresh(this@YapApplication) }
             }
         }
         // Your contacts, and what became of them where they're linked to somebody.
@@ -284,7 +296,7 @@ class YapApplication : Application() {
         // Who's who in what was heard.
         scope.launch {
             val voices = withContext(Dispatchers.IO) { macVoices }
-            launch { repository.syncState.map { it.isPaired }.distinctUntilChanged().collect { if (!it) voices.forget(people.people.value.flatMap { p -> p.voices.filter { v -> v.app == VOICE_ON_MAC }.map { v -> v.key } }.toSet()) } }
+            launch { repository.syncState.map { it.isPaired }.distinctUntilChanged().collect { if (!it && !repository.isPrivacyLocked()) voices.forget(people.people.value.flatMap { p -> p.voices.filter { v -> v.app == VOICE_ON_MAC }.map { v -> v.key } }.toSet()) } }
             combine(people.people.distinctUntilChanged { a, b -> WhoSaid.matters(a) == WhoSaid.matters(b) }, voices.all) { p, v -> WhoSaid(p, v) }.collect { repository.who.value = it }
         }
         // Switched off, or locked: nothing is known of any chat from that moment on.
@@ -322,7 +334,7 @@ class YapApplication : Application() {
                 }
             },
             tokens = { listOfNotNull(repository.syncState.value.token) },
-            isLocked = { repository.settings.value.privacyLockEnabled },
+            isLocked = { repository.isPrivacyLocked() },
             uptime = SystemClock::elapsedRealtime,
         )
     }
@@ -373,36 +385,39 @@ class YapApplication : Application() {
         formatted: String = repository.formatDictation(raw),
     ): YapDictationItem? {
         if (formatted.isBlank()) return null
-        if (!keep) {
+        val pass = repository.openCapture()
+        if (!keep || pass == null) {
             haptics.dictationLanded()
             return YapDictationItem(formattedText = formatted, rawText = raw, source = source)
         }
-        val item = repository.addDictation(raw, formatted, source)
+        val item = pass.keep { repository.addDictation(raw, formatted, source) } ?: return null
         haptics.dictationLanded()
-        if (copyToClipboard) copyToClipboard(formatted)
+        if (copyToClipboard) pass.keep { copyToClipboard(formatted) }
 
         val settings = repository.settings.value
         val paired = repository.syncState.value.isPaired
-        scope.launch {
+        dictations.launch {
+            if (!pass.isOpen) return@launch
             YapWidgets.refresh(this@YapApplication)
-            // Gemini Nano proofreading. The keyboard offers its own "Polish" chip instead, since the
-            // text is already in someone else's field.
             var final = item
-            if (polish && settings.aiPolishDictations && source != YapDictationSource.KEYBOARD) {
+            if (pass.isOpen && polish && settings.aiPolishDictations && source != YapDictationSource.KEYBOARD) {
                 YapNano.polish(this@YapApplication, formatted)?.let { better ->
-                    repository.updateDictation(item.id) {
-                        it.copy(formattedText = better, wordCount = YapDictationItem.countWords(better), polished = true)
-                    }?.let { final = it }
-                    if (copyToClipboard) copyToClipboard(better)
+                    final = pass.keep {
+                        repository.updateDictation(item.id) {
+                            it.copy(formattedText = better, wordCount = YapDictationItem.countWords(better), polished = true)
+                        }
+                    } ?: return@launch
+                    if (copyToClipboard) pass.keep { copyToClipboard(better) }
+                    if (!pass.isOpen) return@launch
                     haptics.play(YapHaptic.SPARKLE)
                     YapWidgets.refresh(this@YapApplication)
                 }
             }
-            if (paired && settings.autoPasteToMacEnabled) {
+            if (pass.isOpen && paired && settings.autoPasteToMacEnabled) {
                 syncClient.pasteToMac(final)
-                    .onSuccess { if (it.pasted) _events.tryEmit("Pasted on your Mac") }
+                    .onSuccess { if (pass.isOpen && it.pasted) _events.tryEmit("Pasted on your Mac") }
             }
-            if (paired && settings.autoSyncEnabled) syncClient.syncNow()
+            if (pass.isOpen && paired && settings.autoSyncEnabled) syncClient.syncNow()
         }
         return item
     }
@@ -436,17 +451,28 @@ class YapApplication : Application() {
                 putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
             }
         }
-        cm.setPrimaryClip(clip)
+        if (!repository.isPrivacyLocked()) cm.setPrimaryClip(clip)
     }
 
     /** Rewrite a saved dictation in a new tone with Gemini Nano; updates history and the clipboard. */
     suspend fun rewriteDictation(id: String, style: RewriteStyle): YapDictationItem? {
+        val pass = repository.openCapture() ?: return null
         val item = repository.history.value.firstOrNull { it.id == id } ?: return null
-        val rewritten = YapNano.rewrite(this, item.formattedText, style) ?: return null
-        val updated = repository.updateDictation(id) {
-            it.copy(formattedText = rewritten, wordCount = YapDictationItem.countWords(rewritten), polished = true)
+        val work = dictations.async {
+            if (pass.isOpen) YapNano.rewrite(this@YapApplication, item.formattedText, style) else null
         }
-        copyToClipboard(rewritten)
+        val rewritten = try {
+            work.await()
+        } finally {
+            work.cancel()
+        } ?: return null
+        val updated = pass.keep {
+            repository.updateDictation(id) {
+                it.copy(formattedText = rewritten, wordCount = YapDictationItem.countWords(rewritten), polished = true)
+            }
+        } ?: return null
+        pass.keep { copyToClipboard(rewritten) } ?: return null
+        if (!pass.isOpen) return null
         haptics.play(YapHaptic.SPIN)
         YapWidgets.refresh(this)
         return updated

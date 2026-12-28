@@ -41,8 +41,13 @@ import com.yapdictate.android.yapper.YapperDesk
 import com.yapdictate.android.yapper.YapperFailure
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import com.yapdictate.android.core.CapturePass
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -90,8 +95,30 @@ class CameraActivity : ComponentActivity() {
     internal var done by mutableStateOf<String?>(null)
     private var codeSeenAt = 0L
     private var reading: Job? = null
+    private var pass: CapturePass? = null
+    private val cameraJob by lazy { SupervisorJob(lifecycleScope.coroutineContext[Job]) }
+    private val cameraScope by lazy { CoroutineScope(lifecycleScope.coroutineContext + cameraJob) }
+    private val allowed get() = pass?.isOpen == true && !isFinishing
 
-    internal val person: YapPerson? get() = if (yap.repository.settings.value.privacyLockEnabled) null else yap.people.find(intent.getStringExtra(EXTRA_PERSON))
+    private fun closeCamera() {
+        pass?.end()
+        pass = null
+        cameraJob.cancel()
+        if (::eye.isInitialized) eye.close()
+        if (::reader.isInitialized) reader.close()
+    }
+
+    private fun lockDown() {
+        if (pass != null) {
+            again()
+            isTaking = false
+            done = null
+            closeCamera()
+        }
+        finish()
+    }
+
+    internal val person: YapPerson? get() = if (!allowed) null else yap.people.find(intent.getStringExtra(EXTRA_PERSON))
     /** The app the keyboard was in, if that's where you came from. */
     private val from: String? get() = intent.getStringExtra(EXTRA_APP)
     internal val isFromKeyboard: Boolean get() = from != null
@@ -103,6 +130,7 @@ class CameraActivity : ComponentActivity() {
     internal val takesWords: Boolean get() = from != null || person != null
 
     private val asking = registerForActivityResult(ActivityResultContracts.RequestPermission()) { yes ->
+        if (!allowed) return@registerForActivityResult lockDown()
         isAllowed = yes
         isRefused = !yes
         if (yes) look()
@@ -112,8 +140,15 @@ class CameraActivity : ComponentActivity() {
         val dark = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(dark, dark)
         super.onCreate(savedInstanceState)
+        pass = yap.repository.openCapture() ?: return finish()
         reader = Reader(this) { found -> runOnUiThread { saw(found) } }
         eye = Eye(this, this, reader)
+        lifecycleScope.launch {
+            yap.repository.settings.map { it.privacyLockEnabled }.distinctUntilChanged().collect { locked ->
+                if (locked) lockDown()
+            }
+        }
+        if (!allowed) return lockDown()
         lifecycleScope.launch(Dispatchers.IO) { sweep(this@CameraActivity) }
         isAllowed = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         if (isAllowed) look() else if (savedInstanceState == null) asking.launch(Manifest.permission.CAMERA)
@@ -126,14 +161,16 @@ class CameraActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (!allowed) return lockDown()
         // You may have been to Android's settings for it.
         if (!isAllowed && ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) { isAllowed = true; isRefused = false; look() }
     }
 
     private fun look() {
+        if (!allowed) return
         reader.prepare()
-        lifecycleScope.launch { eye.open() }
-        lifecycleScope.launch {
+        cameraScope.launch { if (allowed) eye.open() }
+        cameraScope.launch {
             while (true) {
                 delay(400)
                 if (shot == null && code != null && System.currentTimeMillis() - codeSeenAt > CODE_STAYS_MS) code = null
@@ -142,7 +179,7 @@ class CameraActivity : ComponentActivity() {
     }
 
     private fun saw(found: Code) {
-        if (shot != null) return
+        if (!allowed || shot != null) return
         if (code != found) yap.haptics.keyTick()
         code = found
         codeSeenAt = System.currentTimeMillis()
@@ -153,25 +190,34 @@ class CameraActivity : ComponentActivity() {
     // ---------- taking one ----------
 
     fun take() {
+        if (!allowed) return
         if (isTaking || shot != null || eye.surface == null) return
         isTaking = true
         yap.knocks.ignore(500)
         yap.haptics.play(YapHaptic.CLUNK)
-        lifecycleScope.launch {
+        // CameraX may finish saving after unbind. Keep the cleanup alive until its callback.
+        yap.scope.launch {
             val file = File(shots(this@CameraActivity).apply { mkdirs() }, "${System.currentTimeMillis()}.jpg")
-            val picture = if (eye.take(file)) withContext(Dispatchers.IO) { decode(file) } else null
-            isTaking = false
-            if (picture == null) { file.delete(); done = "That one didn't come out"; return@launch }
-            taken(Shot(file, picture))
+            try {
+                if (!allowed || !eye.take(file) || !allowed) return@launch
+                val picture = withContext(Dispatchers.IO) { decode(file) }
+                if (!allowed) return@launch
+                if (picture == null) done = "That one didn't come out" else taken(Shot(file, picture))
+            } finally {
+                isTaking = false
+                if (shot?.file != file) file.delete()
+            }
         }
     }
 
     internal fun taken(new: Shot) {
+        if (!allowed) { new.file.delete(); return }
         shot = new
         words = null
         line = null
-        reading = lifecycleScope.launch {
+        reading = cameraScope.launch {
             val found = withContext(Dispatchers.Default) { reader.read(new.picture) }
+            if (!allowed || shot !== new) return@launch
             words = found.words
             if (found.code != null) code = found.code
         }
@@ -206,11 +252,13 @@ class CameraActivity : ComponentActivity() {
 
     /** Into the field you came from, as soon as the keyboard is back. */
     fun putIn() {
+        if (!allowed) return
         yap.brought = Brought(from, null, picture = shot?.file)
         landed()
     }
 
     fun putInWords(text: String) {
+        if (!allowed) return
         val over = intent.getBooleanExtra(EXTRA_OVER, false)
         yap.brought = Brought(from, intent.getStringExtra(EXTRA_PERSON).takeIf { over || from == null }, words = text)
         landed()
@@ -230,6 +278,7 @@ class CameraActivity : ComponentActivity() {
 
     /** Hands it to the app you talk to them in. You still press send there. */
     fun sendTo(who: YapPerson) {
+        if (!allowed) return
         val file = shot?.file ?: return
         val chat = answerThrough(who.chats, yap.people.messages(who.id).value, null, yap.chats::canReply)
         yap.haptics.lightClick()
@@ -239,15 +288,18 @@ class CameraActivity : ComponentActivity() {
     }
 
     fun share() {
+        if (!allowed) return
         val file = shot?.file ?: return
         yap.haptics.lightClick()
         startActivity(Intent.createChooser(picture(file), null))
     }
 
     fun save() {
+        if (!allowed) return
         val file = shot?.file ?: return
-        lifecycleScope.launch {
-            val kept = withContext(Dispatchers.IO) { keep(file) }
+        cameraScope.launch {
+            val kept = withContext(Dispatchers.IO) { if (!allowed) false else keep(file) }
+            if (!allowed) return@launch
             yap.haptics.play(if (kept) YapHaptic.LANDED else YapHaptic.WOBBLE)
             done = if (kept) "Saved to Photos" else "It couldn't be saved"
         }
@@ -261,30 +313,41 @@ class CameraActivity : ComponentActivity() {
             put(MediaStore.Images.Media.IS_PENDING, 1)
         }
         val at = contentResolver.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), about) ?: return false
-        val written = runCatching { contentResolver.openOutputStream(at)!!.use { out -> file.inputStream().use { it.copyTo(out) } } }.isSuccess
-        if (!written) { contentResolver.delete(at, null, null); return false }
-        contentResolver.update(at, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
-        true
+        var published = false
+        try {
+            if (!allowed) return false
+            contentResolver.openOutputStream(at)!!.use { out -> file.inputStream().use { it.copyTo(out) } }
+            published = pass?.keep {
+                contentResolver.update(at, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null) > 0
+            } == true
+            published
+        } finally {
+            if (!published) contentResolver.delete(at, null, null)
+        }
     }.getOrDefault(false)
 
     fun sticker() {
+        if (!allowed) return
         val file = shot?.file ?: return
         yap.haptics.lightClick()
         done = "Cutting it out"
-        yap.scope.launch {
+        cameraScope.launch {
             val cut = yap.stickers.add(this@CameraActivity, uri(file))
+            if (!allowed) return@launch
             yap.haptics.play(if (cut != null) YapHaptic.LANDED else YapHaptic.WOBBLE)
             done = if (cut != null) "It's with your stickers, in the keyboard" else "There was nothing to cut out"
         }
     }
 
     fun copy(text: String) {
+        if (!allowed) return
         yap.copyToClipboard(text)
         yap.haptics.lightClick()
         done = "Copied"
     }
 
     fun note(text: String) {
+        if (!allowed) return
         yap.notes.put(YapNote(text = text, paper = yap.notes.nextPaper()))
         yap.notes.flush()
         yap.haptics.play(YapHaptic.LANDED)
@@ -293,13 +356,14 @@ class CameraActivity : ComponentActivity() {
 
     /** A line to go with it, from what Gemini Nano sees in it. */
     fun write() {
+        if (!allowed) return
         val picture = shot ?: return
         if (isWriting) return
         yap.haptics.lightClick()
         isWriting = true
-        lifecycleScope.launch {
+        cameraScope.launch {
             val said = YapNano.about(picture.picture)
-            if (shot !== picture) return@launch
+            if (!allowed || shot !== picture) return@launch
             isWriting = false
             line = said
             if (said != null) yap.haptics.play(YapHaptic.SPARKLE) else done = "Gemini Nano had nothing to say about it"
@@ -307,6 +371,7 @@ class CameraActivity : ComponentActivity() {
     }
 
     fun open(code: Code) {
+        if (!allowed) return
         yap.haptics.lightClick()
         val ok = when (code) {
             is Code.Web, is Code.Pay -> runCatching { startActivity(Intent(Intent.ACTION_VIEW, code.raw.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)) }.isSuccess
@@ -319,13 +384,14 @@ class CameraActivity : ComponentActivity() {
 
     /** They're standing there, so you aren't asked again, but for who they are if they may be somebody you've added. */
     private fun add(id: Code.Id) {
-        lifecycleScope.launch {
+        cameraScope.launch {
             val taken = try { yap.yapper.scanned(id.share) } catch (e: YapperFailure) {
                 yap.haptics.play(YapHaptic.WOBBLE)
                 done = YapperDesk.words(e)
                 return@launch
             }
             yap.haptics.play(YapHaptic.SPARKLE)
+            if (!allowed) return@launch
             val said = YapperDesk.words(taken)
             val who = yap.place(taken.contact, person.takeIf { from == null })
             if (who == null) startActivity(Intent(this@CameraActivity, MainActivity::class.java).putExtra(MainActivity.TabKey.name, MainActivity.PEOPLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -343,8 +409,7 @@ class CameraActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        eye.close()
-        reader.close()
+        if (pass != null) closeCamera()
         super.onDestroy()
     }
 

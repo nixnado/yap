@@ -70,6 +70,28 @@ class EarTalkTest {
     private fun speak(text: String) { ear.hears(DictationState.Listening("")); ear.hears(DictationState.Listening(text)) }
     private fun answer(text: String) { speak(text); ear.lowered(false); ear.hears(DictationState.Finishing(text)); ear.hears(DictationState.Done(text)) }
 
+    @Test fun cancellingDropsReadingTheLiveReplyAndThePendingSend() {
+        wrote("One")
+        ear.raised(ana)
+        ear.cancel()
+        clock.pass(5000)
+        assertFalse("mic on" in log)
+        wrote()
+        ear.raised(ana)
+        answer("first")
+        ear.raised(ana)
+        speak("second")
+        ear.cancel()
+        assertEquals("", ear.live)
+        assertFalse(mic.isActive)
+        ear.raised(ana)
+        answer("third")
+        ear.cancel()
+        clock.pass(5000)
+        assertEquals(Ear.Quiet, ear.phase)
+        assertFalse(log.any { it.startsWith("sent") || it.startsWith("left") || it.startsWith("read") })
+    }
+
     @Test fun `it reads you what's new, listens, and sends what you said a moment after`() {
         wrote("Are you still coming?", "I can save you a seat")
         assertTrue(ear.raised(ana))

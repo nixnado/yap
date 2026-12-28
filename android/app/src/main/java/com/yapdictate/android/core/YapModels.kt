@@ -329,8 +329,8 @@ data class YapSettings(
         fun defaultVocabulary(): List<YapVocabularyEntry> = listOf(
             YapVocabularyEntry(
                 id = "DEFAULT-VOCAB-1",
-                spokenForm = "yap",
-                replacement = "Yap",
+                spokenForm = "alo",
+                replacement = "alo",
                 updatedAtSeconds = 1_700_000_000.0
             ),
             YapVocabularyEntry(

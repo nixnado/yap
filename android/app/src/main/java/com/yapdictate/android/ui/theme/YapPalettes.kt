@@ -37,10 +37,10 @@ internal fun fixedScheme(mode: YapThemeMode, dark: Boolean): ColorScheme {
     // Somebody in People may have been given one of alo Originals' own.
     if (mode.group == YapThemeGroup.RIBBON) return originalScheme(mode, dark)
     val hues = palettes[mode] ?: return if (dark) SignatureDark else SignatureLight
-    return schemes.getOrPut(mode to dark) { if (dark) hues.dark() else hues.light() }
+    return schemes.computeIfAbsent(mode to dark) { if (dark) hues.dark() else hues.light() }
 }
 
-private val schemes = HashMap<Pair<YapThemeMode, Boolean>, ColorScheme>()
+private val schemes = java.util.concurrent.ConcurrentHashMap<Pair<YapThemeMode, Boolean>, ColorScheme>()
 
 /** The hue and strength [mode] is known by. */
 internal fun mainTint(mode: YapThemeMode): Pair<Double, Double> = when (val p = palettes[mode]) {

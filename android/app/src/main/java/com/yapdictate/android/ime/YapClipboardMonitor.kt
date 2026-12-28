@@ -46,12 +46,14 @@ class YapClipboardMonitor(
 
     /** Re-check current clipboard (Android only lets the active IME or foreground app read it). */
     fun refreshFromSystem(isNewEvent: Boolean = false) {
+        if (repository.isPrivacyLocked()) { _fresh.value = null; return }
         repository.purgeClipboard()
         if (intake.context == ClipContext.Unknown) return
         val clip = runCatching { cm.primaryClip }.getOrNull() ?: return
         if (clip.itemCount <= 0) return
         val now = System.currentTimeMillis()
-        _fresh.value = intake.take(
+        val pass = repository.openCapture() ?: return consumeFresh()
+        val next = intake.take(
             raw = clip.getItemAt(0)?.text?.toString(),
             sensitive = isSensitive(clip.description),
             // After a restart everything looks new, so go by when it was really copied.
@@ -60,6 +62,7 @@ class YapClipboardMonitor(
             copiedNow = isNewEvent,
             shown = _fresh.value,
         )
+        pass.keep { _fresh.value = next } ?: consumeFresh()
     }
 
     fun consumeFresh() {
@@ -67,6 +70,7 @@ class YapClipboardMonitor(
     }
 
     fun activeFreshClip(): FreshClip? {
+        if (repository.isPrivacyLocked()) consumeFresh()
         val cur = _fresh.value ?: return null
         if (!ClipIntake.isFresh(cur.capturedAtMillis, System.currentTimeMillis())) {
             _fresh.value = null

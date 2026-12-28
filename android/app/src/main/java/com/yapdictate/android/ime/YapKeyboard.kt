@@ -353,7 +353,7 @@ private fun KeyboardToolbar(ime: YapInputMethodService, deckMode: KeyboardDeckMo
     // What you just copied gets a moment on top, then clears to show the controls. It comes back
     // each time the keyboard opens while it's fresh, and gives way as soon as you type.
     var clipDismissedKey by remember { mutableStateOf<Pair<Long, Int>?>(null) }
-    val clipKey = freshClip?.takeIf { settings.keyboardClipboardStrip }?.let { it.capturedAtMillis to ime.timesShown }
+    val clipKey = freshClip?.takeIf { settings.keyboardClipboardStrip && !settings.privacyLockEnabled }?.let { it.capturedAtMillis to ime.timesShown }
     val typing = ime.strip.let { it != null && it.kind != StripKind.Prediction }
     val emojiQuery = ime.emojiQuery
     val clipHasRoom = !typing && ime.tricks.selected == null && ime.tricks.blind == null && emojiQuery == null && deckMode == KeyboardDeckMode.Keys && !ime.field.isPassword
@@ -574,17 +574,21 @@ private fun DrawerTitle(ime: YapInputMethodService, deckMode: KeyboardDeckMode) 
         if (removed > 0) TitleAction("Undo") { ime.undoDeleteNote() }
         if (deckMode == KeyboardDeckMode.People) ime.person?.let { TitleAction("Open page") { ime.openPeople(it.id) } }
         if (deckMode == KeyboardDeckMode.Clipboard) {
-            // Something somebody wrote, copied: the pad can answer that as well.
-            val latest = ime.yap.repository.clipboardHistory.collectAsState().value.maxByOrNull { it.createdAtMillis }?.text
-            val on = ime.yap.repository.settings.collectAsState().value.tricks.replyPad
-            if (on && latest != null && ' ' in latest.trim() && latest.length < 1_000) TitleAction("Reply") {
-                ime.closeDrawer()
-                ime.tricks.answer(latest, null, inChat = false)
-            }
-            val hasUnpinned = ime.yap.repository.clipboardHistory.collectAsState().value.any { !it.pinned }
-            if (hasUnpinned) TitleAction("Clear") {
-                ime.yap.haptics.keyTick()
-                ime.yap.repository.clearUnpinnedClipboard()
+            val settings = ime.yap.repository.settings.collectAsState().value
+            if (!settings.privacyLockEnabled) {
+                // Something somebody wrote, copied: the pad can answer that as well.
+                val clips = ime.yap.repository.clipboardHistory.collectAsState().value
+                val latest = clips.maxByOrNull { it.createdAtMillis }?.text
+                val on = settings.tricks.replyPad
+                if (on && latest != null && ' ' in latest.trim() && latest.length < 1_000) TitleAction("Reply") {
+                    ime.closeDrawer()
+                    ime.tricks.answer(latest, null, inChat = false)
+                }
+                val hasUnpinned = clips.any { !it.pinned }
+                if (hasUnpinned) TitleAction("Clear") {
+                    ime.yap.haptics.keyTick()
+                    ime.yap.repository.clearUnpinnedClipboard()
+                }
             }
         }
     }

@@ -27,7 +27,7 @@ class CapturePassTest {
         lock(true)
         assertFalse(pass.isOpen)
         assertNull(pass.keep { repo.addTurn("after") })
-        assertEquals(listOf("before"), heard())
+        assertTrue(heard().isEmpty())
         repo.flushTurns()
         val written = File(folder.root, "turns.json").readText()
         assertTrue("before" in written)

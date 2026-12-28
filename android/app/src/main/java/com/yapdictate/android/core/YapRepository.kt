@@ -15,6 +15,8 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.UUID
+import kotlinx.serialization.Serializable
 
 /**
  * Shared local JSON repository accessed directly by the main Compose app, YapKeyboard IME,
@@ -24,9 +26,11 @@ import java.util.concurrent.Executors
  * another. Every change is read, made and written to disk under one [lock], so none is lost to
  * another made at the same moment, and what's on disk is what was changed last.
  */
-class YapRepository internal constructor(private val dir: File, private val now: () -> Long = System::currentTimeMillis) {
+class YapRepository internal constructor(private val dir: File, private val vault: Vault?, private val now: () -> Long = System::currentTimeMillis) {
 
-    constructor(context: Context) : this(File(context.applicationContext.filesDir, "yap_store"))
+    internal constructor(dir: File, now: () -> Long = System::currentTimeMillis) : this(dir, null, now)
+
+    constructor(context: Context) : this(File(context.applicationContext.filesDir, "yap_store"), Vault())
 
     init { dir.mkdirs() }
 
@@ -56,48 +60,39 @@ class YapRepository internal constructor(private val dir: File, private val now:
     private val syncFile = File(dir, "sync.json")
     private val clipboardFile = File(dir, "clipboard.json")
 
-    private val _history = MutableStateFlow(readJson<List<YapDictationItem>>(historyFile) ?: emptyList())
+    private val _lockedItself = MutableStateFlow(false)
+    /** The settings couldn't be read, so there's no telling whether Privacy Lock was on. It is, until you turn it off. */
+    val lockedItself: StateFlow<Boolean> = _lockedItself.asStateFlow()
+
+    /* Settings are resolved before any sensitive file is opened. */
+    private val _settings = MutableStateFlow(openSettings())
+    val settings: StateFlow<YapSettings> = _settings.asStateFlow()
+
+    fun isPrivacyLocked(): Boolean = lockMark.exists() || _settings.value.privacyLockEnabled
+
+    private val _history = MutableStateFlow<List<YapDictationItem>>(emptyList())
     val history: StateFlow<List<YapDictationItem>> = _history.asStateFlow()
 
-    private val _days = MutableStateFlow(readJson<List<DayCount>>(daysFile) ?: Rhythm.of(_history.value))
+    private val _days = MutableStateFlow<List<DayCount>>(emptyList())
     /** How much you said each day, for longer than what you said is kept. */
     val days: StateFlow<List<DayCount>> = _days.asStateFlow()
 
-    private val _clipboardHistory = MutableStateFlow(readJson<List<YapClipboardItem>>(clipboardFile) ?: emptyList())
+    private val _clipboardHistory = MutableStateFlow<List<YapClipboardItem>>(emptyList())
     val clipboardHistory: StateFlow<List<YapClipboardItem>> = _clipboardHistory.asStateFlow()
 
-    private val _turns = MutableStateFlow((readJson<List<YapTranscriptTurn>>(turnsFile) ?: emptyList()).map { it.withOrigin() })
+    private val _turns = MutableStateFlow<List<YapTranscriptTurn>>(emptyList())
     /** Everything that was heard, by this phone and by a Mac. */
     val turns: StateFlow<List<YapTranscriptTurn>> = _turns.asStateFlow()
     /** The people you've linked to their voices. */
     val who = MutableStateFlow(WhoSaid())
     /** The same, by the names you know people by, and which of it is there twice. Only worked out while somebody looks. Until it is, it's what this phone heard. */
     val heard: StateFlow<Overheard> = combine(_turns.map { OneRoom.of(it) }, who) { heard, who -> who.named(heard) }
-        .stateIn(CoroutineScope(SupervisorJob() + Dispatchers.Default), SharingStarted.WhileSubscribed(5_000), Overheard(_turns.value.filterNot { it.mac }))
+        .stateIn(CoroutineScope(SupervisorJob() + Dispatchers.Default), SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), Overheard(emptyList()))
 
-    private val _bookmarks = MutableStateFlow(readJson<List<YapMomentBookmark>>(bookmarksFile) ?: emptyList())
+    private val _bookmarks = MutableStateFlow<List<YapMomentBookmark>>(emptyList())
     val bookmarks: StateFlow<List<YapMomentBookmark>> = _bookmarks.asStateFlow()
 
-    private val _forgotten = MutableStateFlow(readJson<List<ForgottenSpan>>(forgottenFile) ?: emptyList())
-
-    // Too long to have the keyboard wait for. Whatever is written comes after it, on the same thread.
-    init {
-        turnsWriter.execute {
-            val mac = readJson<List<YapTranscriptTurn>>(macTurnsFile) ?: return@execute
-            synchronized(lock) {
-                macWritten = mac
-                val here = _turns.value.map { it.id }.toHashSet()
-                _turns.value = kept(_turns.value + mac.filter { it.id !in here })
-            }
-        }
-    }
-
-    private val _lockedItself = MutableStateFlow(false)
-    /** The settings couldn't be read, so there's no telling whether Privacy Lock was on. It is, until you turn it off. */
-    val lockedItself: StateFlow<Boolean> = _lockedItself.asStateFlow()
-
-    private val _settings = MutableStateFlow(openSettings())
-    val settings: StateFlow<YapSettings> = _settings.asStateFlow()
+    private val _forgotten = MutableStateFlow<List<ForgottenSpan>>(emptyList())
 
     private fun openSettings(): YapSettings {
         // Never saved is not the same as lost: a new Yap has neither file.
@@ -113,11 +108,8 @@ class YapRepository internal constructor(private val dir: File, private val now:
         return (readJson<YapSettings>(settingsCopy) ?: YapSettings()).copy(privacyLockEnabled = true)
     }
 
-    private val _syncState = MutableStateFlow(readJson<YapSyncState>(syncFile) ?: YapSyncState())
+    private val _syncState = MutableStateFlow(YapSyncState())
     val syncState: StateFlow<YapSyncState> = _syncState.asStateFlow()
-
-    // What ran out, or shouldn't have been kept by an earlier version, goes before anyone sees it.
-    init { purgeClipboard(alsoSecrets = true) }
 
     private val _isAmbientListening = MutableStateFlow(false)
     val isAmbientListening: StateFlow<Boolean> = _isAmbientListening.asStateFlow()
@@ -140,18 +132,19 @@ class YapRepository internal constructor(private val dir: File, private val now:
     val ambientAudioLevel: StateFlow<Float> = _ambientAudioLevel.asStateFlow()
 
     /** How often Privacy Lock has been turned on: a capture from before the last time is over for good. */
-    private var timesLocked = 0L
+    @Volatile internal var timesLocked = 0L
+        private set
 
     /** Permission to capture from here on, or null while Privacy Lock is on. */
     fun openCapture(): CapturePass? = synchronized(lock) {
         val since = timesLocked
-        if (_settings.value.privacyLockEnabled) null
-        else CapturePass(lock) { !_settings.value.privacyLockEnabled && timesLocked == since }
+        if (isPrivacyLocked()) null
+        else CapturePass(lock) { !isPrivacyLocked() && timesLocked == since }
     }
 
     /** You're in a meeting right now, and Privacy Lock is off: the only time another phone is told anything. */
     val isMeetingOpen: Boolean
-        get() = _isAmbientListening.value && _activeMeetingStartedAt.value != null && !_settings.value.privacyLockEnabled
+        get() = _isAmbientListening.value && _activeMeetingStartedAt.value != null && !isPrivacyLocked()
 
     private val _ambientSince = MutableStateFlow<Long?>(null)
     /** When it began listening, or null while it isn't. */
@@ -163,7 +156,8 @@ class YapRepository internal constructor(private val dir: File, private val now:
         _activeMeetingStartedAt.value = meetingStartedAt
     }
 
-    fun updateAmbientLive(partial: String, level: Float) {
+    fun updateAmbientLive(partial: String, level: Float) = synchronized(lock) {
+        if (isPrivacyLocked()) return@synchronized
         _ambientLiveText.value = partial
         _ambientAudioLevel.value = level
     }
@@ -184,17 +178,17 @@ class YapRepository internal constructor(private val dir: File, private val now:
             rawText = rawText,
             source = source
         )
-        _history.change(historyFile) { (listOf(item) + it).take(200) }
+        if (!_history.change(historyFile) { (listOf(item) + it).take(200) }) return item
         _days.change(daysFile) { Rhythm.add(it, Rhythm.dayOf(now()), item.wordCount) }
         return item
     }
 
     fun updateDictation(id: String, transform: (YapDictationItem) -> YapDictationItem): YapDictationItem? {
         var updatedItem: YapDictationItem? = null
-        _history.change(historyFile) { items ->
+        val saved = _history.change(historyFile) { items ->
             items.map { if (it.id == id) transform(it).also { n -> updatedItem = n } else it }
         }
-        return updatedItem
+        return updatedItem.takeIf { saved }
     }
 
     fun deleteDictation(id: String) = synchronized(lock) {
@@ -226,15 +220,17 @@ class YapRepository internal constructor(private val dir: File, private val now:
      * keep: a code, a card number or a password (see [ClipSecrets]), or a copy whose time is up.
      */
     fun recordClipboard(rawText: String, copiedAt: Long = now()): YapClipboardItem? {
+        if (isPrivacyLocked()) return null
         val text = rawText.trim()
         if (text.isEmpty() || text.length > 4_000 || ClipSecrets.isSecret(text)) return null
         return synchronized(lock) {
+            if (isPrivacyLocked()) return null
             val clips = _clipboardHistory.value
             val existing = clips.firstOrNull { it.text == text }
             val item = existing?.copy(createdAtMillis = maxOf(existing.createdAtMillis, copiedAt)) ?: YapClipboardItem(text = text, createdAtMillis = copiedAt)
             val kept = (listOf(item) + clips.filterNot { it.text == text }).filterNot { isOver(it) }
             setClipboard(kept.filter { it.pinned } + kept.filterNot { it.pinned }.sortedByDescending { it.createdAtMillis }.take(24))
-            item.takeIf { it in kept }
+            item.takeIf { it in _clipboardHistory.value }
         }
     }
 
@@ -393,28 +389,28 @@ class YapRepository internal constructor(private val dir: File, private val now:
         flushTurns()
     }
 
-    private var turnsWaiting = false
-
-    /**
-     * What was heard is a long file by the end of a day, and gets another line every few seconds. It's
-     * written by a thread of its own, so nothing on screen waits for it, and once for several changes.
-     */
-    private fun changeTurns(transform: (List<YapTranscriptTurn>) -> List<YapTranscriptTurn>): Unit = synchronized(lock) {
-        _turns.value = transform(_turns.value)
-        if (!turnsWaiting) {
-            turnsWaiting = true
-            turnsWriter.execute {
-                val (mac, own) = synchronized(lock) { turnsWaiting = false; _turns.value }.partition { it.mac }
-                // The Mac's first: they may still be in the other file, from when there was only one.
-                if (mac != macWritten && writeJson(macTurnsFile, mac)) macWritten = mac
-                if (own != ownWritten && writeJson(turnsFile, own)) ownWritten = own
-            }
-        }
-    }
-
-    /** Only for [turnsWriter]: what's on the disk, as far as that's known. */
+    // A queued write must never read the empty list published by Privacy Lock.
+    private var pendingTurns: List<YapTranscriptTurn>? = null
+    private var writingTurns: List<YapTranscriptTurn>? = null
     private var macWritten: List<YapTranscriptTurn>? = null
     private var ownWritten: List<YapTranscriptTurn>? = null
+
+    private fun changeTurns(transform: (List<YapTranscriptTurn>) -> List<YapTranscriptTurn>): Unit = synchronized(lock) {
+        if (isPrivacyLocked()) return
+        val queue = pendingTurns == null
+        val updated = transform(_turns.value)
+        pendingTurns = updated
+        _turns.value = updated
+        if (queue) turnsWriter.execute {
+            val snapshot = synchronized(lock) {
+                checkNotNull(pendingTurns).also { writingTurns = it; pendingTurns = null }
+            }
+            val (mac, own) = snapshot.partition { it.mac }
+            if (mac != macWritten && writeJson(macTurnsFile, mac)) macWritten = mac
+            if (own != ownWritten && writeJson(turnsFile, own)) ownWritten = own
+            synchronized(lock) { writingTurns = null }
+        }
+    }
 
     /** In order, without the oldest of what's too much. A Mac that hears a lot doesn't push out what this phone heard. */
     private fun kept(turns: List<YapTranscriptTurn>): List<YapTranscriptTurn> {
@@ -465,48 +461,155 @@ class YapRepository internal constructor(private val dir: File, private val now:
     }
 
     fun updateSettings(transform: (YapSettings) -> YapSettings): Unit = synchronized(lock) {
-        val kept = _settings.value.run { clipboardKeep to clipboardPinsExpire }
-        val wasLocked = _settings.value.privacyLockEnabled
-        val next = transform(_settings.value)
-            // What was said while it was locked is never caught up on.
-            .let { if (wasLocked && !it.privacyLockEnabled) it.copy(peopleSinceMillis = now()) else it }
-        // Marked before it's saved, and unmarked only once it is: whatever goes wrong in between, it's locked.
-        if (next.privacyLockEnabled) runCatching { lockMark.createNewFile() }
-        // Counted before anyone watching the settings hears of it.
-        if (next.privacyLockEnabled && !wasLocked) timesLocked++
-        val written = _settings.change(settingsFile) { next }
-        if (!next.privacyLockEnabled && written) {
-            lockMark.delete()
+        val before = _settings.value
+        val wasLocked = before.privacyLockEnabled
+        // A newly discovered marker cannot be lifted by an unrelated settings change.
+        val next = transform(before).let {
+            when {
+                !wasLocked && lockMark.exists() -> it.copy(privacyLockEnabled = true)
+                wasLocked && !it.privacyLockEnabled -> it.copy(peopleSinceMillis = now())
+                else -> it
+            }
+        }
+        if (next.privacyLockEnabled) {
+            runCatching { lockMark.createNewFile() }
+            if (!wasLocked) {
+                timesLocked++
+                clearSensitiveFlows()
+            }
+            // Even a full disk must not leave the app open.
+            val saved = if (writeJson(settingsFile, next)) next else before.copy(privacyLockEnabled = true)
+            if (!saved.macWhileLocked) _syncState.value = YapSyncState()
+            else if (!wasLocked || !before.macWhileLocked) _syncState.value = readSync()
+            _settings.value = saved
+            return
+        }
+        if (!writeJson(settingsFile, next)) return
+        if (wasLocked) {
+            runCatching { lockMark.delete() }
+            if (lockMark.exists()) return
             _lockedItself.value = false
         }
-        if (next.run { clipboardKeep to clipboardPinsExpire } != kept) purgeClipboard()
+        _settings.value = next
+        if (wasLocked) reloadSensitiveFlows()
+        else if (next.clipboardKeep != before.clipboardKeep || next.clipboardPinsExpire != before.clipboardPinsExpire) purgeClipboard()
+    }
+
+    private fun clearSensitiveFlows() {
+        _history.value = emptyList()
+        _clipboardHistory.value = emptyList()
+        _turns.value = emptyList()
+        _bookmarks.value = emptyList()
+        _forgotten.value = emptyList()
+        _days.value = emptyList()
+        _ambientLiveText.value = ""
+        _ambientAudioLevel.value = 0f
+    }
+
+    private fun reloadSensitiveFlows() {
+        if (isPrivacyLocked()) return
+        _history.value = readJson(historyFile) ?: emptyList()
+        _days.value = readJson(daysFile) ?: Rhythm.of(_history.value)
+        val clips = readJson<List<YapClipboardItem>>(clipboardFile).orEmpty()
+        val keptClips = clips.filterNot { isOver(it) || !it.pinned && ClipSecrets.isSecret(it.text) }
+        if (clips.size != keptClips.size) writeJson(clipboardFile, keptClips)
+        _clipboardHistory.value = keptClips
+        _bookmarks.value = readJson(bookmarksFile) ?: emptyList()
+        _forgotten.value = readJson(forgottenFile) ?: emptyList()
+        _syncState.value = readSync()
+        val queued = pendingTurns ?: writingTurns
+        if (queued != null) {
+            _turns.value = queued
+            return
+        }
+        _turns.value = readJson<List<YapTranscriptTurn>>(turnsFile).orEmpty().map { it.withOrigin() }
+        // The large Mac file opens off the keyboard thread, ahead of any new writes.
+        val generation = timesLocked
+        turnsWriter.execute {
+            val mac = readJson<List<YapTranscriptTurn>>(macTurnsFile) ?: return@execute
+            synchronized(lock) {
+                fun merged(lines: List<YapTranscriptTurn>): List<YapTranscriptTurn> {
+                    val here = lines.mapTo(HashSet()) { it.id }
+                    return kept(lines + mac.filter { it.id !in here })
+                }
+                macWritten = mac
+                pendingTurns = pendingTurns?.let(::merged)
+                if (!isPrivacyLocked() && (generation == timesLocked || pendingTurns != null)) {
+                    _turns.value = pendingTurns ?: merged(_turns.value)
+                }
+            }
+        }
+    }
+
+    @Serializable
+    private data class SyncIndex(val macName: String?, val host: String?, val port: Int, val revision: String)
+
+    private var revision: String? = null
+    private var syncUnreadable = false
+
+    init {
+        if (!isPrivacyLocked()) reloadSensitiveFlows()
+        else if (_settings.value.macWhileLocked) _syncState.value = readSync()
+    }
+
+    private fun sealedSync(id: String) = File(dir, "sync-${UUID.fromString(id)}.sealed")
+
+    private fun readSync(): YapSyncState {
+        syncUnreadable = false
+        if (!syncFile.exists()) return YapSyncState()
+        val index = readJson<SyncIndex>(syncFile)
+        revision = index?.revision
+        val state = if (index != null) runCatching {
+            val bytes = checkNotNull(vault?.read(sealedSync(index.revision)))
+            json.decodeFromString<YapSyncState>(bytes.decodeToString())
+        }.getOrNull() else readJson<YapSyncState>(syncFile)
+        if (state == null) {
+            syncUnreadable = true
+            return YapSyncState()
+        }
+        if (index == null && vault != null && !isPrivacyLocked()) writeSync(state)
+        return state
+    }
+
+    // Only the file-based host test constructor may omit a vault. A Keystore failure
+    // on Android must never cause new secrets to be written in the clear.
+    private fun writeSync(state: YapSyncState): Boolean {
+        if (syncUnreadable) return false
+        val storage = vault ?: return writeJson(syncFile, state)
+        val id = UUID.randomUUID().toString()
+        val file = sealedSync(id)
+        // Commit the pointer last, so a failed update leaves the previous pairing intact.
+        val saved = runCatching {
+            storage.write(file, json.encodeToString(state).encodeToByteArray())
+            writeJson(syncFile, SyncIndex(state.macName, state.host, state.port, id))
+        }.getOrDefault(false)
+        if (saved) {
+            revision?.let { sealedSync(it).delete() }
+            revision = id
+        } else file.delete()
+        return saved
     }
 
     fun updateSyncState(transform: (YapSyncState) -> YapSyncState) {
-        _syncState.change(syncFile, transform)
+        savePairing(transform)
     }
 
-    /** The pairing with [token] is encrypted from now on. False if that couldn't be written down. */
     fun keepSealed(token: String, keyName: String): Boolean = synchronized(lock) {
-        updateSyncState { if (it.token == token) it.copy(sealedKey = keyName) else it }
-        val saved = readJson<YapSyncState>(syncFile) ?: return false
-        saved.token != token || saved.sealedKey == keyName
+        if (_syncState.value.token != token) return false
+        savePairing { it.copy(sealedKey = keyName) }
     }
 
-    /**
-     * Changes the pairing, and makes sure that it's written down. False if it couldn't be: it's then as
-     * it was before, since a pairing that forgets it's encrypted mustn't be used.
-     */
     fun savePairing(transform: (YapSyncState) -> YapSyncState): Boolean = synchronized(lock) {
-        val before = _syncState.value
-        updateSyncState(transform)
-        if (readJson<YapSyncState>(syncFile) == _syncState.value) return true
-        updateSyncState { before }
-        false
+        if (isPrivacyLocked()) return false
+        val next = transform(_syncState.value)
+        if (!writeSync(next)) return false
+        _syncState.value = next
+        true
     }
 
     /** All of it in one go: nothing you change meanwhile falls between the parts. */
     fun mergeSyncResponse(response: YapSyncResponse): Unit = synchronized(lock) {
+        if (isPrivacyLocked()) return
         val deletedIds = _syncState.value.deletedDictationIds.toSet()
 
         // 1. Union dictations by ID
@@ -531,7 +634,7 @@ class YapRepository internal constructor(private val dir: File, private val now:
         val here = _turns.value.associateBy { it.id }.toMutableMap()
         val forgotten = _forgotten.value
         val better = HashMap<String, YapTranscriptTurn>()
-        val new = if (_settings.value.privacyLockEnabled) emptyList() else response.ambientTurns.mapNotNull { remote ->
+        val new = response.ambientTurns.mapNotNull { remote ->
             val at = (remote.timestamp * 1000.0).toLong()
             if (remote.text.isBlank() || forgotten.any { at in it.from..it.to }) return@mapNotNull null
             val speaker = YapTranscriptTurn.macVoice(remote.speaker)
@@ -616,9 +719,11 @@ class YapRepository internal constructor(private val dir: File, private val now:
     /** The one way anything here changes: from what it is now, under the lock, and onto the disk. */
     private inline fun <reified T> MutableStateFlow<T>.change(file: File, transform: (T) -> T): Boolean =
         synchronized(lock) {
+            if (isPrivacyLocked()) return@synchronized false
             val updated = transform(value)
+            if (!writeJson(file, updated)) return@synchronized false
             value = updated
-            writeJson(file, updated)
+            true
         }
 
     private inline fun <reified T> readJson(file: File): T? {

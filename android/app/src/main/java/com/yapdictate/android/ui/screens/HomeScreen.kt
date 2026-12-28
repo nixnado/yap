@@ -155,9 +155,11 @@ internal fun HomeScreen(activity: MainActivity, setup: SetupStatus, state: Dicta
             if (!setup.complete) SetupCard(activity, setup)
             if (!locked) People(activity) else Offer(Icons.Rounded.Lock, "Privacy Lock is on", "Your people, your notes and what was heard are hidden.") { app.haptics.lightClick(); activity.showSettings("privacy") }
             if (last != null) latest(last) else FirstWords()
-            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(Gap)) {
-                Week(activity, Modifier.weight(1f).fillMaxHeight(), onOpenHistory)
-                if (!locked) LastNote(activity, Modifier.weight(1f).fillMaxHeight())
+            if (!locked) {
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(Gap)) {
+                    Week(activity, Modifier.weight(1f).fillMaxHeight(), onOpenHistory)
+                    LastNote(activity, Modifier.weight(1f).fillMaxHeight())
+                }
             }
             if (!locked) Overheard(activity)
             if (!settings.tricks.seen && setup.complete) PlaygroundDoor(settings.tricks.done.size, { app.haptics.lightClick(); activity.playing = true })
@@ -169,6 +171,7 @@ internal fun HomeScreen(activity: MainActivity, setup: SetupStatus, state: Dicta
         }
         TalkBar(
             state, engine.level,
+            locked = locked,
             onTalk = {
                 if (!setup.micGranted) activity.requestMic() else {
                     app.haptics.startListening()
@@ -193,7 +196,7 @@ internal fun HomeScreen(activity: MainActivity, setup: SetupStatus, state: Dicta
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun TalkBar(state: DictationState, level: StateFlow<Float>, onTalk: () -> Unit, onCamera: () -> Unit, onTick: () -> Unit, onDone: () -> Unit, onCancel: () -> Unit, modifier: Modifier) {
+private fun TalkBar(state: DictationState, level: StateFlow<Float>, locked: Boolean, onTalk: () -> Unit, onCamera: () -> Unit, onTick: () -> Unit, onDone: () -> Unit, onCancel: () -> Unit, modifier: Modifier) {
     val finish = LocalFinish.current
     val ink = finish.onRibbon
     val touch = remember { MutableInteractionSource() }
@@ -201,12 +204,12 @@ private fun TalkBar(state: DictationState, level: StateFlow<Float>, onTalk: () -
     val press by animateFloatAsState(if (pressed) 0.985f else 1f, tween(110), label = "press")
     val ready = state is DictationState.Idle || state is DictationState.Error || state is DictationState.Done
     var camera by rememberSaveable { mutableStateOf(false) }
-    val mayTurn by rememberUpdatedState(ready)
+    val mayTurn by rememberUpdatedState(ready && !locked)
     val tick by rememberUpdatedState(onTick)
     val shift = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
-    // Talking, by whatever way it began, it's no camera any more.
-    LaunchedEffect(ready) { if (!ready) camera = false }
+    // Talking, by whatever way it began, or Privacy Lock, means it's no camera any more.
+    LaunchedEffect(ready, locked) { if (!ready || locked) camera = false }
     val turning = Modifier.pointerInput(Unit) {
         var gone = 0f
         var turned = false
@@ -223,7 +226,7 @@ private fun TalkBar(state: DictationState, level: StateFlow<Float>, onTalk: () -
     }
     Box(
         modifier.widthIn(max = 520.dp).fillMaxWidth().height(BarTall).graphicsLayer { scaleX = press; scaleY = press }.lift(6.dp, CircleShape).clip(CircleShape).ribbon(CircleShape, MaterialTheme.colorScheme.primary, forWords = true).then(turning)
-            .clickable(touch, null, enabled = ready || state is DictationState.Listening, role = Role.Button, onClickLabel = if (!ready) "Stop dictation" else if (camera) "Open the camera" else "Start dictation") { if (!ready) onDone() else if (camera) { camera = false; onCamera() } else onTalk() },
+            .clickable(touch, null, enabled = ready || state is DictationState.Listening, role = Role.Button, onClickLabel = if (!ready) "Stop dictation" else if (!locked && camera) "Open the camera" else "Start dictation") { if (!ready) onDone() else if (!locked && camera) { camera = false; onCamera() } else onTalk() },
         contentAlignment = Alignment.Center
     ) {
         AnimatedContent(
@@ -238,7 +241,7 @@ private fun TalkBar(state: DictationState, level: StateFlow<Float>, onTalk: () -
                 Box(Modifier.padding(start = 12.dp).size(46.dp).clip(CircleShape).background(ink).clickable(role = Role.Button, onClick = onDone), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Check, "Done", Modifier.size(24.dp), tint = finish.ribbon.last()) }
             }
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                AnimatedContent(camera && now != 2, Modifier.graphicsLayer { translationX = shift.value }, transitionSpec = {
+                AnimatedContent(!locked && camera && now != 2, Modifier.graphicsLayer { translationX = shift.value }, transitionSpec = {
                     // The way your finger went.
                     val way = if (targetState) 1 else -1
                     (slideInHorizontally(springy(0.8f, 500f)) { -way * it / 3 } + fadeIn(tween(140))) togetherWith (slideOutHorizontally(springy(0.8f, 500f)) { way * it / 3 } + fadeOut(tween(90)))
@@ -249,7 +252,7 @@ private fun TalkBar(state: DictationState, level: StateFlow<Float>, onTalk: () -
                     Text(when (now) { 2 -> "Cleaning it up"; 3 -> "Copied"; 4 -> "Try again"; else -> "Tap to talk" }, style = MaterialTheme.typography.titleMediumEmphasized, color = ink, maxLines = 1)
                 } }
                 // Always there, so it can be found without knowing about the swipe.
-                if (now != 2 && !camera) Box(Modifier.align(Alignment.CenterEnd).padding(end = 9.dp).size(46.dp).clip(CircleShape).background(ink.copy(alpha = 0.16f)).clickable(role = Role.Button, onClick = onCamera), contentAlignment = Alignment.Center) {
+                if (!locked && now != 2 && !camera) Box(Modifier.align(Alignment.CenterEnd).padding(end = 9.dp).size(46.dp).clip(CircleShape).background(ink.copy(alpha = 0.16f)).clickable(role = Role.Button, onClick = onCamera), contentAlignment = Alignment.Center) {
                     Icon(Icons.Rounded.PhotoCamera, "Open the camera", Modifier.size(22.dp), tint = ink)
                 }
             }

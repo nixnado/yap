@@ -105,6 +105,8 @@ import com.yapdictate.android.ui.components.LocalPageRoom
 import com.yapdictate.android.ui.components.PageDock
 import com.yapdictate.android.ui.components.rememberPageDockState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -182,6 +184,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         engine = YapSpeechEngine(this, policy = { SpeechPolicy.of(yap.repository.settings.value) }, tag = "app", mac = yap.macCompute, sounds = yap.sounds)
         lifecycleScope.launch { engine.state.collect { ear.hears(it) } }
+        lifecycleScope.launch {
+            yap.repository.settings.map { it.privacyLockEnabled }.distinctUntilChanged().collect { if (it) ear.cancel() }
+        }
         // Turned round, it's the same intent as before: already dealt with.
         if (savedInstanceState == null) handleIntent(intent)
         lifecycleScope.launch {
@@ -248,7 +253,7 @@ class MainActivity : ComponentActivity() {
     /** Raise to talk while Yap is open: dictate on the Yap tab, finish when lowered. */
     private val gestures = object : YapGestures.Target {
         override fun onRaised(): Boolean {
-            if (!setup.micGranted || engine.isActive) return false
+            if (!setup.micGranted || engine.isActive || yap.repository.isPrivacyLocked()) return false
             // On somebody's page it's them you're lifting it for.
             val who = yap.talkingWith?.takeIf { tab == YapTab.People }?.let(yap.people::find)
             if (who != null && yap.earVoice.isPossible) return ear.raised(who)
@@ -270,7 +275,11 @@ class MainActivity : ComponentActivity() {
     internal val earHost by lazy {
         object : EarHost(yap) {
             override fun hasDraft(who: YapPerson) = isWriting || !yap.unsent[who.id].isNullOrBlank()
-            override fun leave(who: YapPerson, text: String) { yap.unsent[who.id] = listOfNotNull(yap.unsent[who.id]?.trimEnd()?.takeIf { it.isNotEmpty() }, text).joinToString(" ") }
+            override fun send(who: YapPerson, text: String) = !yap.repository.isPrivacyLocked() && super.send(who, text)
+            override fun leave(who: YapPerson, text: String) {
+                if (yap.repository.isPrivacyLocked()) return
+                yap.unsent[who.id] = listOfNotNull(yap.unsent[who.id]?.trimEnd()?.takeIf { it.isNotEmpty() }, text).joinToString(" ")
+            }
             override fun say(what: String) = yap.emit(what)
         }
     }
@@ -278,7 +287,7 @@ class MainActivity : ComponentActivity() {
     val ear by lazy {
         EarTalk(yap.scope, object : EarTalk.Mic {
             override val isActive get() = engine.isActive
-            override fun start() { yap.haptics.startListening(); engine.reset(); engine.start(SoundCue.LATCH) }
+            override fun start() { if (yap.repository.isPrivacyLocked()) return; yap.haptics.startListening(); engine.reset(); engine.start(SoundCue.LATCH) }
             override fun stop() = engine.stop()
             override fun cancel() = engine.cancel()
             override fun reset() = engine.reset()
@@ -286,12 +295,14 @@ class MainActivity : ComponentActivity() {
     }
 
     fun openCamera(person: String? = null) {
+        if (yap.repository.isPrivacyLocked()) return
         yap.haptics.play(YapHaptic.THOCK)
         startActivity(CameraActivity.intent(this, person))
     }
 
     /** To scan [person]'s alo ID, or anybody's. */
     fun scanId(person: String? = null) {
+        if (yap.repository.isPrivacyLocked()) return
         yap.haptics.play(YapHaptic.THOCK)
         startActivity(CameraActivity.forId(this, person))
     }
@@ -359,7 +370,7 @@ class MainActivity : ComponentActivity() {
     private fun takeBrought() {
         val got = yap.brought?.takeIf { it.app == null } ?: return
         yap.brought = null
-        if (got.isStale) return
+        if (yap.repository.isPrivacyLocked() || got.isStale) return
         val who = got.person?.let(yap.people::find) ?: return
         got.words?.let { earHost.leave(who, it) }
     }
@@ -471,9 +482,10 @@ class MainActivity : ComponentActivity() {
         }
         if (page == NEW_NOTE) {
             tab = YapTab.Notes
-            if (!yap.repository.settings.value.privacyLockEnabled) openNote = freshNote(yap.notes, titled = true)
+            if (!yap.repository.isPrivacyLocked()) openNote = freshNote(yap.notes, titled = true)
         }
-        if (page == CAMERA) openCamera()
+        // External browsable links can navigate, but never start camera capture.
+        if (intent?.action != Intent.ACTION_VIEW && intent?.getStringExtra(TabKey.name) == CAMERA) openCamera()
         if (page == CARD) showCard()
         if (page == PLAYGROUND) playFirst = intent?.data?.lastPathSegment?.let { name -> Trick.entries.firstOrNull { it.name.equals(name.replace('-', '_'), ignoreCase = true) } }
         intent?.getStringExtra(EXTRA_NOTE)?.let {

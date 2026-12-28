@@ -16,6 +16,8 @@ import com.yapdictate.android.gestures.EarTalk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -36,6 +38,9 @@ class EarVoice(private val context: Context) : EarTalk.Voice {
     private var player: MediaPlayer? = null
     private val ready = HashMap<String, File>()
     private var count = 0
+
+    private val sweep = CoroutineScope(Dispatchers.IO).launch { dir.listFiles()?.forEach { it.delete() } }
+    private var generation = 0L
 
     /** Whether there's an earpiece to read them through at all. */
     val isPossible: Boolean by lazy { audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE } }
@@ -63,26 +68,34 @@ class EarVoice(private val context: Context) : EarTalk.Voice {
 
     /** Nothing anybody wrote stays behind as sound. */
     fun forget() {
+        generation++
         hush()
         ready.clear()
         dir.listFiles()?.forEach { it.delete() }
     }
 
     private suspend fun recorded(line: String): File? {
+        val since = generation
+        sweep.join()
+        if (since != generation) return null
         ready[line]?.takeIf { it.exists() }?.let { return it }
         val words = Spoken.of(line) ?: return null
         val tts = withTimeoutOrNull(START_MS) { start().await() } ?: return null
         val voice = withContext(Dispatchers.IO) { voiceFor(tts, if (Spoken.isHindi(words)) Locale.forLanguageTag("hi-IN") else Locale.getDefault()) } ?: return null
+        if (since != generation) return null
         val id = "ear-${count++}"
         val file = File(dir.apply { mkdirs() }, "$id.wav")
         val done = CompletableDeferred<Boolean>()
         waiting[id] = done
         tts.voice = voice
-        val asked = withContext(Dispatchers.IO) { tts.synthesizeToFile(words, Bundle(), file, id) } == TextToSpeech.SUCCESS
-        val ok = asked && withTimeoutOrNull(MAKE_MS) { done.await() } == true
-        waiting.remove(id)
-        if (!ok) { file.delete(); return null }
-        return file.also { ready[line] = it }
+        try {
+            val asked = withContext(Dispatchers.IO) { tts.synthesizeToFile(words, Bundle(), file, id) } == TextToSpeech.SUCCESS
+            if (!asked || withTimeoutOrNull(MAKE_MS) { done.await() } != true || since != generation) return null
+            return file.also { ready[line] = it }
+        } finally {
+            waiting.remove(id)
+            if (ready[line] != file) file.delete()
+        }
     }
 
     /** One that's on the phone: what somebody wrote to you isn't sent away to be spoken. */

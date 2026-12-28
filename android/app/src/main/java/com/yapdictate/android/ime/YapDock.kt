@@ -403,21 +403,28 @@ internal fun MicButton(ime: YapInputMethodService, centred: Boolean, touch: Dock
         MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "micInk",
     )
+    val locked = ime.yap.repository.settings.collectAsState().value.privacyLockEnabled
+    val lockedNow by rememberUpdatedState(locked)
     /** 0 is the microphone, 1 the camera, and in between it's on its way. */
-    val turn = remember { Animatable(if (ime.micIsCamera) 1f else 0f) }
-    LaunchedEffect(ime.micIsCamera) { turn.animateTo(if (ime.micIsCamera) 1f else 0f, springy(dampingRatio = 0.7f, stiffness = 620f)) }
+    val turn = remember { Animatable(if (!locked && ime.micIsCamera) 1f else 0f) }
+    LaunchedEffect(locked) { if (locked && ime.micIsCamera) ime.micIsCamera = false }
+    LaunchedEffect(ime.micIsCamera, locked) { turn.animateTo(if (!locked && ime.micIsCamera) 1f else 0f, springy(dampingRatio = 0.7f, stiffness = 620f)) }
     var origin by remember { mutableStateOf(Offset.Zero) }
     Box(
         modifier
             .size(48.dp)
             .onGloballyPositioned { origin = it.positionInRoot() }
-            .semantics { customActions = listOf(CustomAccessibilityAction(if (ime.micIsCamera) "Make it the microphone" else "Make it the camera") { ime.micIsCamera = !ime.micIsCamera; true }) }
+            .semantics {
+                if (!locked) {
+                    customActions = listOf(CustomAccessibilityAction(if (ime.micIsCamera) "Make it the microphone" else "Make it the camera") { ime.micIsCamera = !ime.micIsCamera; true })
+                }
+            }
             .pointerInput(ime) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     down.consume()
                     pressed = true
-                    val was = ime.micIsCamera
+                    val was = !lockedNow && ime.micIsCamera
                     var holding = false
                     val hold = scope.launch {
                         delay(320)
@@ -434,7 +441,7 @@ internal fun MicButton(ime: YapInputMethodService, centred: Boolean, touch: Dock
                         if (change.isConsumed) break
                         if (!change.pressed) { lifted = true; break }
                         val moved = change.position - down.position
-                        if (holding) continue
+                        if (holding || lockedNow) continue
                         if (!swiping) {
                             if (abs(moved.y) > viewConfiguration.touchSlop && abs(moved.y) > abs(moved.x)) break
                             if (abs(moved.x) < viewConfiguration.touchSlop) continue
@@ -452,12 +459,12 @@ internal fun MicButton(ime: YapInputMethodService, centred: Boolean, touch: Dock
                     }
                     pressed = false
                     hold.cancel()
-                    if (swiping) {
+                    if (swiping && !lockedNow) {
                         onLabel(null)
                         ime.micIsCamera = willBe
                         // Back where it started, there's no change to bring it there.
                         if (willBe == was) scope.launch { turn.animateTo(if (was) 1f else 0f, springy(dampingRatio = 0.7f, stiffness = 620f)) }
-                    } else if (holding) ime.stopVoice() else if (lifted) if (was) ime.openCamera() else ime.startVoice()
+                    } else if (holding) ime.stopVoice() else if (lifted) if (was && !lockedNow) ime.openCamera() else ime.startVoice()
                 }
             },
         contentAlignment = Alignment.Center

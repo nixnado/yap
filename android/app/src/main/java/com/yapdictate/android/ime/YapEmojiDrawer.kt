@@ -138,7 +138,9 @@ internal fun EmojiDrawer(ime: YapInputMethodService, onTones: (TonePopupState?) 
     if (signs) return SignsDrawer(ime, onEmoji = { signs = false })
     var tone by remember { mutableIntStateOf(EmojiHistory.tone) }
     var pinned by remember { mutableStateOf(EmojiHistory.pinned) }
+    val locked = ime.yap.repository.settings.collectAsState().value.privacyLockEnabled
     val stickers by ime.yap.stickers.all.collectAsState()
+    val shownStickers = if (locked) emptyList() else stickers
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
@@ -160,7 +162,7 @@ internal fun EmojiDrawer(ime: YapInputMethodService, onTones: (TonePopupState?) 
             val starts = remember(lines) {
                 lines.withIndex().filter { it.value.emoji == null }.associate { it.value.group to it.index }
             }
-            val shelves = if (stickers.isEmpty()) 0 else 1
+            val shelves = if (shownStickers.isEmpty()) 0 else 1
             val current by remember(lines, shelves) { derivedStateOf { lines[(list.firstVisibleItemIndex - shelves).coerceIn(lines.indices)].group } }
 
             LaunchedEffect(lines) {
@@ -173,7 +175,7 @@ internal fun EmojiDrawer(ime: YapInputMethodService, onTones: (TonePopupState?) 
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 4.dp),
                 ) {
-                    if (stickers.isNotEmpty()) item(key = "stickers") { StickerShelf(ime, stickers) }
+                    if (shownStickers.isNotEmpty()) item(key = "stickers") { StickerShelf(ime, shownStickers) }
                     items(lines.size, contentType = { lines[it].emoji == null }) { i ->
                         val line = lines[i]
                         if (line.emoji == null) GroupTitle(line.group, pinned.isNotEmpty())
