@@ -210,6 +210,16 @@ public enum YapChangelog {
     public static let entries: [YapChangelogEntry] = [
         YapChangelogEntry(
             version: "0.1.88",
+            build: 44,
+            date: "2026-12-28",
+            headline: "Full Pebble Companion mini-app inside alo and iPhone + Mac Ambient Mode on your Pebble Timeline.",
+            highlights: [
+                YapChangelogHighlight("Full Pebble Companion App", "Opening Pebble Watch now launches its own companion experience with a floating glass bar (Watch, Faces, Timeline, Buttons, Settings) exposing Display & Backlight, Quiet Time schedules, Vibration & Sound, Notifications & Media, all 8 Quick Launch buttons, Clock & Units, and watchface launch & reorder over PebbleOS BlobDB.", category: .app),
+                YapChangelogHighlight("Phone & Mac Ambient on Pebble Timeline", "Browse iPhone and Mac Ambient Mode moments, meetings, voice notes, marks, and daily recaps directly inside your Pebble's native Timeline app — with per-source toggles, Titles & Times Only mode, live watch-card previews, Ghost Mode respect, and fail-closed Privacy Lock wipe.", category: .capture)
+            ]
+        ),
+        YapChangelogEntry(
+            version: "0.1.88",
             build: 43,
             date: "2026-12-28",
             headline: "Pixel-exact Focus Peaking, Zebras, Film preview, and Long Exposure alignment in alo Camera.",

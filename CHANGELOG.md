@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.109 · Dec 28, 2026
+
+- **Full Pebble Companion App inside `alo` (iOS + macOS):** Turned the Pebble Watch section into a self-contained companion app on iPhone (with a floating glass tab bar for `Watch`, `Faces`, `Timeline`, `Buttons`, and `Settings`) and segmented tabs on Mac. Exposes official PebbleOS `BlobDB` watch customization — Display & Backlight (including Time 2 / Round 2 text size scaling), Quiet Time & weekday/weekend schedules, Vibration & Sound patterns, Notifications & Media controls, all 8 Quick Launch button slots, Clock & Units, Watchface/Watchapp launch & reorder (`0xABCD`), and Ping / Clock Sync.
+- **iPhone + Mac Ambient Mode on Pebble Timeline (iOS + macOS):** Pushes Ambient Mode moments, meetings, voice notes, marked moments, and daily activity recaps from both your iPhone and Mac directly into your watch's native Pebble Timeline app (`BlobDB` pins) with deterministic IDs, delta sync, per-source filters, discreet *Titles & Times Only* mode, watch-card preview, Test Pin, and Clear alo Pins. Strictly local over Bluetooth — respects Ghost Mode, skips encrypted Mac Ambient Vault sessions, and wipes alo Timeline pins fail-closed when Privacy Lock turns on.
+- **alo for iOS `0.1.88` (Build 44):**
+  - Full Pebble Companion mini-app with bottom floating glass tab bar (`Watch`, `Faces`, `Timeline`, `Buttons`, `Settings`), official PebbleOS settings sync over BlobDB, and native Pebble Timeline sync for iPhone & Mac Ambient Mode moments.
+
 ## 0.1.108 · Dec 28, 2026
 
 - **Pixel-Exact Focus Peaking, Zebras & Viewfinder Overlay Alignment (iOS):** Disabled idle movie video stabilization overscan on `AVCaptureMovieFileOutput` while framing stills (re-enabling low-latency video stabilization only while recording clips) and mapped full-screen rendered overlays (`Focus Peaking`, `Zebras`, `Film` preview, and `Long Exposure`) directly to `AVCaptureVideoPreviewLayer`'s exact transformed frame rectangle. Eliminates the ~23% scale mismatch on iPhone 16 Pro, keeps still-photo framing true to the viewfinder, and reduces idle viewfinder heat.
