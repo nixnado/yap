@@ -1067,6 +1067,32 @@ final class YapCameraController: NSObject, ObservableObject, AVCapturePhotoCaptu
         previewLayer.connection.map { ($0.videoRotationAngle, $0.isVideoMirrored) } ?? (0, false)
     }
 
+    /// Exact placement of the camera's sensor frame inside `previewLayer.bounds`, for full-screen overlays
+    /// (peaking, zebras, film, long exposure). Main thread.
+    func previewPlacement(matchesPreviewFrame: Bool) -> YapViewfinderRenderer.Placement {
+        let (angle, isMirrored) = previewOrientation
+        guard matchesPreviewFrame, state == .running, previewLayer.connection != nil else {
+            return .init(angle: angle, isMirrored: isMirrored)
+        }
+        let bounds = previewLayer.bounds
+        guard bounds.width >= 1, bounds.height >= 1 else {
+            return .init(angle: angle, isMirrored: isMirrored)
+        }
+        let mapped = previewLayer.layerRectConverted(
+            fromMetadataOutputRect: CGRect(x: 0, y: 0, width: 1, height: 1)
+        ).standardized
+        guard !mapped.isNull, !mapped.isInfinite, mapped.width >= 1, mapped.height >= 1 else {
+            return .init(angle: angle, isMirrored: isMirrored)
+        }
+        let normalized = CGRect(
+            x: (mapped.minX - bounds.minX) / bounds.width,
+            y: (mapped.minY - bounds.minY) / bounds.height,
+            width: mapped.width / bounds.width,
+            height: mapped.height / bounds.height
+        )
+        return .init(angle: angle, isMirrored: isMirrored, normalizedFrame: normalized)
+    }
+
     /// From the camera's terms to the preview layer's own points. Main thread.
     private func frameInViewfinder(of bounds: CGRect) -> CGRect {
         #if DEBUG && targetEnvironment(simulator)
@@ -1142,7 +1168,8 @@ final class YapCameraController: NSObject, ObservableObject, AVCapturePhotoCaptu
                     self?.isRecording = false
                     self?.recordingStartedAt = nil
                     self?.queue.async { [weak self] in
-                        // What the clip was held to may be let go of now.
+                        // Restore uncropped photo framing and frame rate once the clip finishes.
+                        self?.clips.setVideoStabilization(enabled: false)
                         self?.adaptFrameRate()
                         self?.pages.isPaused = false
                     }
@@ -1150,6 +1177,7 @@ final class YapCameraController: NSObject, ObservableObject, AVCapturePhotoCaptu
                 }
             )
             if !started {
+                self.clips.setVideoStabilization(enabled: false)
                 self.pages.isPaused = false
                 DispatchQueue.main.async {
                     self.isRecording = false
@@ -3362,8 +3390,15 @@ struct YapCameraCaptureView: View {
         return stage
     }
 
-    private func rendered(_ stage: YapViewfinderStage) -> some View {
-        YapRenderedViewfinder(frames: camera.frames, stage: stage, position: camera.position) { [camera] in camera.previewOrientation }
+    private func rendered(_ stage: YapViewfinderStage, matchesPreviewFrame: Bool = true) -> some View {
+        YapRenderedViewfinder(
+            frames: camera.frames,
+            stage: stage,
+            position: camera.position,
+            isRunning: camera.state == .running
+        ) { [camera] in
+            camera.previewPlacement(matchesPreviewFrame: matchesPreviewFrame)
+        }
     }
 
     /// Outside the look: the lines are not part of the picture.
@@ -3398,7 +3433,10 @@ struct YapCameraCaptureView: View {
     @ViewBuilder
     private var loupe: some View {
         if assist.isLoupeUp, let interval = YapFocusAssistPolicy.interval(for: camera.pressure), canAssist {
-            rendered(YapLoupeStage(viewport: craft.viewport, assist: YapFocusAssist(showsPeaks: assist.showsPeaks), interval: interval))
+            rendered(
+                YapLoupeStage(viewport: craft.viewport, assist: YapFocusAssist(showsPeaks: assist.showsPeaks), interval: interval),
+                matchesPreviewFrame: false
+            )
                 .frame(width: YapFocusLoupe.diameter, height: YapFocusLoupe.diameter)
                 .clipShape(Circle())
                 .overlay { YapLoupeRim() }

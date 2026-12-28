@@ -33,6 +33,10 @@ final class YapViewfinderRenderer: @unchecked Sendable {
         /// Clockwise, in degrees.
         var angle: CGFloat
         var isMirrored: Bool
+        /// Where the full sensor frame `[0, 1] × [0, 1]` sits inside `previewLayer.bounds`, in
+        /// normalized top-left UIKit coordinates. `nil` falls back to centered aspect-fill (e.g.
+        /// for the magnified loupe or the Simulator).
+        var normalizedFrame: CGRect? = nil
     }
 
     private let layer: CAMetalLayer
@@ -125,17 +129,22 @@ final class YapViewfinderRenderer: @unchecked Sendable {
         return true
     }
 
-    /// Upright, and as large as it takes to fill the layer, with the middle in the middle.
+    /// Upright, and mapped into the exact rectangle `previewLayer` draws (or centered aspect-fill when none is given).
     private func placed(_ picture: CIImage, _ placement: Placement, in size: CGSize) -> CIImage {
         var image = picture.yapTurned(clockwise: placement.angle)
         if placement.isMirrored { image = image.oriented(.upMirrored) }
         let from = image.extent
         guard from.width > 0, from.height > 0 else { return image }
-        let scale = max(size.width / from.width, size.height / from.height)
+        let destination = YapViewfinderPlacement.destinationRect(
+            imageSize: from.size,
+            canvasSize: size,
+            normalizedPreviewRect: placement.normalizedFrame
+        )
+        guard destination.width > 0, destination.height > 0 else { return image }
         return image
-            .transformed(by: CGAffineTransform(translationX: -from.midX, y: -from.midY))
-            .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-            .transformed(by: CGAffineTransform(translationX: size.width / 2, y: size.height / 2))
+            .transformed(by: CGAffineTransform(translationX: -from.minX, y: -from.minY))
+            .transformed(by: CGAffineTransform(scaleX: destination.width / from.width, y: destination.height / from.height))
+            .transformed(by: CGAffineTransform(translationX: destination.minX, y: destination.minY))
     }
 }
 
@@ -145,17 +154,19 @@ struct YapRenderedViewfinder: UIViewRepresentable {
     let stage: YapViewfinderStage
     /// Another camera lies another way.
     let position: AVCaptureDevice.Position
+    /// Re-settles once the session starts delivering preview frames.
+    let isRunning: Bool
     /// How the system's picture lies. Asked on the main thread, once that has settled.
-    let orientation: () -> (angle: CGFloat, isMirrored: Bool)
+    let placement: () -> YapViewfinderRenderer.Placement
 
     func makeUIView(context: Context) -> YapRenderedViewfinderUIView {
         let view = YapRenderedViewfinderUIView(stage: stage)
-        view.orientation = orientation
+        view.placement = placement
         return view
     }
 
     func updateUIView(_ view: YapRenderedViewfinderUIView, context: Context) {
-        view.orientation = orientation
+        view.placement = placement
         if let renderer = view.renderer {
             renderer.show(stage)
             // Each time: a camera that was stopped and started has let go of everybody.
@@ -176,7 +187,7 @@ final class YapRenderedViewfinderUIView: UIView {
     /// Its own, so that a view that goes does not silence the one that took its place.
     let key = "viewfinder.\(UUID().uuidString)"
     private(set) var renderer: YapViewfinderRenderer?
-    var orientation: () -> (angle: CGFloat, isMirrored: Bool) = { (0, false) }
+    var placement: () -> YapViewfinderRenderer.Placement = { .init(angle: 0, isMirrored: false) }
     var onEnd: (() -> Void)?
 
     init(stage: YapViewfinderStage) {
@@ -209,8 +220,7 @@ final class YapRenderedViewfinderUIView: UIView {
             }
             // Here and not as a frame is drawn: a layer is changed on the main thread.
             if layer.drawableSize != size { layer.drawableSize = size }
-            let (angle, isMirrored) = orientation()
-            renderer?.place(.init(angle: angle, isMirrored: isMirrored))
+            renderer?.place(placement())
         }
     }
 

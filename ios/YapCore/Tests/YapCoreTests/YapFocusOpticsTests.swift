@@ -361,6 +361,47 @@ final class YapFocusOpticsTests: XCTestCase {
         }
     }
 
+    func testViewfinderPlacementAlignsWithPreviewLayerAndStabilizationStaysOffWhileIdle() throws {
+        // 1. Portrait 16:9 frame on iPhone 16 Pro (402×874 pt → 1206×2622 px) with exact normalized preview rect.
+        let canvas = CGSize(width: 1206, height: 2622)
+        let image = CGSize(width: 360, height: 640) // 9:16 upright
+        let previewW = 874.0 * 9.0 / 16.0 // 491.625 pt
+        let normalized = CGRect(x: (402.0 - previewW) / 2.0 / 402.0, y: 0, width: previewW / 402.0, height: 1.0)
+        let mapped = YapViewfinderPlacement.destinationRect(imageSize: image, canvasSize: canvas, normalizedPreviewRect: normalized)
+        XCTAssertEqual(mapped.midX, canvas.width / 2, accuracy: 0.5)
+        XCTAssertEqual(mapped.midY, canvas.height / 2, accuracy: 0.5)
+        XCTAssertEqual(mapped.height, canvas.height, accuracy: 0.5)
+        XCTAssertEqual(mapped.width / mapped.height, image.width / image.height, accuracy: 0.001)
+
+        // 2. Vertically offset preview rect flips cleanly from UIKit top-left origin to Core Image bottom-left origin.
+        let topInsetNorm = CGRect(x: 0.1, y: 0.05, width: 0.8, height: 0.8 * (1206.0 / 2622.0) / (360.0 / 640.0))
+        let flipped = YapViewfinderPlacement.destinationRect(imageSize: image, canvasSize: canvas, normalizedPreviewRect: topInsetNorm)
+        XCTAssertEqual(flipped.maxY, canvas.height * 0.95, accuracy: 0.5, "5% from top in UIKit must be 95% up in Core Image")
+
+        // 3. Stale/uninitialized identity rect (wrong aspect ratio) safely falls back to centered aspect-fill.
+        let stale = YapViewfinderPlacement.destinationRect(
+            imageSize: image, canvasSize: canvas, normalizedPreviewRect: CGRect(x: 0, y: 0, width: 1, height: 1)
+        )
+        let fallback = YapViewfinderPlacement.destinationRect(imageSize: image, canvasSize: canvas, normalizedPreviewRect: nil)
+        XCTAssertEqual(stale, fallback)
+        XCTAssertEqual(fallback.midX, canvas.width / 2, accuracy: 0.5)
+        XCTAssertEqual(fallback.midY, canvas.height / 2, accuracy: 0.5)
+        XCTAssertEqual(fallback.height, canvas.height, accuracy: 0.5)
+
+        // 4. Source-audit invariants: idle stabilization stays off (preventing ~23% overscan FOV mismatch on iPhone 16 Pro),
+        //    and full-screen overlays align via previewLayer.layerRectConverted while the circular loupe stays aspect-fill.
+        let clips = try code("Yap/Services/YapClipRecorder.swift")
+        XCTAssertTrue(try block("func attach(to session: AVCaptureSession, track: YapClipAudio.Track) -> YapClipAudio.Track? {", in: clips).contains("setVideoStabilization(enabled: false)"))
+        XCTAssertTrue(try block("func start(", in: clips).contains("setVideoStabilization(enabled: true)"))
+        let camera = try code("Yap/Views/YapCameraCaptureView.swift")
+        let recording = try block("func startRecording(_ completion: @escaping (YapRecordedClip?) -> Void) {", in: camera)
+        XCTAssertEqual(recording.components(separatedBy: "setVideoStabilization(enabled: false)").count - 1, 2)
+        XCTAssertTrue(try block("func previewPlacement(matchesPreviewFrame: Bool) -> YapViewfinderRenderer.Placement {", in: camera).contains("layerRectConverted("))
+        XCTAssertTrue(try block("private var loupe: some View {", in: camera).contains("matchesPreviewFrame: false"))
+        let renderer = try code("Yap/Services/YapViewfinderRenderer.swift")
+        XCTAssertTrue(try block("private func placed(_ picture: CIImage, _ placement: Placement, in size: CGSize) -> CIImage {", in: renderer).contains("YapViewfinderPlacement.destinationRect("))
+    }
+
     // MARK: - Helpers
 
     private var ios: URL { (0..<4).reduce(URL(fileURLWithPath: #filePath)) { url, _ in url.deletingLastPathComponent() } }
