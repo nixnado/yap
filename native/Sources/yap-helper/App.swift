@@ -32,6 +32,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     /// Minimum tail after release before adaptive VAD can finish early, guaranteeing in-flight
     /// hardware audio buffers (~20–45 ms) arrive before `stopRaw()`.
     private static let minimumTail: TimeInterval = 0.05
+    /// Bluetooth HFP/SCO adds ~150–250 ms of wireless uplink buffering; allow extra drain time
+    /// before tearing down capture so trailing words aren't clipped in clamshell or active calls.
+    static let bluetoothTail: TimeInterval = 0.32
+    static let bluetoothMinimumTail: TimeInterval = 0.12
+
+    /// Post-key-up drain bounds `(minimum, maximum)` for the active microphone transport.
+    static func tailBudget(
+        isBluetooth: Bool, isLowLatency: Bool, captureLatency: TimeInterval
+    ) -> (minimum: TimeInterval, maximum: TimeInterval) {
+        if isBluetooth {
+            return (bluetoothMinimumTail, bluetoothTail)
+        }
+        let minTail = isLowLatency ? max(0.01, captureLatency + 0.005) : minimumTail
+        return (minTail, tail)
+    }
     /// Continuous silence required before adaptive VAD finishes early (between `minimumTail` and `tail`).
     private static let adaptiveSilenceThreshold: TimeInterval = 0.10
     /// Early held-silence trigger (sample-clock) for launching speculative ASR + decoupled LLM
@@ -3484,6 +3499,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
         systemPacks.stopSpeaking()
         systemPacks.dictationWillBegin(config: config)
+        // Wake a cached local MLX engine on key-down (never downloads) so its ~1.3 s boot finishes
+        // while the user is speaking instead of cold-starting after key-up and missing the 30 ms deadline.
+        if config.localPolish {
+            Task(priority: .utility) { [weak self] in
+                guard let task = await SpeechRewriter.shared.prewarm(while: { [weak self] in
+                    guard let self else { return false }
+                    return self.config.localPolish && !self.config.paused
+                }) else { return }
+                if await task.value {
+                    await SpeechRewriter.shared.warmPrefix(messages: DictationRewriter.warmPrefixMessages)
+                }
+            }
+        }
         if narrationInterruption.beginDictation(isSpeaking: speaker.isSpeaking, isPaused: speaker.isPaused) {
             speaker.setPaused(true, notify: false)
             syncTTSSpan()
@@ -4187,11 +4215,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 Task(priority: .userInitiated) { await fallbackTranscriber.prewarm() }
             }
 
-            // With low-latency capture, in-flight audio is ~captureLatency, not a 1024-frame tap.
-            let minimumTail = recorder.isLowLatencyActive
-                ? max(0.01, recorder.captureLatencySeconds + 0.005) : Self.minimumTail
-            let tailEarliest = keyUpAt.addingTimeInterval(minimumTail)
-            let tailDeadline = keyUpAt.addingTimeInterval(Self.tail)
+            // Size the post-key-up drain for the active transport: Bluetooth HFP/SCO needs a wider
+            // drain window (~120–320 ms) so wireless uplink buffers flush before teardown, whereas
+            // built-in/wired mics stay at 50–150 ms (or ~captureLatency on AUHAL).
+            let budget = Self.tailBudget(
+                isBluetooth: recorder.isBluetoothInput,
+                isLowLatency: recorder.isLowLatencyActive,
+                captureLatency: recorder.captureLatencySeconds)
+            let tailEarliest = keyUpAt.addingTimeInterval(budget.minimum)
+            let tailDeadline = keyUpAt.addingTimeInterval(budget.maximum)
             // Reuse a complete ASR pass even if polish is still running. The existing
             // finalizer joins that exact polish key (or takes its cached result) and
             // computes the same focus-safe live suffix patch as a full decode.

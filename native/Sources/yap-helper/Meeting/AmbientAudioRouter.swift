@@ -40,6 +40,10 @@ final class AmbientAudioRouter: @unchecked Sendable {
         let defaultInput: AudioInputDevice?
         let allInputs: [AudioInputDevice]
         let isClamshellClosed: Bool
+        /// Whether a process OTHER than `alo` itself currently has microphone input running.
+        /// `nil` when unavailable (e.g. macOS < 14.2 or unit tests that omit it), in which case
+        /// `resolveRoute` falls back to `defaultInput.isRunningSomewhere`.
+        var externalMicrophoneActive: Bool? = nil
     }
 
     enum RouteDecision: Equatable, Sendable {
@@ -110,7 +114,11 @@ final class AmbientAudioRouter: @unchecked Sendable {
         }
 
         // Default input IS Bluetooth (e.g. AirPods).
-        if def.isRunningSomewhere {
+        // Only join Bluetooth HFP when ANOTHER app (not alo itself) is holding a microphone;
+        // otherwise alo's own dictation or Ambient stream would latch onto AirPods and keep
+        // `isRunningSomewhere == true` indefinitely, pinning AirPods in muddy 16 kHz HFP.
+        let externalCallActive = snapshot.externalMicrophoneActive ?? def.isRunningSomewhere
+        if def.isRunningSomewhere && externalCallActive {
             // Another app (Zoom/Meet/FaceTime/Slack) already switched BT to HFP: join it cleanly.
             return .capture(deviceID: def.deviceID, reason: "Bluetooth mic active in call (\(def.name))")
         }
@@ -128,6 +136,32 @@ final class AmbientAudioRouter: @unchecked Sendable {
         }
         return .pauseToProtectBluetooth(
             reason: "Ambient paused in clamshell mode to keep \(def.name) audio crisp")
+    }
+
+    /// Preferred microphone override for short push-to-talk dictation takes.
+    ///
+    /// When the system default input is a Bluetooth headset (e.g. AirPods) and no other app is
+    /// actively in a call on it, opening Bluetooth input for a 2–5 second dictation forces macOS
+    /// to renegotiate A2DP → 16 kHz HFP/SCO — introducing 400–900 ms of leading zero samples,
+    /// narrowband audio, ~200 ms uplink lag, and playback glitches. Routing dictation to the
+    /// Built-in Mic (when the lid is open) or a wired external mic keeps AirPods in crisp 48 kHz
+    /// A2DP while giving dictation instant, full-bandwidth audio.
+    ///
+    /// Returns `nil` to use the system default input directly whenever:
+    /// - the default input is already non-Bluetooth,
+    /// - another app is actively holding a call on the Bluetooth headset (already in HFP), or
+    /// - no built-in (open lid) or wired mic is available (clamshell / desktop with only AirPods).
+    static func preferredDictationInput(snapshot: HardwareSnapshot) -> AudioInputDevice? {
+        guard let def = snapshot.defaultInput, def.isBluetooth else { return nil }
+        let externalCallActive = snapshot.externalMicrophoneActive ?? def.isRunningSomewhere
+        if def.isRunningSomewhere && externalCallActive { return nil }
+        if !snapshot.isClamshellClosed, let builtIn = snapshot.allInputs.first(where: { $0.isBuiltIn }) {
+            return builtIn
+        }
+        if let wired = snapshot.allInputs.first(where: { $0.isWiredExternal }) {
+            return wired
+        }
+        return nil
     }
 
     func currentDecision() -> RouteDecision {
@@ -148,6 +182,14 @@ final class AmbientAudioRouter: @unchecked Sendable {
 
     func stopMonitoring() {
         queue.sync { stopLocked() }
+    }
+
+    /// Triggers an immediate route re-evaluation when monitoring is active (e.g. after dictation ends).
+    func reevaluate() {
+        queue.async { [weak self] in
+            guard let self, self.listeners != nil else { return }
+            self.evaluateLocked(forceEmit: false)
+        }
     }
 
     private func stopLocked() {
@@ -214,10 +256,19 @@ final class AmbientAudioRouter: @unchecked Sendable {
         let allInputs = enumerateInputDevices()
         let defID = defaultInputDeviceID()
         let defDev = allInputs.first(where: { $0.deviceID == defID })
+        let externalMicActive: Bool? =
+            (defDev?.isBluetooth == true && defDev?.isRunningSomewhere == true)
+            ? CallAudioGuard.currentMicrophoneUsers().map { users in
+                let ownPID = getpid()
+                let ownIDs = CallAudioGuard.ownBundleIDs
+                return users.contains { CallAudioGuard.mayBeOnACall($0, ownPID: ownPID, ownBundleIDs: ownIDs) }
+            }
+            : nil
         return HardwareSnapshot(
             defaultInput: defDev,
             allInputs: allInputs,
-            isClamshellClosed: isClamshellClosed()
+            isClamshellClosed: isClamshellClosed(),
+            externalMicrophoneActive: externalMicActive
         )
     }
 

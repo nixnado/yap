@@ -641,6 +641,7 @@ final class AmbientRecordingController: @unchecked Sendable {
             suspendWorkerForDictation()
         } else {
             resumeWorker(reason: "dictation ended")
+            router.reevaluate()
         }
     }
 

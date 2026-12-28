@@ -338,6 +338,116 @@ final class LongSessionTests: XCTestCase {
         }
     }
 
+    func testAmbientAudioRouterDoesNotSelfLockOnOwnBluetoothUse() {
+        let builtIn = AmbientAudioRouter.AudioInputDevice(
+            deviceID: 10, name: "MacBook Pro Microphone",
+            transportType: kAudioDeviceTransportTypeBuiltIn, isRunningSomewhere: false)
+        let airpodsRunning = AmbientAudioRouter.AudioInputDevice(
+            deviceID: 20, name: "AirPods Pro",
+            transportType: kAudioDeviceTransportTypeBluetooth, isRunningSomewhere: true)
+        let usbMic = AmbientAudioRouter.AudioInputDevice(
+            deviceID: 30, name: "Shure MV7",
+            transportType: kAudioDeviceTransportTypeUSB, isRunningSomewhere: false)
+
+        // When only alo itself (externalMicrophoneActive == false) made BT `isRunningSomewhere`,
+        // Ambient must NOT latch onto AirPods and self-lock HFP.
+        let openLid = AmbientAudioRouter.resolveRoute(snapshot: .init(
+            defaultInput: airpodsRunning, allInputs: [builtIn, airpodsRunning],
+            isClamshellClosed: false, externalMicrophoneActive: false))
+        if case .capture(let dev, _) = openLid {
+            XCTAssertEqual(dev, builtIn.deviceID)
+        } else {
+            XCTFail("expected built-in mic when no external app holds BT, got \(openLid)")
+        }
+
+        let clamshellWired = AmbientAudioRouter.resolveRoute(snapshot: .init(
+            defaultInput: airpodsRunning, allInputs: [builtIn, airpodsRunning, usbMic],
+            isClamshellClosed: true, externalMicrophoneActive: false))
+        if case .capture(let dev, _) = clamshellWired {
+            XCTAssertEqual(dev, usbMic.deviceID)
+        } else {
+            XCTFail("expected wired USB mic in clamshell when no external app holds BT, got \(clamshellWired)")
+        }
+
+        let clamshellBTOnly = AmbientAudioRouter.resolveRoute(snapshot: .init(
+            defaultInput: airpodsRunning, allInputs: [builtIn, airpodsRunning],
+            isClamshellClosed: true, externalMicrophoneActive: false))
+        if case .pauseToProtectBluetooth = clamshellBTOnly {
+            // Expected!
+        } else {
+            XCTFail("expected pauseToProtectBluetooth in clamshell when no external app holds BT, got \(clamshellBTOnly)")
+        }
+
+        // When an external call app IS holding the mic, Ambient joins Bluetooth cleanly.
+        let realCall = AmbientAudioRouter.resolveRoute(snapshot: .init(
+            defaultInput: airpodsRunning, allInputs: [builtIn, airpodsRunning],
+            isClamshellClosed: false, externalMicrophoneActive: true))
+        if case .capture(let dev, _) = realCall {
+            XCTAssertEqual(dev, airpodsRunning.deviceID)
+        } else {
+            XCTFail("expected bluetooth mic during real external call, got \(realCall)")
+        }
+    }
+
+    func testPreferredDictationInputAndPrewarmProtectIdleAirPods() {
+        let builtIn = AmbientAudioRouter.AudioInputDevice(
+            deviceID: 10, name: "MacBook Pro Microphone",
+            transportType: kAudioDeviceTransportTypeBuiltIn, isRunningSomewhere: false)
+        let airpodsIdle = AmbientAudioRouter.AudioInputDevice(
+            deviceID: 20, name: "AirPods Pro",
+            transportType: kAudioDeviceTransportTypeBluetooth, isRunningSomewhere: false)
+        let airpodsRunning = AmbientAudioRouter.AudioInputDevice(
+            deviceID: 20, name: "AirPods Pro",
+            transportType: kAudioDeviceTransportTypeBluetooth, isRunningSomewhere: true)
+        let usbMic = AmbientAudioRouter.AudioInputDevice(
+            deviceID: 30, name: "Shure MV7",
+            transportType: kAudioDeviceTransportTypeUSB, isRunningSomewhere: false)
+
+        // Non-Bluetooth default: no override, prewarm allowed.
+        let builtInSnap = AmbientAudioRouter.HardwareSnapshot(
+            defaultInput: builtIn, allInputs: [builtIn], isClamshellClosed: false)
+        XCTAssertNil(AmbientAudioRouter.preferredDictationInput(snapshot: builtInSnap))
+        XCTAssertTrue(Recorder.shouldPrewarmEngine(snapshot: builtInSnap))
+
+        // Idle AirPods + open lid: route dictation to Built-in Mic and prewarm it.
+        let idleOpen = AmbientAudioRouter.HardwareSnapshot(
+            defaultInput: airpodsIdle, allInputs: [builtIn, airpodsIdle], isClamshellClosed: false)
+        XCTAssertEqual(AmbientAudioRouter.preferredDictationInput(snapshot: idleOpen)?.deviceID, builtIn.deviceID)
+        XCTAssertTrue(Recorder.shouldPrewarmEngine(snapshot: idleOpen))
+
+        // Self-active AirPods (no external call) + open lid: still route to Built-in Mic.
+        let selfActiveOpen = AmbientAudioRouter.HardwareSnapshot(
+            defaultInput: airpodsRunning, allInputs: [builtIn, airpodsRunning],
+            isClamshellClosed: false, externalMicrophoneActive: false)
+        XCTAssertEqual(AmbientAudioRouter.preferredDictationInput(snapshot: selfActiveOpen)?.deviceID, builtIn.deviceID)
+        XCTAssertTrue(Recorder.shouldPrewarmEngine(snapshot: selfActiveOpen))
+
+        // Real external call on AirPods: use AirPods directly (already in HFP).
+        let callOpen = AmbientAudioRouter.HardwareSnapshot(
+            defaultInput: airpodsRunning, allInputs: [builtIn, airpodsRunning],
+            isClamshellClosed: false, externalMicrophoneActive: true)
+        XCTAssertNil(AmbientAudioRouter.preferredDictationInput(snapshot: callOpen))
+        XCTAssertTrue(Recorder.shouldPrewarmEngine(snapshot: callOpen))
+
+        // Clamshell + wired USB mic: route to USB mic and prewarm it.
+        let clamshellWired = AmbientAudioRouter.HardwareSnapshot(
+            defaultInput: airpodsIdle, allInputs: [builtIn, airpodsIdle, usbMic], isClamshellClosed: true)
+        XCTAssertEqual(AmbientAudioRouter.preferredDictationInput(snapshot: clamshellWired)?.deviceID, usbMic.deviceID)
+        XCTAssertTrue(Recorder.shouldPrewarmEngine(snapshot: clamshellWired))
+
+        // Clamshell + BT only (idle or self-active): must use BT on key-down, never prewarm between takes.
+        let clamshellIdle = AmbientAudioRouter.HardwareSnapshot(
+            defaultInput: airpodsIdle, allInputs: [builtIn, airpodsIdle], isClamshellClosed: true)
+        XCTAssertNil(AmbientAudioRouter.preferredDictationInput(snapshot: clamshellIdle))
+        XCTAssertFalse(Recorder.shouldPrewarmEngine(snapshot: clamshellIdle))
+
+        let clamshellSelfActive = AmbientAudioRouter.HardwareSnapshot(
+            defaultInput: airpodsRunning, allInputs: [builtIn, airpodsRunning],
+            isClamshellClosed: true, externalMicrophoneActive: false)
+        XCTAssertNil(AmbientAudioRouter.preferredDictationInput(snapshot: clamshellSelfActive))
+        XCTAssertFalse(Recorder.shouldPrewarmEngine(snapshot: clamshellSelfActive))
+    }
+
     // MARK: - 7. AmbientSliceStateMachine & CrossSliceSpeakerStitcher
 
     func testAmbientSliceStateMachineDiscardsShortBurstsAndCapturesWithPreRoll() {

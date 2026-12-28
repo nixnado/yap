@@ -242,4 +242,43 @@ final class SpeculativeTailTests: XCTestCase {
             XCTFail("Polish must not replace a number with another word")
         }
     }
+
+    /// Bluetooth HFP/SCO delivers pure digital zeros for 400–900 ms while spinning up the uplink.
+    /// Those dead-zero frames must not pin `noiseFloorRMS` to 0.0, or quiet room hiss after speech
+    /// will look like continuous talking and block trailing silence detection.
+    func testDeadZeroLeadInDoesNotPinNoiseFloorToZero() {
+        let recorder = Recorder(attachToAudioSystem: false)
+        let zeros = [Float](repeating: 0, count: frames)
+        for _ in 0..<25 { recorder.ingestMono(zeros, sampleRate: rate) }
+        XCTAssertFalse(recorder.captureTimeline.noiseFloorReady, "pure digital zeros must not calibrate noise floor")
+        XCTAssertFalse(recorder.captureTimeline.heard)
+
+        // Quiet background hiss (~0.008 RMS) arrives once the BT link opens, followed by speech, then hiss.
+        let hiss = [Float](repeating: 0.008, count: frames)
+        for _ in 0..<8 { recorder.ingestMono(hiss, sampleRate: rate) }
+        for _ in 0..<10 { recorder.ingestMono(tone(frames, amplitude: 0.2, rate: rate), sampleRate: rate) }
+        for _ in 0..<10 { recorder.ingestMono(hiss, sampleRate: rate) }
+
+        let timeline = recorder.captureTimeline
+        XCTAssertTrue(timeline.noiseFloorReady)
+        XCTAssertTrue(timeline.heard)
+        let trailingSilence = timeline.totalSeconds - timeline.loudEndSeconds
+        XCTAssertGreaterThan(
+            trailingSilence, 0.15,
+            "trailing room hiss after speech must register as silence rather than continuous speech")
+    }
+
+    func testTailBudgetAdaptsToBluetoothAndLowLatencyTransports() {
+        let bt = AppDelegate.tailBudget(isBluetooth: true, isLowLatency: false, captureLatency: 0.09)
+        XCTAssertEqual(bt.minimum, AppDelegate.bluetoothMinimumTail, accuracy: 1e-6)
+        XCTAssertEqual(bt.maximum, AppDelegate.bluetoothTail, accuracy: 1e-6)
+
+        let std = AppDelegate.tailBudget(isBluetooth: false, isLowLatency: false, captureLatency: 0.023)
+        XCTAssertEqual(std.minimum, 0.05, accuracy: 1e-6)
+        XCTAssertEqual(std.maximum, 0.15, accuracy: 1e-6)
+
+        let low = AppDelegate.tailBudget(isBluetooth: false, isLowLatency: true, captureLatency: 0.012)
+        XCTAssertEqual(low.minimum, 0.017, accuracy: 1e-6)
+        XCTAssertEqual(low.maximum, 0.15, accuracy: 1e-6)
+    }
 }

@@ -26,9 +26,17 @@ final class Recorder {
     /// buffer size while recording and has not yet been verified with live microphone takes.
     var prefersLowLatencyCapture = ProcessInfo.processInfo.environment["YAP_LAB_AUHAL"] == "1"
 
+    private struct PreparedEngine {
+        let engine: AVAudioEngine
+        let isBluetooth: Bool
+        let deviceID: AudioDeviceID
+    }
+
+    private let attachToAudioSystem: Bool
     private var halCapture: LowLatencyAudioUnit?
     private var engine: AVAudioEngine?
-    private var prepared: AVAudioEngine?
+    private var prepared: PreparedEngine?
+    private var activeInputIsBluetooth = false
     /// A take is under way and its microphone went. Main thread only, as the engines are.
     private var isRecovering = false
     /// How long after a failed try to reopen the microphone the next one is. A headset changing route
@@ -142,6 +150,7 @@ final class Recorder {
         attachToAudioSystem: Bool = true, learnsVoice: Bool = true, voiceStore: PersonalVoiceFloorStore? = nil,
         voicePolicy: VoiceLearningPolicy = .shared
     ) {
+        self.attachToAudioSystem = attachToAudioSystem
         self.voiceStore = learnsVoice ? voiceStore ?? (attachToAudioSystem ? .shared : nil) : nil
         self.voicePolicy = voicePolicy
         reloadVoice()
@@ -244,6 +253,13 @@ final class Recorder {
     /// True when recording is currently driven by the low-latency CoreAudio AUHAL path.
     var isLowLatencyActive: Bool { halCapture != nil }
 
+    /// True when the active dictation capture stream is bound to a Bluetooth input (e.g. AirPods HFP).
+    var isBluetoothInput: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return activeInputIsBluetooth
+    }
+
     /// Duration in seconds of audio captured so far in the current take. Safe to read off the
     /// audio thread without stopping capture (lets speculative hits paste before HAL teardown).
     var recordedSeconds: Double {
@@ -270,11 +286,22 @@ final class Recorder {
         didSet { if !keepsPrepared { discardPrepared() } }
     }
 
+    /// Never pre-open an idle Bluetooth input between takes: instantiating `inputNode` on an idle
+    /// headset causes transient `0 Hz, 0 channels` prepare errors and can nudge macOS into HFP.
+    static func shouldPrewarmEngine(snapshot: AmbientAudioRouter.HardwareSnapshot) -> Bool {
+        guard let def = snapshot.defaultInput, def.isBluetooth else { return true }
+        if AmbientAudioRouter.preferredDictationInput(snapshot: snapshot) != nil { return true }
+        let externalCallActive = snapshot.externalMicrophoneActive ?? def.isRunningSomewhere
+        return def.isRunningSomewhere && externalCallActive
+    }
+
     /// Gets the fallback `AVAudioEngine` ready off the critical path.
     func prepare() {
         guard keepsPrepared, !isRecording, prepared == nil else { return }
+        let snapshot = attachToAudioSystem ? AmbientAudioRouter.readHardwareSnapshot() : nil
+        if let snapshot, !Self.shouldPrewarmEngine(snapshot: snapshot) { return }
         do {
-            prepared = try makeEngine()
+            prepared = try makeEngine(snapshot: snapshot)
         } catch {
             Log.info("recorder: could not prepare the microphone: \(error.localizedDescription)")
         }
@@ -291,6 +318,7 @@ final class Recorder {
                 lock.lock()
                 sampleRate = hal.sampleRate
                 activeCaptureLatency = hal.estimatedLatencySeconds
+                activeInputIsBluetooth = false
                 lock.unlock()
                 try hal.start()
                 self.halCapture = hal
@@ -437,23 +465,36 @@ final class Recorder {
     }()
 
     private func startAVAudioEngine() throws {
-        var engine = try prepared ?? makeEngine()
-        prepared = nil
+        let snapshot = attachToAudioSystem ? AmbientAudioRouter.readHardwareSnapshot() : nil
+        let preferred = snapshot.flatMap { AmbientAudioRouter.preferredDictationInput(snapshot: $0) }
+        let expectedDeviceID = preferred?.deviceID ?? snapshot?.defaultInput?.deviceID
+
+        var candidate: PreparedEngine
+        if let ready = prepared, expectedDeviceID == nil || ready.deviceID == expectedDeviceID {
+            prepared = nil
+            candidate = ready
+        } else {
+            discardPrepared()
+            candidate = try makeEngine(snapshot: snapshot)
+        }
         do {
-            try beginEngine(engine)
+            try beginEngine(candidate)
         } catch {
             // The prepared engine may have gone stale (sleep, device reconfigured); retry fresh.
-            retire(engine)
-            engine = try makeEngine()
+            retire(candidate.engine)
+            candidate = try makeEngine(snapshot: snapshot)
             do {
-                try beginEngine(engine)
+                try beginEngine(candidate)
             } catch {
-                retire(engine)
+                retire(candidate.engine)
                 throw error
             }
         }
-        self.engine = engine
-        observeConfigChanges(for: engine)
+        if let preferred, let defName = snapshot?.defaultInput?.name, candidate.deviceID == preferred.deviceID {
+            Log.info("recorder: using \(preferred.name) for dictation (keeping \(defName) in high-quality audio)")
+        }
+        self.engine = candidate.engine
+        observeConfigChanges(for: candidate.engine)
     }
 
     /// Detaches the tap synchronously so no further callbacks fire, then stops and releases
@@ -512,6 +553,7 @@ final class Recorder {
                 lock.lock()
                 sampleRate = hal.sampleRate
                 activeCaptureLatency = hal.estimatedLatencySeconds
+                activeInputIsBluetooth = false
                 lock.unlock()
                 try hal.start()
                 self.halCapture = hal
@@ -526,12 +568,12 @@ final class Recorder {
             do {
                 try beginEngine(next)
             } catch {
-                retire(next)
+                retire(next.engine)
                 throw error
             }
-            self.engine = next
-            observeConfigChanges(for: next)
-            let sr = next.inputNode.outputFormat(forBus: 0).sampleRate
+            self.engine = next.engine
+            observeConfigChanges(for: next.engine)
+            let sr = next.engine.inputNode.outputFormat(forBus: 0).sampleRate
             Log.info("recorder: recovered capture after audio device change (\(AudioNumber.hertz(sr)) Hz)")
         } catch {
             Log.info("recorder: could not restart after audio device change: \(error.localizedDescription)")
@@ -547,12 +589,33 @@ final class Recorder {
         }
     }
 
-    private func makeEngine() throws -> AVAudioEngine {
+    private func makeEngine(snapshot: AmbientAudioRouter.HardwareSnapshot? = nil) throws -> PreparedEngine {
         // Ensure any off-main AVAudioEngine stop/dealloc finishes before opening a new audio graph.
         retirementDrain.waitForScheduledReleasesSync()
+        let snap = snapshot ?? (attachToAudioSystem ? AmbientAudioRouter.readHardwareSnapshot() : nil)
+        let preferred = snap.flatMap { AmbientAudioRouter.preferredDictationInput(snapshot: $0) }
         let engine = AVAudioEngine()
         let input = engine.inputNode
+        var boundDevID = AudioDeviceID(kAudioObjectUnknown)
         do {
+            if let au = input.audioUnit {
+                var curSize = UInt32(MemoryLayout<AudioDeviceID>.size)
+                _ = AudioUnitGetProperty(
+                    au, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &boundDevID, &curSize)
+                // Idempotent device selection: bind to Built-in/wired mic when default input is an idle
+                // Bluetooth headset so dictation avoids HFP spin-up delay, narrowband audio, and A2DP drops.
+                if let targetID = preferred?.deviceID, targetID != boundDevID {
+                    var target = targetID
+                    let st = AudioUnitSetProperty(
+                        au, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+                        &target, UInt32(MemoryLayout<AudioDeviceID>.size))
+                    if st == noErr {
+                        boundDevID = targetID
+                    } else {
+                        Log.info("recorder: could not bind preferred input device \(targetID) (OSStatus \(st)); using default")
+                    }
+                }
+            }
             let format = input.outputFormat(forBus: 0)
             guard AudioNumber.sampleRate(format.sampleRate) != nil, format.channelCount > 0 else { throw RecorderError.noInputDevice }
             try safeInstallTap(on: input, bufferSize: 1024, format: format) { [weak self] buffer, when in
@@ -563,22 +626,57 @@ final class Recorder {
             retire(engine)
             throw error
         }
-        return engine
+        let resolvedID = boundDevID != kAudioObjectUnknown ? boundDevID : (snap?.defaultInput?.deviceID ?? AudioDeviceID(kAudioObjectUnknown))
+        let isBluetooth: Bool = {
+            if let matched = snap?.allInputs.first(where: { $0.deviceID == resolvedID }) {
+                return matched.isBluetooth
+            }
+            guard resolvedID != kAudioObjectUnknown else { return false }
+            var transport: UInt32 = 0
+            var u32Size = UInt32(MemoryLayout<UInt32>.size)
+            var addr = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyTransportType,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain)
+            return AudioObjectGetPropertyData(resolvedID, &addr, 0, nil, &u32Size, &transport) == noErr
+                && LowLatencyAudioUnit.isBluetoothTransport(transport)
+        }()
+        return PreparedEngine(engine: engine, isBluetooth: isBluetooth, deviceID: resolvedID)
     }
 
-    private func beginEngine(_ engine: AVAudioEngine) throws {
-        let sr = engine.inputNode.outputFormat(forBus: 0).sampleRate
+    private func beginEngine(_ prepared: PreparedEngine) throws {
+        let sr = prepared.engine.inputNode.outputFormat(forBus: 0).sampleRate
+        let validSR = AudioNumber.sampleRate(sr) ?? AudioNumber.fallbackSampleRate
+        var latency = (1024.0 / validSR) + 0.002
+        if prepared.isBluetooth {
+            // Account for Bluetooth HFP/SCO wireless uplink buffering + device input latency.
+            var hwLatency: UInt32 = 0
+            var safety: UInt32 = 0
+            var u32Size = UInt32(MemoryLayout<UInt32>.size)
+            if prepared.deviceID != kAudioObjectUnknown {
+                var latAddr = AudioObjectPropertyAddress(
+                    mSelector: kAudioDevicePropertyLatency, mScope: kAudioObjectPropertyScopeInput,
+                    mElement: kAudioObjectPropertyElementMain)
+                _ = AudioObjectGetPropertyData(prepared.deviceID, &latAddr, 0, nil, &u32Size, &hwLatency)
+                var safAddr = AudioObjectPropertyAddress(
+                    mSelector: kAudioDevicePropertySafetyOffset, mScope: kAudioObjectPropertyScopeInput,
+                    mElement: kAudioObjectPropertyElementMain)
+                _ = AudioObjectGetPropertyData(prepared.deviceID, &safAddr, 0, nil, &u32Size, &safety)
+            }
+            latency += (Double(hwLatency) + Double(safety)) / validSR + 0.060
+        }
         lock.lock()
-        sampleRate = AudioNumber.sampleRate(sr) ?? AudioNumber.fallbackSampleRate
-        activeCaptureLatency = (1024.0 / sampleRate) + 0.002
+        sampleRate = validSR
+        activeCaptureLatency = latency
+        activeInputIsBluetooth = prepared.isBluetooth
         lock.unlock()
-        try safeStart(engine)
+        try safeStart(prepared.engine)
     }
 
     private func discardPrepared() {
         guard let prepared else { return }
         self.prepared = nil
-        retire(prepared)
+        retire(prepared.engine)
     }
 
     private func append(_ buffer: AVAudioPCMBuffer, when: AVAudioTime) {
@@ -700,11 +798,16 @@ final class Recorder {
             vadCount = 0
             vadHeardClick = false
             vadHeardSound = false
-            observedFrames += 1
-            if observedFrames <= 5 {
-                noiseFloorRMS = min(noiseFloorRMS, windowRMS)
-            } else if windowRMS < noiseFloorRMS * 2.0 {
-                noiseFloorRMS = noiseFloorRMS * 0.9 + windowRMS * 0.1
+            // Bluetooth HFP/SCO delivers pure zero samples for 400–900 ms while spinning up the
+            // uplink. Do not calibrate `noiseFloorRMS` to 0.0 on dead-zero spin-up frames.
+            let isDeadZeroLead = observedFrames == 0 && windowRMS <= 1e-6
+            if !isDeadZeroLead {
+                observedFrames += 1
+                if observedFrames <= 5 {
+                    noiseFloorRMS = min(noiseFloorRMS, windowRMS)
+                } else if windowRMS < noiseFloorRMS * 2.0 {
+                    noiseFloorRMS = noiseFloorRMS * 0.9 + windowRMS * 0.1
+                }
             }
             // One loud word must not hide the quiet ones after it. Never under the standard minimum,
             // or room noise could hold a hands-free take open.
