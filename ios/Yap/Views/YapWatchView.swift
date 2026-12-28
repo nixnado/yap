@@ -8,6 +8,7 @@ import YapWatch
 struct YapWatchView: View {
     @EnvironmentObject private var model: YapAppModel
     @ObservedObject var watch: AloWatchManager
+    @State private var selectedTab: YapPebbleTab = .watch
     @State private var isAddingApp = false
     @State private var isForgetting = false
     @State private var isRenaming = false
@@ -20,47 +21,74 @@ struct YapWatchView: View {
     /// Fail closed: re-read app lock state and manager lock state so unreadable settings stay locked.
     private var isLocked: Bool { watch.isLocked || model.isPrivacyLockOnOrUnknown }
 
+    private var showCompanionTabs: Bool {
+        !isLocked && watch.hasWatch && watch.pairing == nil
+    }
+
+    private var navigationTitleText: String {
+        guard showCompanionTabs else { return "Pebble Watch" }
+        switch selectedTab {
+        case .watch: return watch.displayName
+        case .faces: return "Watchfaces & Apps"
+        case .timeline: return "Pebble Timeline"
+        case .buttons: return "Buttons & Controls"
+        case .settings: return "Pebble Settings"
+        }
+    }
+
     private var batteryReady: Bool {
         guard let battery = watch.battery else { return true }
         return battery >= 50
     }
 
     var body: some View {
-        Group {
-            if isLocked {
-                ContentUnavailableView {
-                    Label("Pebble Watch Locked", systemImage: "lock")
-                } description: { Text("Turn off Privacy Lock to see your Pebble Watch. It’s locked too.") }
-                .accessibilityIdentifier("watch_locked")
-            } else {
-                Form {
-                    if let pairing = watch.pairing { pair(pairing) } else if watch.hasWatch {
-                        status
-                        resourcesSection
-                        liveActivitySection
-                        if watch.version != nil { controlsSection }
-                        system
-                        if watch.version != nil { controlsGuide }
-                        if watch.link == .connected || watch.link == .noAloOS || !watch.apps.isEmpty { faces }
-                        forget
-                    } else { start }
+        ZStack(alignment: .bottom) {
+            Group {
+                if isLocked {
+                    ContentUnavailableView {
+                        Label("Pebble Watch Locked", systemImage: "lock")
+                    } description: { Text("Turn off Privacy Lock to see your Pebble Watch. It’s locked too.") }
+                    .accessibilityIdentifier("watch_locked")
+                } else if let pairing = watch.pairing {
+                    Form { pair(pairing) }
+                } else if watch.hasWatch {
+                    companionTabContent
+                } else {
+                    Form { start }
                 }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            if showCompanionTabs {
+                YapPebbleFloatingBar(
+                    selected: $selectedTab,
+                    timelineCount: watch.timelinePins.count
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .yapSettingsPage()
+        .toolbar(.hidden, for: .tabBar)
         .yapScreenAwake(.init(isRecording: !isLocked && (watch.update.isRunning || watch.appWork?.isRunning == true)))
-        .navigationTitle("Pebble Watch")
+        .navigationTitle(navigationTitleText)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             watch.refreshLock()
             watch.setInspectingTelemetry(!isLocked)
+            if !isLocked { model.watch.refreshTimelinePinsNow() }
         }
         .onChange(of: isLocked) { _, locked in
             watch.setInspectingTelemetry(!locked)
             if locked {
+                selectedTab = .watch
                 (isAddingApp, isForgetting, isRenaming, showSwitchBackInfo) = (false, false, false, false)
                 (showDetailedTelemetry, showLogsSheet) = (false, false)
+            } else {
+                model.watch.refreshTimelinePinsNow()
             }
+        }
+        .onChange(of: watch.hasWatch) { _, hasWatch in
+            if !hasWatch { selectedTab = .watch }
         }
         .onDisappear {
             watch.setInspectingTelemetry(false)
@@ -74,9 +102,179 @@ struct YapWatchView: View {
         } message: {
             Text("Leave blank to use the default model name.")
         }
+        .confirmationDialog("Forget this Pebble Watch?", isPresented: $isForgetting, titleVisibility: .visible) {
+            Button("Forget", role: .destructive) { watch.forget() }
+        } message: {
+            Text("Your Macs forget it too. Nothing on your watch is erased.")
+        }
         .fileImporter(isPresented: $isAddingApp, allowedContentTypes: [UTType(filenameExtension: "pbw") ?? .data, .data]) { result in
             guard case .success(let url) = result, let data = Self.read(url) else { return }
             watch.add(app: data)
+        }
+    }
+
+    @ViewBuilder
+    private var companionTabContent: some View {
+        switch selectedTab {
+        case .watch:
+            Form {
+                status
+                quickActionsSection
+                timelineBridgeSummarySection
+                resourcesSection
+                liveActivitySection
+                if watch.version != nil { controlsSection }
+                system
+            }
+            .contentMargins(.bottom, 96, for: .scrollContent)
+        case .faces:
+            YapPebbleLockerTabView(watch: watch, isAddingApp: $isAddingApp)
+        case .timeline:
+            YapPebbleTimelineTabView(watch: watch)
+        case .buttons:
+            YapPebbleButtonsTabView(watch: watch)
+        case .settings:
+            YapPebbleSettingsHubView(watch: watch, isForgetting: $isForgetting)
+        }
+    }
+
+    // MARK: Quick Actions & Timeline Bridge Summary
+
+    private var quickActionsSection: some View {
+        Section {
+            LazyVGrid(
+                columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
+                spacing: 8
+            ) {
+                quickActionTile(
+                    icon: "iphone.radiowaves.left.and.right",
+                    tint: YapTheme.accent,
+                    title: "Buzz Watch",
+                    subtitle: watch.isConnected ? "Vibrate wrist" : "Watch nearby needed",
+                    disabled: !watch.isConnected
+                ) {
+                    YapHaptics.light()
+                    watch.buzzWatch()
+                }
+
+                quickActionTile(
+                    icon: "waveform.path.ecg",
+                    tint: .green,
+                    title: "Ping Watch",
+                    subtitle: watch.lastPingLatencyMs.map { "\($0) ms round-trip" } ?? "Test Pebble link",
+                    disabled: !watch.isConnected
+                ) {
+                    YapHaptics.light()
+                    watch.pingWatch()
+                }
+
+                quickActionTile(
+                    icon: watch.watchPrefs.quietTimeManual ? "moon.fill" : "moon",
+                    tint: watch.watchPrefs.quietTimeManual ? .indigo : .secondary,
+                    title: "Quiet Time",
+                    subtitle: watch.watchPrefs.quietTimeManual ? "On · Muted" : "Off · Alerts on",
+                    disabled: false
+                ) {
+                    YapHaptics.light()
+                    watch.updateWatchPrefs { $0.quietTimeManual.toggle() }
+                }
+
+                quickActionTile(
+                    icon: "calendar.day.timeline.left",
+                    tint: YapTheme.accent,
+                    title: "Sync Timeline",
+                    subtitle: watch.timelineStatus.isSyncing ? "Syncing…" : "\(watch.timelinePins.count) pins ready",
+                    disabled: !watch.isConnected || watch.timelineStatus.isSyncing
+                ) {
+                    YapHaptics.light()
+                    model.watch.refreshTimelinePinsNow()
+                    watch.syncTimelineNow()
+                }
+            }
+            .padding(.vertical, 2)
+            .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+        } header: {
+            Text("Quick Controls")
+        }
+    }
+
+    private func quickActionTile(
+        icon: String,
+        tint: Color,
+        title: String,
+        subtitle: String,
+        disabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(disabled ? Color.secondary.opacity(0.6) : tint)
+                    .frame(width: 30, height: 30)
+                    .background((disabled ? Color.secondary : tint).opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.yap(13, .semibold, relativeTo: .footnote, limit: 1.4))
+                        .foregroundStyle(disabled ? YapTheme.textSecondary : YapTheme.textPrimary)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.yap(11, relativeTo: .caption2, limit: 1.4).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+    }
+
+    private var timelineBridgeSummarySection: some View {
+        let phoneCount = watch.timelinePins.filter { $0.source == .iphoneAmbient }.count
+        let macCount = watch.timelinePins.filter { $0.source == .macAmbient }.count
+        return Section {
+            Button {
+                YapHaptics.light()
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                    selectedTab = .timeline
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "calendar.day.timeline.left")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(YapTheme.accent)
+                        .frame(width: 36, height: 36)
+                        .background(YapTheme.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Ambient on Pebble Timeline")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(YapTheme.textPrimary)
+                        if watch.timelineSettings.isEnabled {
+                            Text("\(phoneCount) iPhone · \(macCount) Mac · \(watch.timelineStatus.syncedCount) on watch")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        } else {
+                            Text("Off — tap to turn on Phone & Mac timeline pins")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.vertical, 2)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("watch_open_timeline_tab")
         }
     }
 
@@ -841,68 +1039,6 @@ struct YapWatchView: View {
         }
     }
 
-    // MARK: Wrist quick guide
-
-    private var controlsGuide: some View {
-        Section {
-            guideRow("Watch Launcher → alo", detail: "Built-in PebbleOS system app: Record, Mark Moment, Off the Record, Ghost Mode, Privacy Lock, and link status in one place")
-            guideRow("Quick Launch (Recommended)", detail: "On the watch: Settings → Quick Launch → bind Up or Down hold to alo Record or alo Mark for 1-hand capture")
-            guideRow("alo Watchface", detail: "Wake screen, tap to record/stop, swipe up to mark, swipe down to strike")
-            guideRow("Cover With Palm", detail: "While recording: stops immediately. During Ambient: cover ~0.5 s to pause 15 min")
-        } header: {
-            Text("Use on Your Wrist")
-        } footer: {
-            Text("A thin red border with a subtle white dot wraps the watch edge while recording — press any button or cover with your palm to stop. Haptics: tick = marked · click = mic open · thud = paused · double-tick = nothing kept.")
-        }
-    }
-
-    private func guideRow(_ title: String, detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.subheadline.weight(.medium))
-            Text(detail).font(.footnote).foregroundStyle(.secondary)
-        }
-        .padding(.vertical, 2)
-    }
-
-    // MARK: Watchfaces
-
-    private var faces: some View {
-        Section {
-            ForEach(watch.apps) { app in
-                LabeledContent {
-                    if watch.appWork == .removing(app.id) { ProgressView() } else if !app.isWatchface { Text("App") }
-                } label: { Text(app.name) }
-                .frame(minHeight: 44)
-                .swipeActions {
-                    Button("Remove", role: .destructive) { watch.remove(app: app.id) }.disabled(watch.appWork != nil)
-                }
-            }
-            if case .adding(let part) = watch.appWork {
-                ProgressView(value: part) { Text("Adding…").font(.footnote).foregroundStyle(.secondary) }.padding(.vertical, 6)
-            } else {
-                if case .failed(let failure) = watch.appWork { YapPeopleProblem(text: YapWatchCopy.app(failure)) }
-                Button("Add a Watchface…") {
-                    watch.dismissProblem()
-                    isAddingApp = true
-                }
-                .frame(minHeight: 44)
-                .disabled(watch.appWork != nil || watch.update.isRunning || !watch.canInstall)
-                .accessibilityIdentifier("watch_add_face")
-            }
-        } header: { Text("Watchfaces") } footer: { Text("A .pbw file, from any Pebble store or your own.") }
-    }
-
-    private var forget: some View {
-        Section {
-            Button("Forget This Pebble Watch", role: .destructive) { isForgetting = true }
-                .frame(minHeight: 44)
-                .disabled(watch.update.isRunning)
-                .accessibilityIdentifier("watch_forget")
-                .confirmationDialog("Forget this Pebble Watch?", isPresented: $isForgetting, titleVisibility: .visible) {
-                    Button("Forget", role: .destructive) { watch.forget() }
-                } message: { Text("Your Macs forget it too. Nothing on your watch is erased.") }
-        }
-    }
 }
 
 /// The words of the page, short and plain.

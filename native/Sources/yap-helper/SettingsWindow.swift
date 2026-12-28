@@ -638,6 +638,9 @@ final class AppStore: ObservableObject {
     private func takeMeetingSessions(_ sessions: [MeetingSessionRecord], readable: [String: Int]) {
         MeetingSearchIndex.shared.semantics?.retain(only: readable)
         meetingSessions = sessions
+        Task { @MainActor [weak self] in
+            self?.watch?.refreshTimelinePinsNow()
+        }
     }
 
     // MARK: Related sessions

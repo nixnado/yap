@@ -49,6 +49,7 @@ final class YapWatchService: ObservableObject {
     private var songDue: Task<Void, Never>?
     private var saving: Task<Void, Never>?
     private var ring: Task<Void, Never>?
+    private var timelineRefresh: Task<Void, Never>?
     private var courier: Task<Void, Never>?
     /// What each Mac was last given, by the token of its pairing.
     private var given: [String: (parcel: Data, at: Date)] = [:]
@@ -68,6 +69,9 @@ final class YapWatchService: ObservableObject {
         ledger = file.load()
         days = ledger.day
         manager.host = host()
+        manager.onTimelineSettingsChanged = { [weak self] in
+            self?.scheduleTimelineRefresh(immediate: true)
+        }
         setUpJots()
         follow()
         manager.start()
@@ -134,6 +138,18 @@ final class YapWatchService: ObservableObject {
         app.library.$ambient.map { snapshot in snapshot.days.first?.episodes.map { DateInterval(start: $0.start, end: max($0.start, $0.end)) } ?? [] }
             .removeDuplicates().debounce(for: .seconds(60), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in self?.drawRing() }.store(in: &observations)
+
+        // Rebuild Pebble Timeline pins whenever iPhone Ambient, Mac Vibes/Ambient, Meetings, Marks, or Voice Notes update.
+        Publishers.MergeMany(
+            app.library.$ambient.map { _ in () }.eraseToAnyPublisher(),
+            app.vibes.$snapshot.map { _ in () }.eraseToAnyPublisher(),
+            app.$meetings.map { _ in () }.eraseToAnyPublisher(),
+            app.$bookmarks.map { _ in () }.eraseToAnyPublisher(),
+            app.$history.map { _ in () }.eraseToAnyPublisher()
+        )
+        .debounce(for: .seconds(5), scheduler: DispatchQueue.main)
+        .sink { [weak self] in self?.scheduleTimelineRefresh(immediate: false) }
+        .store(in: &observations)
     }
 
     // MARK: - Privacy
@@ -142,8 +158,13 @@ final class YapWatchService: ObservableObject {
     func lockChanged() {
         if app.isPrivacyLockOnOrUnknown { dropJots() }
         if app.isPrivacyLockOnOrUnknown { finishTransferKeepAlive(success: false) }
+        if app.isPrivacyLockOnOrUnknown { timelineRefresh?.cancel() }
         manager.refreshLock()
-        guard app.isPrivacyLockOnOrUnknown else { return drawRing() }
+        guard app.isPrivacyLockOnOrUnknown else {
+            drawRing()
+            scheduleTimelineRefresh(immediate: false)
+            return
+        }
         ledger.pause(at: Date())
     }
 
@@ -385,7 +406,10 @@ final class YapWatchService: ObservableObject {
 
     private func linked(_ isLinked: Bool) {
         let now = Date()
-        if isLinked { presence.connected(at: now) } else {
+        if isLinked {
+            presence.connected(at: now)
+            scheduleTimelineRefresh(immediate: true)
+        } else {
             presence.disconnected(at: now)
             ledger.pause(at: now)
         }
@@ -437,6 +461,206 @@ final class YapWatchService: ObservableObject {
         manager.stateChanged()
         syncTransferKeepAlive()
         drawRing()
+        scheduleTimelineRefresh(immediate: false)
+    }
+
+    // MARK: - Pebble Timeline (Phone + Mac Ambient & Activity)
+
+    /// Refreshes the unified Phone + Mac Ambient Mode pins and pushes changes to the watch's native Pebble Timeline.
+    func refreshTimelinePinsNow() {
+        scheduleTimelineRefresh(immediate: true)
+    }
+
+    private func scheduleTimelineRefresh(immediate: Bool) {
+        timelineRefresh?.cancel()
+        guard manager.hasWatch, !app.isPrivacyLockOnOrUnknown, !isGhost else { return }
+        if immediate {
+            pushTimelinePins(syncNow: true)
+        } else {
+            timelineRefresh = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(1.5))
+                guard !Task.isCancelled, let self else { return }
+                self.pushTimelinePins(syncNow: true)
+            }
+        }
+    }
+
+    private func pushTimelinePins(syncNow: Bool) {
+        guard !app.isPrivacyLockOnOrUnknown, !isGhost else { return }
+        let pins = buildPhoneAndMacTimelinePins()
+        manager.setTimelinePins(pins, syncNow: syncNow)
+    }
+
+    /// Combines iPhone Ambient episodes, synced Mac Ambient moments & meetings, iPhone meetings,
+    /// marked moments, voice notes, and daily activity recaps into Pebble Timeline pins.
+    private func buildPhoneAndMacTimelinePins() -> [PebbleTimelinePin] {
+        guard !app.isPrivacyLockOnOrUnknown, !isGhost else { return [] }
+        let now = Date()
+        let cutoff = now.addingTimeInterval(-Double(max(24, manager.timelineSettings.windowHours)) * 3600)
+        var pins: [PebbleTimelinePin] = []
+        let macName = app.sync.primaryMac?.macName ?? "Mac"
+
+        // 1. iPhone Ambient Mode episodes (spoken moments)
+        var iphoneAmbientTodayCount = 0
+        var iphoneAmbientTodayMins = 0
+        let todayKey = YapVibesDates.dayKey(for: now, calendar: .current)
+
+        for day in app.library.ambient.days {
+            for episode in day.episodes where episode.start >= cutoff {
+                let mins = UInt16(max(1, min(720, Int((episode.durationSeconds / 60).rounded()))))
+                if day.key == todayKey {
+                    iphoneAmbientTodayCount += 1
+                    iphoneAmbientTodayMins += Int(mins)
+                }
+                let headline = episode.headline.trimmingCharacters(in: .whitespacesAndNewlines)
+                var headings: [String] = []
+                var paragraphs: [String] = []
+                if !episode.openLoops.isEmpty {
+                    headings.append("Open Loops")
+                    paragraphs.append(episode.openLoops.prefix(3).map { "• " + $0 }.joined(separator: "\n"))
+                }
+                if !episode.decisions.isEmpty {
+                    headings.append("Decisions")
+                    paragraphs.append(episode.decisions.prefix(3).map { "• " + $0 }.joined(separator: "\n"))
+                }
+                let namedSpeakers = episode.speakers.filter { !$0.isEmpty }
+                if !namedSpeakers.isEmpty {
+                    headings.append("Speakers")
+                    paragraphs.append(namedSpeakers.prefix(5).joined(separator: ", "))
+                }
+                let bodyText = episode.preview.isEmpty ? (episode.turns.first?.text ?? "") : episode.preview
+                pins.append(PebbleTimelinePin(
+                    sourceKey: "iphone-ambient:\(episode.id)",
+                    source: .iphoneAmbient,
+                    deviceLabel: "iPhone",
+                    timestamp: episode.start,
+                    durationMinutes: mins,
+                    title: headline.isEmpty ? "Ambient Moment" : headline,
+                    subtitle: episode.metaLine.isEmpty ? "Ambient · iPhone" : "iPhone · \(episode.metaLine)",
+                    body: bodyText,
+                    headings: headings,
+                    paragraphs: paragraphs
+                ))
+            }
+        }
+
+        // 2. Mac Ambient Mode moments & Mac Meetings (already synced from Mac via E2EE PhoneSync)
+        var macAmbientTodayCount = 0
+        var macAmbientTodayMins = 0
+        for item in app.vibes.snapshot.meetings {
+            guard !item.isLocked, let created = item.createdDate, created >= cutoff else { continue }
+            let mins = UInt16(max(1, min(720, Int((item.durationSeconds / 60).rounded()))))
+            if item.isAmbient, item.date == todayKey {
+                macAmbientTodayCount += 1
+                macAmbientTodayMins += Int(mins)
+            }
+            let title = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            var headings: [String] = []
+            var paragraphs: [String] = []
+            if !item.highlights.isEmpty {
+                headings.append("Highlights")
+                paragraphs.append(item.highlights.prefix(3).map { "• " + $0 }.joined(separator: "\n"))
+            }
+            if let mood = item.dominantMoodLabel, !mood.isEmpty {
+                headings.append("Vibe")
+                paragraphs.append(mood)
+            }
+            let bodyText = (item.summary?.isEmpty == false ? item.summary : item.caption) ?? ""
+            pins.append(PebbleTimelinePin(
+                sourceKey: item.isAmbient ? "mac-ambient:\(item.id)" : "mac-meeting:\(item.id)",
+                source: item.isAmbient ? .macAmbient : .meeting,
+                deviceLabel: macName,
+                timestamp: created,
+                durationMinutes: mins,
+                title: title.isEmpty ? (item.isAmbient ? "Mac Ambient Moment" : "Mac Meeting") : title,
+                subtitle: item.isAmbient ? "Ambient · \(macName)" : "Meeting · \(macName)",
+                body: bodyText,
+                headings: headings,
+                paragraphs: paragraphs,
+                isCalendarLayout: !item.isAmbient
+            ))
+        }
+
+        // 3. iPhone Meetings
+        for meeting in app.meetings where meeting.startedAt >= cutoff {
+            let end = meeting.endedAt ?? now
+            let mins = UInt16(max(1, min(720, Int((max(60, end.timeIntervalSince(meeting.startedAt)) / 60).rounded()))))
+            let title = meeting.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            var headings: [String] = []
+            var paragraphs: [String] = []
+            if !meeting.participants.isEmpty {
+                headings.append("People")
+                paragraphs.append(meeting.participants.prefix(6).joined(separator: ", "))
+            }
+            pins.append(PebbleTimelinePin(
+                sourceKey: "iphone-meeting:\(meeting.id.uuidString)",
+                source: .meeting,
+                deviceLabel: "iPhone",
+                timestamp: meeting.startedAt,
+                durationMinutes: mins,
+                title: title.isEmpty ? "Meeting" : title,
+                subtitle: "Meeting · iPhone",
+                body: meeting.notes,
+                headings: headings,
+                paragraphs: paragraphs,
+                isCalendarLayout: true
+            ))
+        }
+
+        // 4. Marked Moments
+        for mark in app.bookmarks where mark.timestamp >= cutoff {
+            pins.append(PebbleTimelinePin(
+                sourceKey: "mark:\(mark.id.uuidString)",
+                source: .mark,
+                deviceLabel: "iPhone",
+                timestamp: mark.timestamp,
+                durationMinutes: 1,
+                title: "Marked Moment",
+                subtitle: mark.source == .ambient ? "Marked · Ambient" : "Marked · Meeting",
+                body: "Saved moment in alo timeline."
+            ))
+        }
+
+        // 5. Recent Voice Notes / Jots (including wrist dictations)
+        for item in app.history.prefix(25) where item.createdAt >= cutoff {
+            let text = item.formattedText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            let previewTitle = String(text.prefix(56))
+            let device = item.source == .watch ? "Watch" : "iPhone"
+            pins.append(PebbleTimelinePin(
+                sourceKey: "note:\(item.id.uuidString)",
+                source: .voiceNote,
+                deviceLabel: device,
+                timestamp: item.createdAt,
+                durationMinutes: UInt16(max(1, Int((item.durationSeconds / 60).rounded()))),
+                title: previewTitle,
+                subtitle: "Voice Note · \(device)",
+                body: text
+            ))
+        }
+
+        // 6. Daily Ambient Activity Summary (Phone + Mac combined)
+        let totalMoments = iphoneAmbientTodayCount + macAmbientTodayCount
+        if totalMoments > 0 {
+            let totalMins = iphoneAmbientTodayMins + macAmbientTodayMins
+            var parts: [String] = []
+            if iphoneAmbientTodayCount > 0 { parts.append("iPhone: \(iphoneAmbientTodayCount) (\(iphoneAmbientTodayMins)m)") }
+            if macAmbientTodayCount > 0 { parts.append("\(macName): \(macAmbientTodayCount) (\(macAmbientTodayMins)m)") }
+            pins.append(PebbleTimelinePin(
+                sourceKey: "activity-day:\(todayKey)",
+                source: .activity,
+                deviceLabel: "Phone & Mac",
+                timestamp: now,
+                durationMinutes: 1,
+                title: "Today · \(totalMoments) Ambient \(totalMoments == 1 ? "Moment" : "Moments")",
+                subtitle: "\(totalMins)m total · Phone & Mac",
+                body: parts.joined(separator: " · "),
+                headings: ["Breakdown"],
+                paragraphs: [parts.joined(separator: "\n")]
+            ))
+        }
+
+        return pins
     }
 
     // MARK: - Background keep-alive for watch transfers

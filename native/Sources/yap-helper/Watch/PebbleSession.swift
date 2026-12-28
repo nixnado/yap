@@ -186,6 +186,34 @@ public final class PebbleSession {
 
     /// The watch does not say whether it took it: in its settings the time can be set by hand.
     func setTime(_ date: Date = Date(), in zone: TimeZone = .current) { send(PebbleRequest.setTime(date, in: zone)) }
+
+    /// Sends a BlobDB v1 request (`Insert`, `InsertWithTimestamp`, `Delete`, or `Clear`) and awaits its status ack.
+    func sendBlob(_ makeMessage: (UInt16) -> PebbleMessage, timeout: TimeInterval = 10) async throws -> PebbleBlobResponse.Status {
+        let token = UInt16.random(in: 1...UInt16.max)
+        let answer = try await ask(makeMessage(token), on: PebbleMessage.Endpoint.blobDB, timeout: timeout) { payload in
+            var reader = AloByteReader(payload)
+            return (try? reader.little(UInt16.self)) == token
+        }
+        guard let parsed = PebbleBlobResponse(answer) else { throw Failure.refused }
+        return parsed.status
+    }
+
+    /// Sends a Pebble Protocol Ping (`0x07D1`) and returns round-trip latency in milliseconds.
+    func ping(timeout: TimeInterval = 6) async throws -> Int {
+        let cookie = UInt32.random(in: 1...UInt32.max)
+        let start = clock()
+        let payload = try await ask(PebbleRequest.ping(cookie: cookie), on: PebbleMessage.Endpoint.ping, timeout: timeout) { data in
+            PebblePong(data)?.cookie == cookie
+        }
+        guard PebblePong(payload)?.cookie == cookie else { throw Failure.refused }
+        return max(1, Int(((clock() - start) * 1000).rounded()))
+    }
+
+    /// Launches a watchface or app immediately on the watch via `AppRunState` (`0x0034`).
+    func startApp(_ id: UUID) { send(PebbleRequest.start(app: id)) }
+
+    /// Reorders apps/watchfaces on the watch launcher via `AppReorder` (`0xABCD`).
+    func reorderApps(_ ids: [UUID]) { send(PebbleRequest.reorderApps(ids)) }
 }
 
 // MARK: - Sending files

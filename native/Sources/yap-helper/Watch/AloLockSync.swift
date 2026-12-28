@@ -85,6 +85,17 @@ struct AloWatchCard: Codable, Equatable, Sendable {
     var allowStrikes: Bool?
     /// Draw today's activity ring on the `alo` watchface (timing only, zero words). Nil is yes.
     var showDayRing: Bool?
+    /// Official PebbleOS watch preferences (display, quiet time, vibration, quick launch, clock/units).
+    var watchPrefs: PebbleWatchPrefs?
+    /// True when local watch preferences have changes waiting to be synced to the watch over BlobDB.
+    var pendingPrefsSync: Bool?
+    /// Pebble Timeline Ambient & Activity pin sync preferences.
+    var timelineSettings: PebbleTimelineSettings?
+    /// Active watchface UUID last launched from alo.
+    var activeWatchfaceID: UUID?
+    /// Opaque deterministic pin UUID -> content SHA-256 digest currently pushed to the watch's Timeline BlobDB.
+    /// Contains zero transcript text or titles; cleared on Privacy Lock wipe or Forget.
+    var syncedPinDigests: [UUID: String]?
     /// Numbers of the last events that were dealt with. They can come again.
     var handled: [UInt32] = []
 

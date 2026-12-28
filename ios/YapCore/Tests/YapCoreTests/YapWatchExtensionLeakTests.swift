@@ -5,7 +5,7 @@ import XCTest
 /// before anything is built.
 final class YapWatchExtensionLeakTests: XCTestCase {
     private let extensions = ["YapKeyboard", "YapLiveActivity", "YapShareExtension", "YapLockedCameraCapture"]
-    private let appFiles = ["AloWatchBluetooth.swift", "YapWatchService.swift", "YapWatchView.swift"]
+    private let appFiles = ["AloWatchBluetooth.swift", "YapWatchService.swift", "YapWatchView.swift", "YapPebbleTimelineTabView.swift", "YapPebbleCompanionSubpages.swift"]
 
     private var root: URL {
         URL(fileURLWithPath: #filePath)
@@ -111,7 +111,11 @@ final class YapWatchExtensionLeakTests: XCTestCase {
     func testNothingOfItIsLoggedOrShared() throws {
         let files = try swiftFiles(in: "ios/YapCore/Sources/YapWatch") + swiftFiles(in: "ios/YapCore/Sources/YapCore/Watch")
             + ["ios/YapCore/Sources/YapCore/MacParityExtra/YapSealedParcelClient.swift"]
-            + appFiles.map { $0 == "YapWatchView.swift" ? "ios/Yap/Views/\($0)" : "ios/Yap/Services/\($0)" }
+            + appFiles.map { file in
+                if file == "YapWatchView.swift" { return "ios/Yap/Views/\(file)" }
+                if file.hasPrefix("YapPebble") { return "ios/Yap/Views/Pebble/\(file)" }
+                return "ios/Yap/Services/\(file)"
+            }
         for file in files {
             let source = try text(file)
             for word in ["yapLog(", "Log.info(", "NSLog(", "os_log(", "Logger(", " print(", "dump(", "containerURL", "group.com", "UserDefaults"] {

@@ -392,4 +392,39 @@ final class WatchDeskTests: XCTestCase {
         XCTAssertThrowsError(try YapSealedParcel.open(sealed, .toMac, with: mac, from: mac.publicKey.rawRepresentation, nonce: nonce))
         XCTAssertThrowsError(try YapSealedParcel.open(sealed, .toMac, with: phone, from: phone.publicKey.rawRepresentation, nonce: nonce))
     }
+
+    @MainActor func testWatchDeskBuildTimelinePinsIncludesPhoneAndMacAmbientAndSkipsEncryptedVault() {
+        let now = Date()
+        let iso = ISO8601DateFormatter()
+        let tenMinsAgo = iso.string(from: now.addingTimeInterval(-600))
+        let twentyMinsAgo = iso.string(from: now.addingTimeInterval(-1200))
+
+        func session(id: String, title: String, isAmbient: Bool, isEncrypted: Bool = false, at: String) -> MeetingSessionRecord {
+            MeetingSessionRecord(
+                id: id, title: title, createdAt: at, status: .completed,
+                captureMode: .singleMic, languageMode: .auto, durationSeconds: 900,
+                speakerCount: 2, wordCount: 120, asrEngine: "parakeet", diarizerEngine: "none",
+                previewText: "Preview for \(title)", directoryPath: "/tmp/\(id)",
+                speakerNames: ["Maya"], soundLabels: ["Speech"],
+                isAmbient: isAmbient, isEncrypted: isEncrypted
+            )
+        }
+
+        let sessions = [
+            session(id: "mac-amb-1", title: "Coffee Chat", isAmbient: true, at: tenMinsAgo),
+            session(id: "iphone-amb-2", title: "Walk Notes", isAmbient: true, at: twentyMinsAgo),
+            session(id: "mac-vault-3", title: "Secret Vault Session", isAmbient: true, isEncrypted: true, at: tenMinsAgo),
+            session(id: "meet-4", title: "Weekly Sync", isAmbient: false, at: twentyMinsAgo),
+        ]
+
+        let pins = WatchDesk.buildTimelinePins(
+            sessions: sessions, history: [], deviceName: "MacBook Pro", windowHours: 48, now: now
+        )
+
+        XCTAssertTrue(pins.contains { $0.source == .macAmbient && $0.title == "Coffee Chat" })
+        XCTAssertTrue(pins.contains { $0.source == .iphoneAmbient && $0.title == "Walk Notes" })
+        XCTAssertTrue(pins.contains { $0.source == .meeting && $0.title == "Weekly Sync" && $0.isCalendarLayout })
+        XCTAssertTrue(pins.contains { $0.source == .activity })
+        XCTAssertFalse(pins.contains { $0.title == "Secret Vault Session" }, "Encrypted Ambient Vault sessions must never be pushed to watch Timeline")
+    }
 }

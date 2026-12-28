@@ -89,6 +89,8 @@ final class WatchDesk {
     /// The wearer talks into the watch: a dictation, and no part of what Ambient hears.
     private(set) var isJotting = false { didSet { if isJotting != oldValue { onJotting(isJotting) } } }
     var onJotting: (Bool) -> Void = { _ in }
+    /// Supplies Mac + synced iPhone Ambient moments, meetings, and notes to push onto Pebble Timeline.
+    var timelineProvider: () -> [PebbleTimelinePin] = { [] }
     /// Since when this Mac has no microphone. It loses one for a moment whenever another takes its place, and the watch
     /// clicks each time it begins to listen.
     private var deafSince: Date?
@@ -132,6 +134,12 @@ final class WatchDesk {
         manager.host.onLog = { [telemetryLog] event, fields in
             telemetryLog.append(event: event, fields: fields)
         }
+        manager.host.linked = { [weak self] isLinked in
+            if isLinked { self?.refreshTimelinePinsNow() }
+        }
+        manager.onTimelineSettingsChanged = { [weak self] in
+            self?.refreshTimelinePinsNow()
+        }
         jots.mayKeep = { [weak self] in self.map { !$0.manager.host.isLocked() && !$0.manager.host.isGhost() } ?? false }
         jots.turn = { [weak self] in self.map { $0.turn + $0.ambient.privacyMuteCount } ?? 0 }
         jots.read = { [weak self] in await self?.notebook.read($0) }
@@ -165,6 +173,106 @@ final class WatchDesk {
         }
         manager.refreshLock()
         manager.stateChanged()
+        if !manager.host.isLocked(), !manager.host.isGhost() {
+            refreshTimelinePinsNow()
+        }
+    }
+
+    /// Rebuilds candidate Pebble Timeline pins from this Mac's Ambient moments, meetings, and voice notes.
+    func refreshTimelinePinsNow() {
+        guard !manager.host.isLocked(), !manager.host.isGhost() else { return }
+        let pins = timelineProvider()
+        manager.setTimelinePins(pins, syncNow: true)
+    }
+
+    /// Converts local Mac (and synced) `MeetingSessionRecord` + `HistoryEntry` items into Pebble Timeline pins.
+    /// Fail-closed: skips any encrypted Ambient Vault session.
+    static func buildTimelinePins(
+        sessions: [MeetingSessionRecord],
+        history: [HistoryEntry],
+        deviceName: String,
+        windowHours: Int,
+        now: Date = Date()
+    ) -> [PebbleTimelinePin] {
+        let cutoff = now.addingTimeInterval(-Double(max(24, windowHours)) * 3600)
+        var pins: [PebbleTimelinePin] = []
+        let calendar = Calendar.current
+        var macAmbientToday = 0
+        var macAmbientMins = 0
+
+        for record in sessions {
+            guard !record.isEncrypted, let created = record.createdDate, created >= cutoff else { continue }
+            let mins = UInt16(max(1, min(720, Int((record.durationSeconds / 60).rounded()))))
+            let isIPhoneSynced = record.id.hasPrefix("iphone-")
+            let source: PebbleTimelineSource = record.isAmbient
+                ? (isIPhoneSynced ? .iphoneAmbient : .macAmbient)
+                : .meeting
+            let label = isIPhoneSynced ? "iPhone" : deviceName
+            if record.isAmbient, !isIPhoneSynced, calendar.isDate(created, inSameDayAs: now) {
+                macAmbientToday += 1
+                macAmbientMins += Int(mins)
+            }
+            var headings: [String] = []
+            var paragraphs: [String] = []
+            let speakers = record.speakerNames.filter { !$0.isEmpty }
+            if !speakers.isEmpty {
+                headings.append("Speakers")
+                paragraphs.append(speakers.prefix(5).joined(separator: ", "))
+            }
+            if !record.soundLabels.isEmpty {
+                headings.append("Environment")
+                paragraphs.append(record.soundLabels.prefix(4).joined(separator: ", "))
+            }
+            let title = record.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            pins.append(PebbleTimelinePin(
+                sourceKey: record.isAmbient ? "mac-ambient:\(record.id)" : "mac-meeting:\(record.id)",
+                source: source,
+                deviceLabel: label,
+                timestamp: created,
+                durationMinutes: mins,
+                title: title.isEmpty ? (record.isAmbient ? "Ambient Moment" : "Meeting") : title,
+                subtitle: record.isAmbient ? "Ambient · \(label)" : "Meeting · \(label)",
+                body: record.previewText,
+                headings: headings,
+                paragraphs: paragraphs,
+                isCalendarLayout: !record.isAmbient
+            ))
+        }
+
+        for entry in history.prefix(25) {
+            guard let date = entry.date, date >= cutoff else { continue }
+            let text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            let isWatch = entry.delivery == WatchNotebook.delivery
+            pins.append(PebbleTimelinePin(
+                sourceKey: "mac-note:\(entry.id)",
+                source: .voiceNote,
+                deviceLabel: isWatch ? "Watch" : deviceName,
+                timestamp: date,
+                durationMinutes: UInt16(max(1, Int(((entry.audioSeconds ?? 0) / 60).rounded()))),
+                title: String(text.prefix(56)),
+                subtitle: isWatch ? "Voice Note · Watch" : "Voice Note · \(deviceName)",
+                body: text
+            ))
+        }
+
+        if macAmbientToday > 0 {
+            let dayFormatter = DateFormatter()
+            dayFormatter.dateFormat = "yyyy-MM-dd"
+            let dayKey = dayFormatter.string(from: now)
+            pins.append(PebbleTimelinePin(
+                sourceKey: "activity-day-mac:\(dayKey)",
+                source: .activity,
+                deviceLabel: deviceName,
+                timestamp: now,
+                durationMinutes: 1,
+                title: "Today · \(macAmbientToday) Mac Ambient \(macAmbientToday == 1 ? "Moment" : "Moments")",
+                subtitle: "\(macAmbientMins)m · \(deviceName)",
+                body: "\(macAmbientToday) ambient \(macAmbientToday == 1 ? "moment" : "moments") captured on \(deviceName) today."
+            ))
+        }
+
+        return pins
     }
 
     private func ghostChanged() {

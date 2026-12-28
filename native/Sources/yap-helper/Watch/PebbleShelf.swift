@@ -62,6 +62,22 @@ public final class PebbleShelf: @unchecked Sendable {
         }
     }
 
+    func reorder(_ ids: [UUID]) {
+        lock.withLock {
+            let existing = read()
+            let byID = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
+            var ordered: [PebbleShelfItem] = []
+            var seen = Set<UUID>()
+            for id in ids where seen.insert(id).inserted {
+                if let item = byID[id] { ordered.append(item) }
+            }
+            for item in existing where seen.insert(item.id).inserted {
+                ordered.append(item)
+            }
+            if let data = try? JSONEncoder().encode(ordered) { try? data.write(to: list, options: Self.options) }
+        }
+    }
+
     /// With the watch goes what was on it.
     func removeAll() { lock.withLock { try? FileManager.default.removeItem(at: folder) } }
 

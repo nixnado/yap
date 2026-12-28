@@ -339,6 +339,25 @@ public final class AloWatchManager: ObservableObject {
     @Published public private(set) var telemetry = AloWatchTelemetry()
     /// Recent privacy-safe watch diagnostic events for tuning battery, BLE, and audio reliability. Cleared when locked.
     @Published public private(set) var recentLogs: [AloWatchLogEntry] = []
+    /// Official PebbleOS watch settings (display, backlight, quiet time, vibration, notifications, quick launch, units).
+    /// Reset to defaults in memory while Privacy Lock is active.
+    @Published public private(set) var watchPrefs = PebbleWatchPrefs()
+    /// True while watch preferences are being pushed over BlobDB.
+    @Published public private(set) var isSyncingPrefs = false
+    /// Non-empty when a watch preference sync failed and wants a retry.
+    @Published public private(set) var lastPrefsSyncProblem: String?
+    /// Pebble Timeline pin preferences (iPhone Ambient, Mac Ambient, Meetings, Marks, Activity).
+    @Published public private(set) var timelineSettings = PebbleTimelineSettings()
+    /// Live preview of the Pebble Timeline pins selected for the watch (empty while locked).
+    @Published public private(set) var timelinePins: [PebbleTimelinePin] = []
+    /// Sync progress & last-synced metadata for the watch's Pebble Timeline.
+    @Published public private(set) var timelineStatus = PebbleTimelineSyncStatus()
+    /// Last watchface UUID launched from alo.
+    @Published public private(set) var activeWatchfaceID: UUID?
+    /// Latest Pebble Protocol Ping round-trip latency in milliseconds (cleared when disconnected or locked).
+    @Published public private(set) var lastPingLatencyMs: Int?
+    /// Callback invoked when timeline settings change so the host app can rebuild candidate Phone + Mac pins.
+    public var onTimelineSettingsChanged: (() -> Void)?
 
     public var host: AloWatchHost
 
@@ -397,6 +416,7 @@ public final class AloWatchManager: ObservableObject {
     private var work: Task<Void, Never>?
     private var bondTries = 0
     private var protocolSession: PebbleSession?
+    private var isWipingPinsOnLock = false
     private var opening: Task<PebbleSession, Error>?
     private var hasHeardOthers = false
     private var waiters: [(port: AloWatchPort, answer: CheckedContinuation<Bool, Never>)] = []
@@ -406,6 +426,9 @@ public final class AloWatchManager: ObservableObject {
     private var lastLoggedRSSI: (value: Int, at: Date)?
     private var lastLoggedBattery: (value: Int, charging: Bool, at: Date)?
     private var syncedSnapshotDebounce: Task<Void, Never>?
+    private var pendingPrefRecords: [PebbleWatchPrefs.WireRecord] = []
+    private var lastCandidatePins: [PebbleTimelinePin] = []
+    private var needsTimelineSync = false
 
     init(
         radio: AloWatchRadio, role: Role, keys: AloWatchKeyStore, feed: AloReleaseFeed, folder: URL, policy: AloInstallPolicy = .standard,
@@ -478,9 +501,21 @@ public final class AloWatchManager: ObservableObject {
             (isRecordingVoiceNote, lastActivity) = (false, nil)
             telemetry = AloWatchTelemetry()
             recentLogs = []
+            // Fail-closed: hide all watch preferences and wipe alo Timeline pins from memory and watch.
+            watchPrefs = PebbleWatchPrefs()
+            isSyncingPrefs = false
+            lastPrefsSyncProblem = nil
+            timelinePins = []
+            lastCandidatePins = []
+            timelineStatus = PebbleTimelineSyncStatus()
+            activeWatchfaceID = nil
+            lastPingLatencyMs = nil
+            pendingPrefRecords = []
+            needsTimelineSync = false
+            let closingAfterWipe = wipeTimelinePinsOnLockIfPossible()
             pulse?.cancel()
             pulse = nil
-            closeProtocol()
+            if !closingAfterWipe { closeProtocol() }
         } else {
             if record == nil { load() }
             show()
@@ -528,6 +563,10 @@ public final class AloWatchManager: ObservableObject {
         allowMarks = card.allowMarks ?? true
         allowStrikes = card.allowStrikes ?? true
         showDayRing = card.showDayRing ?? true
+        watchPrefs = card.watchPrefs ?? PebbleWatchPrefs()
+        timelineSettings = card.timelineSettings ?? PebbleTimelineSettings()
+        activeWatchfaceID = card.activeWatchfaceID
+        timelineStatus.syncedCount = card.syncedPinDigests?.count ?? 0
         if !isConnected, let peer {
             applyPeerSnapshot(peer)
         } else {
@@ -993,7 +1032,7 @@ public final class AloWatchManager: ObservableObject {
         case .control: heard(data)
         case .audio: heard(audio: data)
         case .protocolFromWatch:
-            guard let protocolSession, !isLocked else {
+            guard let protocolSession, (!isLocked || isWipingPinsOnLock) else {
                 hasHeardOthers = true
                 return
             }
@@ -1587,6 +1626,17 @@ public final class AloWatchManager: ObservableObject {
         (name, board, version, apps, mayListen) = (nil, nil, nil, [], false)
         (allowVoiceNotes, allowMarks, allowStrikes, showDayRing) = (true, true, true, true)
         (isRecordingVoiceNote, lastActivity) = (false, nil)
+        watchPrefs = PebbleWatchPrefs()
+        isSyncingPrefs = false
+        lastPrefsSyncProblem = nil
+        timelineSettings = PebbleTimelineSettings()
+        timelinePins = []
+        lastCandidatePins = []
+        timelineStatus = PebbleTimelineSyncStatus()
+        activeWatchfaceID = nil
+        lastPingLatencyMs = nil
+        pendingPrefRecords = []
+        needsTimelineSync = false
         telemetry = AloWatchTelemetry()
         recentLogs = []
         setLink(.none)
@@ -1620,7 +1670,7 @@ public final class AloWatchManager: ObservableObject {
         return session
     }
 
-    private func openAnew() async throws -> PebbleSession {
+    private func openAnew(forLockWipe: Bool = false) async throws -> PebbleSession {
         guard target != nil else { throw AloInstallFailure.lost }
         guard ports.contains(.protocolFromWatch), ports.contains(.protocolToWatch) else { throw Problem.unsupported }
         // Subscribing has the system pair the two. With a watch that has a phone, that would take it from the phone.
@@ -1629,7 +1679,7 @@ public final class AloWatchManager: ObservableObject {
         hasHeardOthers = false
         guard await wait(for: .protocolFromWatch, { radio.subscribe(.protocolFromWatch, true) }) else { throw AloInstallFailure.lost }
         try await Task.sleep(for: .seconds(timing.listen))
-        guard mayGoOn() else { throw AloInstallFailure.locked }
+        if !forLockWipe { guard mayGoOn() else { throw AloInstallFailure.locked } }
         guard !hasHeardOthers else { throw AloInstallFailure.crowded }
         #if os(macOS)
         let next = PebbleSession(isMac: true, timing: timing.packets)
@@ -1646,11 +1696,12 @@ public final class AloWatchManager: ObservableObject {
         }
         protocolSession = next
         try await next.open()
-        next.setTime(now())
+        if !forLockWipe { next.setTime(now()) }
         return next
     }
 
     private func closeProtocol() {
+        isWipingPinsOnLock = false
         opening?.cancel()
         opening = nil
         protocolSession?.close()
@@ -1673,6 +1724,13 @@ public final class AloWatchManager: ObservableObject {
                     "commit": watchVer.running.commit,
                 ])
                 self.scheduleSyncedSnapshot()
+            }
+            if !self.isLocked, self.work == nil {
+                if self.card.pendingPrefsSync == true || !self.pendingPrefRecords.isEmpty {
+                    self.flushPendingWatchPrefs()
+                } else if self.needsTimelineSync {
+                    self.syncTimelineNow()
+                }
             }
         }
     }
@@ -1872,6 +1930,456 @@ public final class AloWatchManager: ObservableObject {
         if case .failed = appWork { appWork = nil }
         if case .failed = update { update = .idle }
         if case .failed = pairing { cancelPairing() }
+        lastPrefsSyncProblem = nil
+        timelineStatus.lastProblem = nil
+    }
+
+    // MARK: - Watchface & App Control
+
+    /// Launches a watchface or watchapp immediately on the watch via Pebble Protocol `AppRunState` (`0x0034`).
+    public func launchApp(_ id: UUID) {
+        guard mayGoOn(), work == nil, target != nil else { return }
+        let isFace = shelf.items.first(where: { $0.id == id })?.isWatchface == true
+        run { manager in
+            let session = try await manager.openProtocol()
+            session.startApp(id)
+            if isFace {
+                manager.card.activeWatchfaceID = id
+                manager.activeWatchfaceID = id
+            }
+            manager.lastActivity = Activity(label: isFace ? "Watchface switched" : "App launched", at: manager.now())
+            manager.recordWatchLog("app.launch", ["isFace": isFace ? "true" : "false"])
+        }
+    }
+
+    /// Reorders watchfaces and apps on the watch launcher via Pebble Protocol `AppReorder` (`0xABCD`).
+    public func reorderApps(_ ids: [UUID]) {
+        guard mayGoOn() else { return }
+        shelf.reorder(ids)
+        apps = shelf.items
+        guard work == nil, target != nil else { return }
+        let orderedIDs = apps.map(\.id)
+        run { manager in
+            let session = try await manager.openProtocol()
+            session.reorderApps(orderedIDs)
+            manager.recordWatchLog("app.reorder", ["count": "\(orderedIDs.count)"])
+        }
+    }
+
+    /// Sends a Pebble Protocol Ping (`0x07D1`) to measure live link latency, falling back to a status check when needed.
+    public func pingWatch() {
+        guard mayGoOn(), target != nil else { return }
+        guard work == nil else {
+            refreshWatchStatus()
+            return
+        }
+        run { manager in
+            let session = try await manager.openProtocol()
+            let ms = try await session.ping()
+            guard !manager.isLocked else { return }
+            manager.lastPingLatencyMs = ms
+            manager.lastActivity = Activity(label: "Watch ping · \(ms) ms", at: manager.now())
+            manager.recordWatchLog("watch.ping", ["ms": "\(ms)"])
+        } done: { manager, error in
+            if error != nil, !manager.isLocked, manager.isConnected {
+                manager.refreshWatchStatus()
+            }
+        }
+    }
+
+    /// Explicitly syncs the watch's UTC clock and current time zone over Pebble Protocol (`0x000B`).
+    public func syncClockNow() {
+        guard mayGoOn(), target != nil else { return }
+        if let protocolSession, protocolSession.isOpen {
+            protocolSession.setTime(now())
+            lastActivity = Activity(label: "Clock synced", at: now())
+            recordWatchLog("watch.time_sync")
+            return
+        }
+        guard work == nil else { return }
+        run { manager in
+            let session = try await manager.openProtocol()
+            session.setTime(manager.now())
+            manager.lastActivity = Activity(label: "Clock synced", at: manager.now())
+            manager.recordWatchLog("watch.time_sync")
+        }
+    }
+
+    // MARK: - Official Pebble Watch Preferences (BlobDB WatchPrefs & HealthParams)
+
+    /// Updates one or more Pebble watch settings, persists them privately, and pushes changed keys over BlobDB.
+    public func updateWatchPrefs(_ mutate: (inout PebbleWatchPrefs) -> Void) {
+        guard mayGoOn() else { return }
+        let previous = card.watchPrefs ?? PebbleWatchPrefs()
+        var next = previous
+        mutate(&next)
+        guard next != previous else { return }
+        card.watchPrefs = next
+        watchPrefs = next
+        let changed = next.changedWireRecords(from: previous, for: (info?.board ?? card.board)?.kind)
+        guard !changed.isEmpty else { return }
+        card.pendingPrefsSync = true
+        lastPrefsSyncProblem = nil
+        var byName = Dictionary(uniqueKeysWithValues: pendingPrefRecords.map { ($0.name, $0) })
+        for record in changed { byName[record.name] = record }
+        pendingPrefRecords = Array(byName.values)
+        flushPendingWatchPrefs()
+    }
+
+    /// Pushes every Pebble watch setting to the watch over BlobDB (`WatchPrefs` db 12 & `HealthParams` db 7).
+    public func syncAllWatchPrefs() {
+        guard mayGoOn() else { return }
+        let current = card.watchPrefs ?? PebbleWatchPrefs()
+        pendingPrefRecords = current.wireRecords(for: (info?.board ?? card.board)?.kind)
+        card.pendingPrefsSync = true
+        lastPrefsSyncProblem = nil
+        flushPendingWatchPrefs()
+    }
+
+    /// Resets Pebble watch preferences back to PebbleOS defaults and syncs them to the watch.
+    public func resetWatchPrefsToDefaults() {
+        guard mayGoOn() else { return }
+        let defaults = PebbleWatchPrefs()
+        card.watchPrefs = defaults
+        watchPrefs = defaults
+        pendingPrefRecords = defaults.wireRecords(for: (info?.board ?? card.board)?.kind)
+        card.pendingPrefsSync = true
+        lastPrefsSyncProblem = nil
+        flushPendingWatchPrefs()
+    }
+
+    private func flushPendingWatchPrefs() {
+        guard mayGoOn(), work == nil, target != nil else { return }
+        let current = card.watchPrefs ?? PebbleWatchPrefs()
+        let records = pendingPrefRecords.isEmpty
+            ? current.wireRecords(for: (info?.board ?? card.board)?.kind)
+            : pendingPrefRecords
+        guard !records.isEmpty else {
+            card.pendingPrefsSync = false
+            return
+        }
+        isSyncingPrefs = true
+        lastPrefsSyncProblem = nil
+        let stamp = now()
+        run { manager in
+            let session = try await manager.openProtocol()
+            var sent = 0
+            for record in records {
+                guard manager.mayGoOn() else { throw AloInstallFailure.locked }
+                let status = try await session.sendBlob { token in
+                    if record.isHealthParams {
+                        return PebbleRequest.blobInsert(database: .healthParams, key: record.key, value: record.value, token: token)
+                    } else {
+                        return PebbleRequest.blobInsertWithTimestamp(
+                            database: .watchPrefs, key: record.key, value: record.value, timestamp: stamp, token: token
+                        )
+                    }
+                }
+                if status == .success || status == .notSupported || status == .invalidDatabaseID {
+                    sent += 1
+                }
+            }
+            guard !manager.isLocked else { return }
+            manager.pendingPrefRecords = []
+            manager.card.pendingPrefsSync = false
+            manager.lastActivity = Activity(label: "Watch settings synced", at: manager.now())
+            manager.recordWatchLog("prefs.synced", ["count": "\(sent)"])
+        } done: { manager, error in
+            manager.isSyncingPrefs = false
+            if let error, !manager.isLocked {
+                let failure = AloInstallFailure(error)
+                if failure != .cancelled {
+                    manager.lastPrefsSyncProblem = Self.shortSyncProblem(for: failure)
+                }
+            } else if !manager.isLocked, manager.needsTimelineSync {
+                manager.syncTimelineNow()
+            }
+        }
+    }
+
+    // MARK: - Pebble Timeline (Phone + Mac Ambient & Activity Pins)
+
+    /// Updates Pebble Timeline sync settings (sources, titles-only privacy mode, lookback window) and re-syncs.
+    public func updateTimelineSettings(_ mutate: (inout PebbleTimelineSettings) -> Void) {
+        guard mayGoOn() else { return }
+        var next = card.timelineSettings ?? PebbleTimelineSettings()
+        mutate(&next)
+        guard next != (card.timelineSettings ?? PebbleTimelineSettings()) else { return }
+        card.timelineSettings = next
+        timelineSettings = next
+        onTimelineSettingsChanged?()
+        applyTimelineCandidates(lastCandidatePins, syncImmediately: true)
+    }
+
+    /// Receives combined Phone + Mac Ambient/Meeting/Activity timeline pin candidates from the host app.
+    /// Never pushes anything while Privacy Lock or Ghost Mode is active.
+    public func setTimelinePins(_ candidates: [PebbleTimelinePin], syncNow: Bool = true) {
+        guard mayGoOn() else { return }
+        guard !host.isGhost(), !isWatchGhost else {
+            timelinePins = []
+            return
+        }
+        lastCandidatePins = candidates
+        applyTimelineCandidates(candidates, syncImmediately: syncNow)
+    }
+
+    private func applyTimelineCandidates(_ candidates: [PebbleTimelinePin], syncImmediately: Bool) {
+        guard !isLocked, !host.isGhost(), !isWatchGhost else {
+            timelinePins = []
+            return
+        }
+        let settings = card.timelineSettings ?? PebbleTimelineSettings()
+        let selected = settings.selectPins(from: candidates, now: now())
+        timelinePins = selected
+        let delta = PebbleTimelineDelta.compute(desired: selected, syncedDigests: card.syncedPinDigests ?? [:])
+        guard !delta.isEmpty else {
+            needsTimelineSync = false
+            timelineStatus.syncedCount = card.syncedPinDigests?.count ?? 0
+            return
+        }
+        needsTimelineSync = true
+        if syncImmediately, target != nil, work == nil, (card.isPairedHere || protocolSession?.isOpen == true) {
+            syncTimelineNow()
+        }
+    }
+
+    /// Pushes the delta of alo Ambient/Activity Timeline pins to the watch's native Pebble Timeline (`BlobDBIdPins = 1`).
+    public func syncTimelineNow() {
+        guard mayGoOn() else { return }
+        guard !host.isGhost(), !isWatchGhost else { return }
+        let settings = card.timelineSettings ?? PebbleTimelineSettings()
+        let desired = settings.selectPins(from: lastCandidatePins, now: now())
+        timelinePins = desired
+        guard work == nil, target != nil else {
+            needsTimelineSync = true
+            return
+        }
+        let currentDigests = card.syncedPinDigests ?? [:]
+        let delta = PebbleTimelineDelta.compute(desired: desired, syncedDigests: currentDigests)
+        if delta.isEmpty {
+            needsTimelineSync = false
+            timelineStatus.syncedCount = currentDigests.count
+            timelineStatus.lastSyncedAt = now()
+            timelineStatus.lastProblem = nil
+            return
+        }
+        timelineStatus.isSyncing = true
+        timelineStatus.lastProblem = nil
+        run { manager in
+            let session = try await manager.openProtocol()
+            var nextDigests = manager.card.syncedPinDigests ?? [:]
+            var deletedCount = 0
+            var upsertedCount = 0
+
+            for id in delta.removals {
+                guard manager.mayGoOn(), !manager.host.isGhost(), !manager.isWatchGhost else {
+                    throw AloInstallFailure.locked
+                }
+                let status = try await session.sendBlob { token in
+                    PebbleRequest.blobDelete(database: .pin, key: id.data, token: token)
+                }
+                if status == .success || status == .keyDoesNotExist {
+                    nextDigests.removeValue(forKey: id)
+                    deletedCount += 1
+                }
+            }
+
+            for pin in delta.upserts {
+                guard manager.mayGoOn(), !manager.host.isGhost(), !manager.isWatchGhost else {
+                    throw AloInstallFailure.locked
+                }
+                let binary = pin.encodeBinary()
+                guard binary.count <= PebbleMessage.maxPayload - 32 else { continue }
+                let status = try await session.sendBlob { token in
+                    PebbleRequest.blobInsert(database: .pin, key: pin.id.data, value: binary, token: token)
+                }
+                if status == .success {
+                    nextDigests[pin.id] = pin.contentDigest
+                    upsertedCount += 1
+                } else if status == .databaseFull {
+                    break
+                }
+            }
+
+            guard !manager.isLocked else { return }
+            manager.card.syncedPinDigests = nextDigests
+            manager.needsTimelineSync = false
+            manager.timelineStatus = PebbleTimelineSyncStatus(
+                isSyncing: false,
+                syncedCount: nextDigests.count,
+                lastSyncedAt: manager.now(),
+                lastProblem: nil
+            )
+            manager.lastActivity = Activity(label: "Timeline synced · \(nextDigests.count) pins", at: manager.now())
+            manager.recordWatchLog("timeline.synced", [
+                "upserts": "\(upsertedCount)",
+                "deletes": "\(deletedCount)",
+                "total": "\(nextDigests.count)",
+            ])
+        } done: { manager, error in
+            manager.timelineStatus.isSyncing = false
+            if let error, !manager.isLocked {
+                let failure = AloInstallFailure(error)
+                if failure != .cancelled {
+                    manager.timelineStatus.lastProblem = Self.shortSyncProblem(for: failure)
+                }
+            }
+        }
+    }
+
+    /// Sends a harmless sample pin at the current time so the user can immediately verify Pebble Timeline on wrist.
+    public func sendTestTimelinePin() {
+        guard mayGoOn(), work == nil, target != nil else { return }
+        let stamp = now()
+        let testPin = PebbleTimelinePin(
+            sourceKey: "alo-test-pin",
+            source: .activity,
+            deviceLabel: role == .phone ? "iPhone" : "Mac",
+            timestamp: stamp,
+            durationMinutes: 5,
+            title: "alo Timeline Ready",
+            subtitle: "Ambient · Phone & Mac",
+            body: "Your Ambient Mode moments, meetings, and highlights appear here in Pebble Timeline.",
+            headings: ["Privacy"],
+            paragraphs: ["Pins stay local over Bluetooth and clear automatically when Privacy Lock turns on."],
+            icon: .genericConfirmation,
+            accentColor: PebbleColorByte.cobalt,
+            isCalendarLayout: false
+        )
+        timelineStatus.isSyncing = true
+        timelineStatus.lastProblem = nil
+        run { manager in
+            let session = try await manager.openProtocol()
+            let status = try await session.sendBlob { token in
+                PebbleRequest.blobInsert(database: .pin, key: testPin.id.data, value: testPin.encodeBinary(), token: token)
+            }
+            guard status == .success else { throw PebbleSession.Failure.refused }
+            var digests = manager.card.syncedPinDigests ?? [:]
+            digests[testPin.id] = testPin.contentDigest
+            manager.card.syncedPinDigests = digests
+            manager.timelineStatus = PebbleTimelineSyncStatus(
+                isSyncing: false,
+                syncedCount: digests.count,
+                lastSyncedAt: manager.now(),
+                lastProblem: nil
+            )
+            manager.lastActivity = Activity(label: "Test pin sent to Timeline", at: manager.now())
+            manager.recordWatchLog("timeline.test_pin")
+        } done: { manager, error in
+            manager.timelineStatus.isSyncing = false
+            if let error, !manager.isLocked {
+                let failure = AloInstallFailure(error)
+                if failure != .cancelled {
+                    manager.timelineStatus.lastProblem = Self.shortSyncProblem(for: failure)
+                }
+            }
+        }
+    }
+
+    /// Removes every alo-managed Timeline pin from the watch (preserving non-alo pins like native calendar events).
+    public func clearWatchTimeline() {
+        guard mayGoOn() else { return }
+        let trackedIDs = Array((card.syncedPinDigests ?? [:]).keys)
+        guard !trackedIDs.isEmpty else {
+            timelineStatus.syncedCount = 0
+            return
+        }
+        guard work == nil, target != nil else {
+            card.syncedPinDigests = [:]
+            timelineStatus.syncedCount = 0
+            return
+        }
+        timelineStatus.isSyncing = true
+        timelineStatus.lastProblem = nil
+        run { manager in
+            let session = try await manager.openProtocol()
+            var remaining = manager.card.syncedPinDigests ?? [:]
+            var removed = 0
+            for id in trackedIDs {
+                guard manager.mayGoOn() else { throw AloInstallFailure.locked }
+                let status = try await session.sendBlob { token in
+                    PebbleRequest.blobDelete(database: .pin, key: id.data, token: token)
+                }
+                if status == .success || status == .keyDoesNotExist {
+                    remaining.removeValue(forKey: id)
+                    removed += 1
+                }
+            }
+            manager.card.syncedPinDigests = remaining
+            manager.timelineStatus = PebbleTimelineSyncStatus(
+                isSyncing: false,
+                syncedCount: remaining.count,
+                lastSyncedAt: manager.now(),
+                lastProblem: nil
+            )
+            manager.lastActivity = Activity(label: "Cleared \(removed) Timeline pins", at: manager.now())
+            manager.recordWatchLog("timeline.cleared", ["count": "\(removed)"])
+        } done: { manager, error in
+            manager.timelineStatus.isSyncing = false
+            if let error, !manager.isLocked {
+                let failure = AloInstallFailure(error)
+                if failure != .cancelled {
+                    manager.timelineStatus.lastProblem = Self.shortSyncProblem(for: failure)
+                }
+            }
+        }
+    }
+
+    /// Fail-closed removal of alo Timeline pins when Privacy Lock turns on.
+    /// Reuses an open PPoGATT session or briefly opens one solely to delete tracked alo pins, then closes immediately.
+    /// Returns `true` if an async wipe+close task owns closing the protocol.
+    private func wipeTimelinePinsOnLockIfPossible() -> Bool {
+        guard let ids = card.syncedPinDigests.map({ Array($0.keys) }), !ids.isEmpty else { return false }
+        if let session = protocolSession, session.isOpen {
+            isWipingPinsOnLock = true
+            var token: UInt16 = 1
+            for id in ids {
+                session.send(PebbleRequest.blobDelete(database: .pin, key: id.data, token: token))
+                token = token == UInt16.max ? 1 : token + 1
+            }
+            card.syncedPinDigests = [:]
+            recordWatchLog("timeline.lock_wipe", ["count": "\(ids.count)"])
+            Task { @MainActor [weak self] in
+                await session.settle()
+                guard let self else { return }
+                self.isWipingPinsOnLock = false
+                if self.isLocked, self.protocolSession === session { self.closeProtocol() }
+            }
+            return true
+        }
+        guard target != nil, ports.contains(.protocolFromWatch), role == .phone || card.isPairedHere else { return false }
+        isWipingPinsOnLock = true
+        Task { @MainActor [weak self] in
+            guard let self, self.isLocked else { return }
+            defer {
+                self.isWipingPinsOnLock = false
+                if self.isLocked { self.closeProtocol() }
+            }
+            do {
+                let session = try await self.openAnew(forLockWipe: true)
+                var token: UInt16 = 1
+                for id in ids {
+                    session.send(PebbleRequest.blobDelete(database: .pin, key: id.data, token: token))
+                    token = token == UInt16.max ? 1 : token + 1
+                }
+                self.card.syncedPinDigests = [:]
+                self.recordWatchLog("timeline.lock_wipe", ["count": "\(ids.count)"])
+                await session.settle()
+            } catch {
+                // Best-effort if watch moved out of range while locking.
+            }
+        }
+        return true
+    }
+
+    private static func shortSyncProblem(for failure: AloInstallFailure) -> String {
+        switch failure {
+        case .crowded: return "Close the Pebble app so Bluetooth is free."
+        case .lost: return "Watch went out of range. Bring it nearby and try again."
+        case .locked: return "Privacy Lock is on."
+        case .refused: return "Watch didn’t accept the update."
+        default: return "Couldn’t sync right now. Try again when nearby."
+        }
     }
 
     // MARK: - The key, for the user's other devices

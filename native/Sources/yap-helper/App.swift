@@ -6218,6 +6218,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 changed: { [weak self] in if self?.windowController?.isVisible == true { self?.store?.reloadHistory() } })
             store.watch = WatchDesk(
                 radio: radio, ambient: ambientController, meeting: meetingController, ghost: ghost, gate: store.peopleVoices.gate, notebook: notebook)
+            let macName = Host.current().localizedName ?? "Mac"
+            store.watch?.timelineProvider = { [weak store] in
+                guard let store else { return [] }
+                let hours = store.watch?.manager.timelineSettings.windowHours ?? 48
+                return WatchDesk.buildTimelinePins(
+                    sessions: store.meetingSessions,
+                    history: History.entries(limit: 40),
+                    deviceName: macName,
+                    windowHours: hours
+                )
+            }
             store.watch?.onJotting = { [weak self] in
                 self?.isJottingOnWatch = $0
                 self?.syncAmbientDictationFlag()

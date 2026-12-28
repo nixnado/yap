@@ -310,6 +310,8 @@
 		57ACA2000000000000000010 /* YapMeetingsTogetherView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57ACA1000000000000000010 /* YapMeetingsTogetherView.swift */; };
 		57ACA2000000000000000008 /* YapTableView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57ACA1000000000000000008 /* YapTableView.swift */; };
 		A10BA2000000000000000003 /* YapWatchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10BA1000000000000000003 /* YapWatchView.swift */; };
+		A10BA2000000000000000011 /* YapPebbleTimelineTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10BA1000000000000000011 /* YapPebbleTimelineTabView.swift */; };
+		A10BA2000000000000000012 /* YapPebbleCompanionSubpages.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10BA1000000000000000012 /* YapPebbleCompanionSubpages.swift */; };
 		57ACA2000000000000000007 /* YapSpaceCameraView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57ACA1000000000000000007 /* YapSpaceCameraView.swift */; };
 		57ACA2000000000000000006 /* YapSpacePinSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57ACA1000000000000000006 /* YapSpacePinSheets.swift */; };
 		57ACA2000000000000000005 /* YapSpaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57ACA1000000000000000005 /* YapSpaceView.swift */; };
@@ -684,6 +686,8 @@
 		57ACA1000000000000000010 /* YapMeetingsTogetherView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapMeetingsTogetherView.swift"; path = "Yap/Views/YapMeetingsTogetherView.swift"; sourceTree = "<group>"; };
 		57ACA1000000000000000008 /* YapTableView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapTableView.swift"; path = "Yap/Views/YapTableView.swift"; sourceTree = "<group>"; };
 		A10BA1000000000000000003 /* YapWatchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapWatchView.swift"; path = "Yap/Views/YapWatchView.swift"; sourceTree = "<group>"; };
+		A10BA1000000000000000011 /* YapPebbleTimelineTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapPebbleTimelineTabView.swift"; path = "Yap/Views/Pebble/YapPebbleTimelineTabView.swift"; sourceTree = "<group>"; };
+		A10BA1000000000000000012 /* YapPebbleCompanionSubpages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapPebbleCompanionSubpages.swift"; path = "Yap/Views/Pebble/YapPebbleCompanionSubpages.swift"; sourceTree = "<group>"; };
 		57ACA1000000000000000007 /* YapSpaceCameraView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapSpaceCameraView.swift"; path = "Yap/Views/YapSpaceCameraView.swift"; sourceTree = "<group>"; };
 		57ACA1000000000000000006 /* YapSpacePinSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapSpacePinSheets.swift"; path = "Yap/Views/YapSpacePinSheets.swift"; sourceTree = "<group>"; };
 		57ACA1000000000000000005 /* YapSpaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapSpaceView.swift"; path = "Yap/Views/YapSpaceView.swift"; sourceTree = "<group>"; };
@@ -1259,6 +1263,8 @@
 				57ACA1000000000000000010 /* YapMeetingsTogetherView.swift */,
 				57ACA1000000000000000008 /* YapTableView.swift */,
 				A10BA1000000000000000003 /* YapWatchView.swift */,
+				A10BA1000000000000000011 /* YapPebbleTimelineTabView.swift */,
+				A10BA1000000000000000012 /* YapPebbleCompanionSubpages.swift */,
 				57ACA1000000000000000007 /* YapSpaceCameraView.swift */,
 				57ACA1000000000000000006 /* YapSpacePinSheets.swift */,
 				57ACA1000000000000000005 /* YapSpaceView.swift */,
@@ -2133,6 +2139,8 @@
 				57ACA2000000000000000010 /* YapMeetingsTogetherView.swift in Sources */,
 				57ACA2000000000000000008 /* YapTableView.swift in Sources */,
 				A10BA2000000000000000003 /* YapWatchView.swift in Sources */,
+				A10BA2000000000000000011 /* YapPebbleTimelineTabView.swift in Sources */,
+				A10BA2000000000000000012 /* YapPebbleCompanionSubpages.swift in Sources */,
 				57ACA2000000000000000007 /* YapSpaceCameraView.swift in Sources */,
 				57ACA2000000000000000006 /* YapSpacePinSheets.swift in Sources */,
 				57ACA2000000000000000005 /* YapSpaceView.swift in Sources */,

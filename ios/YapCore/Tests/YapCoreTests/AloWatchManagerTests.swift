@@ -1125,6 +1125,100 @@ final class AloWatchManagerTests: XCTestCase {
         XCTAssertTrue(manager.recentLogs.isEmpty)
         XCTAssertEqual(manager.exportLogsText(), "")
     }
+
+    func testWatchPrefsPersistAndPushDeltaViaBlobDB() async throws {
+        let manager = try await paired()
+        await until("connected") { manager.link == .connected }
+
+        manager.updateWatchPrefs {
+            $0.backlightEnabled = false
+            $0.quietTimeManual = true
+            $0.imperialUnits = true
+        }
+
+        await until("prefs pushed over BlobDB") {
+            self.watch.blobWatchPrefs[Data("lightEnabled\0".utf8)] == Data([0])
+                && self.watch.blobWatchPrefs[Data("dndManuallyEnabled\0".utf8)] == Data([1])
+                && self.watch.blobHealthParams[Data("unitsDistance".utf8)] == Data([1])
+        }
+
+        // Persists across relaunch.
+        let reloaded = self.manager()
+        reloaded.start()
+        XCTAssertFalse(reloaded.watchPrefs.backlightEnabled)
+        XCTAssertTrue(reloaded.watchPrefs.quietTimeManual)
+        XCTAssertTrue(reloaded.watchPrefs.imperialUnits)
+
+        // Privacy Lock hides prefs and refuses mutations.
+        isLocked = true
+        reloaded.refreshLock()
+        reloaded.updateWatchPrefs { $0.backlightEnabled = true }
+        isLocked = false
+        reloaded.refreshLock()
+        XCTAssertFalse(reloaded.watchPrefs.backlightEnabled)
+        withExtendedLifetime(manager) {}
+    }
+
+    func testTimelineSyncPushesPinsRespectsGhostModeAndWipesOnPrivacyLock() async throws {
+        let manager = try await paired()
+        await until("connected") { manager.link == .connected }
+
+        let now = Date()
+        let phonePin = PebbleTimelinePin(
+            sourceKey: "iphone:ambient:1", source: .iphoneAmbient, deviceLabel: "iPhone",
+            timestamp: now.addingTimeInterval(-600), title: "Morning Walk", body: "Talked through launch ideas."
+        )
+        let macPin = PebbleTimelinePin(
+            sourceKey: "mac:ambient:2", source: .macAmbient, deviceLabel: "Mac",
+            timestamp: now.addingTimeInterval(-300), title: "Desk Standup", body: "Shipped Pebble Timeline sync."
+        )
+
+        manager.setTimelinePins([phonePin, macPin])
+        manager.syncTimelineNow()
+
+        await until("both pins synced to watch BlobDB") {
+            self.watch.blobPins[phonePin.id] != nil && self.watch.blobPins[macPin.id] != nil
+                && manager.timelineStatus.syncedCount == 2
+        }
+
+        // Removing one pin deletes it from the watch BlobDB on next sync.
+        manager.setTimelinePins([macPin])
+        manager.syncTimelineNow()
+        await until("removed pin deleted") {
+            self.watch.blobPins[phonePin.id] == nil && self.watch.blobPins[macPin.id] != nil
+                && manager.timelineStatus.syncedCount == 1
+        }
+
+        // Ghost Mode refuses pushing new pins.
+        let ghostPin = PebbleTimelinePin(
+            sourceKey: "iphone:ambient:ghost", source: .iphoneAmbient, deviceLabel: "iPhone",
+            timestamp: now, title: "Should Not Push"
+        )
+        isGhost = true
+        manager.setTimelinePins([macPin, ghostPin])
+        manager.syncTimelineNow()
+        await settle()
+        XCTAssertNil(watch.blobPins[ghostPin.id], "Ghost Mode must never push Timeline pins")
+        isGhost = false
+
+        // Privacy Lock fails closed: hides timeline pins and wipes alo pins on the watch.
+        isLocked = true
+        manager.refreshLock()
+        XCTAssertTrue(manager.timelinePins.isEmpty)
+        await until("lock wiped alo pin from watch") { self.watch.blobPins[macPin.id] == nil }
+    }
+
+    func testPingWatchMeasuresRoundTripAndClockSyncSendsTime() async throws {
+        let manager = try await paired()
+        await until("connected") { manager.link == .connected }
+
+        manager.pingWatch()
+        await until("pong received") { manager.lastPingLatencyMs != nil }
+
+        watch.time = nil
+        manager.syncClockNow()
+        await until("clock synced") { self.watch.time != nil }
+    }
 }
 
 // MARK: - A watch
@@ -1436,6 +1530,8 @@ final class FakeWatch: AloWatchRadio {
 
     // What is on it.
     var flash: [UInt8: Data] = [:], objects: [UInt8: Data] = [:], apps: [UUID: Data] = [:]
+    var blobPins: [UUID: Data] = [:], blobWatchPrefs: [Data: Data] = [:], blobHealthParams: [Data: Data] = [:]
+    var reorderedApps: [UUID] = []
     var time: Data?
     var isUpdating = false, wasAborted = false, installed = 0, putCommands = 0, resumedAt: [Int] = []
     var dropsLinkAfterPuts: Int?, answersPutsAfter = 0.0
@@ -1485,9 +1581,64 @@ final class FakeWatch: AloWatchRadio {
             putCommands += 1
             if answersPutsAfter > 0 { later(answersPutsAfter) { self.putBytes(payload) } } else { putBytes(payload) }
         case 0xB1DB:
-            let token = payload[1..<3], id = Data(payload[5..<21]).uuid!
-            if payload[0] == 1 { apps[id] = Data(payload.dropFirst(23)) } else { apps[id] = nil }
+            guard payload.count >= 4 else { break }
+            let cmd = payload[0], token = payload[1..<3], db = payload[3]
+            if cmd == 0x01, payload.count >= 5 { // Insert
+                let keyLen = Int(payload[4])
+                if payload.count >= 5 + keyLen + 2 {
+                    let key = Data(payload[5..<(5 + keyLen)])
+                    let valStart = 5 + keyLen + 2
+                    let val = Data(payload.dropFirst(valStart))
+                    switch db {
+                    case 1: if let id = key.uuid { blobPins[id] = val }
+                    case 2: if let id = key.uuid { apps[id] = val }
+                    case 7: blobHealthParams[key] = val
+                    case 12: blobWatchPrefs[key] = val
+                    default: break
+                    }
+                }
+            } else if cmd == 0x0D, payload.count >= 9 { // InsertWithTimestamp
+                let keyLen = Int(payload[8])
+                if payload.count >= 9 + keyLen + 2 {
+                    let key = Data(payload[9..<(9 + keyLen)])
+                    let val = Data(payload.dropFirst(9 + keyLen + 2))
+                    if db == 12 { blobWatchPrefs[key] = val }
+                    else if db == 1, let id = key.uuid { blobPins[id] = val }
+                }
+            } else if cmd == 0x04, payload.count >= 5 { // Delete
+                let keyLen = Int(payload[4])
+                if payload.count >= 5 + keyLen {
+                    let key = Data(payload[5..<(5 + keyLen)])
+                    switch db {
+                    case 1: if let id = key.uuid { blobPins[id] = nil }
+                    case 2: if let id = key.uuid { apps[id] = nil }
+                    case 7: blobHealthParams[key] = nil
+                    case 12: blobWatchPrefs[key] = nil
+                    default: break
+                    }
+                }
+            } else if cmd == 0x05 { // Clear
+                if db == 1 { blobPins.removeAll() }
+                else if db == 2 { apps.removeAll() }
+            }
             say(0xB1DB, token + [1])
+        case 0x07D1:
+            if payload.count >= 5, payload[0] == 0x00 {
+                say(0x07D1, Data([0x01]) + payload.dropFirst(1).prefix(4))
+            }
+        case 0xABCD:
+            if payload.count >= 2, payload[0] == 0x01 {
+                let count = Int(payload[1])
+                var parsed: [UUID] = []
+                for idx in 0..<count {
+                    let start = 2 + idx * 16
+                    if start + 16 <= payload.count, let uuid = Data(payload[start..<(start + 16)]).uuid {
+                        parsed.append(uuid)
+                    }
+                }
+                reorderedApps = parsed
+                say(0xABCD, Data([0x01]))
+            }
         case 0x34: if let id = Data(payload.dropFirst()).uuid, apps[id] != nil { open(app: id) }
         default: break
         }
