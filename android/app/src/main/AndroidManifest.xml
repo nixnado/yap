@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- The camera: only while it's open in front of you. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
@@ -83,6 +86,17 @@
             android:noHistory="true"
             android:taskAffinity=""
             android:theme="@style/Theme.Yap.Passing" />
+
+        <!-- The camera, from the keyboard, the icon or alo itself. What it takes goes back to where you were. -->
+        <activity
+            android:name=".camera.CameraActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Yap" />
 
         <!-- What other apps share with Yap. Nothing is kept until you say so there. -->
         <activity

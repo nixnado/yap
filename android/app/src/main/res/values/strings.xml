@@ -20,6 +20,7 @@
     <string name="share_label">alo</string>
     <string name="keep_label">Keep in alo</string>
     <string name="shortcut_dictate">Dictate</string>
+    <string name="shortcut_camera">Camera</string>
     <string name="shortcut_listen">Listen</string>
     <string name="shortcut_search">Search</string>
     <string name="shortcut_note">New note</string>

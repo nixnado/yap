@@ -57,6 +57,14 @@ import com.yapdictate.android.speech.DictationState
 import com.yapdictate.android.ime.YapClipboardMonitor
 import com.yapdictate.android.ime.Keys
 import com.yapdictate.android.ime.YapKeyReachability
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.yapdictate.android.camera.Brought
+import com.yapdictate.android.camera.CameraActivity
+import com.yapdictate.android.core.Fresh
+import com.yapdictate.android.service.EarVoice
 import com.yapdictate.android.service.YapHaptic
 import com.yapdictate.android.service.YapChats
 import kotlinx.coroutines.coroutineScope
@@ -114,6 +122,15 @@ class YapApplication : Application() {
     val macVoices by lazy { MacVoices(File(filesDir, "yap_store/people"), Vault(), scope) }
     val chats by lazy { YapChats(this, repository, people, faces, scope, ChatSense(), ChatBook(File(filesDir, "yap_store/people"), Vault(), scope)) }
     internal val writing by lazy { WritingAids(File(filesDir, "yap_store/writing"), Vault(), { repository.settings.value.privacyLockEnabled }, scope) }
+    /** What's new from whoever's conversation is up. */
+    val fresh = Fresh()
+    val earVoice by lazy { EarVoice(this) }
+    /** Whose conversation is up in alo itself. */
+    var talkingWith by mutableStateOf<String?>(null)
+    /** What you said to somebody and wasn't sent, by who it's for, until there's a bar to put it in. */
+    val unsent = mutableStateMapOf<String, String>()
+    /** From the camera, for the keyboard or somebody's message bar to take. */
+    @Volatile var brought: Brought? = null
     val stickers by lazy { StickerBox(File(filesDir, "yap_store/stickers"), scope) }
 
     private val _tricks = MutableSharedFlow<Trick>(extraBufferCapacity = 16)
@@ -233,6 +250,10 @@ class YapApplication : Application() {
                 writing.lockChanged()
                 if (locked) {
                     tts.stop()
+                    earVoice.forget()
+                    unsent.clear()
+                    brought = null
+                    withContext(Dispatchers.IO) { CameraActivity.sweep(this@YapApplication, all = true) }
                     YapAmbientService.hideWords(this@YapApplication)
                 }
                 ghost.refresh()
@@ -251,6 +272,7 @@ class YapApplication : Application() {
         // Switched off, or locked: nothing is known of any chat from that moment on.
         scope.launch {
             withContext(Dispatchers.IO) { chats }
+            chats.onWrote = ::feel
             launch { people.people.collect { faces.keepOnly(it) } }
             repository.settings.map { it.peopleChats && !it.privacyLockEnabled }.distinctUntilChanged().collect { if (it) chats.catchUp() else { chats.forget(); com.yapdictate.android.people.forgetWhatWasRead() } }
         }
@@ -285,6 +307,16 @@ class YapApplication : Application() {
             isLocked = { repository.settings.value.privacyLockEnabled },
             uptime = SystemClock::elapsedRealtime,
         )
+    }
+
+    private var felt = 0L
+    /** Somebody wrote: the way they buzz, once their app is done with its own. */
+    private fun feel(who: YapPerson) {
+        val buzz = who.buzz ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (now - felt < FEEL_AGAIN_MS) return
+        felt = now
+        scope.launch { delay(AFTER_THEIR_APP_MS); haptics.play(buzz, arriving = true) }
     }
 
     /**
@@ -391,6 +423,12 @@ class YapApplication : Application() {
 
     fun emit(message: String) {
         _events.tryEmit(message)
+    }
+
+    private companion object {
+        /** Several messages in a row are one. */
+        const val FEEL_AGAIN_MS = 6_000L
+        const val AFTER_THEIR_APP_MS = 1_100L
     }
 }
 

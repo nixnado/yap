@@ -52,6 +52,7 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ControlCamera
 import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -104,7 +105,10 @@ import com.yapdictate.android.core.YapMessage
 import com.yapdictate.android.core.YapPerson
 import com.yapdictate.android.core.answerThrough
 import com.yapdictate.android.core.YapLook
+import com.yapdictate.android.gestures.Ear
 import com.yapdictate.android.people.AppIcon
+import com.yapdictate.android.people.LiftToHear
+import com.yapdictate.android.people.Saying
 import com.yapdictate.android.people.PersonFace
 import com.yapdictate.android.people.appName
 import com.yapdictate.android.service.YapHaptic
@@ -199,7 +203,9 @@ private fun Bubbles(ime: YapInputMethodService, who: YapPerson, word: String?, o
     val list = remember(who.id) { LazyListState() }
     val since = remember(who.id) { System.currentTimeMillis() }
     val apps = remember(messages) { messages.distinctBy { it.app }.size > 1 }
-    val look = ime.yap.repository.settings.collectAsState().value.look
+    val settings by ime.yap.repository.settings.collectAsState()
+    val look = settings.look
+    val canLift = settings.raiseToTalk && ime.hasMicPermission() && ime.yap.earVoice.isPossible
     val asks by rememberAsks(who.id, messages, who.settled)
     // The last few are in front of you already.
     val open = remember(asks, messages) { messages.takeLast(IN_VIEW).toHashSet().let { near -> asks.filter { it.kind == AskKind.ASKED && !it.answered && it.from !in near } } }
@@ -208,8 +214,16 @@ private fun Bubbles(ime: YapInputMethodService, who: YapPerson, word: String?, o
     var lit by remember(who.id) { mutableStateOf<YapMessage?>(null) }
     LaunchedEffect(lit) { if (lit != null) { delay(1_600); lit = null } }
     // Only slid over isn't read.
-    LaunchedEffect(messages, who.id == ime.person?.id) { if (who.id == ime.person?.id && !ime.chatLeaving) ime.yap.people.seen(who.id) }
-    LaunchedEffect(messages.size) { if (messages.isNotEmpty() && list.firstVisibleItemIndex < 3) list.animateScrollToItem(0) }
+    var fresh by remember(who.id) { mutableStateOf<List<YapMessage>>(emptyList()) }
+    LaunchedEffect(messages, who.id == ime.person?.id, ime.ear.phase) {
+        if (who.id != ime.person?.id || ime.chatLeaving) return@LaunchedEffect
+        ime.yap.fresh.opened(who, messages)
+        ime.yap.people.seen(who.id)
+        fresh = ime.yap.fresh.of(who.id, messages)
+        // Ready by the time it's at your ear.
+        if (fresh.isNotEmpty() && canLift) ime.yap.earVoice.prepare(fresh.map { it.text })
+    }
+    LaunchedEffect(messages.size, ime.ear.phase is Ear.Going) { if (messages.isNotEmpty() && list.firstVisibleItemIndex < 3) list.animateScrollToItem(0) }
     LaunchedEffect(list) {
         snapshotFlow {
             val now = list.layoutInfo
@@ -227,9 +241,11 @@ private fun Bubbles(ime: YapInputMethodService, who: YapPerson, word: String?, o
             },
         list, reverseLayout = true, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 30.dp, bottom = 12.dp)
     ) {
+        if (who.id == ime.person?.id) item(key = "saying") { Saying(ime.ear) }
         item(key = "word") {
             val say = word ?: if (messages.isEmpty()) "What ${who.name} writes from now on shows up here" else null
             if (say != null) Pill(say, Modifier.fillMaxWidth().padding(top = 8.dp))
+            else if (canLift && fresh.isNotEmpty() && ime.ear.phase == Ear.Quiet) LiftToHear(fresh.size, Modifier.padding(top = 8.dp))
             else open.firstOrNull()?.let { ask ->
                 Pill(if (open.size > 1) "${open.size} to answer: ${ask.text}" else "To answer: ${ask.text}", Modifier.fillMaxWidth().padding(top = 8.dp)) {
                     ime.yap.haptics.lightClick()
@@ -320,6 +336,7 @@ private fun MessageBar(ime: YapInputMethodService, who: YapPerson, curve: Float,
     var picked by remember(who.id) { mutableStateOf<ChatLink?>(null) }
     val chat = remember(news, messages.lastOrNull()?.app, picked, who.chats) { answerThrough(who.chats, messages, picked, app.chats::canReply) } ?: return
     val direct = remember(news, chat) { app.chats.canReply(chat) }
+    LaunchedEffect(picked) { ime.earHost.picked = picked }
     val name = appName(ime, chat.app)
     val draft = remember(who.id) { ime.draftFor(who.id) }
     val ready = draft.text.isNotBlank()
@@ -395,9 +412,14 @@ private fun MessageBar(ime: YapInputMethodService, who: YapPerson, curve: Float,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, autoCorrectEnabled = true),
             lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
             decorator = { field ->
-                Box(Modifier.background(colors.surfaceContainerHighest, carved(22.dp)).padding(horizontal = 16.dp, vertical = 10.dp), contentAlignment = Alignment.CenterStart) {
-                    if (draft.text.isEmpty()) Text("Message ${who.name}", style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    field()
+                Box(Modifier.background(colors.surfaceContainerHighest, carved(22.dp)), contentAlignment = Alignment.CenterStart) {
+                    Box(Modifier.padding(start = 16.dp, end = if (draft.text.isEmpty()) 44.dp else 16.dp, top = 10.dp, bottom = 10.dp), contentAlignment = Alignment.CenterStart) {
+                        if (draft.text.isEmpty()) Text("Message ${who.name}", style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        field()
+                    }
+                    if (draft.text.isEmpty()) Box(Modifier.align(Alignment.CenterEnd).size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = ime::openCamera), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.PhotoCamera, "Camera", Modifier.size(22.dp), tint = colors.onSurfaceVariant)
+                    }
                 }
             }
         )

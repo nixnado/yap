@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Only stickers, and only the one that's put in a chat. -->
+<!-- Only stickers and pictures you've just taken, and only the one that's put in a chat. -->
 <paths>
     <files-path name="stickers" path="yap_store/stickers/" />
+    <cache-path name="shots" path="shots/" />
 </paths>

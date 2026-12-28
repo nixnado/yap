@@ -34,7 +34,8 @@ The release build is shrunk by R8, down to 7 MB of code from 88. Whatever is mad
 | `speech/` | Microphone, recognition, telling speakers apart |
 | `service/` | Ambient listening in the background, haptics |
 | `meeting/` | One meeting shared by two phones |
-| `gestures/` | Raise to talk, flip to pause, knock to mark |
+| `gestures/` | Raise to talk, answering with the phone at your ear, flip to pause, knock to mark |
+| `camera/` | The camera, what it reads, and where pictures go |
 | `ghost/` | Ghost Mode: asking others not to record you, and heeding those who ask |
 | `core/` | Settings, history, and sync with the Mac |
 | `widget/`, `ui/` | Widgets and app screens |
@@ -72,6 +73,15 @@ The Playground (`yap://playground`, or `yap://playground/lens` for one of them) 
 - **Sums and short words** (`Sums`, `Triggers`): `12*9=` offers its answer, `/today` the date, and a snippet whose trigger is one word its expansion.
 - **Letter layouts** (`LetterLayout`) are the one place that says where a letter is. Touch correction, autocorrect's neighbours, swipes, blind typing, held digits and flicks all ask it. What `YapKeyReachability` has learned is kept for each layout by itself.
 - **Links** you paste lose their trackers (`LinkCleaner`).
+
+## The camera
+
+Swipe the microphone to the right, on the keyboard or on alo's first page, and its button opens the camera. So do the icon's shortcut, `yap://camera`, and the camera in a message bar. It's a screen of its own (`camera/CameraActivity.kt`), with more room than the keys have, and it hands what you chose back through `YapApplication.brought`: the keyboard puts it in once the field is there again.
+
+- `camera/Reader.kt` reads words and codes with ML Kit, on the phone. Play services fetches the models the first time. `core/Codes.kt` says what a code is for, and shows where an address really leads. Nothing in a code is opened until you tap it.
+- A picture goes into the chat through `commitContent` where the app takes one, or to somebody through their chat app's own share screen. alo never sends one by itself.
+- Pictures stay in the cache for an hour, for whichever app is still reading them, and go at once with Privacy Lock. They're only kept if you save them, and where they were taken isn't in them.
+- "Describe" asks Gemini Nano, on the phone, for a line to go with the picture.
 
 ## Notes in the keyboard
 
@@ -122,6 +132,16 @@ You can say it from the keyboard too. Tap the notification of a chat that's nobo
 A chat goes by the id its app gives it: the notification's shortcut, or the thread its tag names (`chatId`). Only without either does it go by a name. When an id turns up for one that was known by name, it stays with the person it was with (`YapPeople.rename`). A chat whose notifications have buttons, but none to answer with, is a channel or a shop that texts codes, and is never asked about.
 
 `core/Asks.kt` finds what somebody asked you in the last week, and what you said you'd do. It goes by the words, at once, and Gemini Nano adds what they don't show. Each line leads to its message, and one that Nano can't trace to the right side of the conversation is dropped. "To answer" means alo hasn't seen you write since: what you send in an app without alo's keyboard on that person, it doesn't know of, so every line can be ticked off. None of it is written down but the ticks.
+
+### At your ear
+
+With somebody's conversation up, on their page or over the keyboard, lifting the phone reads you what they wrote since you last looked, listens, and sends your answer three seconds after you lower it. Everywhere else, lifting it dictates as ever.
+
+- `gestures/EarTalk.kt` holds the rules, and knows nothing of Android: what's new, whose turn it is, when an answer goes and when it waits in the message bar instead. It waits if you touch it, if there was something in the bar already, if the chat can't be answered from alo, or if the conversation was gone before you could see it.
+- `service/EarVoice.kt` reads through the earpiece and nothing else. It starts silent, looks where Android has really sent the sound, and gives up if that's anywhere else. The voice is one that's on the phone, since what somebody wrote to you isn't sent away to be spoken. The recordings are deleted as the conversation closes.
+- `core/Fresh.kt` remembers what was new as you opened the conversation, because looking at it counts as having seen it.
+
+A person can have a rhythm of their own (`core/Buzz.kt`), tapped on their page. It plays when they write, a second after their app's own, and counts as a notification: Do Not Disturb, silent mode and a chat you've silenced all keep it quiet.
 
 ### Voices
 

@@ -455,7 +455,7 @@ private fun KeyboardToolbar(ime: YapInputMethodService, deckMode: KeyboardDeckMo
             if (keys) ClipFlash(clip = freshClip, visible = clipShowing, fadeMs = fadeMs, onPaste = { ime.pasteClip(it.pasteValue) })
         }
         if (hasMic) {
-            MicButton(ime, centred, touch, Modifier.align(Alignment.CenterStart).offset { IntOffset(micX.roundToPx(), 0) })
+            MicButton(ime, centred, touch, onLabel, Modifier.align(Alignment.CenterStart).offset { IntOffset(micX.roundToPx(), 0) })
         }
     }
 }

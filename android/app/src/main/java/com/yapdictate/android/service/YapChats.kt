@@ -1,6 +1,7 @@
 package com.yapdictate.android.service
 
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.RemoteInput
 import android.content.ComponentName
@@ -115,17 +116,21 @@ class YapChats(private val context: Context, private val repository: YapReposito
     }
     private var listener: YapChatListener? = null
 
+    /** Somebody you've added has just written, and their app made it known as well. */
+    var onWrote: ((YapPerson) -> Unit)? = null
+
     /** Takes in what's on screen already, as when you've just turned this on or linked a chat. */
     fun catchUp() {
         if (!mayListen) return
         val now = runCatching { listener?.activeNotifications }.getOrNull() ?: return
-        now.sortedBy { it.postTime }.forEach(::arrived)
+        now.sortedBy { it.postTime }.forEach { arrived(it) }
         // What was cleared while Yap wasn't running isn't waiting for you either.
         val on = now.mapNotNull { showing[it.key] }
         for (p in people.people.value) p.unseen.keys.filter { app -> on.none { it.app == app && people.whose(it.app, it.key)?.id == p.id } }.forEach { people.seen(p.id, it) }
     }
 
-    internal fun arrived(sbn: StatusBarNotification) {
+    /** [loud] is whether it has just come in, and isn't one you've silenced. */
+    internal fun arrived(sbn: StatusBarNotification, loud: Boolean = false) {
         if (!mayListen || sbn.packageName == context.packageName) return
         val n = sbn.notification
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
@@ -150,7 +155,8 @@ class YapChats(private val context: Context, private val repository: YapReposito
         }
         book.saw(link, note.lines.lastOrNull()?.atMillis ?: sbn.postTime, replies.isNotEmpty())
         val person = people.whose(link.app, link.key) ?: return
-        people.heard(person.id, note.messages.filter { it.atMillis >= settings.peopleSinceMillis }, settings.peopleKeep)
+        val new = people.heard(person.id, note.messages.filter { it.atMillis >= settings.peopleSinceMillis }, settings.peopleKeep)
+        if (loud && new.any { System.currentTimeMillis() - it.atMillis < JUST_NOW_MS }) onWrote?.invoke(person)
         // In a private chat, the picture on the notification is of whoever it's with.
         val icon = said.face ?: n.getLargeIcon() ?: return
         scope.launch {
@@ -273,6 +279,8 @@ class YapChats(private val context: Context, private val repository: YapReposito
         Said(style.conversationTitle?.toString(), style.isGroupConversation, lines, theirs?.toIcon(context))
     }.onFailure { Log.w("YapChats", "a notification couldn't be read: ${it.javaClass.simpleName}") }.getOrNull()
 
+    private companion object { const val JUST_NOW_MS = 60_000L }
+
     /** Its own reply button first, or else one it has for a watch. */
     private fun replyActions(n: Notification): List<Notification.Action> =
         (n.actions.orEmpty().toList() + Notification.WearableExtender(n).actions)
@@ -285,6 +293,11 @@ class YapChatListener : NotificationListenerService() {
     private val chats get() = yap.chats
     override fun onListenerConnected() = chats.connection(this)
     override fun onListenerDisconnected() = chats.connection(null)
-    override fun onNotificationPosted(sbn: StatusBarNotification?) { sbn?.let(chats::arrived) }
+    override fun onNotificationPosted(sbn: StatusBarNotification?, rankings: RankingMap?) {
+        if (sbn == null) return
+        val rank = Ranking()
+        val loud = rankings?.getRanking(sbn.key, rank) == true && rank.importance >= NotificationManager.IMPORTANCE_DEFAULT && rank.matchesInterruptionFilter() && !rank.isSuspended
+        chats.arrived(sbn, loud)
+    }
     override fun onNotificationRemoved(sbn: StatusBarNotification?, rankings: RankingMap?, reason: Int) { sbn?.let { chats.gone(it, reason) } }
 }

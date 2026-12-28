@@ -11,7 +11,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -28,6 +27,7 @@ import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Mood
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -60,7 +60,10 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -95,6 +98,8 @@ internal enum class DockTool(val label: String, val icon: ImageVector) {
 private const val SLOTS = 7
 private const val MIC = SLOTS / 2
 private val OffBar = 40.dp
+/** From the microphone to the camera, for a finger. */
+private val SWIPE = 40.dp
 /** How long to hold the emoji button for your favourites, or People for everyone. */
 internal const val HOLD_FOR_RIBBON_MS = 260L
 
@@ -371,11 +376,12 @@ internal fun overshoot(p: Float): Float {
 
 /**
  * Tap to talk hands-free, or hold and let go to insert. In the middle of the bar when nothing is
- * typed, and out of the words' way at its right when something is.
+ * typed, and out of the words' way at its right when something is. Swiped to the right it's the
+ * camera's button, and to the left the microphone's again.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun MicButton(ime: YapInputMethodService, centred: Boolean, touch: DockTouch, modifier: Modifier = Modifier) {
+internal fun MicButton(ime: YapInputMethodService, centred: Boolean, touch: DockTouch, onLabel: (DockLabel?) -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     val speechState by ime.speech.state.collectAsState()
@@ -397,23 +403,61 @@ internal fun MicButton(ime: YapInputMethodService, centred: Boolean, touch: Dock
         MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "micInk",
     )
+    /** 0 is the microphone, 1 the camera, and in between it's on its way. */
+    val turn = remember { Animatable(if (ime.micIsCamera) 1f else 0f) }
+    LaunchedEffect(ime.micIsCamera) { turn.animateTo(if (ime.micIsCamera) 1f else 0f, springy(dampingRatio = 0.7f, stiffness = 620f)) }
+    var origin by remember { mutableStateOf(Offset.Zero) }
     Box(
         modifier
             .size(48.dp)
+            .onGloballyPositioned { origin = it.positionInRoot() }
+            .semantics { customActions = listOf(CustomAccessibilityAction(if (ime.micIsCamera) "Make it the microphone" else "Make it the camera") { ime.micIsCamera = !ime.micIsCamera; true }) }
             .pointerInput(ime) {
                 awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false).consume()
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
                     pressed = true
+                    val was = ime.micIsCamera
                     var holding = false
                     val hold = scope.launch {
                         delay(320)
+                        if (was) return@launch
                         holding = true
                         ime.startVoice()
                     }
-                    val up = waitForUpOrCancellation()
+                    var swiping = false
+                    var willBe = was
+                    var lifted = false
+                    while (true) {
+                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        // Pulled down, it was the keyboard you meant.
+                        if (change.isConsumed) break
+                        if (!change.pressed) { lifted = true; break }
+                        val moved = change.position - down.position
+                        if (holding) continue
+                        if (!swiping) {
+                            if (abs(moved.y) > viewConfiguration.touchSlop && abs(moved.y) > abs(moved.x)) break
+                            if (abs(moved.x) < viewConfiguration.touchSlop) continue
+                            swiping = true
+                            hold.cancel()
+                        }
+                        change.consume()
+                        val far = ((if (was) 1f else 0f) + moved.x / SWIPE.toPx()).coerceIn(0f, 1f)
+                        scope.launch { turn.snapTo(far) }
+                        if (far > 0.5f != willBe) {
+                            willBe = far > 0.5f
+                            ime.yap.haptics.play(YapHaptic.DETENT_MAJOR)
+                        }
+                        onLabel(DockLabel(if (willBe) "Camera" else "Talk", origin.x + 24.dp.toPx()))
+                    }
                     pressed = false
                     hold.cancel()
-                    if (holding) ime.stopVoice() else if (up != null) ime.startVoice()
+                    if (swiping) {
+                        onLabel(null)
+                        ime.micIsCamera = willBe
+                        // Back where it started, there's no change to bring it there.
+                        if (willBe == was) scope.launch { turn.animateTo(if (was) 1f else 0f, springy(dampingRatio = 0.7f, stiffness = 620f)) }
+                    } else if (holding) ime.stopVoice() else if (lifted) if (was) ime.openCamera() else ime.startVoice()
                 }
             },
         contentAlignment = Alignment.Center
@@ -428,7 +472,12 @@ internal fun MicButton(ime: YapInputMethodService, centred: Boolean, touch: Dock
             rotateDegrees = 32f,
             modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale },
         ) {
-            Icon(Icons.Rounded.Mic, "Dictate (tap or hold)", Modifier.size(if (centred) 22.dp else 20.dp), tint = ink)
+            val step = size
+            Box(Modifier.size(size).clip(CircleShape), contentAlignment = Alignment.Center) {
+                val drawn = Modifier.size(if (centred) 22.dp else 20.dp)
+                Icon(Icons.Rounded.Mic, if (ime.micIsCamera) null else "Dictate (tap or hold), swipe right for the camera", drawn.graphicsLayer { translationX = turn.value * step.toPx() * 0.8f; alpha = 1f - turn.value }, tint = ink)
+                Icon(Icons.Rounded.PhotoCamera, if (ime.micIsCamera) "Open the camera" else null, drawn.graphicsLayer { translationX = (turn.value - 1f) * step.toPx() * 0.8f; alpha = turn.value }, tint = ink)
+            }
         }
     }
 }

@@ -16,7 +16,7 @@ object SettingsIndex {
             "What it has learned" to "forget sentences dictionary reset", "Clipboard history" to "copied keep hours pins", "Try the keyboard" to "test practice"
         ) + on(
             "Dictation", "Remove filler words" to "um uh like", "Fix self-corrections" to "restarts no wait", "Smart punctuation" to "commas dash", "Auto-capitalize" to "capitals uppercase",
-            "Raise to talk" to "ear lift gesture", "Copy dictations automatically" to "clipboard"
+            "Raise to talk" to "ear lift gesture listen messages aloud", "Send answers by itself" to "ear lift reply automatically", "Copy dictations automatically" to "clipboard"
         ) + on("VocabAndSnippets", "Personal vocabulary" to "names jargon dictionary words", "Snippets" to "text expansion phrases trigger") +
         on("Ambient", "Listen when alo opens" to "auto start launch", "Flip to pause" to "face down turn over", "Knock to mark" to "back tap bookmark moment", "Voices by direction" to "stereo microphones speakers", "Words you're waiting for" to "alert notification mention name keyword") +
         on("Sounds", "Sounds" to "start stop chime click pack marimba typewriter volume") +

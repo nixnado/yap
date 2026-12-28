@@ -57,6 +57,12 @@ import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.input.pointer.pointerInput
+import com.yapdictate.android.service.YapHaptic
+import kotlin.math.abs
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -256,6 +262,7 @@ fun DictateScreen(
                     style = MaterialTheme.typography.displayMediumEmphasized,
                 )
                 Spacer(Modifier.weight(1f))
+                IconButton(onClick = { activity.openCamera() }) { Icon(Icons.Rounded.PhotoCamera, "Open the camera", tint = colors.onSurfaceVariant) }
                 IconButton(onClick = { app.haptics.lightClick(); activity.searching = true }) { Icon(Icons.Rounded.Search, "Search everything", tint = colors.onSurfaceVariant) }
                 // While your Mac reads along, the pill beside it says so.
                 if (sync.isPaired && !onMac) {
@@ -280,11 +287,29 @@ fun DictateScreen(
             }
 
             Spacer(Modifier.height(18.dp))
+            var camera by rememberSaveable { mutableStateOf(false) }
+            LaunchedEffect(state.orbMode()) { if (state.orbMode() == OrbMode.Listening) camera = false }
             YapOrb(
                 mode = state.orbMode(),
                 level = level,
+                // Swiped to the right it's the camera's, and to the left it's for talking again.
+                modifier = Modifier.pointerInput(Unit) {
+                    var gone = 0f
+                    detectHorizontalDragGestures(onDragStart = { gone = 0f }) { change, by ->
+                        change.consume()
+                        gone += by
+                        if (abs(gone) > 48.dp.toPx() && camera != gone > 0 && !engine.isActive) { camera = gone > 0; app.haptics.play(YapHaptic.DETENT_MAJOR) }
+                    }
+                },
                 size = 186.dp,
+                icon = if (camera) Icons.Rounded.PhotoCamera else Icons.Rounded.Mic,
+                start = if (camera) "Open the camera" else "Start dictation",
                 onClick = {
+                    if (camera && !engine.isActive) {
+                        camera = false
+                        activity.openCamera()
+                        return@YapOrb
+                    }
                     if (!setup.micGranted) {
                         activity.requestMic()
                         return@YapOrb
@@ -321,7 +346,7 @@ fun DictateScreen(
                     )
                 } else {
                     Text(
-                        headline(state),
+                        if (camera && state == DictationState.Idle) "Tap for the camera.\nSwipe back to talk." else headline(state),
                         style = if ((state as? DictationState.Error)?.local != null) MaterialTheme.typography.bodyLarge
                         else MaterialTheme.typography.headlineSmallEmphasized,
                         color = if (state is DictationState.Error) colors.error else colors.onSurface,

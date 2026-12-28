@@ -88,6 +88,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yapdictate.android.MainActivity
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import com.yapdictate.android.gestures.Ear
+import com.yapdictate.android.people.LiftToHear
+import com.yapdictate.android.people.Saying
+import com.yapdictate.android.ui.components.BuzzPad
 import com.yapdictate.android.core.Aloud
 import com.yapdictate.android.people.rememberSaidBetween
 import com.yapdictate.android.core.ChatLink
@@ -181,8 +188,26 @@ private fun Conversation(activity: MainActivity, person: YapPerson, resumeTick: 
     val apps = remember(messages) { messages.distinctBy { it.app }.size > 1 }
     var lit by remember(person.id) { mutableStateOf<YapMessage?>(null) }
     LaunchedEffect(lit) { if (lit != null) { delay(1_600); lit = null } }
-    LaunchedEffect(messages, resumeTick) { app.people.seen(person.id) }
-    LaunchedEffect(messages.size) { if (messages.isNotEmpty() && list.firstVisibleItemIndex < 3) list.animateScrollToItem(0) }
+    val canLift = settings.raiseToTalk && app.earVoice.isPossible && activity.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    var fresh by remember(person.id) { mutableStateOf<List<YapMessage>>(emptyList()) }
+    val ear = activity.ear.phase
+    LaunchedEffect(messages, resumeTick, ear) {
+        app.fresh.opened(person, messages)
+        app.people.seen(person.id)
+        fresh = app.fresh.of(person.id, messages)
+        // Ready by the time it's at your ear.
+        if (fresh.isNotEmpty() && canLift) app.earVoice.prepare(fresh.map { it.text })
+    }
+    DisposableEffect(person.id) {
+        app.talkingWith = person.id
+        onDispose {
+            if (app.talkingWith == person.id) app.talkingWith = null
+            activity.ear.away()
+            app.fresh.closed(person.id)
+            app.earVoice.forget()
+        }
+    }
+    LaunchedEffect(messages.size, ear is Ear.Going, fresh.isNotEmpty()) { if (messages.isNotEmpty() && list.firstVisibleItemIndex < 3) list.animateScrollToItem(0) }
 
     Column(Modifier.fillMaxSize()) {
         val said by rememberSaidBetween(app, person.id)
@@ -190,6 +215,8 @@ private fun Conversation(activity: MainActivity, person: YapPerson, resumeTick: 
         PersonAsks(activity, person, messages, said) { m -> if (m.app == Aloud.SAID) activity.showSaid(m.atMillis, person.id) else scope.launch { list.animateScrollToItem((messages.size - 1 - messages.indexOf(m)).coerceAtLeast(0)); lit = m } }
         if (messages.isEmpty()) Box(Modifier.weight(1f)) { Quiet("Nothing yet", "What ${person.name} writes from now on shows up here. Older messages stay in their apps.") }
         else LazyColumn(Modifier.weight(1f).fillMaxWidth(), list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
+            item(key = "saying") { Saying(activity.ear) }
+            if (canLift && fresh.isNotEmpty() && ear == Ear.Quiet) item(key = "lift") { LiftToHear(fresh.size, Modifier.padding(top = 10.dp)) }
             itemsIndexed(messages.asReversed(), key = { i, m -> "${m.atMillis}-${m.app}-${m.mine}-${messages.size - i}" }) { i, m ->
                 val before = messages.getOrNull(messages.size - 2 - i)
                 val next = messages.getOrNull(messages.size - i)
@@ -244,6 +271,15 @@ private fun Composer(activity: MainActivity, person: YapPerson, messages: List<Y
     val direct = remember(news, chat) { app.chats.canReply(chat) }
     var text by rememberSaveable(person.id) { mutableStateOf("") }
     var choosing by remember { mutableStateOf(false) }
+    SideEffect { activity.earHost.picked = person.chats.firstOrNull { it.app + it.key == picked }; activity.isWriting = text.isNotBlank() }
+    DisposableEffect(Unit) { onDispose { activity.isWriting = false } }
+    // What you said with the phone at your ear, or the camera read, waits in the bar with whatever you'd written.
+    val left = app.unsent[person.id]
+    LaunchedEffect(left) {
+        if (left.isNullOrBlank()) return@LaunchedEffect
+        text = if (text.isBlank()) left else text.trimEnd() + " " + left
+        app.unsent.remove(person.id)
+    }
 
     fun send() {
         val message = text.trim()
@@ -276,6 +312,7 @@ private fun Composer(activity: MainActivity, person: YapPerson, messages: List<Y
         }
         TextField(
             text, { text = it }, Modifier.weight(1f), shape = carved(26.dp), maxLines = 5,
+            trailingIcon = if (text.isEmpty()) { { IconButton(onClick = { activity.openCamera(person.id) }) { Icon(Icons.Rounded.PhotoCamera, "Camera", tint = colors.onSurfaceVariant) } } } else null,
             placeholder = { Text("Reply in ${appName(activity, chat.app)}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             // Tells Yap Keyboard whose colours to come up in.
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, platformImeOptions = PlatformImeOptions(PERSON_OPTION + person.id)),
@@ -408,6 +445,10 @@ private fun PersonKeyboard(activity: MainActivity, person: YapPerson, mine: YapL
                     }
                 }
             }
+        }
+        if (settings.peopleChats && settings.hapticFeedbackEnabled) Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Buzz", Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.titleSmallEmphasized, color = colors.primary)
+            BuzzPad(person.name, person.buzz, onPress = { if (it) app.haptics.hold() else app.haptics.letGo() }, play = app.haptics::play, onBuzz = { b -> app.people.update(person.id) { it.copy(buzz = b) } })
         }
         YapSegmentedSection("Quick replies", Modifier.padding(horizontal = 16.dp)) {
             person.replies.forEach { r ->

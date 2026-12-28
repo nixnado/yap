@@ -1,5 +1,8 @@
 package com.yapdictate.android.ime
 
+import com.yapdictate.android.camera.CameraActivity
+import com.yapdictate.android.gestures.EarTalk
+import com.yapdictate.android.people.EarHost
 import com.yapdictate.android.service.YapHaptic
 import com.yapdictate.android.core.YapPerson
 import com.yapdictate.android.core.ChatLink
@@ -112,6 +115,8 @@ const val PERSON_OPTION = "com.yapdictate.person="
 /** How much of a long message is kept. */
 private const val MOST_SENT = 2_000
 private const val LATE_MS = 4_000L
+/** For an app to have its field ready again, after the camera. */
+private const val BRING_MS = 350L
 /** A pause in typing long enough to look at the whole field in. */
 private const val SEND_LOOK_MS = 220L
 /** An offer that nobody took. */
@@ -335,6 +340,9 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
     }
 
     fun chatGone() {
+        ear.away()
+        person?.let { yap.fresh.closed(it.id) }
+        yap.earVoice.forget()
         if (settings.privacyLockEnabled) drafts.clear()
         chatOpen = false
         chatLeaving = false
@@ -347,6 +355,73 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
         if (px == chatTallPx) return
         chatTallPx = px
         noteSized()
+    }
+
+    // ---- the phone at your ear, over somebody's conversation: see EarTalk ----
+
+    internal val earHost by lazy {
+        object : EarHost(yap) {
+            override fun hasDraft(who: YapPerson) = draftFor(who.id).text.isNotBlank()
+            override fun leave(who: YapPerson, text: String) = draftFor(who.id).edit { append(if (length == 0 || charAt(length - 1).isWhitespace()) text else " $text") }
+            override fun say(what: String) = this@YapInputMethodService.say(what)
+        }
+    }
+    val ear by lazy {
+        // It outlives the keyboard, so that an answer you saw going still goes.
+        EarTalk(yap.scope, object : EarTalk.Mic {
+            override val isActive get() = speech.isActive
+            override fun start() { yap.haptics.startListening(); speech.start(com.yapdictate.android.service.SoundCue.LATCH) }
+            override fun stop() = speech.stop()
+            override fun cancel() = speech.cancel()
+            override fun reset() = speech.reset()
+        }, yap.earVoice, earHost)
+    }
+
+    // ---- the camera ----
+
+    /** The microphone's button has been swiped over, and is the camera's until you've used it or gone. */
+    var micIsCamera by mutableStateOf(false)
+        internal set
+
+    fun openCamera() {
+        yap.haptics.play(YapHaptic.THOCK)
+        val takes = currentInputEditorInfo?.contentMimeTypes.orEmpty().any { android.content.ClipDescription.compareMimeTypes("image/jpeg", it) }
+        startActivity(CameraActivity.fromKeyboard(this, app, takes = takes && !chatOpen, person = person?.id, over = chatOpen))
+        micIsCamera = false
+    }
+
+    private var bringing: Job? = null
+    /**
+     * What the camera has for this field goes in, now that it's back. An app may start its field over
+     * a time or two as it returns, so nothing is given up until it's in.
+     */
+    private fun takeBrought() {
+        val got = yap.brought?.takeIf { it.app != null } ?: return
+        if (got.isStale) { yap.brought = null; return }
+        if (got.app != app) return
+        bringing?.cancel()
+        bringing = scope.launch {
+            delay(BRING_MS)
+            if (yap.brought !== got || got.app != app || field.isPassword) return@launch
+            yap.brought = null
+            val who = got.person?.let { id -> everyone.firstOrNull { it.id == id } }
+            if (who != null && got.words != null && canChat(who)) {
+                earHost.leave(who, got.words)
+                answer(who)
+                return@launch
+            }
+            got.words?.let { insertText(it) }
+            got.picture?.let(::putPicture)
+        }
+    }
+
+    private fun putPicture(file: java.io.File) {
+        val sent = file.exists() && runCatching {
+            currentInputConnection?.commitContent(
+                android.view.inputmethod.InputContentInfo(yap.stickers.uri(this, file), android.content.ClipDescription("Picture", arrayOf("image/jpeg")), null), InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null
+            )
+        }.getOrNull() == true
+        if (sent) yap.haptics.dictationLanded() else { yap.haptics.play(YapHaptic.WOBBLE); say("This app wouldn't take the picture") }
     }
 
     enum class Sent { YES, NOTHING, REFUSED, IN_APP }
@@ -855,13 +930,18 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
     private val gestures = object : YapGestures.Target {
         override fun onRaised(): Boolean {
             if (voiceMode || !editor.mayDictate || !hasMicPermission()) return false
+            // With somebody's conversation up, it's them you're lifting it for.
+            val who = person?.takeIf { chatOpen && !chatLeaving && canChat(it) && tricks.reply == null }
+            if (who != null && yap.earVoice.isPossible) return ear.raised(who)
+            if (app == packageName && yap.talkingWith != null) return false
             startVoice()
             return voiceMode
         }
         override fun onLowered(heardNothing: Boolean) {
-            if (heardNothing) cancelVoice() else if (speech.isActive) stopVoice()
+            if (ear.isUp) ear.lowered(heardNothing) else if (heardNothing) cancelVoice() else if (speech.isActive) stopVoice()
         }
-        override fun heardAnything(): Boolean = lastLiveText.isNotBlank()
+        override fun heardAnything(): Boolean = if (ear.isUp) ear.isBusy else lastLiveText.isNotBlank()
+        override fun isReading(): Boolean = ear.isReading
     }
 
     override fun onWindowShown() {
@@ -925,6 +1005,7 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
             yap.clipboard.refreshFromSystem()
         }
         enterField(info, offer)
+        takeBrought()
     }
 
     /**
@@ -986,6 +1067,7 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
         Log.d(TAG, "onFinishInputView active=${speech.isActive} live=${lastLiveText.length}")
+        micIsCamera = false
         // The last moment this is still the field you spoke in: the words on screen in it stay.
         keepLiveTextAndStop()
         leaveField()
@@ -1804,7 +1886,7 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
         ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     fun startVoice() {
-        if (!editor.mayDictate) return
+        if (!editor.mayDictate || ear.isUp) return
         if (!hasMicPermission()) {
             startActivity(
                 Intent(this, MainActivity::class.java)
@@ -1866,6 +1948,7 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
 
     private fun onSpeechState(state: DictationState) {
         Log.d(TAG, "speech state ${state::class.simpleName}")
+        if (ear.hears(state)) return
         // Only for the field it was started in. Late words, and any for a field since left, go nowhere.
         val ticket = dictation?.takeIf { it.isGood } ?: return
         when (state) {

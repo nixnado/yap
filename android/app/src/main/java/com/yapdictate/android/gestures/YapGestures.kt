@@ -31,6 +31,8 @@ class YapGestures(
         /** Phone came back down. [heardNothing] = it was up for a while in silence: discard. */
         fun onLowered(heardNothing: Boolean) {}
         fun heardAnything(): Boolean = true
+        /** Something is being read to you, so it isn't your turn yet. */
+        fun isReading(): Boolean = false
         fun onFaceDown() {}
         fun onFaceUp() {}
         /** The phone was moved, so remembered voice directions no longer hold. */
@@ -114,8 +116,13 @@ class YapGestures(
                 raisedBy = taker
                 runCatching { earLock?.acquire(10 * 60_000L) }
                 silenceGuard = scope.launch {
-                    delay(SILENCE_LIMIT_MS)
-                    if (raisedBy === taker && !taker.heardAnything()) endRaise(heardNothing = true)
+                    var quiet = 0L
+                    while (quiet < SILENCE_LIMIT_MS) {
+                        delay(500)
+                        if (raisedBy !== taker) return@launch
+                        quiet = if (taker.isReading()) 0 else quiet + 500
+                    }
+                    if (!taker.heardAnything()) endRaise(heardNothing = true)
                 }
             }
             PoseDetector.Event.Lowered -> endRaise(heardNothing = false)

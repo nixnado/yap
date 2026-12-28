@@ -288,6 +288,8 @@ data class YapSettings(
     val aiCatchUp: Boolean = true,
     /** Lift the phone to your ear to dictate; lower it to finish. */
     val raiseToTalk: Boolean = true,
+    /** What you answer somebody with the phone at your ear goes out by itself, a moment after. */
+    val earSends: Boolean = true,
     /** Turn the phone face down to pause listening; turn it back up to resume. */
     val flipToPause: Boolean = true,
     /** You've been asked whether Yap may look for others nearby in Ghost Mode. */

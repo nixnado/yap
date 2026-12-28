@@ -86,6 +86,12 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.glance.action.ActionParameters
+import com.yapdictate.android.camera.CameraActivity
+import com.yapdictate.android.core.YapPerson
+import com.yapdictate.android.gestures.EarTalk
+import com.yapdictate.android.people.EarHost
+import com.yapdictate.android.service.SoundCue
+import com.yapdictate.android.service.YapHaptic
 import com.yapdictate.android.speech.SpeechPolicy
 import com.yapdictate.android.speech.YapSpeechEngine
 import com.yapdictate.android.speech.DictationState
@@ -149,6 +155,7 @@ class MainActivity : ComponentActivity() {
         /** yap://settings/privacy, say. */
         const val SETTINGS = "settings"
         const val NEW_NOTE = "newnote"
+        const val CAMERA = "camera"
         const val EXTRA_REQUEST_MIC = "yap.requestMic"
         const val EXTRA_NOTE = "yap.note"
         /** Someone's id, or empty for everybody. */
@@ -172,6 +179,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         engine = YapSpeechEngine(this, policy = { SpeechPolicy.of(yap.repository.settings.value) }, tag = "app", mac = yap.macCompute, sounds = yap.sounds)
+        lifecycleScope.launch { engine.state.collect { ear.hears(it) } }
         // Turned round, it's the same intent as before: already dealt with.
         if (savedInstanceState == null) handleIntent(intent)
         lifecycleScope.launch {
@@ -237,15 +245,45 @@ class MainActivity : ComponentActivity() {
     private val gestures = object : YapGestures.Target {
         override fun onRaised(): Boolean {
             if (!setup.micGranted || engine.isActive) return false
+            // On somebody's page it's them you're lifting it for.
+            val who = yap.talkingWith?.takeIf { tab == YapTab.People }?.let(yap.people::find)
+            if (who != null && yap.earVoice.isPossible) return ear.raised(who)
             tab = YapTab.Dictate
             yap.haptics.startListening()
             engine.reset()
             engine.start()
             return true
         }
-        override fun onLowered(heardNothing: Boolean) { if (heardNothing) engine.cancel() else engine.stop() }
-        override fun heardAnything(): Boolean = (engine.state.value as? DictationState.Listening)?.text?.isNotBlank() ?: true
+        override fun onLowered(heardNothing: Boolean) { if (ear.isUp) ear.lowered(heardNothing) else if (heardNothing) engine.cancel() else engine.stop() }
+        override fun isReading(): Boolean = ear.isReading
+        override fun heardAnything(): Boolean = if (ear.isUp) ear.isBusy else (engine.state.value as? DictationState.Listening)?.text?.isNotBlank() ?: true
         override fun onFaceDown() { if (engine.isActive) engine.stop() }
+    }
+
+    /** There's something in the message bar of whoever's page is open. */
+    var isWriting = false
+
+    internal val earHost by lazy {
+        object : EarHost(yap) {
+            override fun hasDraft(who: YapPerson) = isWriting || !yap.unsent[who.id].isNullOrBlank()
+            override fun leave(who: YapPerson, text: String) { yap.unsent[who.id] = listOfNotNull(yap.unsent[who.id]?.trimEnd()?.takeIf { it.isNotEmpty() }, text).joinToString(" ") }
+            override fun say(what: String) = yap.emit(what)
+        }
+    }
+    /** Somebody's messages at your ear, and your answer. It outlives the page, so that what you saw going still goes. */
+    val ear by lazy {
+        EarTalk(yap.scope, object : EarTalk.Mic {
+            override val isActive get() = engine.isActive
+            override fun start() { yap.haptics.startListening(); engine.reset(); engine.start(SoundCue.LATCH) }
+            override fun stop() = engine.stop()
+            override fun cancel() = engine.cancel()
+            override fun reset() = engine.reset()
+        }, yap.earVoice, earHost)
+    }
+
+    fun openCamera(person: String? = null) {
+        yap.haptics.play(YapHaptic.THOCK)
+        startActivity(CameraActivity.intent(this, person))
     }
 
     private var pendingPermissions: CompletableDeferred<Boolean>? = null
@@ -301,9 +339,19 @@ class MainActivity : ComponentActivity() {
         refreshSetup()
         resumeTick++
         yap.inFront.value = true
+        takeBrought()
         // Bluetooth or a permission may have changed while you were away.
         yap.ghost.refresh()
         listenOnOpen()
+    }
+
+    /** What the camera has for somebody's message bar. */
+    private fun takeBrought() {
+        val got = yap.brought?.takeIf { it.app == null } ?: return
+        yap.brought = null
+        if (got.isStale) return
+        val who = got.person?.let(yap.people::find) ?: return
+        got.words?.let { earHost.leave(who, it) }
     }
 
     /** Ambient comes on when Yap is opened, if you want that. Once: stop it, and it stays off until Yap starts afresh. */
@@ -316,6 +364,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        ear.away()
         if (engine.isActive) engine.stop()
     }
 
@@ -407,6 +456,7 @@ class MainActivity : ComponentActivity() {
             tab = YapTab.Notes
             if (!yap.repository.settings.value.privacyLockEnabled) openNote = freshNote(yap.notes, titled = true)
         }
+        if (page == CAMERA) openCamera()
         if (page == PLAYGROUND) playFirst = intent?.data?.lastPathSegment?.let { name -> Trick.entries.firstOrNull { it.name.equals(name.replace('-', '_'), ignoreCase = true) } }
         intent?.getStringExtra(EXTRA_NOTE)?.let {
             tab = YapTab.Notes

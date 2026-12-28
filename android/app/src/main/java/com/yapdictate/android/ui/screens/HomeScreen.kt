@@ -5,6 +5,18 @@ import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.ui.platform.LocalConfiguration
 import com.yapdictate.android.ui.theme.thinOut
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.yapdictate.android.ui.theme.springy
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -164,6 +176,8 @@ internal fun HomeScreen(activity: MainActivity, setup: SetupStatus, state: Dicta
                     engine.start(SoundCue.LATCH)
                 }
             },
+            onCamera = { activity.openCamera() },
+            onTick = { app.haptics.play(YapHaptic.DETENT_MAJOR) },
             onDone = engine::stop, onCancel = { app.haptics.lightClick(); engine.cancel() },
             modifier = if (low) Modifier.align(Alignment.BottomEnd).padding(end = room.calculateEndPadding(way) + 14.dp, bottom = 8.dp).widthIn(max = 270.dp)
             else Modifier.align(Alignment.BottomCenter).padding(start = room.calculateStartPadding(way) + 14.dp, end = room.calculateEndPadding(way) + 14.dp, bottom = room.calculateBottomPadding() + 4.dp)
@@ -173,19 +187,43 @@ internal fun HomeScreen(activity: MainActivity, setup: SetupStatus, state: Dicta
 
 // ---------- talking ----------
 
-/** One bar for all of it. It never moves or changes its size: only what's on it does. */
+/**
+ * One bar for all of it. It never moves or changes its size: only what's on it does. Swiped to the
+ * right it opens the camera instead, as the keyboard's does, and to the left it's for talking again.
+ */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun TalkBar(state: DictationState, level: StateFlow<Float>, onTalk: () -> Unit, onDone: () -> Unit, onCancel: () -> Unit, modifier: Modifier) {
+private fun TalkBar(state: DictationState, level: StateFlow<Float>, onTalk: () -> Unit, onCamera: () -> Unit, onTick: () -> Unit, onDone: () -> Unit, onCancel: () -> Unit, modifier: Modifier) {
     val finish = LocalFinish.current
     val ink = finish.onRibbon
     val touch = remember { MutableInteractionSource() }
     val pressed by touch.collectIsPressedAsState()
     val press by animateFloatAsState(if (pressed) 0.985f else 1f, tween(110), label = "press")
     val ready = state is DictationState.Idle || state is DictationState.Error || state is DictationState.Done
+    var camera by rememberSaveable { mutableStateOf(false) }
+    val mayTurn by rememberUpdatedState(ready)
+    val tick by rememberUpdatedState(onTick)
+    val shift = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    // Talking, by whatever way it began, it's no camera any more.
+    LaunchedEffect(ready) { if (!ready) camera = false }
+    val turning = Modifier.pointerInput(Unit) {
+        var gone = 0f
+        var turned = false
+        detectHorizontalDragGestures(
+            onDragStart = { gone = 0f; turned = false },
+            onDragEnd = { scope.launch { shift.animateTo(0f, springy(0.7f, 600f)) } }, onDragCancel = { scope.launch { shift.animateTo(0f, springy(0.7f, 600f)) } }
+        ) { change, by ->
+            if (!mayTurn) return@detectHorizontalDragGestures
+            change.consume()
+            gone += by
+            if (!turned && abs(gone) > 56.dp.toPx() && camera != gone > 0) { turned = true; camera = gone > 0; tick() }
+            scope.launch { shift.snapTo((gone * 0.35f).coerceIn(-44.dp.toPx(), 44.dp.toPx())) }
+        }
+    }
     Box(
-        modifier.widthIn(max = 520.dp).fillMaxWidth().height(BarTall).graphicsLayer { scaleX = press; scaleY = press }.lift(6.dp, CircleShape).clip(CircleShape).ribbon(CircleShape, MaterialTheme.colorScheme.primary, forWords = true)
-            .clickable(touch, null, enabled = ready || state is DictationState.Listening, role = Role.Button, onClickLabel = if (ready) "Start dictation" else "Stop dictation") { if (ready) onTalk() else onDone() },
+        modifier.widthIn(max = 520.dp).fillMaxWidth().height(BarTall).graphicsLayer { scaleX = press; scaleY = press }.lift(6.dp, CircleShape).clip(CircleShape).ribbon(CircleShape, MaterialTheme.colorScheme.primary, forWords = true).then(turning)
+            .clickable(touch, null, enabled = ready || state is DictationState.Listening, role = Role.Button, onClickLabel = if (!ready) "Stop dictation" else if (camera) "Open the camera" else "Start dictation") { if (!ready) onDone() else if (camera) { camera = false; onCamera() } else onTalk() },
         contentAlignment = Alignment.Center
     ) {
         AnimatedContent(
@@ -200,10 +238,19 @@ private fun TalkBar(state: DictationState, level: StateFlow<Float>, onTalk: () -
                 Box(Modifier.padding(start = 12.dp).size(46.dp).clip(CircleShape).background(ink).clickable(role = Role.Button, onClick = onDone), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Check, "Done", Modifier.size(24.dp), tint = finish.ribbon.last()) }
             }
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                AnimatedContent(camera && now != 2, Modifier.graphicsLayer { translationX = shift.value }, transitionSpec = {
+                    // The way your finger went.
+                    val way = if (targetState) 1 else -1
+                    (slideInHorizontally(springy(0.8f, 500f)) { -way * it / 3 } + fadeIn(tween(140))) togetherWith (slideOutHorizontally(springy(0.8f, 500f)) { way * it / 3 } + fadeOut(tween(90)))
+                }, contentAlignment = Alignment.Center, label = "which") { asCamera -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (asCamera) { Icon(Icons.Rounded.PhotoCamera, null, Modifier.size(24.dp), tint = ink); Text("Open the camera", style = MaterialTheme.typography.titleMediumEmphasized, color = ink, maxLines = 1); return@Row }
                     if (now == 2) CircularProgressIndicator(Modifier.size(20.dp), color = ink, strokeWidth = 2.5.dp, trackColor = ink.copy(alpha = 0.25f))
                     else Icon(when (now) { 3 -> Icons.Rounded.Check; 4 -> Icons.Rounded.Refresh; else -> Icons.Rounded.Mic }, null, Modifier.size(24.dp), tint = ink)
                     Text(when (now) { 2 -> "Cleaning it up"; 3 -> "Copied"; 4 -> "Try again"; else -> "Tap to talk" }, style = MaterialTheme.typography.titleMediumEmphasized, color = ink, maxLines = 1)
+                } }
+                // Always there, so it can be found without knowing about the swipe.
+                if (now != 2 && !camera) Box(Modifier.align(Alignment.CenterEnd).padding(end = 9.dp).size(46.dp).clip(CircleShape).background(ink.copy(alpha = 0.16f)).clickable(role = Role.Button, onClick = onCamera), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.PhotoCamera, "Open the camera", Modifier.size(22.dp), tint = ink)
                 }
             }
         }

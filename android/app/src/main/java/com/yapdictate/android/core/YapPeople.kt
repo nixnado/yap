@@ -38,6 +38,8 @@ data class YapPerson(
     val wroteAtMillis: Long = 0,
     /** Messages you've dealt with, by their [key]: they're no longer waiting for anything. */
     val settled: Set<String> = emptySet(),
+    /** How the phone buzzes when they write, if you've tapped them a rhythm. */
+    val buzz: Buzz? = null,
 ) {
     val waiting: Int get() = unseen.values.sum()
     /** Everything that's been said to be theirs. */
@@ -118,7 +120,8 @@ class YapPeople internal constructor(
         set(_people.value.filterNot { it.id == other }.map { p ->
             if (p.id != id) p else p.copy(
                 chats = (p.chats + gone.chats).distinctBy { it.id }, voices = (p.voices + gone.voices).distinctBy { it.id }, replies = (p.replies + gone.replies).distinct(), usedAtMillis = maxOf(p.usedAtMillis, gone.usedAtMillis),
-                settled = p.settled + gone.settled, unseen = (p.unseen.keys + gone.unseen.keys).associateWith { (p.unseen[it] ?: 0) + (gone.unseen[it] ?: 0) }, wroteAtMillis = maxOf(p.wroteAtMillis, gone.wroteAtMillis)
+                settled = p.settled + gone.settled, unseen = (p.unseen.keys + gone.unseen.keys).associateWith { (p.unseen[it] ?: 0) + (gone.unseen[it] ?: 0) }, wroteAtMillis = maxOf(p.wroteAtMillis, gone.wroteAtMillis),
+                buzz = p.buzz ?: gone.buzz
             )
         })
         thread.value = said
@@ -174,12 +177,13 @@ class YapPeople internal constructor(
 
     /**
      * What a notification says was said in one of their chats. It repeats the last few messages every
-     * time, and yours come back in it after you've answered, so only what's new is added.
+     * time, and yours come back in it after you've answered, so only what's new is added. Returns what of
+     * theirs that was.
      */
-    fun heard(id: String, said: List<YapMessage>, keep: MessageKeep) = take(id, said, keep, repeats = true)
+    fun heard(id: String, said: List<YapMessage>, keep: MessageKeep): List<YapMessage> = take(id, said, keep, repeats = true)
 
-    private fun take(id: String, said: List<YapMessage>, keep: MessageKeep, repeats: Boolean): Unit = synchronized(lock) {
-        if (find(id) == null) return
+    private fun take(id: String, said: List<YapMessage>, keep: MessageKeep, repeats: Boolean): List<YapMessage> = synchronized(lock) {
+        if (find(id) == null) return emptyList()
         val thread = thread(id)
         val had = thread.value
         val new = ArrayList<YapMessage>()
@@ -189,11 +193,12 @@ class YapPeople internal constructor(
             if (repeats && known.any { it.app == m.app && it.text == m.text && it.mine == m.mine && (it.atMillis == m.atMillis || m.mine && kotlin.math.abs(it.atMillis - m.atMillis) < ECHO_MS) }) continue
             new += m
         }
-        if (new.isEmpty()) return
+        if (new.isEmpty()) return emptyList()
         keep(id, thread, (had + new).filterNot { isOver(it, keep) })
         val theirs = new.filterNot { it.mine }
         val unseen = unseenAfter(find(id)!!.unseen, new)
         if (theirs.isNotEmpty() || unseen != find(id)!!.unseen) update(id) { p -> p.copy(unseen = unseen, wroteAtMillis = maxOf(p.wroteAtMillis, theirs.maxOfOrNull { it.atMillis } ?: 0)) }
+        return theirs
     }
 
     /** What you've written yourself in an app says you've seen all that came before it there. */
@@ -213,7 +218,7 @@ class YapPeople internal constructor(
     }
 
     /** You wrote [text] to them in [app], even if it's what you wrote a moment ago. */
-    fun said(id: String, app: String, text: String, keep: MessageKeep) = take(id, listOf(YapMessage(app, text.trim(), now(), mine = true)), keep, repeats = false)
+    fun said(id: String, app: String, text: String, keep: MessageKeep) { take(id, listOf(YapMessage(app, text.trim(), now(), mine = true)), keep, repeats = false) }
 
     /** You've dealt with what [message] wanted, or haven't after all. */
     fun settle(id: String, message: YapMessage, done: Boolean = true): Unit = synchronized(lock) {

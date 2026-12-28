@@ -12,6 +12,17 @@
             android:targetPackage="com.yapdictate.android" />
     </shortcut>
     <shortcut
+        android:shortcutId="camera"
+        android:enabled="true"
+        android:icon="@drawable/ic_yap_camera"
+        android:shortcutShortLabel="@string/shortcut_camera"
+        android:shortcutDisabledMessage="@string/shortcut_locked">
+        <intent
+            android:action="com.yapdictate.android.CAMERA"
+            android:targetClass="com.yapdictate.android.camera.CameraActivity"
+            android:targetPackage="com.yapdictate.android" />
+    </shortcut>
+    <shortcut
         android:shortcutId="listen"
         android:enabled="true"
         android:icon="@drawable/ic_yap_wave"
@@ -23,18 +34,6 @@
             android:targetPackage="com.yapdictate.android" />
     </shortcut>
     <shortcut
-        android:shortcutId="search"
-        android:enabled="true"
-        android:icon="@drawable/ic_yap_search"
-        android:shortcutShortLabel="@string/shortcut_search"
-        android:shortcutDisabledMessage="@string/shortcut_locked">
-        <intent
-            android:action="android.intent.action.VIEW"
-            android:data="yap://search"
-            android:targetClass="com.yapdictate.android.MainActivity"
-            android:targetPackage="com.yapdictate.android" />
-    </shortcut>
-    <shortcut
         android:shortcutId="note"
         android:enabled="true"
         android:icon="@drawable/ic_yap_note"
@@ -43,6 +42,18 @@
         <intent
             android:action="android.intent.action.VIEW"
             android:data="yap://newnote"
+            android:targetClass="com.yapdictate.android.MainActivity"
+            android:targetPackage="com.yapdictate.android" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="search"
+        android:enabled="true"
+        android:icon="@drawable/ic_yap_search"
+        android:shortcutShortLabel="@string/shortcut_search"
+        android:shortcutDisabledMessage="@string/shortcut_locked">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="yap://search"
             android:targetClass="com.yapdictate.android.MainActivity"
             android:targetPackage="com.yapdictate.android" />
     </shortcut>

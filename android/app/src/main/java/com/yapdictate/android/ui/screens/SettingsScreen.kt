@@ -496,11 +496,18 @@ private fun DictationSection(activity: MainActivity) {
     }
     YapSegmentedSection("Gestures") {
         YapSegmentedSwitchRow(
-            0, 1, "Raise to talk",
-            "Lift the phone to your ear to dictate, lower it to finish. Works in alo and with alo Keyboard open",
+            0, if (settings.raiseToTalk) 2 else 1, "Raise to talk",
+            "Lift the phone to your ear to dictate, lower it to finish. In a conversation it reads you what's new first",
             settings.raiseToTalk,
         ) { v ->
             repo.updateSettings { it.copy(raiseToTalk = v) }
+        }
+        if (settings.raiseToTalk) YapSegmentedSwitchRow(
+            1, 2, "Send answers by itself",
+            if (settings.earSends) "What you say to somebody goes out three seconds after you lower the phone, unless you touch it" else "What you say to somebody waits in the message bar",
+            settings.earSends,
+        ) { v ->
+            repo.updateSettings { it.copy(earSends = v) }
         }
     }
     YapSegmentedSection("Behavior") {
