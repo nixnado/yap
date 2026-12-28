@@ -210,6 +210,16 @@ public enum YapChangelog {
     public static let entries: [YapChangelogEntry] = [
         YapChangelogEntry(
             version: "0.1.88",
+            build: 45,
+            date: "2026-12-28",
+            headline: "Android device support in alo ID & Chats, plus forward-compatible device rosters.",
+            highlights: [
+                YapChangelogHighlight("Android Devices in alo ID & Chats", "Recognizes Android phones alongside iPhone, iPad, and Mac in alo ID device certificates and Chats rosters so multi-platform accounts sync cleanly.", category: .sync),
+                YapChangelogHighlight("Forward-Compatible Device Rosters", "Rosters now safely skip authentic certificates from future device kinds instead of rejecting a person's entire device list.", category: .privacy)
+            ]
+        ),
+        YapChangelogEntry(
+            version: "0.1.88",
             build: 44,
             date: "2026-12-28",
             headline: "Full Pebble Companion mini-app inside alo and iPhone + Mac Ambient Mode on your Pebble Timeline.",

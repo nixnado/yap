@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.111 · Dec 28, 2026
+
+- **Android Device Support & Forward-Compatible Chats Rosters (macOS + iOS):** Added `Android phone` (`YapperDeviceKind.android = 4`) across macOS and iOS and updated `YapMeshRoster` to skip authentic certificates from unknown future device kinds instead of refusing the entire device list — unblocking Android devices joining an alo ID and Chats alongside iPhone and Mac.
+- **alo ID Contact Recognition in Nearby Ambient (macOS):** Nearby Ambient (`_yap-meeting._tcp`) now advertises rotating, padded alo ID contact tags (`o`, `t0`..`t2`) when unlocked and not in Ghost Mode so mutual alo ID contacts show by name (and your own other Macs as `"Your Mac"`) instead of `"Nearby Mac"` even under Contacts Only, while failing closed immediately on Privacy Lock or contact changes.
+- **alo for Android (PR #7):** Landed People, alo ID, Camera, Ambient page, Ghost Mode, refreshed themes, fail-closed Privacy Lock hardening across activities/IME/widgets/services, and Android Keystore-sealed Mac pairing secrets.
+- **alo for iOS `0.1.88` (Build 45):**
+  - Recognizes Android devices (`Android phone`) in alo ID & Chats rosters and safely skips unknown future device kinds so older builds never reject a contact's whole device list.
+
 ## 0.1.110 · Dec 28, 2026
 
 - **AirPods & Bluetooth Dictation Speed and Accuracy Fix (macOS):**
