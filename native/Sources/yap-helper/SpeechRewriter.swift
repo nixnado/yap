@@ -151,13 +151,21 @@ actor SpeechRewriter {
 
     /// Resolves the engine for `choice`: MLX whenever `yap-mlx` is available and the model is an MLX one,
     /// else `llama-server` (the legacy GGUF), else nil.
+    /// When `choice == .auto` and `bestCachedMLX` is provided (from disk), uses the strongest already-cached
+    /// MLX model that fits this Mac's unified memory so Makima automatically runs the best local model on disk.
     static func backend(
         for choice: LocalLLMModelChoice,
         mlxBinary: URL?,
         llamaServer: String?,
-        physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory
+        physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory,
+        bestCachedMLX: LocalLLMModelChoice? = nil
     ) -> Backend? {
-        let model = choice.resolved(physicalMemory: physicalMemory)
+        let model: LocalLLMModelChoice
+        if choice == .auto, let cached = bestCachedMLX, cached.engine == .mlx, cached.fits(physicalMemory: physicalMemory) {
+            model = cached
+        } else {
+            model = choice.resolved(physicalMemory: physicalMemory)
+        }
         if model.engine == .mlx, let mlxBinary {
             return .mlx(model: model, binary: mlxBinary)
         }
@@ -168,7 +176,11 @@ actor SpeechRewriter {
     }
 
     static var currentBackend: Backend? {
-        backend(for: selectedModel, mlxBinary: LocalLLMPaths.mlxBinary(), llamaServer: locateLlamaServer())
+        backend(
+            for: selectedModel,
+            mlxBinary: LocalLLMPaths.mlxBinary(),
+            llamaServer: locateLlamaServer(),
+            bestCachedMLX: selectedModel == .auto ? LocalLLMPaths.bestCachedMLX() : nil)
     }
 
     /// True when some local engine can run (bundled `yap-mlx` or Homebrew `llama-server`).
@@ -422,7 +434,10 @@ actor SpeechRewriter {
     func completeHearing(
         _ samples: [Float], instructions: String, prompt: String, maxTokens: Int, timeoutSeconds: Double = 12
     ) async -> String? {
-        guard isRunning, serverPort != 0, case .mlx(.gemma4_e2b, _)? = runningBackend, !samples.isEmpty else { return nil }
+        guard isRunning, serverPort != 0,
+              case .mlx(let model, _)? = runningBackend,
+              model == .gemma4_e2b || model == .gemma4_e4b,
+              !samples.isEmpty else { return nil }
         let port = serverPort
         if hearing?.port != port {
             // A `yap-mlx` from before it could hear leaves out what it does not know and answers all the
@@ -723,6 +738,33 @@ actor SpeechRewriter {
         let words = line.split(whereSeparator: \.isWhitespace)
         guard !line.isEmpty, words.count <= 18, line.count <= 140 else { return nil }
         return line.prefix(1).uppercased() + line.dropFirst()
+    }
+
+    /// Extracts structured open-loop JSON (`{"items":[...]}`) from a bounded conversation window
+    /// using the local MLX / GGUF model. Starts the local engine when `allowStartingEngine` is true
+    /// and a model is already cached on disk; fails closed (`nil`) otherwise.
+    func extractOpenLoops(
+        instructions: String,
+        windowPrompt: String,
+        allowStartingEngine: Bool = true,
+        timeoutSeconds: Double = 30.0
+    ) async -> String? {
+        let prompt = windowPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty else { return nil }
+        if !isRunning {
+            guard allowStartingEngine, Self.isModelCachedOnDisk, await ensureReady(maxWaitSeconds: 20) else { return nil }
+        }
+        return await complete(
+            messages: [
+                ["role": "system", "content": instructions],
+                ["role": "user", "content": prompt],
+            ],
+            maxTokens: 320,
+            temperature: 0.0,
+            timeoutSeconds: timeoutSeconds,
+            priority: "background",
+            requestGroup: "open-loops"
+        )
     }
 
     /// Result of Stage 2 local LLM verification for whether a later conversation resolved an open loop.

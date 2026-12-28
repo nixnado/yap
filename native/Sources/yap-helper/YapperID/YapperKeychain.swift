@@ -51,7 +51,7 @@ public struct YapperKeychain: YapperSecretStoring {
         ]
         var status = SecItemUpdate(query(account) as CFDictionary, values as CFDictionary)
         if status == errSecItemNotFound {
-            let label = [kSecAttrLabel as String: "Yapper ID"]
+            let label = [kSecAttrLabel as String: "alo ID"]
             status = SecItemAdd(
                 query(account).merging(values) { $1 }.merging(label) { $1 } as CFDictionary, nil)
         }

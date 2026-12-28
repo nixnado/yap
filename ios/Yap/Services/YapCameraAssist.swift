@@ -9,6 +9,35 @@ import YapVision
 // peaking and zebras. The camera has one of these beside `YapCameraCraft`, which is about what the photo
 // becomes. All of it is off until it is asked for.
 
+/// The focus by hand. Whether it is, and where the lens is, are told apart: the second moves with the finger, and only
+/// what shows it is drawn again.
+@Observable
+final class YapCameraFocusTurn {
+    private(set) var isManual = false
+    private(set) var position = YapFocusScale.middle
+    @ObservationIgnored private var control = YapFocusControl()
+
+    func toggle(isAvailable: Bool, lens: Double?) -> YapFocusControl.Command? {
+        defer { settle() }
+        return control.toggle(isAvailable: isAvailable, lens: lens)
+    }
+
+    func turn(to wanted: Double) -> YapFocusControl.Command? {
+        defer { settle() }
+        return control.turn(to: wanted)
+    }
+
+    func reset() {
+        control = YapFocusControl()
+        settle()
+    }
+
+    private func settle() {
+        if isManual != control.isManual { isManual = control.isManual }
+        if position != control.position { position = control.position }
+    }
+}
+
 @MainActor
 final class YapCameraAssist: ObservableObject {
     @AppStorage("yap.camera.peaking") var showsPeaks = false
@@ -18,7 +47,7 @@ final class YapCameraAssist: ObservableObject {
 
     /// Off again each time the camera is opened, as the focus is the camera's.
     @Published var exposure = YapLongExposureLength.off
-    @Published private(set) var focus = YapFocusControl()
+    let focus = YapCameraFocusTurn()
     @Published private(set) var isLoupeUp = false
     /// A finger on the picture turns the focus, or the exposure: what is sharp, or too bright, is marked for as long,
     /// whether or not that is switched on.
@@ -64,7 +93,7 @@ final class YapCameraAssist: ObservableObject {
     func forgetFocus() {
         lowerLoupe()
         (isTurningFocus, isTurningExposure) = (false, false)
-        if focus.isManual { focus = YapFocusControl() }
+        if focus.isManual { focus.reset() }
     }
 
     /// The camera is closed, or Privacy Lock came on.

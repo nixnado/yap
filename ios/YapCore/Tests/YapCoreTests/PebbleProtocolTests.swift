@@ -345,6 +345,203 @@ final class PebbleProtocolTests: XCTestCase {
         XCTAssertEqual(part(5_000, PebbleChecksum.of(data)).resumePoint(in: data), 0, "all of it, which a watch never says")
         XCTAssertEqual(part(9_000, 1).resumePoint(in: data), 0)
     }
+
+    // MARK: - Pebble Timeline Pins & BlobDB Wire Format
+
+    func testTimelinePinEncodesBinaryAccordingToPebbleOSSpec() throws {
+        let timestamp = Date(timeIntervalSince1970: 1_800_000_000)
+        let pin = PebbleTimelinePin(
+            sourceKey: "mac:ambient:session-1",
+            source: .macAmbient,
+            deviceLabel: "MacBook Pro",
+            timestamp: timestamp,
+            durationMinutes: 25,
+            title: "Design Sync with Priya",
+            subtitle: "Mac Ambient · 25m",
+            body: "Agreed on local-first Pebble Timeline sync and floating glass bar.",
+            headings: ["Highlights"],
+            paragraphs: ["Zero cloud servers, fail-closed Privacy Lock."]
+        )
+
+        // Deterministic UUIDv5 stability across calls
+        XCTAssertEqual(pin.id, PebbleTimelinePin.deterministicID(for: "mac:ambient:session-1"))
+        XCTAssertNotEqual(pin.id, PebbleTimelinePin.deterministicID(for: "iphone:ambient:session-1"))
+
+        let encoded = pin.encodeBinary()
+        var reader = AloByteReader(encoded)
+        let itemID = try reader.bytes(16)
+        let parentID = try reader.bytes(16)
+        let tsSecs = try reader.little(UInt32.self)
+        let duration = try reader.little(UInt16.self)
+        let itemType = try reader.byte()
+        let flags = try reader.little(UInt16.self)
+        let layout = try reader.byte()
+        let dataLength = try reader.little(UInt16.self)
+        let attrCount = try reader.byte()
+        let actionCount = try reader.byte()
+
+        XCTAssertEqual(itemID, pin.id.data)
+        XCTAssertEqual(parentID, UUID(uuidString: "00000000-0000-0000-0000-000000000000")!.data)
+        XCTAssertEqual(tsSecs, 1_800_000_000)
+        XCTAssertEqual(duration, 25)
+        XCTAssertEqual(itemType, 0x02, "TimelineItemType.Pin = 2")
+        XCTAssertEqual(flags, 0x0001, "IS_VISIBLE flag")
+        XCTAssertEqual(layout, 0x01, "GenericPin layout for Ambient")
+        XCTAssertEqual(Int(dataLength), encoded.count - 46)
+        XCTAssertGreaterThanOrEqual(attrCount, 6)
+        XCTAssertEqual(actionCount, 1, "Remove action")
+
+        // Verify redactingBody strips body/headings/paragraphs while keeping title & timestamp
+        let redacted = pin.redactingBody()
+        XCTAssertEqual(redacted.id, pin.id)
+        XCTAssertEqual(redacted.title, pin.title)
+        XCTAssertEqual(redacted.body, "")
+        XCTAssertTrue(redacted.headings.isEmpty)
+        XCTAssertTrue(redacted.paragraphs.isEmpty)
+    }
+
+    func testTimelinePinUtf8TruncationNeverSplitsMultiByteCharacters() throws {
+        let emojiTitle = String(repeating: "🎙️", count: 40)
+        let pin = PebbleTimelinePin(
+            sourceKey: "utf8:test",
+            source: .voiceNote,
+            deviceLabel: "iPhone",
+            timestamp: Date(timeIntervalSince1970: 1_800_000_100),
+            title: emojiTitle,
+            body: String(repeating: "日本語テスト", count: 80)
+        )
+        let encoded = pin.encodeBinary()
+        XCTAssertGreaterThan(encoded.count, 46)
+        // Parse first attribute (0x01 = Title) and verify valid UTF-8 and <= 64 bytes
+        var reader = AloByteReader(Data(encoded.dropFirst(46)))
+        let attrID = try reader.byte()
+        let attrLen = Int(try reader.little(UInt16.self))
+        let attrBytes = try reader.bytes(attrLen)
+        XCTAssertEqual(attrID, 0x01)
+        XCTAssertLessThanOrEqual(attrLen, 64)
+        XCTAssertNotNil(String(data: attrBytes, encoding: .utf8))
+    }
+
+    func testTimelineSettingsFilterDeduplicateAndComputeDelta() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let macPin = PebbleTimelinePin(
+            sourceKey: "mac:1", source: .macAmbient, deviceLabel: "Mac",
+            timestamp: now.addingTimeInterval(-3600), title: "Mac Session", body: "Detailed summary"
+        )
+        let phonePin = PebbleTimelinePin(
+            sourceKey: "phone:1", source: .iphoneAmbient, deviceLabel: "iPhone",
+            timestamp: now.addingTimeInterval(-1800), title: "Phone Walk", body: "Walk summary"
+        )
+        let oldPin = PebbleTimelinePin(
+            sourceKey: "mac:old", source: .macAmbient, deviceLabel: "Mac",
+            timestamp: now.addingTimeInterval(-90 * 3600), title: "Three Days Ago"
+        )
+
+        var settings = PebbleTimelineSettings()
+        settings.windowHours = 48
+        settings.includePhoneAmbient = false
+        settings.titlesOnly = true
+
+        let selected = settings.selectPins(from: [macPin, phonePin, oldPin, macPin], now: now)
+        XCTAssertEqual(selected.map(\.id), [macPin.id], "filtered out phone and out-of-window, deduplicated")
+        XCTAssertEqual(selected[0].body, "", "titlesOnly redacted body")
+
+        let firstDelta = PebbleTimelineDelta.compute(desired: selected, syncedDigests: [:])
+        XCTAssertEqual(firstDelta.upserts.map(\.id), [macPin.id])
+        XCTAssertTrue(firstDelta.removals.isEmpty)
+
+        // Second sync with identical digest produces empty delta
+        let synced = [macPin.id: selected[0].contentDigest]
+        let noChange = PebbleTimelineDelta.compute(desired: selected, syncedDigests: synced)
+        XCTAssertTrue(noChange.isEmpty)
+
+        // Removing the pin produces a removal
+        let removal = PebbleTimelineDelta.compute(desired: [], syncedDigests: synced)
+        XCTAssertTrue(removal.upserts.isEmpty)
+        XCTAssertEqual(removal.removals, [macPin.id])
+    }
+
+    // MARK: - Official PebbleOS WatchPrefs Wire Encoding
+
+    func testWatchPrefsWireRecordsMatchPebbleOSBlobDBSpec() throws {
+        var prefs = PebbleWatchPrefs()
+        prefs.backlightEnabled = false
+        prefs.backlightIntensity = .blinding
+        prefs.systemTextSize = .larger
+        prefs.notificationTextSize = .sameAsSystem
+        prefs.imperialUnits = true
+        prefs.qlUp = PebbleQuickLaunchBinding(enabled: true, uuid: PebbleSystemApp.alarms.uuid)
+
+        // Round 2 (gabbro) and Time 2 (emery) apply +1 textSizeOffset to systemTextSize, NOT to sameAsSystem (4)
+        let records = prefs.wireRecords(for: .time2)
+        let byKey = Dictionary(uniqueKeysWithValues: records.map { ($0.key, $0) })
+
+        // WatchPrefs keys are NUL-terminated in database 12 (.watchPrefs)
+        let light = try XCTUnwrap(byKey[Data("lightEnabled\0".utf8)])
+        XCTAssertFalse(light.isHealthParams)
+        XCTAssertEqual(light.value, Data([0]))
+
+        let intensity = try XCTUnwrap(byKey[Data("lightIntensity\0".utf8)])
+        XCTAssertEqual(intensity.value, Data([100]))
+
+        let sysText = try XCTUnwrap(byKey[Data("systemTextSize\0".utf8)])
+        XCTAssertEqual(sysText.value, Data([3]), "larger (2) + 1 offset on Time 2")
+
+        let notifText = try XCTUnwrap(byKey[Data("notifTextSize\0".utf8)])
+        XCTAssertEqual(notifText.value, Data([4]), "sameAsSystem (4) never offset")
+
+        // Quick Launch struct is exactly 17 bytes: 1 byte enabled + 16 byte UUID
+        let qlUp = try XCTUnwrap(byKey[Data("qlUp\0".utf8)])
+        XCTAssertEqual(qlUp.value.count, 17)
+        XCTAssertEqual(qlUp.value[0], 1)
+        XCTAssertEqual(Data(qlUp.value.dropFirst()), PebbleSystemApp.alarms.uuid.data)
+
+        // Quiet time schedule is 4 bytes: fromHour, fromMin, toHour, toMin
+        let qtWeek = try XCTUnwrap(byKey[Data("dndWeekdaySchedule\0".utf8)])
+        XCTAssertEqual(qtWeek.value, Data([22, 0, 7, 0]))
+
+        // HealthParams unitsDistance lives in database 7 (.healthParams), non-NUL key
+        let units = try XCTUnwrap(byKey[Data("unitsDistance".utf8)])
+        XCTAssertTrue(units.isHealthParams)
+        XCTAssertEqual(units.value, Data([1]))
+
+        // Delta helper emits only modified records
+        var modified = prefs
+        modified.quietTimeManual = true
+        let delta = modified.changedWireRecords(from: prefs, for: .time2)
+        XCTAssertEqual(delta.count, 1)
+        XCTAssertEqual(delta[0].key, Data("dndManuallyEnabled\0".utf8))
+        XCTAssertEqual(delta[0].value, Data([1]))
+    }
+
+    func testNewPebbleRequestsEncodeBlobDBPingAndAppReorder() throws {
+        let insertTS = PebbleRequest.blobInsertWithTimestamp(
+            database: .watchPrefs,
+            key: Data("lightEnabled\0".utf8),
+            value: Data([1]),
+            timestamp: Date(timeIntervalSince1970: 1_800_000_000),
+            token: 0x1234
+        )
+        XCTAssertEqual(insertTS.endpoint, PebbleMessage.Endpoint.blobDB)
+        XCTAssertEqual(insertTS.payload[0], 0x0D)
+        XCTAssertEqual(insertTS.payload[3], PebbleRequest.BlobDatabase.watchPrefs.rawValue)
+
+        let clear = PebbleRequest.blobClear(database: .pin, token: 0x5678)
+        XCTAssertEqual(clear.endpoint, PebbleMessage.Endpoint.blobDB)
+        XCTAssertEqual(clear.payload, Data([0x05, 0x78, 0x56, 0x01]))
+
+        let ping = PebbleRequest.ping(cookie: 0xDEAD_BEEF)
+        XCTAssertEqual(ping.endpoint, PebbleMessage.Endpoint.ping)
+        XCTAssertEqual(ping.payload, Data([0x00, 0xDE, 0xAD, 0xBE, 0xEF]))
+
+        let pong = try XCTUnwrap(PebblePong(Data([0x01, 0xDE, 0xAD, 0xBE, 0xEF])))
+        XCTAssertEqual(pong.cookie, 0xDEAD_BEEF)
+
+        let a = UUID(), b = UUID()
+        let reorder = PebbleRequest.reorderApps([a, b])
+        XCTAssertEqual(reorder.endpoint, PebbleMessage.Endpoint.appReorder)
+        XCTAssertEqual(reorder.payload, Data([0x01, 0x02]) + a.data + b.data)
+    }
 }
 
 /// Files and answers as the real ones are, small.

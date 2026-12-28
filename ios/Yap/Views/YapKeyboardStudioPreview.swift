@@ -513,19 +513,49 @@ struct YapStudioPainter {
         }
     }
 
-    /// The smiling key and the Private Mode key, which make way for a dictation. Returns where
-    /// the rest of the bar begins.
+    /// The top-left `alo` logo (or direct drawer shortcut), which makes way for a dictation.
+    /// Returns where the rest of the bar begins.
     private func drawBarStart(in context: inout GraphicsContext, frame: CGRect, isListening: Bool) -> CGFloat {
         guard !isListening else { return frame.minX }
-        var x = frame.minX
-        if look.customization.commandBar.showsDrawerKey {
-            let drawers = CGRect(x: frame.minX + 4, y: frame.minY, width: Self.drawerKeyWidth, height: frame.height)
-            symbol("face.smiling", at: drawers, size: 18, ink: bar.secondaryLabel, context: &context)
-            x = drawers.maxX
+        let barConfig = look.customization.commandBar
+        guard barConfig.showsDrawerKey else { return frame.minX }
+        if barConfig.leadingAction == .aloMenu {
+            let width = YapAloWordmarkBadge.width(for: barConfig.logoStyle, isOpen: false)
+            let rect = CGRect(x: frame.minX + 4, y: frame.minY, width: width, height: frame.height)
+            let themeFlourish = bar.returnTone?.fill ?? bar.micTone?.fill ?? bar.spaceTone?.fill ?? YapTheme.accent
+            if barConfig.logoStyle == .pill {
+                let pillRect = CGRect(x: rect.minX + 2, y: rect.midY - 12.5, width: rect.width - 4, height: 25)
+                YapAloCurveRenderer.drawPearlPillBackground(in: &context, rect: pillRect)
+                let logoRect = pillRect.insetBy(dx: 7.5, dy: 4.5)
+                YapAloCurveRenderer.draw(
+                    style: .wordmark,
+                    in: &context,
+                    bounds: logoRect,
+                    themeInk: bar.label,
+                    themeAccent: themeFlourish
+                )
+            } else {
+                let logoHeight: CGFloat = 18.5
+                let logoWidth = logoHeight * YapAloCurvePaths.aspectRatio
+                let logoRect = CGRect(
+                    x: rect.midX - logoWidth / 2,
+                    y: rect.midY - logoHeight / 2,
+                    width: logoWidth,
+                    height: logoHeight
+                )
+                YapAloCurveRenderer.draw(
+                    style: barConfig.logoStyle,
+                    in: &context,
+                    bounds: logoRect,
+                    themeInk: bar.label,
+                    themeAccent: themeFlourish
+                )
+            }
+            return rect.maxX
         }
-        let key = CGRect(x: x, y: frame.minY, width: Self.privateKeyWidth, height: frame.height)
-        symbol(YapPrivateModeKey.offSymbol, at: key, size: 15, ink: bar.secondaryLabel, context: &context)
-        return key.maxX
+        let drawers = CGRect(x: frame.minX + 4, y: frame.minY, width: Self.drawerKeyWidth, height: frame.height)
+        symbol(barConfig.leadingAction.symbolName, at: drawers, size: 18, ink: bar.secondaryLabel, context: &context)
+        return drawers.maxX
     }
 
     private func drawMiddle(in rect: CGRect, context: inout GraphicsContext, moment: YapStudioMoment) {

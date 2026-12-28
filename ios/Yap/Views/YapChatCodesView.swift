@@ -34,7 +34,7 @@ struct YapChatCodesView: View {
                     Image(decorative: code, scale: 1).interpolation(.none).resizable().aspectRatio(1, contentMode: .fit)
                         .padding(12).frame(maxWidth: 240)
                         .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .accessibilityElement().accessibilityLabel("QR code of your Yapper ID")
+                        .accessibilityElement().accessibilityLabel("QR code of your alo ID")
                 }
                 if let digits = try? yapper.vault.safetyCode(with: current) {
                     Text(digits).font(.yap(20, .medium, mono: true, relativeTo: .title3, limit: 1.7)).multilineTextAlignment(.center)

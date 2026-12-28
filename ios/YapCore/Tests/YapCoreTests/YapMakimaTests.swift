@@ -216,7 +216,7 @@ final class YapMakimaTests: XCTestCase {
         for text in ["Summarize yesterday", "summerize yesterday", "sumarize what happened yesterday", "What happened yesterday?"] {
             let question = ask(text)
             XCTAssertEqual(YapMakimaSearch.find(question, in: lines, limit: 20), lines, text)
-            XCTAssertEqual(YapMakimaAnswer.excerpts(question, lines).text, "Here’s what I found yesterday.", text)
+            XCTAssertEqual(YapMakimaAnswer.excerpts(question, lines).text, "Yesterday included 1 meeting. Meeting: Critique of Cardiac Meeting Performance.", text)
         }
         XCTAssertEqual(YapMakimaSearch.find(ask("What about the cardiac critique?"), in: lines, limit: 20), lines, "found by its title too")
         XCTAssertEqual(YapMakimaSearch.find(ask("What happened today?"), in: lines, limit: 20), [])
@@ -1254,7 +1254,7 @@ final class YapMakimaTests: XCTestCase {
         await rig.settle()
         for (text, words, hasCards) in [
             ("hey", "Hi. Ask me about anything you heard, wrote down or took a photo of.", false),
-            ("summerize yesterday", "Here’s what I found yesterday.", true),
+            ("summerize yesterday", "Yesterday included 1 conversation. Pooja Rao noted: “Pooja wants the budget signed before we order more.”", true),
             ("tell me more about the second one", "This is all there is around that.", true),
             ("What did Pooja say yesterday about the van?", "Nothing fits that exactly. This is the closest there is.", true),
             ("what else did Pooja say?", "Nothing fits that exactly. This is the closest there is.", true),
@@ -2190,6 +2190,271 @@ final class YapMakimaTests: XCTestCase {
         XCTAssertEqual((rao["meetings"] as? [[String: Any]])?.count, 1)
         XCTAssertEqual((shah["loops"] as? [[String: Any]])?.count, 0, "Pooja Shah must not inherit Pooja Rao's loops")
         XCTAssertEqual((shah["meetings"] as? [[String: Any]])?.count, 0, "Pooja Shah must not inherit Pooja Rao's meetings")
+    }
+
+    func testWantsActionItemsDetectsExplicitRequestsAndExcludesLoopsByDefault() {
+        for plain in ["Summarize yesterday", "summerize yesterday", "What happened yesterday?", "recap my day yesterday"] {
+            let q = ask(plain)
+            XCTAssertTrue(q.wantsAll, plain)
+            XCTAssertFalse(q.wantsActionItems, plain)
+        }
+        for explicit in [
+            "Summarize yesterday and show action items",
+            "What are my action items from yesterday?",
+            "List open loops and follow ups from yesterday",
+            "What do I need to do next from yesterday?",
+            "Any todos from yesterday?",
+        ] {
+            let q = ask(explicit)
+            XCTAssertTrue(q.wantsActionItems, explicit)
+        }
+
+        let meetingLine = YapMakimaSource(
+            kind: .meeting, session: "m1", item: "s0", title: "Launch Review",
+            text: "Agreed to cut the beta on Friday.", at: day(-1, 14)
+        )
+        let loopLine = YapMakimaSource(
+            kind: .loop, session: "m1", item: "l-m1-0", title: "Launch Review",
+            text: "Send final release checklist to Sam", at: day(-1, 14)
+        )
+        let summaryHits = YapMakimaSearch.find(ask("summarize yesterday"), in: [meetingLine, loopLine], limit: 20)
+        XCTAssertEqual(summaryHits.map(\.kind), [.meeting], "Plain day summary should not pull action-item loops unasked")
+
+        let actionHits = YapMakimaSearch.find(ask("summarize yesterday with action items"), in: [meetingLine, loopLine], limit: 20)
+        XCTAssertTrue(actionHits.contains { $0.kind == .loop }, "Explicit action-items ask must include loop sources")
+        let rankedActionHits = YapMakimaSearch.ranked(ask("summarize yesterday with action items"), in: [meetingLine, loopLine])
+        XCTAssertEqual(rankedActionHits.first?.kind, .loop, "Loop sources should be prioritized when action items are explicitly requested")
+    }
+
+    func testExcerptsSynthesizesYesterdaySummaryWithOptionalActionItems() {
+        let meeting = YapMakimaSource(
+            kind: .meeting, session: "m1", item: "s0", title: "Sprint Sync",
+            text: "Locked the keyboard vector curve and watch telemetry plan.", at: day(-1, 11)
+        )
+        let loop = YapMakimaSource(
+            kind: .loop, session: "m1", item: "l-1", title: "Sprint Sync",
+            text: "Ship TestFlight build 42 after QA passes", at: day(-1, 11)
+        )
+        let plain = YapMakimaAnswer.excerpts(ask("summarize yesterday"), [meeting, loop])
+        XCTAssertTrue(plain.text.contains("Yesterday"), plain.text)
+        XCTAssertTrue(plain.text.contains("Sprint Sync"), plain.text)
+        XCTAssertFalse(plain.text.contains("Action items"), "Action items must stay hidden unless asked: \(plain.text)")
+
+        let withActions = YapMakimaAnswer.excerpts(ask("summarize yesterday and show action items"), [meeting, loop])
+        XCTAssertTrue(withActions.text.contains("Sprint Sync"), withActions.text)
+        XCTAssertTrue(withActions.text.contains("Action items:"), withActions.text)
+        XCTAssertTrue(withActions.text.contains("Ship TestFlight build 42"), withActions.text)
+    }
+
+    func testJournalDayToolCapsBusyAmbientDaysAndScopesLoopsToSingleDay() async throws {
+        var ambientTurns: [YapJournalTurn] = []
+        for i in 0..<45 {
+            ambientTurns.append(YapJournalTurn(
+                id: "amb#\(i)", speaker: i % 2 == 0 ? "Raj" : "Pooja",
+                text: String(repeating: "discussion \(i) ", count: 25),
+                at: day(-1, 9 + Double(i) * 0.1), offsetSeconds: Double(i * 60)
+            ))
+        }
+        let snapshot = YapJournalSnapshot(
+            meetings: [
+                YapJournalMeeting(
+                    id: "amb", title: "Ambient", startedAt: day(-1, 9),
+                    durationSeconds: 3600, isAmbient: true, isSealed: false,
+                    speakers: ["Raj", "Pooja"], turns: ambientTurns
+                ),
+            ],
+            loops: [
+                YapJournalLoop(
+                    id: "l-yday", text: "Follow up on yesterday's build", completed: false,
+                    withSpeaker: "Raj", sessionId: "amb", sessionTitle: "Ambient",
+                    spokenAt: day(-1, 11), contextSummary: "", suggestedDoneQuote: ""
+                ),
+                YapJournalLoop(
+                    id: "l-old", text: "Old loop from last week", completed: false,
+                    withSpeaker: "Raj", sessionId: "old", sessionTitle: "Last Week",
+                    spokenAt: day(-6, 11), contextSummary: "", suggestedDoneQuote: ""
+                ),
+            ]
+        )
+        let engine = YapJournalEngine(snapshot: snapshot, isLocked: { false }, now: { [now] in now }, calendar: calendar)
+        let ledger = YapJournalRefLedger()
+        let out = try await engine.execute(YapJournalToolCall(id: "d1", name: "journal_day", arguments: ["day": "yesterday"]), ledger: ledger)
+        let data = try XCTUnwrap(out.jsonText.data(using: .utf8))
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let turns = try XCTUnwrap(json["ambient"] as? [[String: Any]])
+        XCTAssertLessThanOrEqual(turns.count, 28, "Busy ambient day should be sampled down to fit local LLM context")
+        XCTAssertEqual(json["totalAmbientTurns"] as? Int, 45)
+        XCTAssertEqual(json["ambientTruncated"] as? Bool, true)
+        for t in turns {
+            let text = try XCTUnwrap(t["text"] as? String)
+            XCTAssertLessThanOrEqual(text.count, 224)
+        }
+        let loops = try XCTUnwrap(json["openLoops"] as? [[String: Any]])
+        XCTAssertEqual(loops.count, 1, "Single-day query should only return loops from that day")
+        XCTAssertEqual(loops.first?["text"] as? String, "Follow up on yesterday's build")
+    }
+
+    func testAnswerCheckAcceptsSynthesizedDaySummaryWhileBlockingFabrications() {
+        let lines = [
+            YapMakimaSource(kind: .meeting, session: "m1", item: "s0", title: "Design Sync", speaker: "Sam", text: "Shipped the watch bezel telemetry card and collapsed Makima sources.", at: day(-1, 10)),
+            YapMakimaSource(kind: .meeting, session: "m2", item: "s0", title: "Release Prep", speaker: "Pooja", text: "Cut build 42 for internal TestFlight.", at: day(-1, 15)),
+        ]
+        let q = ask("summarize yesterday")
+        let prompt = YapMakimaPrompt(q, lines, room: .computer, now: now, calendar: calendar)
+        let good = "Yesterday had 2 meetings: Design Sync covered shipping the watch bezel telemetry card and collapsing Makima sources, and Release Prep focused on cutting build 42 for internal TestFlight."
+        XCTAssertNotNil(YapMakimaAnswer(good, prompt, lines: lines))
+
+        let fabricated = "Yesterday Marcus Chen promised 99 units for the Berlin launch."
+        XCTAssertNil(YapMakimaAnswer(fabricated, prompt, lines: lines), "Hallucinated names and figures must still be rejected")
+    }
+
+    func testAgentToolCallParsingAndLocalFlattening() {
+        // Qwen-style <tool_call> wrapper
+        let qwenRaw = """
+            <tool_call>
+            {"name": "journal_day", "arguments": {"day": "yesterday"}}
+            </tool_call>
+            """
+        let qwenCalls = YapMakimaAgent.parseTextToolCalls(qwenRaw)
+        XCTAssertEqual(qwenCalls.count, 1)
+        XCTAssertEqual(qwenCalls.first?.name, "journal_day")
+        XCTAssertEqual(qwenCalls.first?.arguments["day"], "yesterday")
+
+        // Newline-separated JSON tool calls
+        let multiRaw = """
+            {"tool": "journal_day", "arguments": {"day": "yesterday"}}
+            {"tool": "notes_read", "arguments": {"query": "budget"}}
+            """
+        let multiCalls = YapMakimaAgent.parseTextToolCalls(multiRaw)
+        XCTAssertEqual(multiCalls.map(\.name), ["journal_day", "notes_read"])
+
+        // Markdown fenced JSON
+        let fenced = """
+            ```json
+            {"tool": "journal_search", "arguments": {"query": "API migration"}}
+            ```
+            """
+        let fencedCalls = YapMakimaAgent.parseTextToolCalls(fenced)
+        XCTAssertEqual(fencedCalls.map(\.name), ["journal_search"])
+        XCTAssertEqual(fencedCalls.first?.arguments["query"], "API migration")
+
+        // Flattener preserves generous MLX budget and embeds tool instructions
+        let flattened = YapMakimaAgent.flattenForLocalChat(
+            messages: [
+                YapAgentMessage(role: "system", content: "You are Makima."),
+                YapAgentMessage(role: "user", content: "Summarize yesterday"),
+                YapAgentMessage(role: "assistant", content: "", toolCalls: [YapJournalToolCall(id: "c1", name: "journal_day", arguments: ["day": "yesterday"])]),
+                YapAgentMessage(role: "tool", content: String(repeating: "x", count: 9_000), toolCallID: "c1", toolName: "journal_day"),
+            ],
+            tools: YapJournalToolSchemas.openAITools()
+        )
+        XCTAssertEqual(flattened.map { $0["role"] }, ["system", "user", "assistant", "user"])
+        XCTAssertTrue(flattened[0]["content"]?.contains("journal_day") == true)
+        // 9,000 chars should NOT be truncated under the expanded 10,000 / 18,000 MLX budget.
+        XCTAssertEqual(flattened[3]["content"]?.contains("…(truncated)"), false)
+    }
+
+    /// Opt-in live end-to-end test against a real loopback `yap-mlx` process (`YAP_LIVE_MLX_PORT`).
+    @MainActor
+    func testLiveMLXAgentEndToEndWhenConfigured() async throws {
+        guard let portStr = ProcessInfo.processInfo.environment["YAP_LIVE_MLX_PORT"],
+              let port = Int(portStr), port > 0
+        else { return }
+        let modelID = ProcessInfo.processInfo.environment["YAP_LIVE_MLX_MODEL"] ?? "mlx-community/gemma-4-e2b-it-4bit"
+        let endpoint = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/v1/chat/completions"))
+
+        let snapshot = YapJournalSnapshot(
+            meetings: [
+                YapJournalMeeting(
+                    id: "m-design", title: "Product & Watch Review", startedAt: day(-1, 10),
+                    durationSeconds: 1800, isAmbient: false, isSealed: false,
+                    speakers: ["Sam", "Pooja"],
+                    summary: "Finalized the Pebble watch telemetry card and agreed to ship the new alo SVG keyboard themes.",
+                    decisions: ["Ship 10 SVG keyboard themes with Signature gradient as default"],
+                    actions: ["Sam: Verify TestFlight build 42 before release"],
+                    turns: [
+                        YapJournalTurn(id: "t1", speaker: "Sam", text: "The watch telemetry card looks super clean now and syncs battery and heap straight to Mac.", at: day(-1, 10.1), offsetSeconds: 60),
+                        YapJournalTurn(id: "t2", speaker: "Pooja", text: "For the Q1 hardware budget, we can keep it under 18,000 dollars if we batch the enclosure molds.", at: day(-1, 10.2), offsetSeconds: 120),
+                    ]
+                ),
+                YapJournalMeeting(
+                    id: "m-amb", title: "Afternoon Coffee Chat", startedAt: day(-1, 15.5),
+                    durationSeconds: 600, isAmbient: true, isSealed: false,
+                    speakers: ["Raj"],
+                    turns: [
+                        YapJournalTurn(id: "a1", speaker: "Raj", text: "Let's test the smooth camera lens transition on the Pro triple camera tonight.", at: day(-1, 15.6), offsetSeconds: 30),
+                    ]
+                ),
+            ],
+            notes: [
+                YapJournalNote(id: "n1", title: "Release checklist", text: "Include Pebble watch telemetry, collapsed Makima sources, and smooth lens snap.", updatedAt: day(-1, 17)),
+            ],
+            loops: [
+                YapJournalLoop(
+                    id: "l1", text: "Send Sam the final TestFlight notes", completed: false,
+                    withSpeaker: "Sam", sessionId: "m-design", sessionTitle: "Product & Watch Review",
+                    spokenAt: day(-1, 10.3), contextSummary: "", suggestedDoneQuote: ""
+                ),
+            ]
+        )
+        let engine = YapJournalEngine(snapshot: snapshot, isLocked: { false }, now: { [now] in now }, calendar: calendar)
+
+        let liveStep: YapMakimaAgent.ModelStep = { messages, tools, _ in
+            let flattened = YapMakimaAgent.flattenForLocalChat(messages: messages, tools: tools)
+            var req = URLRequest(url: endpoint)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 60
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            let body: [String: Any] = [
+                "model": modelID,
+                "messages": flattened,
+                "max_tokens": YapMakimaAgent.agentAnswerTokens,
+                "temperature": 0.2,
+                "stream": false,
+                "enable_thinking": false,
+            ]
+            guard let data = try? JSONSerialization.data(withJSONObject: body) else { return nil }
+            req.httpBody = data
+            guard let (respData, resp) = try? await URLSession.shared.data(for: req),
+                  (resp as? HTTPURLResponse)?.statusCode == 200,
+                  let json = try? JSONSerialization.jsonObject(with: respData) as? [String: Any],
+                  let choices = json["choices"] as? [[String: Any]],
+                  let msg = choices.first?["message"] as? [String: Any],
+                  let content = msg["content"] as? String
+            else { return nil }
+            let calls = YapMakimaAgent.parseTextToolCalls(content)
+            return YapAgentModelTurn(content: content, toolCalls: calls, by: modelID)
+        }
+
+        // 1. Typo "summerize yesterday" -> calls journal_day, synthesizes summary, omits unasked action items, populates sources.
+        let raw1 = await YapMakimaAgent.run(
+            question: "summerize yesterday", engine: engine, now: now, calendar: calendar,
+            isOpen: { true }, step: liveStep)
+        let r1 = try XCTUnwrap(raw1)
+        print("[LIVE-MLX Q1] tools=\(r1.toolCallsMade.map(\.name)) rounds=\(r1.rounds) sources=\(r1.sources.count)\n\(r1.text)\n---")
+        XCTAssertFalse(r1.toolCallsMade.isEmpty, "Model should call a journal tool for yesterday summary")
+        XCTAssertFalse(r1.text.isEmpty)
+        XCTAssertFalse(r1.sources.isEmpty, "Sources should populate for collapsed Sources drawer")
+        XCTAssertFalse(r1.text.lowercased().contains("action items:"), "Unasked action items header should not appear")
+
+        // 2. Explicit action items request -> includes action items!
+        let raw2 = await YapMakimaAgent.run(
+            question: "summarize yesterday and show my action items", engine: engine, now: now, calendar: calendar,
+            isOpen: { true }, step: liveStep)
+        let r2 = try XCTUnwrap(raw2)
+        print("[LIVE-MLX Q2] tools=\(r2.toolCallsMade.map(\.name)) rounds=\(r2.rounds) sources=\(r2.sources.count)\n\(r2.text)\n---")
+        XCTAssertFalse(r2.text.isEmpty)
+        XCTAssertTrue(
+            r2.text.lowercased().contains("testflight") || r2.text.lowercased().contains("sam"),
+            "Explicit action-items query should surface yesterday's action item: \(r2.text)")
+
+        // 3. Targeted person + topic lookup -> accurate speaker attribution & figure!
+        let raw3 = await YapMakimaAgent.run(
+            question: "what did Pooja say about the budget?", engine: engine, now: now, calendar: calendar,
+            isOpen: { true }, step: liveStep)
+        let r3 = try XCTUnwrap(raw3)
+        print("[LIVE-MLX Q3] calls=\(r3.toolCallsMade) rounds=\(r3.rounds) sources=\(r3.sources.count)\n\(r3.text)\n---")
+        XCTAssertTrue(r3.text.contains("18,000") || r3.text.contains("18000"), "Should ground Pooja's $18,000 budget comment: \(r3.text)")
     }
 }
 

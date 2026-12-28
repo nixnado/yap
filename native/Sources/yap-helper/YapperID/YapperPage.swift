@@ -31,7 +31,7 @@ struct YapperPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 Button { if openContactId == nil { onBack() } else { openContactId = nil } } label: {
-                    Label(openContactId == nil ? "People" : "My Yapper ID", systemImage: "chevron.left").font(.system(size: 11.5, weight: .medium))
+                    Label(openContactId == nil ? "People" : "My alo ID", systemImage: "chevron.left").font(.system(size: 11.5, weight: .medium))
                 }
                 .buttonStyle(QuietButtonStyle())
                 .keyboardShortcut(.cancelAction)
@@ -86,7 +86,7 @@ struct YapperPage: View {
                 HStack(spacing: 12) {
                     MeAvatar(yapper: yapper, size: 44, glyph: "person.fill")
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Your Yapper ID").font(.system(size: 14, weight: .semibold))
+                        Text("Your alo ID").font(.system(size: 14, weight: .semibold))
                         Text(snapshot.hasForgottenIdentity
                             ? "This Mac still has the ID you had before. It is used again."
                             : "A card you hand to people you meet. No account and no server: it is made on this Mac and stays with you.")
@@ -94,7 +94,7 @@ struct YapperPage: View {
                     }
                 }
                 HStack(spacing: 8) {
-                    Button("Set Up Your Yapper ID…") { sheet = .setup }.buttonStyle(MatteButtonStyle(prominent: true))
+                    Button("Set Up Your alo ID…") { sheet = .setup }.buttonStyle(MatteButtonStyle(prominent: true))
                     Button("Restore from a Recovery Kit…") { sheet = .restore }.buttonStyle(QuietButtonStyle()).font(.system(size: 11.5))
                 }
                 phoneNote
@@ -129,7 +129,7 @@ struct YapperPage: View {
     private func conflict(_ name: String, _ mine: YapperCard, _ theirs: YapperCard) -> some View {
         PeopleCard(isHighlighted: true) {
             VStack(alignment: .leading, spacing: 11) {
-                Text("Two Yapper IDs").font(.system(size: 13.5, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                Text("Two alo IDs").font(.system(size: 13.5, weight: .semibold)).accessibilityAddTraits(.isHeader)
                 Text("This Mac and \(name) each have their own. Nothing was changed. Keep one on both, and your contacts stay.")
                     .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack(alignment: .top, spacing: 10) {
@@ -198,10 +198,10 @@ struct YapperPage: View {
                             Button("Edit") { sheet = .edit }.buttonStyle(MatteButtonStyle())
                         }
                         HStack(spacing: 8) {
-                            ShareLink(item: share.webLink, preview: SharePreview("\(card.name)’s Yapper ID")) { Text("Share Card…") }
+                            ShareLink(item: share.webLink, preview: SharePreview("\(card.name)’s alo ID")) { Text("Share Card…") }
                                 .buttonStyle(MatteButtonStyle(prominent: true))
                             Button("Copy Link") { copy(share.webLink) }.buttonStyle(MatteButtonStyle())
-                            ShareLink(item: YapperCardFile(share: share), preview: SharePreview("\(card.name)’s Yapper ID")) { Text("AirDrop File…") }
+                            ShareLink(item: YapperCardFile(share: share), preview: SharePreview("\(card.name)’s alo ID")) { Text("AirDrop File…") }
                                 .buttonStyle(QuietButtonStyle()).font(.system(size: 11.5))
                                 .help("A file works with no internet.")
                         }
@@ -216,7 +216,7 @@ struct YapperPage: View {
                                 .frame(width: 148, height: 148)
                                 .background(Color.white, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                                 .accessibilityElement()
-                                .accessibilityLabel("QR code of your Yapper ID")
+                                .accessibilityLabel("QR code of your alo ID")
                         }
                         Text("Let them scan this with alo on an iPhone.")
                             .font(.system(size: 10.5)).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -320,7 +320,7 @@ struct YapperPage: View {
                 HStack(spacing: 8) {
                     Button("Recovery Kit…") { sheet = .kit }.buttonStyle(MatteButtonStyle()).help("Make a kit, or restore from one")
                     Spacer()
-                    Button("Delete My Yapper ID…") { isErasing = true }.buttonStyle(QuietButtonStyle()).font(.system(size: 11.5))
+                    Button("Delete My alo ID…") { isErasing = true }.buttonStyle(QuietButtonStyle()).font(.system(size: 11.5))
                 }
                 let phones = phoneSync.snapshot
                 if let note = YapperPhoneNote.of(phones.devices, isRunning: phones.isRunning, phones: [:], snapshot: snapshot),
@@ -333,7 +333,7 @@ struct YapperPage: View {
                 }
             }
         }
-        .confirmationDialog("Delete Your Yapper ID?", isPresented: $isErasing) {
+        .confirmationDialog("Delete Your alo ID?", isPresented: $isErasing) {
             Button("Delete ID, Contacts & Teams", role: .destructive) { yapper.attempt { try $0.erase() } }
         } message: {
             Text("It is deleted from this Mac only. Without a recovery kit or your iPhone nobody can bring it back.")
@@ -489,7 +489,7 @@ struct YapperHoldingNote: View {
     @ObservedObject var yapper: YapperModel
 
     var body: some View {
-        if yapper.isHolding { PeopleNote(symbol: "person.text.rectangle", text: "A Yapper ID you opened is waiting here.") }
+        if yapper.isHolding { PeopleNote(symbol: "person.text.rectangle", text: "An alo ID you opened is waiting here.") }
     }
 }
 

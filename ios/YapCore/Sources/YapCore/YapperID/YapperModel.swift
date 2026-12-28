@@ -376,7 +376,7 @@ public final class YapperModel: ObservableObject, @unchecked Sendable {
                 : "\(contact.name) is a contact now. You know somebody else with that name."
         case .updated(let contact): return "\(contact.name) is up to date."
         case .unchanged(let contact): return "You already have \(contact.name)."
-        case .moved(let contact): return "\(contact.name) has a new Yapper ID, signed with the old one."
+        case .moved(let contact): return "\(contact.name) has a new alo ID, signed with the old one."
         }
     }
 
@@ -389,15 +389,15 @@ public final class YapperModel: ObservableObject, @unchecked Sendable {
         case YapperBook.Failure.emptyName, YapperVault.Failure.emptyName: return "Type a name."
         case YapperBook.Failure.unknown: return "They’re not a contact any more."
         case YapperID.Failure.unsupportedVersion: return "This was made by a newer alo. Update alo to open it."
-        case is YapperID.Failure: return "That isn’t a valid Yapper ID."
+        case is YapperID.Failure: return "That isn’t a valid alo ID."
         case YapperRecovery.Failure.weakPassphrase:
             return "Use a longer passphrase: \(YapperRecovery.minPassphraseLength) characters or more, not all the same."
         case YapperRecovery.Failure.wrongPassphrase: return "That passphrase doesn’t open this kit."
         case is YapperRecovery.Failure: return "That isn’t a recovery kit."
-        case YapperVault.Failure.unreadable: return "Your Yapper ID can’t be read right now. Nothing was changed."
+        case YapperVault.Failure.unreadable: return "Your alo ID can’t be read right now. Nothing was changed."
         case YapperVault.Failure.photosShut: return "Photos are hidden during Privacy Mute."
-        case YapperVault.Failure.noIdentity: return "Make your Yapper ID first."
-        case YapperVault.Failure.erased: return "You deleted your Yapper ID here, so it doesn’t come back by itself."
+        case YapperVault.Failure.noIdentity: return "Make your alo ID first."
+        case YapperVault.Failure.erased: return "You deleted your alo ID here, so it doesn’t come back by itself."
         default: return (error as? LocalizedError)?.errorDescription ?? "That couldn’t be saved. Try again."
         }
     }

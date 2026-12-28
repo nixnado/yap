@@ -31,14 +31,14 @@ struct YapFramelineMatte: View {
         let isCut = ratio.frame(in: viewport) != nil, rect = inside
         ZStack {
             YapFramelineOutside(inside: rect)
-                .fill(Color.black.opacity(0.62), style: FillStyle(eoFill: true))
+                .fill(Color.black.opacity(0.86), style: FillStyle(eoFill: true))
             Rectangle()
-                .strokeBorder(Color.white.opacity(0.85), lineWidth: 1)
+                .strokeBorder(Color.white.opacity(0.42), lineWidth: 0.75)
                 .frame(width: rect.width, height: rect.height)
                 .position(x: rect.midX, y: rect.midY)
                 .opacity(isCut ? 1 : 0)
             YapFramelineCorners(inside: rect)
-                .stroke(Color.white, style: StrokeStyle(lineWidth: 3, lineCap: .square))
+                .stroke(Color.white.opacity(0.92), style: StrokeStyle(lineWidth: 2.5, lineCap: .square))
                 .opacity(isCut ? 1 : 0)
             Text(Self.name(ratio))
                 .font(.system(size: 12, weight: .semibold).monospacedDigit())

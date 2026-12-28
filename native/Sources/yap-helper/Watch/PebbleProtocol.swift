@@ -10,8 +10,12 @@ public struct PebbleMessage: Equatable, Sendable {
         static let phoneVersion: UInt16 = 0x0011
         static let system: UInt16 = 0x0012
         static let runState: UInt16 = 0x0034
+        static let ping: UInt16 = 0x07D1
         static let appFetch: UInt16 = 0x1771
+        static let timelineActions: UInt16 = 0x2CB0
+        static let appReorder: UInt16 = 0xABCD
         static let blobDB: UInt16 = 0xB1DB
+        static let blobDB2: UInt16 = 0xB2DB
         static let putBytes: UInt16 = 0xBEEF
     }
 
@@ -100,15 +104,23 @@ public struct PebbleWatchVersion: Equatable, Sendable {
 enum PebbleRequest {
     static let watchVersion = PebbleMessage(PebbleMessage.Endpoint.watchVersion, Data([0]))
 
-    /// Who this side is: an iPhone or a Mac that can start apps and says how much of an update is there already.
+    /// Who this side is: an iPhone or a Mac that speaks AppRunState, BlobDB v2/settings sync, Timeline pins,
+    /// health params, and smooth firmware install progress.
     static func phoneVersion(isMac: Bool) -> PebbleMessage {
         var data = Data([1])
         data.big(UInt32.max)
         data.big(UInt32(0))
         data.big(UInt32(isMac ? 3 : 1))
-        data += [2, 4, 4, 0]
-        let runState: UInt32 = 1 << 0, smoothInstall: UInt32 = 1 << 14
-        data.little(UInt64(runState | smoothInstall))
+        data += [2, 4, 4, 2]
+        let caps: UInt64 =
+            (1 << 0)  // SupportsAppRunStateProtocol
+            | (1 << 3)  // SupportsTwoWayDismissal
+            | (1 << 6)  // SupportsHealthInsights
+            | (1 << 14) // SupportsSmoothFwInstallProgress
+            | (1 << 22) // SupportsBlobDbVersion
+            | (1 << 23) // SupportsSettingsSync
+            | (1 << 25) // SupportsUnknownTimelineAttributes
+        data.little(caps)
         return PebbleMessage(PebbleMessage.Endpoint.phoneVersion, data)
     }
 
@@ -136,26 +148,80 @@ enum PebbleRequest {
         return PebbleMessage(PebbleMessage.Endpoint.system, data)
     }
 
-    // MARK: Apps
+    // MARK: BlobDB & Apps
 
-    private static let appsDatabase: UInt8 = 2
+    enum BlobDatabase: UInt8, Sendable {
+        case test = 0
+        case pin = 1
+        case app = 2
+        case reminder = 3
+        case notification = 4
+        case weather = 5
+        case cannedResponses = 6
+        case healthParams = 7
+        case contacts = 8
+        case appConfigs = 9
+        case healthStats = 10
+        case appGlance = 11
+        case watchPrefs = 12
+    }
 
-    static func insert(app header: PebbleAppHeader, token: UInt16) -> PebbleMessage {
-        let key = header.id.data, value = header.record
-        var data = Data([1])
+    static func blobInsert(database: BlobDatabase, key: Data, value: Data, token: UInt16) -> PebbleMessage {
+        var data = Data([0x01])
         data.little(token)
-        data += [appsDatabase, UInt8(key.count)] + key
-        data.little(UInt16(value.count))
+        data += [database.rawValue, UInt8(clamping: key.count)] + key
+        data.little(UInt16(clamping: value.count))
         return PebbleMessage(PebbleMessage.Endpoint.blobDB, data + value)
     }
 
-    static func remove(app id: UUID, token: UInt16) -> PebbleMessage {
-        var data = Data([4])
+    static func blobInsertWithTimestamp(
+        database: BlobDatabase, key: Data, value: Data, timestamp: Date, token: UInt16
+    ) -> PebbleMessage {
+        var data = Data([0x0D])
         data.little(token)
-        return PebbleMessage(PebbleMessage.Endpoint.blobDB, data + [appsDatabase, 16] + id.data)
+        data += [database.rawValue]
+        data.little(UInt32(clamping: Int64(timestamp.timeIntervalSince1970)))
+        data += [UInt8(clamping: key.count)] + key
+        data.little(UInt16(clamping: value.count))
+        return PebbleMessage(PebbleMessage.Endpoint.blobDB, data + value)
+    }
+
+    static func blobDelete(database: BlobDatabase, key: Data, token: UInt16) -> PebbleMessage {
+        var data = Data([0x04])
+        data.little(token)
+        return PebbleMessage(PebbleMessage.Endpoint.blobDB, data + [database.rawValue, UInt8(clamping: key.count)] + key)
+    }
+
+    static func blobClear(database: BlobDatabase, token: UInt16) -> PebbleMessage {
+        var data = Data([0x05])
+        data.little(token)
+        return PebbleMessage(PebbleMessage.Endpoint.blobDB, data + [database.rawValue])
+    }
+
+    static func insert(app header: PebbleAppHeader, token: UInt16) -> PebbleMessage {
+        blobInsert(database: .app, key: header.id.data, value: header.record, token: token)
+    }
+
+    static func remove(app id: UUID, token: UInt16) -> PebbleMessage {
+        blobDelete(database: .app, key: id.data, token: token)
     }
 
     static func start(app id: UUID) -> PebbleMessage { PebbleMessage(PebbleMessage.Endpoint.runState, Data([1]) + id.data) }
+
+    static func stop(app id: UUID) -> PebbleMessage { PebbleMessage(PebbleMessage.Endpoint.runState, Data([2]) + id.data) }
+
+    static func reorderApps(_ ids: [UUID]) -> PebbleMessage {
+        let capped = Array(ids.prefix(Int(UInt8.max)))
+        var data = Data([0x01, UInt8(capped.count)])
+        for id in capped { data.append(id.data) }
+        return PebbleMessage(PebbleMessage.Endpoint.appReorder, data)
+    }
+
+    static func ping(cookie: UInt32) -> PebbleMessage {
+        var data = Data([0x00])
+        data.big(cookie)
+        return PebbleMessage(PebbleMessage.Endpoint.ping, data)
+    }
 
     enum FetchAnswer: UInt8 {
         case starting = 1
@@ -165,6 +231,46 @@ enum PebbleRequest {
 
     static func fetch(_ answer: FetchAnswer) -> PebbleMessage {
         PebbleMessage(PebbleMessage.Endpoint.appFetch, Data([1, answer.rawValue]))
+    }
+}
+
+/// Response from PebbleOS BlobDB v1 (`0xB1DB`): `[token: UInt16 LE, status: UInt8]`.
+public struct PebbleBlobResponse: Equatable, Sendable {
+    public enum Status: UInt8, Equatable, Sendable {
+        case success = 0x01
+        case generalFailure = 0x02
+        case invalidOperation = 0x03
+        case invalidDatabaseID = 0x04
+        case invalidData = 0x05
+        case keyDoesNotExist = 0x06
+        case databaseFull = 0x07
+        case dataStale = 0x08
+        case notSupported = 0x09
+        case locked = 0x0A
+        case tryLater = 0x0B
+    }
+
+    public let token: UInt16
+    public let status: Status
+
+    init?(_ payload: Data) {
+        var reader = AloByteReader(payload)
+        guard let token = try? reader.little(UInt16.self),
+              let raw = try? reader.byte(),
+              let status = Status(rawValue: raw) else { return nil }
+        self.token = token
+        self.status = status
+    }
+}
+
+/// Response from PebbleOS Ping (`0x07D1`): `[0x01, cookie: UInt32 BE]`.
+struct PebblePong: Equatable {
+    let cookie: UInt32
+
+    init?(_ payload: Data) {
+        var reader = AloByteReader(payload)
+        guard (try? reader.byte()) == 0x01, let cookie = try? reader.big(UInt32.self) else { return nil }
+        self.cookie = cookie
     }
 }
 

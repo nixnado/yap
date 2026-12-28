@@ -122,6 +122,12 @@ struct AloAudioStream {
     let recording: AloRecording
     private let speex: AloSpeex
     private var next = 0
+    /// Number of frames missing before the most recently decoded packet (for live BLE audio drop telemetry).
+    private(set) var lastDroppedFrames = 0
+    /// Cumulative frames received and dropped across this recording stream.
+    private(set) var totalFrames = 0
+    private(set) var totalDroppedFrames = 0
+    private(set) var totalPayloadBytes = 0
 
     init?(_ recording: AloRecording) {
         guard let speex = AloSpeex() else { return nil }
@@ -134,13 +140,18 @@ struct AloAudioStream {
     mutating func take(_ packet: AloAudioPacket) -> [Float]? {
         let gap = Int(packet.first) - next
         guard packet.recording == recording.number, gap <= Self.maxGap else { return nil }
+        lastDroppedFrames = max(0, gap)
+        totalDroppedFrames += lastDroppedFrames
+        let keptFrames = packet.frames.dropFirst(max(0, -gap))
+        totalFrames += keptFrames.count
+        totalPayloadBytes += keptFrames.reduce(0) { $0 + $1.count }
         var samples: [Float] = []
         samples.reserveCapacity((max(0, gap) + packet.frames.count) * AloSpeex.frameSamples)
         if gap > 0 {
             for _ in 0..<min(gap, Self.maxMadeUp) { samples += speex.decode(nil) }
             samples += [Float](repeating: 0, count: max(0, gap - Self.maxMadeUp) * AloSpeex.frameSamples)
         }
-        for frame in packet.frames.dropFirst(max(0, -gap)) { samples += speex.decode(frame) }
+        for frame in keptFrames { samples += speex.decode(frame) }
         next = max(next, Int(packet.first) + packet.frames.count)
         return samples
     }

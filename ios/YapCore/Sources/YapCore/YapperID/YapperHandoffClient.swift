@@ -23,7 +23,7 @@ public struct YapperHandoffClient: Sendable {
             switch self {
             case .needsNewPairing: return "Pair this Mac again first. This pairing is from before alo could do this safely."
             case .declined: return "It wasn’t approved on your Mac. Nothing was changed."
-            case .macHasNone: return "There’s no Yapper ID on this Mac yet."
+            case .macHasNone: return "There’s no alo ID on this Mac yet."
             case .macLocked: return "People is locked on your Mac. Unlock it there and try again."
             case .macTooOld: return "Update alo on your Mac first."
             case .macBusy: return "Your Mac is busy. Try again in a moment."

@@ -311,7 +311,7 @@ public enum YapSpaceTemporary {
 public enum YapSpaceWords {
     public static func problem(_ error: Error) -> String {
         switch error as? YapSpaces.Failure {
-        case .noIdentity: return "Set up My Yapper ID first. It says whose pins are whose."
+        case .noIdentity: return "Set up My alo ID first. It says whose pins are whose."
         case .notAllowed: return "Only whoever made this can change it."
         case .tooLarge: return "That file is too large."
         case .malformed: return "That can’t be used here."

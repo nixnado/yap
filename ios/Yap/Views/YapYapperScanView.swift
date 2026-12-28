@@ -217,6 +217,6 @@ struct YapYapperSwapView: View {
 
     private var title: String {
         if showsMine { return added.map { "Now let \($0.name) scan yours" } ?? "Let them scan yours" }
-        return "Scan their Yapper ID"
+        return "Scan their alo ID"
     }
 }

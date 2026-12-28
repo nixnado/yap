@@ -638,6 +638,9 @@ final class AppStore: ObservableObject {
     private func takeMeetingSessions(_ sessions: [MeetingSessionRecord], readable: [String: Int]) {
         MeetingSearchIndex.shared.semantics?.retain(only: readable)
         meetingSessions = sessions
+        Task { @MainActor [weak self] in
+            self?.watch?.refreshTimelinePinsNow()
+        }
     }
 
     // MARK: Related sessions
@@ -4354,7 +4357,7 @@ private struct OnboardingView: View {
         case 0: return "Your Mac just\nlearned to listen"
         case 1: return store.needsPermission ? "Two quick\npermissions" : "You’re\nall set"
         case modelsStep: return "Local AI Pack\n& Storage"
-        case nearbyStep: return "Other Yappers,\nright here"
+        case nearbyStep: return "Nearby alo,\nright here"
         case yapperStep: return "Your card,\nfor people you meet"
         case shortcutsStep: return "Your shortcuts,\nready to go"
         default: return "Hold \(store.hotkeyDisplay).\nJust talk."
@@ -4375,10 +4378,10 @@ private struct OnboardingView: View {
             return "Pick the local AI pack that fits your Mac. Downloads run quietly in the "
                 + "background — you can start dictating right away and switch tiers anytime."
         case nearbyStep:
-            return "alo can find other Yappers on this network, to share who’s who "
+            return "alo can find nearby alo devices on this network, to share who’s who "
                 + "and record one meeting with every Mac’s mic. Your dictation never leaves this Mac."
         case yapperStep:
-            return "A Yapper ID lets you chat with people when you’re near each other. "
+            return "An alo ID lets you chat with people when you’re near each other. "
                 + "No account and no server: it is made on this Mac, and syncs with your paired iPhone."
         case shortcutsStep:
             return "Dictate, read selected text aloud, record meetings, and bookmark moments "

@@ -493,9 +493,10 @@ struct YapSpaceZoomBar: View {
                 .font(.system(size: isActive ? 13 : 12, weight: isActive ? .bold : .semibold)).monospacedDigit()
                 .foregroundStyle(isActive ? Color.black : Color.white)
                 .lineLimit(1).fixedSize()
-                .frame(width: 36, height: 36)
-                .background { if isActive { Circle().fill(.white) } }
-                .frame(width: 42, height: 44)
+                .frame(width: 42, height: 36)
+                // Four points clear of the capsule on every side.
+                .background { if isActive { Capsule().fill(.white) } }
+                .frame(height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

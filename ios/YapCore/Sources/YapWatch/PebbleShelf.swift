@@ -25,6 +25,16 @@ public final class PebbleShelf: @unchecked Sendable {
 
     public var items: [PebbleShelfItem] { lock.withLock { read() } }
 
+    /// Total on-disk size in bytes of all installed `.pbw` packages held for this watch.
+    public var totalBytes: Int {
+        lock.withLock {
+            read().reduce(0) { sum, item in
+                let size = (try? file(item.id).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                return sum + max(0, size)
+            }
+        }
+    }
+
     private func read() -> [PebbleShelfItem] {
         (try? Data(contentsOf: list)).flatMap { try? JSONDecoder().decode([PebbleShelfItem].self, from: $0) } ?? []
     }
@@ -49,6 +59,22 @@ public final class PebbleShelf: @unchecked Sendable {
             let items = read().filter { $0.id != id }
             if let data = try? JSONEncoder().encode(items) { try? data.write(to: list, options: Self.options) }
             try? FileManager.default.removeItem(at: file(id))
+        }
+    }
+
+    func reorder(_ ids: [UUID]) {
+        lock.withLock {
+            let existing = read()
+            let byID = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
+            var ordered: [PebbleShelfItem] = []
+            var seen = Set<UUID>()
+            for id in ids where seen.insert(id).inserted {
+                if let item = byID[id] { ordered.append(item) }
+            }
+            for item in existing where seen.insert(item.id).inserted {
+                ordered.append(item)
+            }
+            if let data = try? JSONEncoder().encode(ordered) { try? data.write(to: list, options: Self.options) }
         }
     }
 

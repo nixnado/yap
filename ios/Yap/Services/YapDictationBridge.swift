@@ -334,6 +334,8 @@ final class YapAppModel: ObservableObject {
     @Published private(set) var watchHold: YapRecordingPauseReason?
     /// The user's Pebble. Bluetooth is not touched before one was paired.
     private(set) lazy var watch = YapWatchService(app: self)
+    /// The user's Apple Watch (`YapAppleWatch`) companion bridge over WatchConnectivity.
+    private(set) lazy var appleWatch = YapAppleWatchService(app: self)
     /// Somebody nearby is in Ghost Mode, and neither Ambient Listening nor a meeting records.
     /// Only for the screen: what is saved and sent says "paused", as for the Pause button.
     @Published private(set) var isGhostPaused = false
@@ -832,6 +834,7 @@ final class YapAppModel: ObservableObject {
         setupGhostMode()
         // The user's watch, if there is one.
         _ = watch
+        _ = appleWatch
         setupRemoteMacSessions()
         refreshKeyboardSetup()
         refreshSpeechVocabulary()
@@ -955,6 +958,7 @@ final class YapAppModel: ObservableObject {
         reviveMicrophoneIfLost()
         ghost.refresh()
         watch.appCameForward()
+        appleWatch.appCameForward()
         sync.requestAutoSync(after: 0.4)
         // What the paired Macs are doing right now: their card, and their Live Activity.
         followRemoteMacSessions()
@@ -5897,6 +5901,7 @@ final class YapAppModel: ObservableObject {
         setYapperLocked(settings.privacyLockEnabled)
         // The watch locks and opens with this iPhone.
         watch.lockChanged()
+        appleWatch.lockChanged()
         // Nor does a transcript stay on its way to a Mac: this iPhone names the meeting.
         if settings.privacyLockEnabled {
             macTitleRequests.values.forEach { $0.cancel() }
@@ -6348,6 +6353,7 @@ extension YapAppModel: YapGhostCapture {
             if let meeting = turn.sessionId { speakerSessions[meeting]?.remove(turnID: turn.id) }
         }
         watch.takeBack(since: cutoff)
+        appleWatch.takeBack(since: cutoff)
         // And what is being made of it right now.
         privacyShutter.reset()
         summaryTickets.invalidate()

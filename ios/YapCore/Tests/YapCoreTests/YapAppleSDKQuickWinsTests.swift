@@ -165,6 +165,12 @@ final class YapAppleSDKQuickWinsTests: XCTestCase {
         XCTAssertTrue(policy.isShowing)
     }
 
+    func testACleanLensIsLookedAtLessOften() {
+        XCTAssertEqual(YapLensSmudgePolicy.interval(after: 0.1), YapLensSmudgePolicy.cleanInterval)
+        XCTAssertEqual(YapLensSmudgePolicy.interval(after: nil), YapLensSmudgePolicy.cleanInterval)
+        for unsure in [0.5, 0.9, 1] { XCTAssertEqual(YapLensSmudgePolicy.interval(after: unsure), YapLensSmudgePolicy.interval) }
+    }
+
     func testAnotherSmudgedPhotoHasItsOwnFewSeconds() {
         var policy = YapLensSmudgePolicy()
         XCTAssertNil(policy.hidesAt)

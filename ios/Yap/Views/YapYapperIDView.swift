@@ -46,7 +46,7 @@ struct YapYapperIDView: View {
             }
         }
         .yapSettingsPage()
-        .navigationTitle("My Yapper ID")
+        .navigationTitle("My alo ID")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             // Asked again: when the lock went off, saving that may have taken a second try.
@@ -95,7 +95,7 @@ struct YapYapperIDView: View {
             Section {
                 Button("Pair \(mac.macName) Again…") { sheet = .pair }.accessibilityIdentifier("yapper_pair_again")
             } footer: {
-                Text("This pairing is from before alo could sync your Yapper ID encrypted. Pair once more, and your ID, contacts and teams stay the same on both by themselves.")
+                Text("This pairing is from before alo could sync your alo ID encrypted. Pair once more, and your ID, contacts and teams stay the same on both by themselves.")
             }
         }
     }
@@ -148,13 +148,13 @@ struct YapYapperIDView: View {
             Section {
                 VStack(spacing: 14) {
                     YapSoftSymbol(name: "person.crop.circle.badge.plus", size: 64)
-                    Text("Your Yapper ID").font(.yap(20, .bold, relativeTo: .title3, limit: 1.4))
+                    Text("Your alo ID").font(.yap(20, .bold, relativeTo: .title3, limit: 1.4))
                     Text(snapshot.hasForgottenIdentity
                         ? "This iPhone still has the ID you had before. It is used again."
                         : "A card you hand to people you meet. No account and no server: it is made on this iPhone and stays with you.")
                         .font(.yap(15, relativeTo: .subheadline, limit: 2)).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                    Button("Set Up Your Yapper ID") { model.isSettingUpYapperID = true }
+                    Button("Set Up Your alo ID") { model.isSettingUpYapperID = true }
                         .buttonStyle(YapCardActionStyle(isAccent: true))
                         .accessibilityIdentifier("yapper_set_up")
                 }
@@ -196,7 +196,7 @@ struct YapYapperIDView: View {
                     Button { isSwapping = true } label: { Label("Swap in Person", systemImage: "qrcode.viewfinder") }
                         .buttonStyle(YapCardActionStyle(isAccent: true))
                         .accessibilityIdentifier("yapper_swap")
-                    ShareLink(item: share.webLink, preview: SharePreview("\(card.name)’s Yapper ID")) {
+                    ShareLink(item: share.webLink, preview: SharePreview("\(card.name)’s alo ID")) {
                         Label("Share Card", systemImage: "square.and.arrow.up")
                     }
                     .buttonStyle(YapCardActionStyle())
@@ -213,7 +213,7 @@ struct YapYapperIDView: View {
                         .buttonStyle(YapQuietActionStyle(emphasized: true)).frame(minHeight: 44)
                         .accessibilityIdentifier("yapper_copy_link")
                         Text("·").foregroundStyle(.tertiary).accessibilityHidden(true)
-                        ShareLink(item: YapYapperCardFile(share: share), preview: SharePreview("\(card.name)’s Yapper ID")) {
+                        ShareLink(item: YapYapperCardFile(share: share), preview: SharePreview("\(card.name)’s alo ID")) {
                             Text("Send as a File")
                         }
                         .buttonStyle(YapQuietActionStyle(emphasized: true)).frame(minHeight: 44)
@@ -327,9 +327,9 @@ struct YapYapperIDView: View {
             Button { sheet = .kit } label: { LabeledContent("Recovery Kit", value: "Make or Restore") }
                 .tint(.primary)
                 .accessibilityIdentifier("yapper_kit")
-            Button("Delete My Yapper ID…", role: .destructive) { isErasing = true }
+            Button("Delete My alo ID…", role: .destructive) { isErasing = true }
                 .accessibilityIdentifier("yapper_erase")
-                .confirmationDialog("Delete Your Yapper ID?", isPresented: $isErasing, titleVisibility: .visible) {
+                .confirmationDialog("Delete Your alo ID?", isPresented: $isErasing, titleVisibility: .visible) {
                     Button("Delete ID, Contacts & Teams", role: .destructive) { yapper.attempt { try $0.erase() } }
                 } message: {
                     Text("It is deleted from this iPhone only. Without a recovery kit or your Mac nobody can bring it back, and your contacts have to add you again.")
@@ -476,7 +476,7 @@ struct YapYapperCardView: View {
                     .frame(maxWidth: 280)
                     .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .accessibilityElement()
-                    .accessibilityLabel("QR code of your Yapper ID")
+                    .accessibilityLabel("QR code of your alo ID")
                     .accessibilityIdentifier("yapper_qr")
             }
         }

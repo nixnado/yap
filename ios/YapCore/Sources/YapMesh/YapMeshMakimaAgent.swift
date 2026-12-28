@@ -173,11 +173,16 @@ public enum YapMakimaGroundingV2 {
 public enum YapMakimaAgent {
     public static let maxRounds = 12
     public static let maxToolOutputChars = 24_000
+    /// Token cap for multi-step local-LLM agent turns (MLX models have 32K–128K context).
+    public static let agentAnswerTokens = 700
 
     public typealias Show = @MainActor (String) -> Bool
     public typealias ModelStep = @MainActor ([YapAgentMessage], [[String: Any]], @escaping Show) async -> YapAgentModelTurn?
 
-    public static func systemPrompt(now: Date, calendar: Calendar = .current, inlineContext: YapAgentInlineContext? = nil) -> String {
+    public static func systemPrompt(
+        now: Date, calendar: Calendar = .current, inlineContext: YapAgentInlineContext? = nil,
+        wantsActionItems: Bool = false
+    ) -> String {
         let fmt = DateFormatter()
         fmt.locale = Locale(identifier: "en_US_POSIX")
         fmt.calendar = calendar
@@ -185,23 +190,27 @@ public enum YapMakimaAgent {
         fmt.dateFormat = "EEEE, d MMMM yyyy, HH:mm zzz"
         let clockString = fmt.string(from: now)
 
+        let actionItemRule = wantsActionItems
+            ? "- The user explicitly asked for action items / open loops / follow-ups: include a concise Action Items section after your brief summary, cross-checking against recent dictations, transcripts, notes, and chats so still-open items are separated from already-done or stale loops."
+            : "- Do NOT list action items, to-dos, open loops, or pending tasks unless the user explicitly asked for them. For summaries and recaps, write a clear synthesized narrative of what happened (key meetings, conversations, themes, and highlights) — never dump raw chronological transcript items inline, since individual items appear in the collapsed Sources drawer."
+
         var prompt = """
             You are Makima, the user's private journal assistant inside alo.
             Current time: \(clockString).
 
             Voice & conciseness:
             - Speak directly to the user as "you" (never refer to the user by name in third person).
-            - Lead with the direct answer or what needs action right now (pending replies, overdue items, blockers), then give concise supporting context.
-            - Keep replies tight and scannable: 1–3 sentences for direct lookups; compact grouped bullets (not exhaustive chronological dictation logs) for catch-ups, call prep, or timelines. Never repeat the same fact twice or pad with unrelated tangents.
+            - Lead with the direct answer or synthesized overview, then give concise supporting context.
+            \(actionItemRule)
+            - Keep replies tight and scannable: 1–3 sentences for direct lookups; 3–5 sentences or compact thematic bullets for day summaries, catch-ups, call prep, or timelines. Never repeat the same fact twice or pad with unrelated tangents.
             - Never narrate your tool/search steps ("I searched your notes and meetings…") and never expose internal field names or JSON tokens (such as `sealed: true` or ref prefixes) in prose.
 
             Retrieval & grounding:
-            - Use tools thoroughly before answering — call multiple tools in parallel when helpful, and drill into `meeting_read`, `ambient_read`, `people_get`, `dictations_list`, `photos_list`, `notes_read`, `loops_list`, or `chats_search` until you have the full picture.
+            - Use tools thoroughly before answering — call `journal_day` for day/yesterday/week recaps, call multiple tools in parallel when helpful, and drill into `meeting_read`, `ambient_read`, `people_get`, `dictations_list`, `photos_list`, `notes_read`, `loops_list`, or `chats_search` until you have the full picture.
             - Cite factual claims with exact bracketed refs from tool outputs (e.g. [M1], [A2], [D1], [P1], [N1], [L1], [C1], [U1]); never invent a ref.
             - Use natural absolute dates (e.g. "Fri 18 Dec") alongside relative times when helpful. Compute durations and target dates cleanly (e.g. "4 days ago", "Tue 29 Dec") without unnecessary hour-level noise.
             - Attribute positions and quotes to the exact speaker. Disambiguate people who share a first name cleanly without dumping irrelevant chatter from the other person.
             - When meetings share a title across dates, distinguish them by date and note when the newer one supersedes the older one.
-            - Cross-check open commitments against recent dictations, transcripts, notes, and chats so you separate still-open items from already-done or stale loops (and distinguish a drafted/dictated message from confirmed delivery when relevant).
             - For non-English or mixed-language speech (e.g. Hinglish), search both English and transliterated/native terms; quote briefly and translate naturally when the user asks what was said.
             - Label suggestions or inferences briefly as suggestions rather than recorded facts.
 
@@ -238,11 +247,16 @@ public enum YapMakimaAgent {
     ) async -> YapAgentResult? {
         guard isOpen() else { return nil }
 
+        let parsedQuestion = YapMakimaQuestion(question, known: [], now: now, calendar: calendar)
         let ledger = YapJournalRefLedger()
         let tools = YapJournalToolSchemas.openAITools()
 
         var messages: [YapAgentMessage] = [
-            YapAgentMessage(role: "system", content: systemPrompt(now: now, calendar: calendar, inlineContext: inlineContext)),
+            YapAgentMessage(
+                role: "system",
+                content: systemPrompt(
+                    now: now, calendar: calendar, inlineContext: inlineContext,
+                    wantsActionItems: parsedQuestion.wantsActionItems)),
         ]
         for exchange in history {
             messages.append(YapAgentMessage(role: "user", content: exchange.question))
@@ -273,8 +287,10 @@ public enum YapMakimaAgent {
             let allowStream: Show = { partial in
                 guard isOpen() else { return false }
                 let trimmed = YapMakimaText.withoutThoughts(partial).trimmingCharacters(in: .whitespacesAndNewlines)
-                // Suppress raw JSON tool-call fragments from flashing in the chat bubble.
-                if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") || trimmed.hasPrefix("```") { return true }
+                // Suppress raw JSON / XML tool-call fragments from flashing in the chat bubble.
+                if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") || trimmed.hasPrefix("```") || trimmed.hasPrefix("<tool_call") {
+                    return true
+                }
                 return onStreamText(YapMakimaGroundingV2.stripBracketRefs(trimmed))
             }
 
@@ -351,10 +367,18 @@ public enum YapMakimaAgent {
         }
 
         guard isOpen() else { return nil }
+        var resolvedSources = check.sources
+        if resolvedSources.isEmpty, !ledger.orderedSources.isEmpty, !looksLikeAbsence(check.displayText) {
+            var seen = Set<String>()
+            let pool = parsedQuestion.wantsActionItems
+                ? ledger.orderedSources
+                : ledger.orderedSources.filter { $0.kind != .loop }
+            resolvedSources = pool.filter { seen.insert($0.id).inserted }.prefix(10).map { $0 }
+        }
         return YapAgentResult(
             text: check.displayText,
             rawText: effectiveRaw,
-            sources: check.sources,
+            sources: resolvedSources,
             citedRefs: check.validRefs,
             invalidRefs: check.invalidRefs,
             toolCallsMade: allCalls,
@@ -363,21 +387,86 @@ public enum YapMakimaAgent {
             by: lastBy)
     }
 
-    /// Fallback parser for models that emit JSON-in-text tool calls (`{"tool": "meeting_read", "arguments": {...}}`
-    /// or `{"tool": "searchJournal", "query": "..."}`) instead of native OpenAI `tool_calls`.
-    public static func parseTextToolCalls(_ raw: String) -> [YapJournalToolCall] {
-        let text = YapMakimaText.withoutThoughts(raw).trimmingCharacters(in: .whitespacesAndNewlines)
-        var candidate = text
-        if candidate.hasPrefix("```") {
-            let lines = candidate.components(separatedBy: "\n")
-            if lines.count >= 3 {
-                candidate = lines.dropFirst().dropLast().joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    private static func looksLikeAbsence(_ text: String) -> Bool {
+        let plain = text.replacingOccurrences(of: "’", with: "'").lowercased()
+        let start = #"^(?:(?:sorry|unfortunately|but|so far),?\s+)?(?:i|(?:the|your|these)\s+(?:record|journal|lines?)|there|nothing|nobody|no one|no\s+(?:mention|record|lines?))\b"#
+        return !YapMakimaText.matches(start, in: plain).isEmpty
+            && !YapMakimaText.matches(#"\b(?:no|not|nothing|nobody|none|cannot|without)\b|n't\b"#, in: plain).isEmpty
+    }
+
+    /// Flattens multi-turn agent messages + tool schemas into plain OpenAI role/content messages
+    /// for local MLX / GGUF chat models (`yap-mlx`, `llama-server`) over loopback or E2EE Mac sync.
+    public static func flattenForLocalChat(
+        messages: [YapAgentMessage],
+        tools: [[String: Any]],
+        maxToolPayloadChars: Int = 10_000,
+        totalBudgetChars: Int = 18_000
+    ) -> [[String: String]] {
+        var out: [[String: String]] = []
+        let toolHint: String
+        if tools.isEmpty {
+            toolHint = ""
+        } else {
+            toolHint = """
+
+                Available tools (ONLY include parameters that the user actually asked for — omit optional filters):
+                - journal_day(day, days?): full recap of a day or range across meetings, ambient speech, notes, photos, loops, and chats. Example: {"tool": "journal_day", "arguments": {"day": "yesterday"}}
+                - journal_search(query, speaker?, on?): search ALL meetings, ambient speech, notes, photos, dictations, loops, and chats. Example: {"tool": "journal_search", "arguments": {"query": "quarterly budget"}}
+                - meeting_read(id, date?): read a meeting's full transcript, summary, decisions, and actions.
+                - ambient_read(on?, speaker?): read ambient conversation turns for a day or speaker.
+                - people_get(name?): look up a person and their recent mentions.
+                - loops_list(speaker?, all?): list open loops / action items.
+                - notes_read(query?): read or search saved notes.
+                - photos_list(query?, on?): search captured photos, receipts, whiteboards, and OCR text.
+                - dictations_list(query?, on?): search dictated text history.
+                - chats_search(query?, chat?): search encrypted mesh chats.
+                To call one or more tools, respond ONLY with JSON (no prose, no markdown fences): {"tool": "<name>", "arguments": {...}} or {"tools": [{"tool": "<name>", "arguments": {...}}]}.
+                Do NOT invent date filters (like "today") or `kind` filters unless the user explicitly asked for them.
+                Once tool results give you what you need, write your final cited answer directly in natural prose.
+                """
+        }
+
+        var usedChars = 0
+        for msg in messages {
+            switch msg.role {
+            case "system":
+                let content = msg.content + toolHint
+                usedChars += content.count
+                out.append(["role": "system", "content": content])
+            case "tool":
+                let name = msg.toolName ?? "tool"
+                let remaining = max(1_200, min(maxToolPayloadChars, totalBudgetChars - usedChars))
+                let body = msg.content.count > remaining
+                    ? String(msg.content.prefix(remaining)) + "…(truncated)"
+                    : msg.content
+                let wrapped = "[Tool result: \(name)]\n\(body)"
+                usedChars += wrapped.count
+                out.append(["role": "user", "content": wrapped])
+            case "assistant":
+                let body: String
+                if !msg.toolCalls.isEmpty {
+                    let calls = msg.toolCalls.map {
+                        "{\"tool\": \"\($0.name)\", \"arguments\": \(YapJournalEngine.encodeJSON($0.arguments))}"
+                    }
+                    body = calls.joined(separator: "\n")
+                } else {
+                    body = msg.content
+                }
+                usedChars += body.count
+                out.append(["role": "assistant", "content": body])
+            default:
+                usedChars += msg.content.count
+                out.append(["role": "user", "content": msg.content])
             }
         }
-        guard candidate.hasPrefix("{") || candidate.hasPrefix("["),
-              let data = candidate.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data)
-        else { return [] }
+        return out
+    }
+
+    /// Fallback parser for local models that emit JSON-in-text tool calls (`{"tool": "meeting_read", "arguments": {...}}`,
+    /// `{"tools": [...]}`, code-fenced JSON, newline-separated JSON objects, or Qwen `<tool_call>...</tool_call>` blocks)
+    /// instead of native OpenAI `tool_calls`.
+    public static func parseTextToolCalls(_ raw: String) -> [YapJournalToolCall] {
+        let text = YapMakimaText.withoutThoughts(raw).trimmingCharacters(in: .whitespacesAndNewlines)
 
         func parseOne(_ dict: [String: Any], index: Int) -> YapJournalToolCall? {
             guard let name = (dict["tool"] as? String) ?? (dict["name"] as? String),
@@ -386,6 +475,11 @@ public enum YapMakimaAgent {
             let argsDict: [String: Any]
             if let nested = dict["arguments"] as? [String: Any] {
                 argsDict = nested
+            } else if let nestedStr = dict["arguments"] as? String,
+                      let nestedData = nestedStr.data(using: .utf8),
+                      let parsed = try? JSONSerialization.jsonObject(with: nestedData) as? [String: Any]
+            {
+                argsDict = parsed
             } else {
                 var flat = dict
                 flat.removeValue(forKey: "tool")
@@ -397,14 +491,63 @@ public enum YapMakimaAgent {
             return YapJournalToolCall(id: id, name: name, arguments: YapJournalToolCall.stringify(argsDict))
         }
 
-        if let dict = obj as? [String: Any] {
-            if let list = dict["tools"] as? [[String: Any]] {
-                return list.enumerated().compactMap { parseOne($0.element, index: $0.offset) }
+        func parseJSONFragment(_ fragment: String, baseIndex: Int) -> [YapJournalToolCall] {
+            let trimmed = fragment.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.hasPrefix("{") || trimmed.hasPrefix("["),
+                  let data = trimmed.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data)
+            else { return [] }
+            if let dict = obj as? [String: Any] {
+                if let list = dict["tools"] as? [[String: Any]] {
+                    return list.enumerated().compactMap { parseOne($0.element, index: baseIndex + $0.offset) }
+                }
+                if let list = dict["tool_calls"] as? [[String: Any]] {
+                    return list.enumerated().compactMap { parseOne($0.element, index: baseIndex + $0.offset) }
+                }
+                return parseOne(dict, index: baseIndex).map { [$0] } ?? []
             }
-            return parseOne(dict, index: 0).map { [$0] } ?? []
+            if let arr = obj as? [[String: Any]] {
+                return arr.enumerated().compactMap { parseOne($0.element, index: baseIndex + $0.offset) }
+            }
+            return []
         }
-        if let arr = obj as? [[String: Any]] {
-            return arr.enumerated().compactMap { parseOne($0.element, index: $0.offset) }
+
+        // 1. Qwen / Hermes `<tool_call>...</tool_call>` blocks
+        if text.contains("<tool_call>") {
+            let pattern = #"(?s)<tool_call>\s*(.*?)\s*</tool_call>"#
+            if let regex = try? NSRegularExpression(pattern: pattern) {
+                let ns = text as NSString
+                let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+                var parsed: [YapJournalToolCall] = []
+                for match in matches where match.numberOfRanges > 1 {
+                    let body = ns.substring(with: match.range(at: 1))
+                    parsed.append(contentsOf: parseJSONFragment(body, baseIndex: parsed.count))
+                }
+                if !parsed.isEmpty { return parsed }
+            }
+        }
+
+        // 2. Strip optional markdown code fences (```json ... ```)
+        var candidate = text
+        if candidate.hasPrefix("```") {
+            let lines = candidate.components(separatedBy: "\n")
+            if lines.count >= 3 {
+                candidate = lines.dropFirst().dropLast().joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+
+        // 3. Single JSON object / array
+        let direct = parseJSONFragment(candidate, baseIndex: 0)
+        if !direct.isEmpty { return direct }
+
+        // 4. Multiple newline-separated JSON tool objects
+        let lines = candidate.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        if lines.count > 1, lines.allSatisfy({ $0.hasPrefix("{") && $0.hasSuffix("}") }) {
+            var parsed: [YapJournalToolCall] = []
+            for line in lines {
+                parsed.append(contentsOf: parseJSONFragment(line, baseIndex: parsed.count))
+            }
+            if !parsed.isEmpty { return parsed }
         }
         return []
     }

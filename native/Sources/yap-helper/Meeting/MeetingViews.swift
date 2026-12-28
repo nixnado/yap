@@ -843,8 +843,8 @@ struct HomeNotetakerView: View {
                 let count = store.collabRoom.participants.count
                 Text(
                     standbyName.map {
-                        "Leave to hand off hosting to \($0) so everyone else keeps recording (you’ll still get the full transcript when they finish), or end the meeting for all \(count) Yappers."
-                    } ?? "Leave so everyone else keeps recording, or end the meeting for all \(count) Yappers."
+                        "Leave to hand off hosting to \($0) so everyone else keeps recording (you’ll still get the full transcript when they finish), or end the meeting for all \(count) participants."
+                    } ?? "Leave so everyone else keeps recording, or end the meeting for all \(count) participants."
                 )
             }
             .alert(
@@ -1352,7 +1352,7 @@ struct HomeNotetakerView: View {
     private var collabSubtitle: String {
         let room = store.collabRoom
         let count = room.participants.count
-        let who = "\(count) \(count == 1 ? "Yapper" : "Yappers")"
+        let who = "\(count) \(count == 1 ? "person" : "people")"
         switch room.phase {
         case .hosting: return "Room · \(who) · You’re hosting"
         case .standbyHost: return "Room · \(who) · Standby host"
@@ -1719,7 +1719,7 @@ struct HomeNotetakerView: View {
                                 .fill(Palette.accent)
                                 .frame(width: 5, height: 5)
                             Text(session.collabParticipantCount > 1
-                                ? "\(session.collabParticipantCount) Yappers"
+                                ? "\(session.collabParticipantCount) people"
                                 : "Room")
                                 .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
                                 .foregroundStyle(.primary.opacity(0.85))
@@ -3860,11 +3860,11 @@ struct HomeNotetakerView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "arrow.left.arrow.right")
                             .font(.system(size: 10, weight: .semibold))
-                        Text("Sync with Nearby Yapper")
+                        Text("Sync with Nearby alo")
                     }
                 }
                 .buttonStyle(MatteButtonStyle())
-                .help("Share speaker profiles with other Yappers nearby")
+                .help("Share speaker profiles with nearby alo devices")
 
                 Button {
                     openNewSpeakerProfile()
@@ -4326,7 +4326,7 @@ struct HomeNotetakerView: View {
                                                     .fill(Palette.accent)
                                                     .frame(width: 5, height: 5)
                                                 Text(session.collabParticipantCount > 1
-                                                    ? "\(session.collabParticipantCount) Yappers"
+                                                    ? "\(session.collabParticipantCount) people"
                                                     : "Room")
                                                     .font(.system(size: 10, weight: .medium).monospacedDigit())
                                                     .foregroundStyle(.secondary)

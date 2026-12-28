@@ -785,6 +785,35 @@ final class AloWatchManagerTests: XCTestCase {
         XCTAssertEqual(watch.helloVersions, [1])
     }
 
+    func testRenamingPersistsHidesWhenLockedAndClearsWhenForgotten() async throws {
+        let first = try await paired()
+        first.setName("  Wrist Buddy  ")
+        XCTAssertEqual(first.name, "Wrist Buddy")
+        XCTAssertEqual(first.displayName, "Wrist Buddy")
+
+        // Persists across launches.
+        let reloaded = manager()
+        reloaded.start()
+        XCTAssertEqual(reloaded.name, "Wrist Buddy")
+
+        // Privacy Lock fails closed: hides the custom name and refuses changes.
+        isLocked = true
+        reloaded.refreshLock()
+        XCTAssertNil(reloaded.name)
+        reloaded.setName("Ignored While Locked")
+        isLocked = false
+        reloaded.refreshLock()
+        XCTAssertEqual(reloaded.name, "Wrist Buddy")
+
+        // Blank reverts to model default; forget clears it too.
+        reloaded.setName("   ")
+        XCTAssertNil(reloaded.name)
+        reloaded.setName("My Pebble")
+        XCTAssertEqual(reloaded.name, "My Pebble")
+        reloaded.forget()
+        XCTAssertNil(reloaded.name)
+    }
+
     func testAWatchThatStartedAgainGetsANewSession() async throws {
         let manager = try await paired()
         watch.alo?.close()
@@ -919,6 +948,40 @@ final class AloWatchManagerTests: XCTestCase {
         XCTAssertNil(record.key, "but that it was forgotten stays, for a Mac that was away")
     }
 
+    func testFeatureTogglesAndBuzzRespectPrivacyLock() async throws {
+        let manager = try await paired()
+        XCTAssertTrue(manager.allowVoiceNotes)
+        XCTAssertTrue(manager.allowMarks)
+        XCTAssertTrue(manager.allowStrikes)
+        XCTAssertTrue(manager.showDayRing)
+
+        manager.setAllowVoiceNotes(false)
+        manager.setAllowMarks(false)
+        manager.setAllowStrikes(false)
+        manager.setShowDayRing(false)
+        XCTAssertFalse(manager.allowVoiceNotes)
+        XCTAssertFalse(manager.allowMarks)
+        XCTAssertFalse(manager.allowStrikes)
+        XCTAssertFalse(manager.showDayRing)
+
+        // Buzz sends a haptic packet when connected & unlocked.
+        let beforeBuzz = watch.commands.count
+        manager.buzzWatch()
+        await until("haptic sent") { self.watch.commands.count > beforeBuzz && self.watch.commands.contains(0x29) }
+        XCTAssertEqual(manager.lastActivity?.label, "Watch buzzed")
+
+        // Under Privacy Lock, buzz and setters are ignored and live state hides.
+        isLocked = true
+        manager.refreshLock()
+        XCTAssertNil(manager.lastActivity)
+        let hapticsBeforeLock = watch.commands.filter { $0 == 0x29 }.count
+        manager.buzzWatch()
+        manager.setAllowVoiceNotes(true)
+        await settle()
+        XCTAssertEqual(watch.commands.filter { $0 == 0x29 }.count, hapticsBeforeLock)
+        XCTAssertFalse(manager.allowVoiceNotes)
+    }
+
     // MARK: - The key on several devices
 
     func testOfTwoKeysTheLaterOneCountsOnBothSides() throws {
@@ -937,6 +1000,224 @@ final class AloWatchManagerTests: XCTestCase {
         XCTAssertTrue(try store.merge(at(two, 101), now: Date(timeIntervalSince1970: 200)).isNews)
         XCTAssertThrowsError(try store.take(parcel: Data("{}".utf8)))
         XCTAssertEqual(try store.record()?.key, two, "and nonsense changes nothing")
+    }
+
+    func testTelemetryCapturesLiveResourceMetricsAndOptimizationLogs() async throws {
+        var loggedEvents: [String] = []
+        let key = try XCTUnwrap(AloWatchKey(Data(0...31)))
+        try AloWatchKeyStore(secrets: secrets).keep(AloWatchRecord(key: key, changedAt: Date(timeIntervalSince1970: 1_000)))
+        watch.alo = FakeAlo(key: key)
+        watch.alo?.newest = 2
+        watch.version = AloOSVersion(0, 2, 0)
+        watch.hasOwner = true
+        watch.isOurs = true
+
+        var timing = AloWatchManager.Timing()
+        (timing.listen, timing.subscribe, timing.guestWait, timing.retry, timing.strength, timing.restart) = (0.05, 1, 0.1, 0.05, 0.05, 3)
+        (timing.packets.acknowledge, timing.packets.reset) = (0.2, 0.2)
+        var host = AloWatchHost()
+        host.isLocked = { [unowned self] in self.isLocked }
+        host.isGhost = { [unowned self] in self.isGhost || self.isGhostOn }
+        host.isGhostOn = { [unowned self] in self.isGhostOn }
+        host.state = { [unowned self] in self.state }
+        host.takesJots = { true }
+        host.audio = { [unowned self] in self.sounds.append($0) }
+        host.onLog = { event, _ in loggedEvents.append(event) }
+
+        let manager = AloWatchManager(
+            radio: watch, role: .phone, keys: AloWatchKeyStore(secrets: secrets),
+            feed: AloReleaseFeed(isLocked: { [saved] in saved.isOn }, key: AloReleaseKey(maker.publicKey)) { _, _ in throw AloReleaseFeed.Failure.offline },
+            folder: folder, policy: .standard, host: host, timing: timing
+        )
+        manager.start()
+        await until("connected") { manager.link == .connected }
+
+        XCTAssertEqual(manager.telemetry.rssi, -60)
+        XCTAssertGreaterThan(manager.telemetry.writeLimitBytes, 0)
+        XCTAssertEqual(manager.telemetry.protocolVersion, 2)
+        XCTAssertGreaterThan(manager.telemetry.packetsReceived, 0)
+        XCTAssertTrue(loggedEvents.contains("session.opened"))
+        XCTAssertFalse(manager.recentLogs.isEmpty)
+
+        // Stream voice frames and verify audio resource counters + log capture
+        watch.record(9, kind: 0)
+        watch.talk(0..<3, of: 9)
+        watch.stopRecording(9)
+        await until("audio ended") { manager.telemetry.audioSessionsCompleted >= 1 }
+        XCTAssertGreaterThanOrEqual(manager.telemetry.audioFramesReceived, 3)
+        XCTAssertGreaterThan(manager.telemetry.audioBytesReceived, 0)
+        XCTAssertTrue(loggedEvents.contains("audio.end"))
+
+        let exported = manager.exportLogsText()
+        XCTAssertTrue(exported.contains("session.opened"))
+        XCTAssertTrue(exported.contains("audio.end"))
+    }
+
+    func testSyncedSnapshotPropagatesWatchDetailsAndTelemetryToMac() async throws {
+        let key = try XCTUnwrap(AloWatchKey(Data(0...31)))
+        let phoneKeys = AloWatchKeyStore(secrets: secrets)
+        try phoneKeys.keep(AloWatchRecord(key: key, changedAt: Date(timeIntervalSince1970: 1_000)))
+        watch.alo = FakeAlo(key: key)
+        watch.alo?.newest = 2
+        watch.version = AloOSVersion(0, 2, 0)
+        watch.hasOwner = true
+        watch.isOurs = true
+
+        var snapshotCallbacks = 0
+        var timing = AloWatchManager.Timing()
+        (timing.listen, timing.subscribe, timing.guestWait, timing.retry, timing.strength, timing.restart) = (0.05, 1, 0.1, 0.05, 0.05, 3)
+        (timing.packets.acknowledge, timing.packets.reset) = (0.2, 0.2)
+        var phoneHost = AloWatchHost()
+        phoneHost.isLocked = { false }
+        phoneHost.snapshotChanged = { snapshotCallbacks += 1 }
+        let phone = AloWatchManager(
+            radio: watch, role: .phone, keys: phoneKeys,
+            feed: AloReleaseFeed(isLocked: { false }, key: AloReleaseKey(maker.publicKey)) { _, _ in throw AloReleaseFeed.Failure.offline },
+            folder: folder, policy: .standard, host: phoneHost, timing: timing
+        )
+        phone.start()
+        await until("phone connected") { phone.link == .connected }
+        phone.setName("Raj's pebble")
+        await until("snapshot synced to key store") {
+            (try? phoneKeys.record()?.snapshot?.name) == "Raj's pebble"
+        }
+        XCTAssertGreaterThan(snapshotCallbacks, 0)
+
+        let parcel = try XCTUnwrap(try phoneKeys.parcel())
+
+        // Mac (guest) receives the E2EE watch-key parcel while watch is away from Mac BLE
+        let macFolder = FileManager.default.temporaryDirectory.appendingPathComponent("alo-mac-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: macFolder) }
+        let macKeys = AloWatchKeyStore(secrets: YapperMemorySecrets())
+        XCTAssertTrue(try macKeys.take(parcel: parcel))
+
+        let macRadio = FakeWatch()
+        var macHost = AloWatchHost()
+        macHost.isLocked = { false }
+        let mac = AloWatchManager(
+            radio: macRadio, role: .guest, keys: macKeys,
+            feed: AloReleaseFeed(isLocked: { false }, key: AloReleaseKey(maker.publicKey)) { _, _ in throw AloReleaseFeed.Failure.offline },
+            folder: macFolder, policy: .standard, host: macHost, timing: timing
+        )
+        mac.start()
+        mac.keyArrived()
+
+        XCTAssertEqual(mac.name, "Raj's pebble")
+        XCTAssertEqual(mac.board, .getafixDVT2)
+        XCTAssertEqual(mac.version, AloOSVersion(0, 2, 0))
+        XCTAssertNotNil(mac.battery)
+        XCTAssertTrue(mac.telemetry.isFromPeerSnapshot)
+        XCTAssertTrue(mac.telemetry.isConnectedOnPeer)
+        XCTAssertEqual(mac.telemetry.rssi, -60)
+    }
+
+    func testPrivacyLockWipesTelemetryAndWatchLogsFailClosed() async throws {
+        let manager = try await paired()
+        await until("connected") { manager.link == .connected }
+        XCTAssertNotNil(manager.telemetry.rssi)
+        XCTAssertFalse(manager.recentLogs.isEmpty)
+
+        isLocked = true
+        manager.refreshLock()
+        XCTAssertNil(manager.telemetry.rssi)
+        XCTAssertEqual(manager.telemetry.packetsReceived, 0)
+        XCTAssertEqual(manager.telemetry.audioFramesReceived, 0)
+        XCTAssertTrue(manager.recentLogs.isEmpty)
+        XCTAssertEqual(manager.exportLogsText(), "")
+    }
+
+    func testWatchPrefsPersistAndPushDeltaViaBlobDB() async throws {
+        let manager = try await paired()
+        await until("connected") { manager.link == .connected }
+
+        manager.updateWatchPrefs {
+            $0.backlightEnabled = false
+            $0.quietTimeManual = true
+            $0.imperialUnits = true
+        }
+
+        await until("prefs pushed over BlobDB") {
+            self.watch.blobWatchPrefs[Data("lightEnabled\0".utf8)] == Data([0])
+                && self.watch.blobWatchPrefs[Data("dndManuallyEnabled\0".utf8)] == Data([1])
+                && self.watch.blobHealthParams[Data("unitsDistance".utf8)] == Data([1])
+        }
+
+        // Persists across relaunch.
+        let reloaded = self.manager()
+        reloaded.start()
+        XCTAssertFalse(reloaded.watchPrefs.backlightEnabled)
+        XCTAssertTrue(reloaded.watchPrefs.quietTimeManual)
+        XCTAssertTrue(reloaded.watchPrefs.imperialUnits)
+
+        // Privacy Lock hides prefs and refuses mutations.
+        isLocked = true
+        reloaded.refreshLock()
+        reloaded.updateWatchPrefs { $0.backlightEnabled = true }
+        isLocked = false
+        reloaded.refreshLock()
+        XCTAssertFalse(reloaded.watchPrefs.backlightEnabled)
+        withExtendedLifetime(manager) {}
+    }
+
+    func testTimelineSyncPushesPinsRespectsGhostModeAndWipesOnPrivacyLock() async throws {
+        let manager = try await paired()
+        await until("connected") { manager.link == .connected }
+
+        let now = Date()
+        let phonePin = PebbleTimelinePin(
+            sourceKey: "iphone:ambient:1", source: .iphoneAmbient, deviceLabel: "iPhone",
+            timestamp: now.addingTimeInterval(-600), title: "Morning Walk", body: "Talked through launch ideas."
+        )
+        let macPin = PebbleTimelinePin(
+            sourceKey: "mac:ambient:2", source: .macAmbient, deviceLabel: "Mac",
+            timestamp: now.addingTimeInterval(-300), title: "Desk Standup", body: "Shipped Pebble Timeline sync."
+        )
+
+        manager.setTimelinePins([phonePin, macPin])
+        manager.syncTimelineNow()
+
+        await until("both pins synced to watch BlobDB") {
+            self.watch.blobPins[phonePin.id] != nil && self.watch.blobPins[macPin.id] != nil
+                && manager.timelineStatus.syncedCount == 2
+        }
+
+        // Removing one pin deletes it from the watch BlobDB on next sync.
+        manager.setTimelinePins([macPin])
+        manager.syncTimelineNow()
+        await until("removed pin deleted") {
+            self.watch.blobPins[phonePin.id] == nil && self.watch.blobPins[macPin.id] != nil
+                && manager.timelineStatus.syncedCount == 1
+        }
+
+        // Ghost Mode refuses pushing new pins.
+        let ghostPin = PebbleTimelinePin(
+            sourceKey: "iphone:ambient:ghost", source: .iphoneAmbient, deviceLabel: "iPhone",
+            timestamp: now, title: "Should Not Push"
+        )
+        isGhost = true
+        manager.setTimelinePins([macPin, ghostPin])
+        manager.syncTimelineNow()
+        await settle()
+        XCTAssertNil(watch.blobPins[ghostPin.id], "Ghost Mode must never push Timeline pins")
+        isGhost = false
+
+        // Privacy Lock fails closed: hides timeline pins and wipes alo pins on the watch.
+        isLocked = true
+        manager.refreshLock()
+        XCTAssertTrue(manager.timelinePins.isEmpty)
+        await until("lock wiped alo pin from watch") { self.watch.blobPins[macPin.id] == nil }
+    }
+
+    func testPingWatchMeasuresRoundTripAndClockSyncSendsTime() async throws {
+        let manager = try await paired()
+        await until("connected") { manager.link == .connected }
+
+        manager.pingWatch()
+        await until("pong received") { manager.lastPingLatencyMs != nil }
+
+        watch.time = nil
+        manager.syncClockNow()
+        await until("clock synced") { self.watch.time != nil }
     }
 }
 
@@ -1249,6 +1530,8 @@ final class FakeWatch: AloWatchRadio {
 
     // What is on it.
     var flash: [UInt8: Data] = [:], objects: [UInt8: Data] = [:], apps: [UUID: Data] = [:]
+    var blobPins: [UUID: Data] = [:], blobWatchPrefs: [Data: Data] = [:], blobHealthParams: [Data: Data] = [:]
+    var reorderedApps: [UUID] = []
     var time: Data?
     var isUpdating = false, wasAborted = false, installed = 0, putCommands = 0, resumedAt: [Int] = []
     var dropsLinkAfterPuts: Int?, answersPutsAfter = 0.0
@@ -1298,9 +1581,64 @@ final class FakeWatch: AloWatchRadio {
             putCommands += 1
             if answersPutsAfter > 0 { later(answersPutsAfter) { self.putBytes(payload) } } else { putBytes(payload) }
         case 0xB1DB:
-            let token = payload[1..<3], id = Data(payload[5..<21]).uuid!
-            if payload[0] == 1 { apps[id] = Data(payload.dropFirst(23)) } else { apps[id] = nil }
+            guard payload.count >= 4 else { break }
+            let cmd = payload[0], token = payload[1..<3], db = payload[3]
+            if cmd == 0x01, payload.count >= 5 { // Insert
+                let keyLen = Int(payload[4])
+                if payload.count >= 5 + keyLen + 2 {
+                    let key = Data(payload[5..<(5 + keyLen)])
+                    let valStart = 5 + keyLen + 2
+                    let val = Data(payload.dropFirst(valStart))
+                    switch db {
+                    case 1: if let id = key.uuid { blobPins[id] = val }
+                    case 2: if let id = key.uuid { apps[id] = val }
+                    case 7: blobHealthParams[key] = val
+                    case 12: blobWatchPrefs[key] = val
+                    default: break
+                    }
+                }
+            } else if cmd == 0x0D, payload.count >= 9 { // InsertWithTimestamp
+                let keyLen = Int(payload[8])
+                if payload.count >= 9 + keyLen + 2 {
+                    let key = Data(payload[9..<(9 + keyLen)])
+                    let val = Data(payload.dropFirst(9 + keyLen + 2))
+                    if db == 12 { blobWatchPrefs[key] = val }
+                    else if db == 1, let id = key.uuid { blobPins[id] = val }
+                }
+            } else if cmd == 0x04, payload.count >= 5 { // Delete
+                let keyLen = Int(payload[4])
+                if payload.count >= 5 + keyLen {
+                    let key = Data(payload[5..<(5 + keyLen)])
+                    switch db {
+                    case 1: if let id = key.uuid { blobPins[id] = nil }
+                    case 2: if let id = key.uuid { apps[id] = nil }
+                    case 7: blobHealthParams[key] = nil
+                    case 12: blobWatchPrefs[key] = nil
+                    default: break
+                    }
+                }
+            } else if cmd == 0x05 { // Clear
+                if db == 1 { blobPins.removeAll() }
+                else if db == 2 { apps.removeAll() }
+            }
             say(0xB1DB, token + [1])
+        case 0x07D1:
+            if payload.count >= 5, payload[0] == 0x00 {
+                say(0x07D1, Data([0x01]) + payload.dropFirst(1).prefix(4))
+            }
+        case 0xABCD:
+            if payload.count >= 2, payload[0] == 0x01 {
+                let count = Int(payload[1])
+                var parsed: [UUID] = []
+                for idx in 0..<count {
+                    let start = 2 + idx * 16
+                    if start + 16 <= payload.count, let uuid = Data(payload[start..<(start + 16)]).uuid {
+                        parsed.append(uuid)
+                    }
+                }
+                reorderedApps = parsed
+                say(0xABCD, Data([0x01]))
+            }
         case 0x34: if let id = Data(payload.dropFirst()).uuid, apps[id] != nil { open(app: id) }
         default: break
         }

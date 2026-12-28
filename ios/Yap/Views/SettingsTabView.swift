@@ -337,7 +337,7 @@ struct SettingsTabView: View {
         Section {
             // Not whether there is one, and not who: this row is there with Privacy Lock on too.
             YapSettingsLink(
-                .yapperID, "My Yapper ID",
+                .yapperID, "My alo ID",
                 systemImage: "person.text.rectangle",
                 value: model.settings.privacyLockEnabled ? "Locked" : "",
                 identifier: "settings_yapper_id"
@@ -365,13 +365,11 @@ struct SettingsTabView: View {
 
             // Says nothing about the watch: this row is there with Privacy Lock on too.
             YapSettingsLink(
-                .watch, "Watch",
+                .watch, "Pebble Watch",
                 systemImage: "watch.analog",
-                value: model.settings.privacyLockEnabled ? "Locked" : "",
+                value: model.isPrivacyLockOnOrUnknown ? "Locked" : "",
                 identifier: "settings_watch"
             )
-
-            YapSettingsLink(.pebble, "Pebble", systemImage: "watch.analog", value: "", identifier: "settings_pebble")
 
             // Where a dictation is turned into text: a paired Mac, or this iPhone.
             YapSettingsLink(

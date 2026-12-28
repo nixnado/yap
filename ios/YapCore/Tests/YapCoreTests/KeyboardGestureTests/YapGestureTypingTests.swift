@@ -568,6 +568,49 @@ final class YapGestureTypingTests: XCTestCase {
         coordinator.handleBackspaceUp(now: 1.3)
     }
 
+    func testBackspaceAfterAGlideDeletesWholeWordInSingleWordHostWindow() {
+        let rig = YapGestureRig(text: "thanks")
+        rig.bridge.contextWindow = "tomorrow".count
+        rig.coordinator.handleGlide(candidates: ["tomorrow", "tomato"], now: 1)
+        rig.coordinator.handleHostCallback(now: 1.01)
+        XCTAssertEqual(rig.bridge.documentContextBeforeInput, "tomorrow")
+        let undone = rig.coordinator.handleBackspaceDown(now: 2)
+        rig.coordinator.handleBackspaceUp(now: 2.05)
+        XCTAssertEqual(undone.events, [.undidGlide])
+        XCTAssertEqual(rig.text, "thanks ")
+    }
+
+    func testBackspaceAfterAGlideDeletesWholeWordWhenHostSmartCurlsApostrophe() {
+        let rig = YapGestureRig(text: "I")
+        rig.coordinator.handleGlide(candidates: ["don't", "do"], now: 1)
+        XCTAssertEqual(rig.text, "I don't")
+        // Simulate Apple Notes / Messages converting straight apostrophe to curly apostrophe.
+        rig.bridge.setText("I don’t")
+        rig.coordinator.handleHostCallback(now: 1.02)
+        let undone = rig.coordinator.handleBackspaceDown(now: 2)
+        rig.coordinator.handleBackspaceUp(now: 2.05)
+        XCTAssertEqual(undone.events, [.undidGlide])
+        XCTAssertEqual(rig.text, "I ")
+    }
+
+    func testBackspaceAfterAGlideDeletesWholeWordInUnobservableHost() {
+        let host = StaleHostBridge(text: "thanks")
+        let coordinator = YapTypingSessionCoordinator(bridge: host, spellChecker: MockSpellChecker(), now: 0)
+        coordinator.handleGlide(candidates: ["tomorrow", "tomato"], now: 1)
+        XCTAssertEqual(host.text, "thanks tomorrow")
+        // Safari / WKWebView / Notes after a newline: reports nil context while hasText is true.
+        host.reporting = .nilContext
+        let down = coordinator.handleBackspaceDown(now: 1.2)
+        XCTAssertEqual(down.events, [.deferredBackspace])
+        var events: [YapTypingResult.Event] = []
+        for step in 1...3 {
+            events += coordinator.handleHostCallback(now: 1.2 + Double(step) * 0.035).events
+        }
+        XCTAssertEqual(events, [.undidGlide])
+        XCTAssertEqual(host.text, "thanks ")
+        coordinator.handleBackspaceUp(now: 1.4)
+    }
+
     func testALetterTypedAfterAGlideStartsANewWordAndPunctuationDoesNot() {
         let rig = YapGestureRig()
         rig.glide("hello", from: 0)

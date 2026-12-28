@@ -321,7 +321,7 @@ struct YapYapperKitView: View {
                     if let kit {
                         ShareLink(
                             item: YapYapperKitPage(kit: kit, name: yapper.snapshot.card?.name ?? ""),
-                            preview: SharePreview("Yapper ID Recovery Kit", image: Image(systemName: "doc.text"))
+                            preview: SharePreview("alo ID Recovery Kit", image: Image(systemName: "doc.text"))
                         ) { Label("Save or Print the Kit", systemImage: "printer") }
                             .accessibilityIdentifier("yapper_kit_share")
                         ShareLink(item: YapperRecovery.text(kit)) { Label("Send the Kit as Text", systemImage: "text.alignleft") }
@@ -334,7 +334,7 @@ struct YapYapperKitView: View {
                     Text("2 Save the kit")
                 } footer: {
                     Text(kit == nil
-                        ? "A page with a code on it. It brings your Yapper ID back when every device is gone."
+                        ? "A page with a code on it. It brings your alo ID back when every device is gone."
                         : "Keep it somewhere that isn’t this iPhone.")
                 }
                 if let onRestore, kit == nil {
@@ -574,7 +574,7 @@ struct YapYapperHandoffView: View {
 
     @ViewBuilder private var choosing: some View {
         if macs.isEmpty {
-            words("Pair a Mac first. Then your Yapper ID is the same on both by itself.")
+            words("Pair a Mac first. Then your alo ID is the same on both by itself.")
         } else {
             words("Which Mac?")
             VStack(spacing: 8) {
@@ -629,13 +629,13 @@ struct YapYapperHandoffView: View {
     @ViewBuilder private func choices(_ theirs: YapperCard?) -> some View {
         let mine = yapper.snapshot.card
         if let mine, let theirs, mine.identityKey == theirs.identityKey {
-            words("This iPhone and \(macName) already share your Yapper ID.")
+            words("This iPhone and \(macName) already share your alo ID.")
             one(mine, yapper.snapshot.avatar, "On both", isPicked: nil)
             Button("Sync Contacts & Photos Now") { run { try await $0.merge(with: $1) } }
                 .buttonStyle(YapCardActionStyle(isAccent: true))
                 .accessibilityIdentifier("yapper_handoff_sync")
         } else if let mine, let theirs {
-            words("You have two Yapper IDs. Pick the one to keep on both.")
+            words("You have two alo IDs. Pick the one to keep on both.")
             VStack(spacing: 10) {
                 Button { keepsMine = true } label: { one(mine, yapper.snapshot.avatar, "On this iPhone", isPicked: keepsMine) }
                     .buttonStyle(.plain)
@@ -649,20 +649,20 @@ struct YapYapperHandoffView: View {
                 .buttonStyle(YapCardActionStyle(isAccent: true))
                 .accessibilityIdentifier(keepsMine ? "yapper_handoff_send" : "yapper_handoff_fetch")
         } else if let mine {
-            words("\(macName.prefix(1).uppercased() + macName.dropFirst()) has no Yapper ID yet.")
+            words("\(macName.prefix(1).uppercased() + macName.dropFirst()) has no alo ID yet.")
             one(mine, yapper.snapshot.avatar, "On this iPhone", isPicked: nil)
             Button("Put Mine on \(macName)") { send() }
                 .buttonStyle(YapCardActionStyle(isAccent: true))
                 .accessibilityIdentifier("yapper_handoff_send")
         } else if let theirs {
-            words("\(macName.prefix(1).uppercased() + macName.dropFirst()) has a Yapper ID. This iPhone has none yet.")
+            words("\(macName.prefix(1).uppercased() + macName.dropFirst()) has an alo ID. This iPhone has none yet.")
             one(theirs, nil, "On \(macName)", isPicked: nil)
             Button("Use \(theirs.name) on This iPhone") { fetch(theirs) }
                 .buttonStyle(YapCardActionStyle(isAccent: true))
                 .accessibilityIdentifier("yapper_handoff_fetch")
         } else {
-            words("Neither has a Yapper ID yet.")
-            Button("Create My Yapper ID") {
+            words("Neither has an alo ID yet.")
+            Button("Create My alo ID") {
                 dismiss()
                 onCreate?()
             }
@@ -687,7 +687,7 @@ struct YapYapperHandoffView: View {
     }
 
     @ViewBuilder private func confirming(_ received: YapperHandoffClient.Received, _ mac: YapPairedMac) -> some View {
-        words("\(mac.macName) sent another Yapper ID than the one you picked.")
+        words("\(mac.macName) sent another alo ID than the one you picked.")
         one(received.card, nil, "On \(mac.macName)", isPicked: nil)
         note(yapper.snapshot.card == nil ? "The same ID as on your Mac, and its contacts."
             : "This replaces the ID on this iPhone. Your contacts stay.")
@@ -699,7 +699,7 @@ struct YapYapperHandoffView: View {
     private var over: some View {
         VStack(spacing: 12) {
             Image(systemName: "checkmark.circle.fill").font(.system(size: 44)).foregroundStyle(.green).accessibilityHidden(true)
-            Text("\(macName.prefix(1).uppercased() + macName.dropFirst()) and this iPhone now share one Yapper ID.")
+            Text("\(macName.prefix(1).uppercased() + macName.dropFirst()) and this iPhone now share one alo ID.")
                 .font(.yap(17, .medium, relativeTo: .body, limit: 2)).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity)

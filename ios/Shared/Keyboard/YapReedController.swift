@@ -92,7 +92,7 @@ public final class YapReedController {
     /// The strip is what the letter keyboard shows. A drawer needs the whole keyboard.
     public var isShown: Bool {
         guard let session else { return false }
-        return posture == .reed && session.isDeckActive && session.drawers.open == nil
+        return posture == .reed && session.isDeckActive && !session.drawers.isAnyPanelOpen
     }
 
     var state: YapReedState? { arbiter?.state }

@@ -1721,7 +1721,7 @@ final class CollabSessionManager: @unchecked Sendable {
     private func displayName(for id: String) -> String {
         if id == me { return config.displayName }
         return roster?.participants.first { $0.deviceId == id }?.displayName
-            ?? everMembers[id]?.displayName ?? links[id]?.remote.displayName ?? "Yapper"
+            ?? everMembers[id]?.displayName ?? links[id]?.remote.displayName ?? "alo user"
     }
 
     // MARK: - Voice IDs

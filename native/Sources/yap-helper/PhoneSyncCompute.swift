@@ -1129,7 +1129,8 @@ enum PhoneSyncComputePipeline {
     ///
     /// - Parameter onText: what is written so far, while it is being written.
     static func chat(
-        _ job: PhoneSyncChatJob, keepServerWarm: Bool, onText: @escaping @Sendable (String) -> Void = { _ in }
+        _ job: PhoneSyncChatJob, keepServerWarm: Bool, priority: String = llmPriority,
+        onText: @escaping @Sendable (String) -> Void = { _ in }
     ) async throws -> (text: String, model: String?) {
         guard SpeechRewriter.isEngineAvailable, SpeechRewriter.isModelCachedOnDisk,
               await MeetingTitleServerLease.shared.acquire(
@@ -1137,7 +1138,7 @@ enum PhoneSyncComputePipeline {
         else { throw PhoneSyncComputeFailure.unavailable }
         let text = await SpeechRewriter.shared.completeStreaming(
             messages: job.messages, maxTokens: job.maxTokens, temperature: job.temperature, timeoutSeconds: PhoneSyncChatRequest.timeout,
-            priority: llmPriority, onText: onText)
+            priority: priority, onText: onText)
         let model = await llmLabel()
         await MeetingTitleServerLease.shared.release()
         try Task.checkCancellation()

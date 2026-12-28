@@ -365,14 +365,14 @@ enum YapperPhoneNote: Equatable {
     var text: String {
         switch self {
         case .pairAgain(let name):
-            return "Pair \(name) again once, and your Yapper ID syncs by itself. This pairing is from before alo could do that encrypted."
+            return "Pair \(name) again once, and your alo ID syncs by itself. This pairing is from before alo could do that encrypted."
         case .coming(let name): return "Syncing from \(name)…"
         case .waiting(let name): return "Have one on \(name)? Open alo there and it comes here by itself."
         case .nobodyEither(let name): return "\(name) has none yet either. Make one here or there, and it’s on both."
         case .deleted(let name, false): return "You deleted your ID on this Mac, and \(name) has none either."
         case .deleted(let name, _): return "You deleted your ID on this Mac, so it doesn’t come back from \(name) by itself."
         case .another(let name):
-            return "\(name) has another ID than the one this Mac still has. To use it here, open Settings → My Yapper ID → Use on My Mac there."
+            return "\(name) has another ID than the one this Mac still has. To use it here, open Settings → My alo ID → Use on My Mac there."
         }
     }
 }
@@ -442,7 +442,7 @@ enum YapperKitPage {
                 in: CGRect(x: 56, y: page.height - y - height, width: page.width - 112, height: height),
                 withAttributes: [.font: font, .foregroundColor: NSColor.black])
         }
-        draw("Yapper ID Recovery Kit", .systemFont(ofSize: 24, weight: .bold), y: 56, height: 34)
+        draw("alo ID Recovery Kit", .systemFont(ofSize: 24, weight: .bold), y: 56, height: 34)
         draw("\(name) · \(now.formatted(date: .long, time: .omitted))", .systemFont(ofSize: 13), y: 92, height: 20)
         draw(
             "Lost your devices? Open alo on a new one, choose Restore from a Recovery Kit, and scan this code. "

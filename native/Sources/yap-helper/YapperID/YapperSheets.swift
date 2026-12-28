@@ -262,7 +262,7 @@ struct YapperKitSheet: View {
                 }
                 YapperHint("Keep it somewhere that isn’t this Mac.")
             } else {
-                YapperHint("A page with a code on it. It brings your Yapper ID back when every device is gone.")
+                YapperHint("A page with a code on it. It brings your alo ID back when every device is gone.")
                 if let onRestore {
                     Button("Restore from a Recovery Kit…") {
                         onRestore()
@@ -299,7 +299,7 @@ struct YapperKitSheet: View {
     private func save(_ kit: Data) {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.pdf]
-        panel.nameFieldStringValue = "Yapper ID Recovery Kit.pdf"
+        panel.nameFieldStringValue = "alo ID Recovery Kit.pdf"
         guard panel.runModal() == .OK, let url = panel.url, !yapper.isLocked else { return }
         do {
             try YapperKitPage.pdf(kit, name: yapper.snapshot.card?.name ?? "").write(to: url, options: .atomic)

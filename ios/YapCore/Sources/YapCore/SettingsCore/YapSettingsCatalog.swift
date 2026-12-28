@@ -498,11 +498,11 @@ public enum YapSettingsCatalog {
     ]
 
     private static let destinations: [YapSettingsDestination] = [
-        .init(id: "people.yapperID", title: "My Yapper ID",
-              keywords: ["identity", "contact card", "contacts", "qr code", "teams", "recovery kit", "ghost", "nearby", "visibility"],
+        .init(id: "people.yapperID", title: "My alo ID",
+              keywords: ["alo id", "identity", "contact card", "contacts", "qr code", "teams", "recovery kit", "ghost", "nearby", "visibility", "yapper"],
               page: .privacyAndStorage),
-        .init(id: "watch.page", title: "Watch",
-              keywords: ["pebble", "alo os", "watchface", "wrist", "bluetooth", "round", "time", "pair", "firmware"],
+        .init(id: "watch.page", title: "Pebble Watch",
+              keywords: ["watch", "pebble", "pebble watch", "pebbalo", "pebbalo os", "alo os", "switch os", "watchface", "wrist", "bluetooth", "round", "time", "pair", "firmware", "input client"],
               page: .privacyAndStorage),
         .init(id: "look.set", title: "Hardware Set",
               keywords: ["match deck", "companion", "curated", "switcher", "sound pack", "keyboard theme"],
@@ -549,7 +549,7 @@ public enum YapSettingsCatalog {
         .init(id: "mac.pairing", title: "Paired Computers & Sync", keywords: ["mac", "pair", "pin", "tailscale", "bonjour", "sync history", "revert"], page: .mac),
         .init(id: "mac.unpair", title: "Unpair This Mac", keywords: ["remove", "forget", "disconnect"],
               page: .mac, isDestructive: true),
-        .init(id: "mac.pebble", title: "Pebble", keywords: ["watch", "wearable", "alo", "ink", "watchface", "pair", "install"], page: .mac),
+        .init(id: "mac.pebble", title: "Pebble Watch (App-Only)", keywords: ["watch", "pebble", "wearable", "alo", "ink", "watchface", "pair", "install"], page: .mac),
         .init(id: "mac.compute", title: "Compute & Streaming", keywords: ["mac", "offload", "remote", "fallback"], page: .mac),
         .init(id: "mac.compute.makima", title: "Who Answers in Makima",
               keywords: ["makima", "lyla", "model", "priority", "private cloud compute", "apple intelligence", "on-device", "assistant", "ai"], page: .mac),

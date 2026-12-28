@@ -42,7 +42,7 @@
 			<key>UTTypeIdentifier</key>
 			<string>com.yap-dictate.yapper</string>
 			<key>UTTypeDescription</key>
-			<string>Yapper ID</string>
+			<string>alo ID</string>
 			<key>UTTypeConformsTo</key>
 			<array>
 				<string>public.data</string>
@@ -60,7 +60,7 @@
 	<array>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>Yapper ID</string>
+			<string>alo ID</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>
@@ -131,6 +131,7 @@
 	<array>
 		<string>com.yap-dictate.ios.continued.model-download</string>
 		<string>com.yap-dictate.ios.continued.session-finalize</string>
+		<string>com.yap-dictate.ios.continued.watch-update</string>
 	</array>
 	<key>UIBackgroundModes</key>
 	<array>

@@ -509,8 +509,16 @@ public struct YapMakimaQuestion: Equatable, Sendable, YapperSecret {
     }
 
     /// All of a day or a meeting in short, and not one thing out of it.
-    var wantsAll: Bool {
+    public var wantsAll: Bool {
         !YapMakimaText.matches(#"\b(?:summar\w*|recap|overview|digest|highlights|takeaways|rundown|sum up|catch me up)\b|\bwhat happened\b"#, in: YapMakimaText.mended(YapMakimaText.words(text)).joined(separator: " ")).isEmpty
+    }
+    /// Whether the user explicitly asked for action items, to-dos, open loops, follow-ups, or commitments.
+    public var wantsActionItems: Bool {
+        let line = YapMakimaText.mended(YapMakimaText.words(text)).joined(separator: " ")
+        return !YapMakimaText.matches(
+            #"\b(?:action items?|to[\s-]?dos?|tasks?|open loops?|follow[\s-]?ups?|commitments?|next steps?|deliverables?|on my plate|need to do|have to do|supposed to do|what(?:'s| is) still open|what(?:'s| is) pending|pending items?|promised?|owe|owed)\b"#,
+            in: line
+        ).isEmpty
     }
     /// It is about a meeting, by what that is called.
     var namesAMeeting: Bool { !YapMakimaText.stems(["meeting", "call", "standup"]).isDisjoint(with: YapMakimaText.stems(YapMakimaText.words(text))) || wantsAll }

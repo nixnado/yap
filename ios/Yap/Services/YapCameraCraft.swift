@@ -11,6 +11,9 @@ import YapCore
 /// Natural by itself is not drawn: what it leaves out is done to photos and never to the viewfinder.
 struct YapFilmStage: YapViewfinderStage, Equatable {
     let grade: YapFilmGrade
+    /// As the frames come, and at most thirty a second once the iPhone is warm: each is drawn as large as the screen.
+    var interval: TimeInterval = 0
+    static let warmInterval: TimeInterval = 1.0 / 30
     private let cube: Cube
 
     init(grade: YapFilmGrade) {
@@ -52,11 +55,13 @@ final class YapCameraCraft: ObservableObject {
     nonisolated static let ratioKey = "yap.camera.ratio"
     nonisolated static let rebateKey = "yap.camera.rebate"
 
-    @AppStorage(naturalKey) var isNatural = false
+    @AppStorage(naturalKey) var isNatural = true
     @AppStorage(ratioKey) var ratio = YapCameraAspectRatio.native
     @AppStorage(rebateKey) var rebate = YapFilmRebateStyle.none
     /// The recipe that is chosen, by its number. What it is called is only asked for to be shown.
     @AppStorage("yap.camera.recipe") private(set) var recipeID = ""
+    /// Live film intensity override (`0.25...1.0`) dialed via left-edge viewfinder slide.
+    @Published private(set) var liveStrength: Double = 1.0
 
     /// The page with the recipes is up.
     @Published var isShowingRecipes = false
@@ -82,10 +87,56 @@ final class YapCameraCraft: ObservableObject {
         YapFilmRecipeStore.forgetDrawn()
     }
 
-    private var recipe: YapFilmRecipe? { store.armed(recipeID) }
+    private var recipe: YapFilmRecipe? {
+        guard var active = store.armed(recipeID) else { return nil }
+        if abs(liveStrength - 1.0) > 0.005 {
+            active.strength = min(1.0, max(0.25, active.strength * liveStrength))
+        }
+        return active
+    }
 
     func choose(_ id: UUID?) {
         recipeID = id?.uuidString ?? ""
+        liveStrength = 1.0
+        refreshStage()
+    }
+
+    /// Steps across `Clean` (`nil`) and all 14 built-in film stocks during horizontal viewfinder swipe.
+    /// Returns `(code, name)` for the embossed film-advance stamp.
+    @discardableResult
+    func stepBuiltInFilm(by delta: Int) -> (code: String, name: String)? {
+        guard delta != 0, store.isOpen() else { return nil }
+        let stocks = YapBuiltInFilmStock.all
+        let total = stocks.count + 1 // index 0 = Clean
+        let currentIndex: Int = {
+            guard !recipeID.isEmpty, let uuid = UUID(uuidString: recipeID),
+                  let idx = stocks.firstIndex(where: { $0.id == uuid }) else { return 0 }
+            return idx + 1
+        }()
+        let nextIndex = ((currentIndex + delta) % total + total) % total
+        guard nextIndex != currentIndex else { return nil }
+        if nextIndex == 0 {
+            choose(nil)
+            return ("CLEAN", "Honest Sensor")
+        }
+        let stock = stocks[nextIndex - 1]
+        choose(stock.id)
+        return (stock.code, stock.name)
+    }
+
+    /// Active built-in film stock code, if any (`nil` when Clean).
+    var activeFilmCode: String? {
+        guard !recipeID.isEmpty, let uuid = UUID(uuidString: recipeID) else { return nil }
+        return YapBuiltInFilmStock.stock(id: uuid)?.code ?? recipe.map { String($0.name.prefix(6)).uppercased() }
+    }
+
+    var hasActiveFilm: Bool { recipe != nil }
+
+    /// Adjusts the live intensity (`0.25...1.0`) of the active film stock for both viewfinder and shutter.
+    func setLiveStrength(_ value: Double) {
+        let clamped = min(1.0, max(0.25, value))
+        guard abs(clamped - liveStrength) >= 0.01 else { return }
+        liveStrength = clamped
         refreshStage()
     }
 
@@ -100,8 +151,8 @@ final class YapCameraCraft: ObservableObject {
     /// - Parameter showsName: the name is asked for, and with it the saved settings whether it may be shown.
     func state(showsName: Bool) -> YapCameraCraftState {
         let activeName: String? = {
-            guard showsName, !recipeID.isEmpty else { return nil }
-            return store.allShown.first { $0.id.uuidString == recipeID }?.name
+            guard showsName, !recipeID.isEmpty, store.isOpen() else { return nil }
+            return store.armed(recipeID)?.name
         }()
         return YapCameraCraftState(
             isNatural: isNatural, ratio: ratio, hasRecipe: recipe != nil,

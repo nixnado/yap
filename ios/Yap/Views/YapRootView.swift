@@ -5,13 +5,14 @@ struct YapRootView: View {
     @EnvironmentObject private var model: YapAppModel
     @State private var isShowingOnboarding = false
 
-    var body: some View { YapRootTabs(chats: model.chats, isShowingOnboarding: $isShowingOnboarding) }
+    var body: some View { YapRootTabs(chats: model.chats, watch: model.watch, isShowingOnboarding: $isShowingOnboarding) }
 }
 
 private struct YapRootTabs: View {
     @EnvironmentObject private var model: YapAppModel
     /// How many chats have something new.
     @ObservedObject var chats: YapChatsModel
+    @ObservedObject var watch: YapWatchService
     @Binding var isShowingOnboarding: Bool
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -69,12 +70,28 @@ private struct YapRootTabs: View {
         // Clear of the keys on Ambient, which are over the tab bar.
         .overlay(alignment: .bottom) { YapUndoDeletionPill().padding(.bottom, model.selectedTab == .ambient ? 176 : 64) }
         .overlay(alignment: .top) {
-            if isShowingRenameNotice {
-                YapRenameNoticeView { isShowingRenameNotice = false }
+            VStack(spacing: 8) {
+                if isShowingRenameNotice {
+                    YapRenameNoticeView { isShowingRenameNotice = false }
+                        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                }
+                if !model.isPrivacyLockOnOrUnknown, let banner = watch.watchNoteBanner {
+                    YapWatchNoteBannerPill(
+                        banner: banner,
+                        watchName: watch.manager.displayName,
+                        onStop: { watch.manager.stopVoiceNote() },
+                        onOpenHistory: {
+                            model.selectedTab = .meetings
+                            watch.dismissWatchNoteBanner()
+                        },
+                        onDismiss: { watch.dismissWatchNoteBanner() }
+                    )
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                }
             }
         }
         .animation(.snappy(duration: 0.3), value: isShowingRenameNotice)
+        .animation(.snappy(duration: 0.25), value: watch.watchNoteBanner)
         .onChange(of: model.settings.privacyLockEnabled) { _, isOn in
             // It waits for the lock, and goes when the lock comes on.
             if isOn { isShowingRenameNotice = false } else { showRenameNoticeIfDue() }
@@ -261,6 +278,120 @@ struct YapRowLabel: View {
             Image(systemName: systemImage)
                 .foregroundStyle(.secondary)
         }
+    }
+}
+
+/// Compact live pill shown at the top of the app when a Pebble Watch voice note is recording,
+/// transcribing, or saved. Contains zero private transcript text and never renders under Privacy Lock.
+private struct YapWatchNoteBannerPill: View {
+    let banner: YapWatchService.WatchNoteBanner
+    let watchName: String
+    let onStop: () -> Void
+    let onOpenHistory: () -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            icon
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(YapTheme.textPrimary)
+                    .lineLimit(1)
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 4)
+            switch banner {
+            case .recording:
+                Button("Stop", action: onStop)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Color.red, in: Capsule())
+                    .buttonStyle(.plain)
+            case .saved:
+                Button("View", action: onOpenHistory)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(YapTheme.accent)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Color(uiColor: .secondarySystemFill), in: Capsule())
+                    .buttonStyle(.plain)
+            case .transcribing:
+                ProgressView()
+                    .controlSize(.small)
+            case .empty:
+                Button {
+                    onDismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(6)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss")
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(borderColor, lineWidth: 1))
+        .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("watch_note_banner")
+    }
+
+    @ViewBuilder
+    private var icon: some View {
+        switch banner {
+        case .recording:
+            Circle()
+                .fill(Color.red)
+                .frame(width: 10, height: 10)
+        case .transcribing:
+            Image(systemName: "waveform")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(YapTheme.accent)
+        case .saved:
+            Image(systemName: "checkmark.circle.fill")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(YapTheme.success)
+        case .empty:
+            Image(systemName: "waveform.slash")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var title: String {
+        switch banner {
+        case .recording: return "Recording on \(watchName)"
+        case .transcribing: return "Saving watch note…"
+        case .saved: return "Watch note saved"
+        case .empty: return "No speech heard on watch"
+        }
+    }
+
+    private var subtitle: String? {
+        switch banner {
+        case .recording: return "Streaming live to this iPhone"
+        case .transcribing: return "Transcribing on-device"
+        case .saved: return "Added to Dictations in Meetings"
+        case .empty: return "Speak closer to the watch mic"
+        }
+    }
+
+    private var borderColor: Color {
+        banner == .recording ? Color.red.opacity(0.45) : Color.primary.opacity(0.08)
     }
 }
 

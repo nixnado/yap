@@ -253,7 +253,7 @@ struct YapMeetingContactsPicker: View {
                 switch circle.obstacle {
                 case .locked: YapMeetingsLockedView()
                 case .noIdentity:
-                    empty("person.crop.circle.badge.plus", "Make Your Yapper ID First", "It tells the others who’s asking them.", "Make My Yapper ID") { leave(.identity) }
+                    empty("person.crop.circle.badge.plus", "Make Your alo ID First", "It tells the others who’s asking them.", "Make My alo ID") { leave(.identity) }
                 case .ghost:
                     empty("eye.slash", "You’re in Ghost Mode", "Nobody can find you, so you can’t ask anybody. You can still record on your own.", "Be Visible") { chats.beVisible() }
                         .accessibilityIdentifier("with_contacts_ghost")

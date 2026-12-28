@@ -40,7 +40,7 @@ final class YapEmojiRibbonHold: NSObject, UIGestureRecognizerDelegate {
     /// back, and while an emoji is looked for it is not there.
     func takes(_ point: CGPoint) -> Bool {
         let key = session.barEmojiFrame
-        return !key.isNull && key.contains(point) && session.field.allowsDrawers && session.drawers.open == nil
+        return !key.isNull && key.contains(point) && session.field.allowsDrawers && !session.drawers.isAnyPanelOpen
             && !session.isTypingElsewhere
     }
 

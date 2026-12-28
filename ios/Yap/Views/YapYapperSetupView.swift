@@ -328,7 +328,7 @@ struct YapYapperSetupView: View {
     @ViewBuilder private var done: some View {
         heading(
             "You’re Set",
-            foundOn.map { "Found your Yapper ID on \($0). Your contacts and teams come with it." }
+            foundOn.map { "Found your alo ID on \($0). Your contacts and teams come with it." }
                 ?? "This is your card. Hand it to somebody and you can chat when you’re near each other.")
         if let card = yapper.snapshot.card {
             YapYapperHero(yapper: yapper, card: card)

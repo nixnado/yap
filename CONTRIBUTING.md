@@ -41,7 +41,7 @@ The code keeps the old name, and so must you. These are contracts with people's 
 | The command, its variables and the executable | `yap`, `YAP_…`, `alo.app/Contents/MacOS/Yap` |
 | Settings keys, Swift modules, types and targets | `yap.…`, `YapCore`, `yap-helper`, `Yap.xcodeproj` |
 
-A **Yapper** is a person who uses alo, and a **Yapper ID** is their card. Those are names of features and stay. Changelog entries keep the name the app had.
+An **alo ID** is a person's card in alo (never write "Yapper" or "Yapper ID" in user-facing copy; keep `Yapper*` Swift identifiers and `.yapper` file extensions internal). Changelog entries keep the name the app had.
 
 ---
 

@@ -464,7 +464,7 @@ final class YapBuild4Tests: XCTestCase {
             "2027-01-15T08:00:00.123Z [sync] sync.finished status=200 ms=184"
         ])
         XCTAssertFalse(batch.hasMore)
-        XCTAssertEqual(Set(YapLogSubsystem.allCases.map(\.rawValue)), ["app", "keyboard", "island", "sync", "audio"])
+        XCTAssertEqual(Set(YapLogSubsystem.allCases.map(\.rawValue)), ["app", "keyboard", "island", "sync", "audio", "watch"])
         XCTAssertEqual(YapDiagnosticLog.fileName, "yap-ios.log")
     }
 

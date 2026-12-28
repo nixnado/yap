@@ -471,7 +471,7 @@ struct YapSpaceView: View {
         return VStack(alignment: .leading, spacing: 14) {
             if let problem = spaces.problem { YapPeopleProblem(text: problem) }
             VStack(alignment: .leading, spacing: 3) {
-                Text(hasIdentity ? "Add a Dimension" : "Set Up My Yapper ID").font(.yap(20, .bold, relativeTo: .title3, limit: 2))
+                Text(hasIdentity ? "Add a Dimension" : "Set Up My alo ID").font(.yap(20, .bold, relativeTo: .title3, limit: 2))
                 Text(hasIdentity
                     ? "It holds what you put into this room: for yourself, for a group, or for anybody who comes by."
                     : "It says whose pins are whose. Then you can put things into this room.")

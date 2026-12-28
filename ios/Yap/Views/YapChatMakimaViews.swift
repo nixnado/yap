@@ -162,8 +162,8 @@ struct YapChatMakimaStart: View {
     }
 }
 
-/// Under something Makima says: the lines it is from, each a tap away, those of one conversation together. Two of
-/// them, and the rest for whoever asks. And the two buttons when a Mac waits for a yes.
+/// Under something Makima says: a collapsed Sources disclosure holding the meetings, conversations, notes, and
+/// other items the answer drew from, each a tap away once expanded. And the two buttons when a Mac waits for a yes.
 ///
 /// It is what the turn it is given says: drawn again when that is another one, and not when she says something else.
 struct YapChatMakimaSources: View, Equatable {
@@ -174,17 +174,23 @@ struct YapChatMakimaSources: View, Equatable {
     let onGone: (YapMakimaSource) -> Void
     @EnvironmentObject private var model: YapAppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var showsAll = false
-
-    static let shownAtFirst = 2
+    @State private var isExpanded = false
 
     static func == (a: YapChatMakimaSources, b: YapChatMakimaSources) -> Bool { a.turn == b.turn && a.maxWidth == b.maxWidth }
 
-    private var hidden: Int { max(0, turn.sources.count - Self.shownAtFirst) }
+    /// Distinct source kinds present on this turn (up to 3) for compact icons inside the collapsed pill.
+    private var distinctKinds: [YapMakimaSource.Kind] {
+        var seen: [YapMakimaSource.Kind] = []
+        for source in turn.sources where !seen.contains(source.kind) {
+            seen.append(source.kind)
+            if seen.count == 3 { break }
+        }
+        return seen
+    }
 
-    /// Of those that are shown, the ones of one conversation together.
+    /// All sources grouped so consecutive items from the same conversation sit together inside one card.
     private var groups: [[YapMakimaSource]] {
-        turn.sources.prefix(showsAll ? turn.sources.count : Self.shownAtFirst).reduce(into: []) { groups, source in
+        turn.sources.reduce(into: []) { groups, source in
             if let last = groups.last?.last, let session = source.session, last.session == session {
                 groups[groups.count - 1].append(source)
             } else { groups.append([source]) }
@@ -193,21 +199,52 @@ struct YapChatMakimaSources: View, Equatable {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(groups, id: \.first?.id) { group in
-                VStack(spacing: 0) {
-                    ForEach(group) { source in
-                        if source != group.first { YapHairline().padding(.leading, 46) }
-                        card(source, isFirst: source == group.first)
+            if !turn.sources.isEmpty {
+                Button {
+                    YapHaptics.light()
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { isExpanded.toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        HStack(spacing: 3) {
+                            ForEach(distinctKinds, id: \.rawValue) { kind in
+                                Image(systemName: symbol(for: kind))
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Text(turn.sources.count == 1 ? "Sources (1)" : "Sources (\(turn.sources.count))")
+                            .font(.yap(12, .medium, relativeTo: .caption1, limit: 2).monospacedDigit())
+                            .foregroundStyle(YapEditorialPalette.ink.opacity(0.82))
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                            .rotationEffect(.degrees(isExpanded ? 90 : 0))
                     }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .background(YapEditorialPalette.stage, in: Capsule())
+                    .overlay { Capsule().strokeBorder(YapEditorialPalette.hairline, lineWidth: 0.5) }
+                    .frame(minHeight: 36)
+                    .contentShape(Rectangle())
                 }
-                .background(YapEditorialPalette.stage, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            }
-            if hidden > 0 {
-                Button(showsAll ? "Show fewer" : "Show \(hidden) more") {
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { showsAll.toggle() }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isExpanded ? "Hide \(turn.sources.count) sources" : "Show \(turn.sources.count) sources")
+                .accessibilityIdentifier("makima_sources_toggle")
+
+                if isExpanded {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(groups, id: \.first?.id) { group in
+                            VStack(spacing: 0) {
+                                ForEach(group) { source in
+                                    if source != group.first { YapHairline().padding(.leading, 46) }
+                                    card(source, isFirst: source == group.first)
+                                }
+                            }
+                            .background(YapEditorialPalette.stage, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
+                    }
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
                 }
-                .buttonStyle(YapQuietActionStyle()).padding(.leading, 12).frame(minHeight: 44)
-                .accessibilityIdentifier("makima_sources_more")
             }
             if turn.asks {
                 HStack(spacing: 10) {

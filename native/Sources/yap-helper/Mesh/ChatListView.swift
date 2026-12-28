@@ -54,7 +54,7 @@ struct ChatListView: View {
             Text("Chats travel between devices that are near each other. No account, no server.").font(.system(size: 11.5))
                 .foregroundStyle(.secondary).multilineTextAlignment(.center)
             if !desk.hasIdentity {
-                Button("Make My Yapper ID") { desk.onSetUpIdentity() }.buttonStyle(MatteButtonStyle(prominent: true)).padding(.top, 4)
+                Button("Make My alo ID") { desk.onSetUpIdentity() }.buttonStyle(MatteButtonStyle(prominent: true)).padding(.top, 4)
             }
         }
         .padding(24)
@@ -73,7 +73,7 @@ struct ChatListView: View {
                     }
                 }
                 Divider()
-                Button("My Yapper ID…") { desk.onOpenIdentity() }
+                Button("My alo ID…") { desk.onOpenIdentity() }
             } label: {
                 Image(systemName: isHidden ? "antenna.radiowaves.left.and.right.slash" : "antenna.radiowaves.left.and.right")
                     .font(.system(size: 12.5)).foregroundStyle(isHidden ? Color.secondary : Color.primary)
@@ -124,7 +124,7 @@ struct ChatListView: View {
             if let problem = desk.problem { PeopleNote(symbol: "exclamationmark.circle", text: problem, tint: .orange) }
             switch desk.status.trouble {
             case .notYours:
-                PeopleNote(symbol: "exclamationmark.circle", text: "The chats on this Mac belong to an earlier Yapper ID.", tint: .orange)
+                PeopleNote(symbol: "exclamationmark.circle", text: "The chats on this Mac belong to an earlier alo ID.", tint: .orange)
                 Button("Delete Old Chats") { desk.eraseAll() }.buttonStyle(MatteButtonStyle())
             case .unreadable: PeopleNote(symbol: "exclamationmark.circle", text: "Chats can’t be read right now. Nothing was changed.", tint: .orange)
             case .removed: PeopleNote(symbol: "exclamationmark.circle", text: "This Mac was removed from your devices.", tint: .orange)
@@ -251,7 +251,7 @@ private struct ChatNewList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            if model.contacts.isEmpty { YapperHint("Nobody yet. Add somebody in People → My Yapper ID.").padding(10) }
+            if model.contacts.isEmpty { YapperHint("Nobody yet. Add somebody in People → My alo ID.").padding(10) }
             if !model.contacts.isEmpty {
                 Button {
                     model.isStarting = false

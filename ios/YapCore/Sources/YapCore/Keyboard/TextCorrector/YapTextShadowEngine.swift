@@ -446,6 +446,31 @@ public struct YapTextShadowEngine: Sendable {
         journal(.replace, before: before, inserted: text, deleted: removed, now: now)
     }
 
+    /// Adopts an equivalent host typography rewrite at the very end of the shadow tail
+    /// (such as straight `'` → curly `’` on a just-swiped contraction) without advancing
+    /// `cursorToken` or invalidating the active glide record.
+    @discardableResult
+    public mutating func adoptTailSubstitution(from original: String, to replacement: String) -> Bool {
+        guard isEnabled, !original.isEmpty, original.count == replacement.count,
+              shadow.tail.hasSuffix(original)
+        else { return false }
+        shadow.tail.removeLast(original.count)
+        shadow.tail += replacement
+        if var last = shadow.pendingOperations.last, last.afterTail.hasSuffix(original) {
+            last.afterTail.removeLast(original.count)
+            last.afterTail += replacement
+            if last.inserted.hasSuffix(original) {
+                last.inserted.removeLast(original.count)
+                last.inserted += replacement
+            }
+            shadow.pendingOperations[shadow.pendingOperations.count - 1] = last
+        }
+        if let expected = shadow.expectedProxyTail, expected.hasSuffix(original) {
+            shadow.expectedProxyTail = String(expected.dropLast(original.count)) + replacement
+        }
+        return true
+    }
+
     /// The cursor moved. What came before it is no longer known.
     public mutating func recordCursorMove() {
         guard isEnabled else { return }
@@ -898,6 +923,24 @@ public struct YapTextShadowEngine: Sendable {
         case .ambiguousWindow, .stale, .unobservable:
             return .awaitingHost
         }
+    }
+
+    /// Whether the host currently exposes no text before the cursor at all (`nil` or `""` while
+    /// `hasText` is true) under the same document and cursor token, with no contradiction.
+    ///
+    /// Distinct from `.stale` and `.contradictory`: a lagging or full host reports the older
+    /// text, whereas Safari, web views, and Notes after a line break report nothing at all.
+    public func isHostUnobservable(
+        proxyBefore: String?,
+        hasText: Bool,
+        documentID: String?,
+        cursorToken: UInt64
+    ) -> Bool {
+        guard isCurrent(documentID: documentID, cursorToken: cursorToken) else { return false }
+        if case .unobservable = match(proxyBefore: proxyBefore, hasText: hasText) {
+            return true
+        }
+        return false
     }
 
     /// Whether the host shows something the journal can place before the cursor: the current

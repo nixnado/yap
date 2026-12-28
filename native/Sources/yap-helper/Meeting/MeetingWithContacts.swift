@@ -148,7 +148,7 @@ struct MeetingWithContactsSheet: View {
         switch circle.obstacle {
         case .locked: Color.clear
         case .noIdentity:
-            nobody("person.crop.circle.badge.plus", "Make Your Yapper ID First", "It tells the others who’s asking them.", "Make My Yapper ID") {
+            nobody("person.crop.circle.badge.plus", "Make Your alo ID First", "It tells the others who’s asking them.", "Make My alo ID") {
                 onClose()
                 mesh.onSetUpIdentity()
             }
@@ -157,7 +157,7 @@ struct MeetingWithContactsSheet: View {
                 MainActor.assumeIsolated { mesh.beVisible() }
             }
         case .noContacts:
-            nobody("person.2", "No Contacts Yet", "Add the people you meet. You both need alo.", "My Yapper ID…") {
+            nobody("person.2", "No Contacts Yet", "Add the people you meet. You both need alo.", "My alo ID…") {
                 onClose()
                 mesh.onOpenIdentity()
             }

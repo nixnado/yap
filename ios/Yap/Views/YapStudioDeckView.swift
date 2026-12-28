@@ -592,10 +592,28 @@ private struct YapStudioModulesPage: View {
                     set: { isOn in session.change { $0.commandBar.showsDrawerKey = isOn } }
                 )) {
                     YapStudioLabel(
-                        title: "Emoji & Drawers Button",
-                        note: "The smiley button on the left for emoji, kaomoji, clipboard and stickers"
+                        title: "Top-Left Button",
+                        note: "Shows the alo global menu (or a direct drawer button) at the start of the bar"
                     )
                 }
+                if session.customization.commandBar.showsDrawerKey {
+                    Picker("Opens", selection: Binding(
+                        get: { session.customization.commandBar.leadingAction },
+                        set: { next in session.change { $0.commandBar.leadingAction = next } }
+                    )) {
+                        ForEach(YapCommandBarLeadingAction.allCases) { action in
+                            Text(action.title).tag(action)
+                        }
+                    }
+                    if session.customization.commandBar.leadingAction == .aloMenu {
+                        YapAloLogoThemeGrid(
+                            selected: session.customization.commandBar.logoStyle,
+                            onSelect: { next in session.change { $0.commandBar.logoStyle = next } }
+                        )
+                    }
+                }
+            } footer: {
+                Text("Private Mode now lives inside the alo menu and the Emoji bar instead of taking up space on the top bar.")
             }
             Section {
                 ForEach(session.customization.commandBar.slots, id: \.module) { slot in
@@ -859,6 +877,100 @@ extension YapCommandBarModule {
         case .clipboardPeek: return "Shows what you copied last. Tap to paste it."
         case .pocket: return "Your Pocket drafts, while there are any. Needs Pocket Drafts on."
         case .reply: return "Answers a message you copied. Needs the Reply Pad on."
+        }
+    }
+}
+
+/// Visual 10-theme gallery for choosing the top-left cursive `alo` SVG logo finish in Keyboard Studio.
+private struct YapAloLogoThemeGrid: View {
+    let selected: YapAloWordmarkStyle
+    let onSelect: (YapAloWordmarkStyle) -> Void
+
+    private let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("alo Logo Theme")
+                    .font(.subheadline.weight(.medium))
+                Spacer()
+                Text(selected.title)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+            }
+            LazyVGrid(columns: columns, spacing: 10) {
+                ForEach(YapAloWordmarkStyle.allCases) { style in
+                    let isSelected = style == selected
+                    Button {
+                        onSelect(style)
+                    } label: {
+                        VStack(spacing: 6) {
+                            ZStack {
+                                swatchBackdrop(for: style)
+                                if style == .pill {
+                                    Canvas { context, size in
+                                        let pillRect = CGRect(
+                                            x: (size.width - 54) / 2,
+                                            y: (size.height - 30) / 2,
+                                            width: 54,
+                                            height: 30
+                                        )
+                                        YapAloCurveRenderer.drawPearlPillBackground(in: &context, rect: pillRect)
+                                        YapAloCurveRenderer.draw(
+                                            style: .wordmark,
+                                            in: &context,
+                                            bounds: pillRect.insetBy(dx: 8, dy: 5),
+                                            themeInk: .primary,
+                                            themeAccent: YapTheme.accent
+                                        )
+                                    }
+                                } else {
+                                    YapAloCurveLogo(
+                                        style: style,
+                                        themeInk: style == .neonPulse || style == .liquidChrome || style == .goldEmboss ? .white : .primary,
+                                        themeAccent: YapTheme.accent,
+                                        height: 24
+                                    )
+                                }
+                            }
+                            .frame(height: 46)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(isSelected ? YapTheme.accent : Color.primary.opacity(0.08), lineWidth: isSelected ? 2 : 0.6)
+                            )
+
+                            Text(style.title)
+                                .font(.caption2.weight(isSelected ? .semibold : .medium))
+                                .foregroundStyle(isSelected ? YapTheme.accent : .primary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(style.title): \(style.note)")
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+            Text(selected.note)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 4)
+    }
+
+    @ViewBuilder
+    private func swatchBackdrop(for style: YapAloWordmarkStyle) -> some View {
+        switch style {
+        case .neonPulse:
+            LinearGradient(colors: [Color(red: 0.05, green: 0.06, blue: 0.14), Color(red: 0.10, green: 0.07, blue: 0.22)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        case .glass3D:
+            LinearGradient(colors: [Color(red: 0.10, green: 0.14, blue: 0.26), Color(red: 0.18, green: 0.14, blue: 0.30)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        case .liquidChrome, .goldEmboss:
+            LinearGradient(colors: [Color(red: 0.11, green: 0.12, blue: 0.15), Color(red: 0.18, green: 0.19, blue: 0.22)], startPoint: .topLeading, endPoint: .bottomTrailing)
+        case .wordmark:
+            LinearGradient(colors: [Color(red: 0.96, green: 0.94, blue: 0.99), Color(red: 1.00, green: 0.94, blue: 0.94)], startPoint: .bottomLeading, endPoint: .topTrailing)
+        default:
+            Color(uiColor: .secondarySystemGroupedBackground)
         }
     }
 }

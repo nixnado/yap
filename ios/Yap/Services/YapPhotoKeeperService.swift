@@ -102,8 +102,10 @@ final class YapLensSmudgeWatcher: ObservableObject {
         frames.listen(Self.tapKey) { [weak self] frame in
             sampler.sample(frame, isPrivacyLocked: isPrivacyLocked) { [weak self] picture in
                 Task.detached(priority: .utility) {
-                    defer { sampler.isDone() }
+                    var seen: Double?
+                    defer { sampler.isDone(sure: seen) }
                     guard !isPrivacyLocked(), let confidence = await YapPhotoKeeperService.smudge(in: picture) else { return }
+                    seen = confidence
                     await self?.saw(confidence, started: started, isPrivacyLocked: isPrivacyLocked)
                 }
             }
@@ -176,6 +178,7 @@ final class YapLensSmudgeWatcher: ObservableObject {
         private let lock = NSLock()
         private var isBusy = false
         private var last: TimeInterval = 0
+        private var interval = YapLensSmudgePolicy.interval
         /// Only touched on `queue`, which it is made on as well.
         private lazy var context = CIContext(options: [.cacheIntermediates: false])
 
@@ -184,7 +187,7 @@ final class YapLensSmudgeWatcher: ObservableObject {
         ) {
             let now = ProcessInfo.processInfo.systemUptime
             let isDue = lock.withLock { () -> Bool in
-                guard !isBusy, now - last >= YapLensSmudgePolicy.interval else { return false }
+                guard !isBusy, now - last >= interval else { return false }
                 last = now
                 isBusy = true
                 return true
@@ -196,7 +199,7 @@ final class YapLensSmudgeWatcher: ObservableObject {
                 if let picture = autoreleasepool(invoking: { self.picture(of: frame, isPrivacyLocked: isPrivacyLocked) }) {
                     then(picture)
                 } else {
-                    self.isDone()
+                    self.isDone(sure: nil)
                 }
             }
         }
@@ -209,8 +212,12 @@ final class YapLensSmudgeWatcher: ObservableObject {
             return context.createCGImage(image, from: image.extent)
         }
 
-        func isDone() {
-            lock.withLock { isBusy = false }
+        /// - Parameter sure: how sure Vision was of a smudge. A clean lens is looked at less often.
+        func isDone(sure: Double?) {
+            lock.withLock {
+                isBusy = false
+                interval = YapLensSmudgePolicy.interval(after: sure)
+            }
         }
     }
 }

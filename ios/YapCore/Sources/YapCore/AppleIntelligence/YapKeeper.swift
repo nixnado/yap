@@ -68,12 +68,20 @@ public struct YapLensSmudgePolicy: Equatable, Sendable {
     public static let hint = "Wipe your lens"
     /// How often a frame is looked at.
     public static let interval: TimeInterval = 1.5
+    /// How often once it was seen to be clean. It takes a finger to change that.
+    public static let cleanInterval: TimeInterval = 5
     /// How sure Vision has to be, how sure it no longer is once the lens is clean, how many frames
     /// in a row it takes, and how long it is said for.
     static let smudged = 0.9
     static let clean = 0.5
     static let framesInARow = 4
     public static let shownFor: TimeInterval = 6
+
+    /// How long to wait for the next look after one that was this sure. `nil`: it could not tell.
+    public static func interval(after confidence: Double?) -> TimeInterval {
+        guard let confidence, confidence.isFinite else { return cleanInterval }
+        return confidence < clean ? cleanInterval : interval
+    }
 
     public private(set) var isShowing = false
     private var streak = 0

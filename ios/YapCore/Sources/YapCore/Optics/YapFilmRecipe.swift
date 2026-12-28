@@ -128,9 +128,9 @@ public struct YapFilmRecipe: Codable, Equatable, Identifiable, Sendable {
                                 let start = Float(plain) / last
                                 var mixed = start + (film[from + offset] - start) * strength
                                 if push != 0 {
-                                    // Soft-shoulder filmic push/pull in pseudo-linear light.
-                                    let lin = powf(max(0, mixed), 2.2) * exposureGain
-                                    let shoulder = lin / (1.0 + max(0, lin - 0.85) * 0.55)
+                                    // The gain is all there in the shadows and gone by white, so nothing is cut off.
+                                    let lin = powf(min(1, max(0, mixed)), 2.2)
+                                    let shoulder = lin * exposureGain / (1 + (exposureGain - 1) * lin)
                                     mixed = powf(min(1, max(0, shoulder)), 1.0 / 2.2)
                                 }
                                 // Darker below the middle and lighter above it, and neither at the ends.

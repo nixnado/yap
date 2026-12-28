@@ -132,7 +132,13 @@ public enum YapViewfinderAnalysis {
     /// While the camera is warm. Below `YapPageStability.graceTime`, or no page would ever settle.
     public static let warmInterval: TimeInterval = 0.45
 
-    public static func isDue(at now: TimeInterval, last: TimeInterval, isWarm: Bool) -> Bool {
-        now - last >= (isWarm ? warmInterval : interval)
+    /// With no page in sight for `idleAfter`. The first look that finds one brings the others back.
+    public static let idleInterval: TimeInterval = 0.5
+    public static let idleAfter: TimeInterval = 3
+
+    /// - Parameter lastSighting: when there last was a page, or when looking began.
+    public static func isDue(at now: TimeInterval, last: TimeInterval, isWarm: Bool, lastSighting: TimeInterval? = nil) -> Bool {
+        let isIdle = lastSighting.map { now - $0 >= idleAfter } ?? false
+        return now - last >= (isIdle ? idleInterval : isWarm ? warmInterval : interval)
     }
 }

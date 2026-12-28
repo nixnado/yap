@@ -170,6 +170,7 @@
 		11B0A2000000000000000001 /* YapLipCaptureEngines.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11B0A1000000000000000001 /* YapLipCaptureEngines.swift */; };
 		C7A0A2000000000000000002 /* YapVisualMediaSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7A0A1000000000000000002 /* YapVisualMediaSync.swift */; };
 		C7A0A2000000000000000003 /* YapCameraCaptureView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7A0A1000000000000000003 /* YapCameraCaptureView.swift */; };
+		C7A0A2000000000000000099 /* YapCameraProModeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7A0A1000000000000000099 /* YapCameraProModeView.swift */; };
 		C7A0A2000000000000000004 /* YapVisualMomentViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7A0A1000000000000000004 /* YapVisualMomentViews.swift */; };
 		CA18A2000000000000000001 /* YapPageVision.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA18A1000000000000000001 /* YapPageVision.swift */; };
 		CA18A2000000000000000002 /* YapMomentAuthenticator.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA18A1000000000000000002 /* YapMomentAuthenticator.swift */; };
@@ -309,6 +310,8 @@
 		57ACA2000000000000000010 /* YapMeetingsTogetherView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57ACA1000000000000000010 /* YapMeetingsTogetherView.swift */; };
 		57ACA2000000000000000008 /* YapTableView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57ACA1000000000000000008 /* YapTableView.swift */; };
 		A10BA2000000000000000003 /* YapWatchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10BA1000000000000000003 /* YapWatchView.swift */; };
+		A10BA2000000000000000011 /* YapPebbleTimelineTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10BA1000000000000000011 /* YapPebbleTimelineTabView.swift */; };
+		A10BA2000000000000000012 /* YapPebbleCompanionSubpages.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10BA1000000000000000012 /* YapPebbleCompanionSubpages.swift */; };
 		57ACA2000000000000000007 /* YapSpaceCameraView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57ACA1000000000000000007 /* YapSpaceCameraView.swift */; };
 		57ACA2000000000000000006 /* YapSpacePinSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57ACA1000000000000000006 /* YapSpacePinSheets.swift */; };
 		57ACA2000000000000000005 /* YapSpaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57ACA1000000000000000005 /* YapSpaceView.swift */; };
@@ -551,6 +554,16 @@
 		517EA200000000000000001A /* SilentEyesFreePocketTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 517EA100000000000000001A /* SilentEyesFreePocketTests.swift */; };
 		517EA200000000000000001B /* SilentEyesFreeStanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 517EA100000000000000001B /* SilentEyesFreeStanceTests.swift */; };
 		517EA200000000000000001C /* YapSilentSensorsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 517EA100000000000000001C /* YapSilentSensorsTests.swift */; };
+		A991E0000000000000000011 /* YapAppleWatchService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A991E0000000000000000001 /* YapAppleWatchService.swift */; };
+		A991E0000000000000000012 /* YapAppleWatchWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = A991E0000000000000000002 /* YapAppleWatchWire.swift */; };
+		A991E0000000000000000013 /* YapAppleWatchWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = A991E0000000000000000002 /* YapAppleWatchWire.swift */; };
+		A991E0000000000000000014 /* YapAppleWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A991E0000000000000000003 /* YapAppleWatchApp.swift */; };
+		A991E0000000000000000015 /* WatchSessionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A991E0000000000000000004 /* WatchSessionManager.swift */; };
+		A991E0000000000000000016 /* WatchAudioRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = A991E0000000000000000005 /* WatchAudioRecorder.swift */; };
+		A991E0000000000000000017 /* WatchSensorMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A991E0000000000000000006 /* WatchSensorMonitor.swift */; };
+		A991E0000000000000000019 /* WatchViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A991E0000000000000000007 /* WatchViews.swift */; };
+		A991E000000000000000001A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A991E0000000000000000009 /* Assets.xcassets */; };
+		A991E0000000000000000018 /* YapAppleWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = A991E0000000000000000008 /* YapAppleWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -589,6 +602,13 @@
 			remoteGlobalIDString = E024A0000000000000000001;
 			remoteInfo = YapShareExtension;
 		};
+		A991E0000000000000000025 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F626B0723B7420F446E9E130 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A991E0000000000000000020;
+			remoteInfo = YapAppleWatch;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -614,6 +634,17 @@
 				D9A100000000000000000018 /* YapLockedCameraCapture.appex in Embed ExtensionKit Extensions */,
 			);
 			name = "Embed ExtensionKit Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A991E0000000000000000024 /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				A991E0000000000000000018 /* YapAppleWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXCopyFilesBuildPhase section */
@@ -655,6 +686,8 @@
 		57ACA1000000000000000010 /* YapMeetingsTogetherView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapMeetingsTogetherView.swift"; path = "Yap/Views/YapMeetingsTogetherView.swift"; sourceTree = "<group>"; };
 		57ACA1000000000000000008 /* YapTableView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapTableView.swift"; path = "Yap/Views/YapTableView.swift"; sourceTree = "<group>"; };
 		A10BA1000000000000000003 /* YapWatchView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapWatchView.swift"; path = "Yap/Views/YapWatchView.swift"; sourceTree = "<group>"; };
+		A10BA1000000000000000011 /* YapPebbleTimelineTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapPebbleTimelineTabView.swift"; path = "Yap/Views/Pebble/YapPebbleTimelineTabView.swift"; sourceTree = "<group>"; };
+		A10BA1000000000000000012 /* YapPebbleCompanionSubpages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapPebbleCompanionSubpages.swift"; path = "Yap/Views/Pebble/YapPebbleCompanionSubpages.swift"; sourceTree = "<group>"; };
 		57ACA1000000000000000007 /* YapSpaceCameraView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapSpaceCameraView.swift"; path = "Yap/Views/YapSpaceCameraView.swift"; sourceTree = "<group>"; };
 		57ACA1000000000000000006 /* YapSpacePinSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapSpacePinSheets.swift"; path = "Yap/Views/YapSpacePinSheets.swift"; sourceTree = "<group>"; };
 		57ACA1000000000000000005 /* YapSpaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapSpaceView.swift"; path = "Yap/Views/YapSpaceView.swift"; sourceTree = "<group>"; };
@@ -824,6 +857,7 @@
 		11B0A1000000000000000001 /* YapLipCaptureEngines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapLipCaptureEngines.swift"; path = "Yap/Services/YapLipCaptureEngines.swift"; sourceTree = "<group>"; };
 		C7A0A1000000000000000002 /* YapVisualMediaSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapVisualMediaSync.swift"; path = "Yap/Services/YapVisualMediaSync.swift"; sourceTree = "<group>"; };
 		C7A0A1000000000000000003 /* YapCameraCaptureView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapCameraCaptureView.swift"; path = "Yap/Views/YapCameraCaptureView.swift"; sourceTree = "<group>"; };
+		C7A0A1000000000000000099 /* YapCameraProModeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapCameraProModeView.swift"; path = "Yap/Views/YapCameraProModeView.swift"; sourceTree = "<group>"; };
 		C7A0A1000000000000000004 /* YapVisualMomentViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapVisualMomentViews.swift"; path = "Yap/Views/YapVisualMomentViews.swift"; sourceTree = "<group>"; };
 		CA18A1000000000000000001 /* YapPageVision.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapPageVision.swift"; path = "Yap/Services/YapPageVision.swift"; sourceTree = "<group>"; };
 		CA18A1000000000000000002 /* YapMomentAuthenticator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapMomentAuthenticator.swift"; path = "Yap/Services/YapMomentAuthenticator.swift"; sourceTree = "<group>"; };
@@ -1090,6 +1124,16 @@
 		517EA100000000000000001A /* SilentEyesFreePocketTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SilentEyesFreePocketTests.swift"; path = "YapCore/Tests/YapCoreTests/SilentEyesFreeTests/SilentEyesFreePocketTests.swift"; sourceTree = "<group>"; };
 		517EA100000000000000001B /* SilentEyesFreeStanceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SilentEyesFreeStanceTests.swift"; path = "YapCore/Tests/YapCoreTests/SilentEyesFreeTests/SilentEyesFreeStanceTests.swift"; sourceTree = "<group>"; };
 		517EA100000000000000001C /* YapSilentSensorsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapSilentSensorsTests.swift"; path = "YapCore/Tests/YapCoreTests/SilentSensorsTests/YapSilentSensorsTests.swift"; sourceTree = "<group>"; };
+		A991E0000000000000000001 /* YapAppleWatchService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapAppleWatchService.swift"; path = "Yap/Services/YapAppleWatchService.swift"; sourceTree = "<group>"; };
+		A991E0000000000000000002 /* YapAppleWatchWire.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapAppleWatchWire.swift"; path = "YapAppleWatch/YapAppleWatchWire.swift"; sourceTree = "<group>"; };
+		A991E0000000000000000003 /* YapAppleWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YapAppleWatchApp.swift"; path = "YapAppleWatch/YapAppleWatchApp.swift"; sourceTree = "<group>"; };
+		A991E0000000000000000004 /* WatchSessionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WatchSessionManager.swift"; path = "YapAppleWatch/WatchSessionManager.swift"; sourceTree = "<group>"; };
+		A991E0000000000000000005 /* WatchAudioRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WatchAudioRecorder.swift"; path = "YapAppleWatch/WatchAudioRecorder.swift"; sourceTree = "<group>"; };
+		A991E0000000000000000006 /* WatchSensorMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WatchSensorMonitor.swift"; path = "YapAppleWatch/WatchSensorMonitor.swift"; sourceTree = "<group>"; };
+		A991E0000000000000000007 /* WatchViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WatchViews.swift"; path = "YapAppleWatch/WatchViews.swift"; sourceTree = "<group>"; };
+		A991E0000000000000000008 /* YapAppleWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = YapAppleWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A991E0000000000000000009 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = "Assets.xcassets"; path = "YapAppleWatch/Assets.xcassets"; sourceTree = "<group>"; };
+		A991E000000000000000000A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "Info.plist"; path = "YapAppleWatch/Info.plist"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -1165,6 +1209,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A991E0000000000000000022 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -1177,6 +1228,7 @@
 				A2797301B71BA7D17245CB63 /* YapLiveActivity */,
 				E024A0000000000000000007 /* YapShareExtension */,
 				D9A100000000000000000027 /* YapLockedCameraCapture */,
+				A991E0000000000000000027 /* YapAppleWatch */,
 				89D714559EF5E89DEEDEE9C2 /* YapCoreTests */,
 				11B0A1000000000000000011 /* Frameworks */,
 				00C45FD35CB0F9C5F764F070 /* Products */,
@@ -1211,6 +1263,8 @@
 				57ACA1000000000000000010 /* YapMeetingsTogetherView.swift */,
 				57ACA1000000000000000008 /* YapTableView.swift */,
 				A10BA1000000000000000003 /* YapWatchView.swift */,
+				A10BA1000000000000000011 /* YapPebbleTimelineTabView.swift */,
+				A10BA1000000000000000012 /* YapPebbleCompanionSubpages.swift */,
 				57ACA1000000000000000007 /* YapSpaceCameraView.swift */,
 				57ACA1000000000000000006 /* YapSpacePinSheets.swift */,
 				57ACA1000000000000000005 /* YapSpaceView.swift */,
@@ -1221,6 +1275,7 @@
 				57ACA100000000000000000E /* YapSpaceObjectAnchorService.swift */,
 				A10BA1000000000000000002 /* AloWatchBluetooth.swift */,
 				A10BA1000000000000000001 /* YapWatchService.swift */,
+				A991E0000000000000000001 /* YapAppleWatchService.swift */,
 				4E5AA1000000000000000021 /* YapChatThreadModel.swift */,
 				4E5AA1000000000000000022 /* YapChatNotifier.swift */,
 				4E5AA1000000000000000023 /* YapChatVoiceService.swift */,
@@ -1311,6 +1366,7 @@
 				11B0A1000000000000000001 /* YapLipCaptureEngines.swift */,
 				C7A0A1000000000000000002 /* YapVisualMediaSync.swift */,
 				C7A0A1000000000000000003 /* YapCameraCaptureView.swift */,
+				C7A0A1000000000000000099 /* YapCameraProModeView.swift */,
 				C7A0A1000000000000000004 /* YapVisualMomentViews.swift */,
 				E024A1000000000000000001 /* YapShareInboxCoordinator.swift */,
 				E024A1000000000000000002 /* YapLibraryImporter.swift */,
@@ -1711,6 +1767,7 @@
 				D1A1DC48E560B4E124754A2E /* YapLiveActivity.appex */,
 				E024A1000000000000000009 /* YapShareExtension.appex */,
 				D9A100000000000000000008 /* YapLockedCameraCapture.appex */,
+				A991E0000000000000000008 /* YapAppleWatch.app */,
 				52809249494931068925CA93 /* YapCoreTests.xctest */,
 			);
 			name = Products;
@@ -1723,6 +1780,21 @@
 				22F0A1000000000000000010 /* Translation.framework */,
 			);
 			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		A991E0000000000000000027 /* YapAppleWatch */ = {
+			isa = PBXGroup;
+			children = (
+				A991E0000000000000000002 /* YapAppleWatchWire.swift */,
+				A991E0000000000000000003 /* YapAppleWatchApp.swift */,
+				A991E0000000000000000004 /* WatchSessionManager.swift */,
+				A991E0000000000000000005 /* WatchAudioRecorder.swift */,
+				A991E0000000000000000006 /* WatchSensorMonitor.swift */,
+				A991E0000000000000000007 /* WatchViews.swift */,
+				A991E0000000000000000009 /* Assets.xcassets */,
+				A991E000000000000000000A /* Info.plist */,
+			);
+			name = YapAppleWatch;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -1738,6 +1810,7 @@
 				32826A6E094E3FB440F54E5E /* Bundle Yap Core ML Models */,
 				354DE1AFDDAA7FBB961D5290 /* Embed Foundation Extensions */,
 				D9A100000000000000000024 /* Embed ExtensionKit Extensions */,
+				A991E0000000000000000024 /* Embed Watch Content */,
 			);
 			buildRules = (
 			);
@@ -1746,6 +1819,7 @@
 				8739F21522E36233EECF777B /* PBXTargetDependency */,
 				E024A0000000000000000006 /* PBXTargetDependency */,
 				D9A100000000000000000026 /* PBXTargetDependency */,
+				A991E0000000000000000026 /* PBXTargetDependency */,
 			);
 			name = Yap;
 			packageProductDependencies = (
@@ -1878,6 +1952,23 @@
 			productReference = 52809249494931068925CA93 /* YapCoreTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		A991E0000000000000000020 /* YapAppleWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A991E000000000000000002A /* Build configuration list for PBXNativeTarget "YapAppleWatch" */;
+			buildPhases = (
+				A991E0000000000000000021 /* Sources */,
+				A991E0000000000000000022 /* Frameworks */,
+				A991E0000000000000000023 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = YapAppleWatch;
+			productName = YapAppleWatch;
+			productReference = A991E0000000000000000008 /* YapAppleWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -1901,6 +1992,9 @@
 						CreatedOnToolsVersion = 16.0;
 					};
 					D9A100000000000000000020 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					A991E0000000000000000020 = {
 						CreatedOnToolsVersion = 16.0;
 					};
 					F0131422AB164531F4830CB8 = {
@@ -1932,6 +2026,7 @@
 				E024A0000000000000000001 /* YapShareExtension */,
 				D9A100000000000000000020 /* YapLockedCameraCapture */,
 				F0131422AB164531F4830CB8 /* YapCoreTests */,
+				A991E0000000000000000020 /* YapAppleWatch */,
 			);
 		};
 /* End PBXProject section */
@@ -1979,6 +2074,14 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A991E0000000000000000023 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A991E000000000000000001A /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2036,6 +2139,8 @@
 				57ACA2000000000000000010 /* YapMeetingsTogetherView.swift in Sources */,
 				57ACA2000000000000000008 /* YapTableView.swift in Sources */,
 				A10BA2000000000000000003 /* YapWatchView.swift in Sources */,
+				A10BA2000000000000000011 /* YapPebbleTimelineTabView.swift in Sources */,
+				A10BA2000000000000000012 /* YapPebbleCompanionSubpages.swift in Sources */,
 				57ACA2000000000000000007 /* YapSpaceCameraView.swift in Sources */,
 				57ACA2000000000000000006 /* YapSpacePinSheets.swift in Sources */,
 				57ACA2000000000000000005 /* YapSpaceView.swift in Sources */,
@@ -2046,6 +2151,8 @@
 				57ACA200000000000000000E /* YapSpaceObjectAnchorService.swift in Sources */,
 				A10BA2000000000000000002 /* AloWatchBluetooth.swift in Sources */,
 				A10BA2000000000000000001 /* YapWatchService.swift in Sources */,
+				A991E0000000000000000011 /* YapAppleWatchService.swift in Sources */,
+				A991E0000000000000000012 /* YapAppleWatchWire.swift in Sources */,
 				4E5AA2000000000000000021 /* YapChatThreadModel.swift in Sources */,
 				4E5AA2000000000000000022 /* YapChatNotifier.swift in Sources */,
 				4E5AA2000000000000000023 /* YapChatVoiceService.swift in Sources */,
@@ -2135,6 +2242,7 @@
 				11B0A2000000000000000001 /* YapLipCaptureEngines.swift in Sources */,
 				C7A0A2000000000000000002 /* YapVisualMediaSync.swift in Sources */,
 				C7A0A2000000000000000003 /* YapCameraCaptureView.swift in Sources */,
+				C7A0A2000000000000000099 /* YapCameraProModeView.swift in Sources */,
 				C7A0A2000000000000000004 /* YapVisualMomentViews.swift in Sources */,
 				E024A2000000000000000001 /* YapShareInboxCoordinator.swift in Sources */,
 				E024A2000000000000000002 /* YapLibraryImporter.swift in Sources */,
@@ -2556,6 +2664,19 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A991E0000000000000000021 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A991E0000000000000000013 /* YapAppleWatchWire.swift in Sources */,
+				A991E0000000000000000014 /* YapAppleWatchApp.swift in Sources */,
+				A991E0000000000000000015 /* WatchSessionManager.swift in Sources */,
+				A991E0000000000000000016 /* WatchAudioRecorder.swift in Sources */,
+				A991E0000000000000000017 /* WatchSensorMonitor.swift in Sources */,
+				A991E0000000000000000019 /* WatchViews.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -2583,6 +2704,11 @@
 			isa = PBXTargetDependency;
 			target = E024A0000000000000000001 /* YapShareExtension */;
 			targetProxy = E024A0000000000000000005 /* PBXContainerItemProxy */;
+		};
+		A991E0000000000000000026 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A991E0000000000000000020 /* YapAppleWatch */;
+			targetProxy = A991E0000000000000000025 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -2643,7 +2769,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Yap/Yap.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 40;
+				CURRENT_PROJECT_VERSION = 44;
 				DEVELOPMENT_TEAM = R9QFK9NM3Y;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Yap/Info.plist;
@@ -2668,7 +2794,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Yap/Yap.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 40;
+				CURRENT_PROJECT_VERSION = 44;
 				DEVELOPMENT_TEAM = R9QFK9NM3Y;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Yap/Info.plist;
@@ -2692,7 +2818,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = YapKeyboard/YapKeyboard.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 40;
+				CURRENT_PROJECT_VERSION = 44;
 				DEVELOPMENT_TEAM = R9QFK9NM3Y;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = YapKeyboard/Info.plist;
@@ -2718,7 +2844,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = YapKeyboard/YapKeyboard.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 40;
+				CURRENT_PROJECT_VERSION = 44;
 				DEVELOPMENT_TEAM = R9QFK9NM3Y;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = YapKeyboard/Info.plist;
@@ -2742,7 +2868,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 40;
+				CURRENT_PROJECT_VERSION = 44;
 				DEVELOPMENT_TEAM = R9QFK9NM3Y;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -2763,7 +2889,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 40;
+				CURRENT_PROJECT_VERSION = 44;
 				DEVELOPMENT_TEAM = R9QFK9NM3Y;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -2786,7 +2912,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = YapLiveActivity/YapLiveActivity.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 40;
+				CURRENT_PROJECT_VERSION = 44;
 				DEVELOPMENT_TEAM = R9QFK9NM3Y;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = YapLiveActivity/Info.plist;
@@ -2812,7 +2938,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = YapLiveActivity/YapLiveActivity.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 40;
+				CURRENT_PROJECT_VERSION = 44;
 				DEVELOPMENT_TEAM = R9QFK9NM3Y;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = YapLiveActivity/Info.plist;
@@ -2838,7 +2964,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = YapLockedCameraCapture/YapLockedCameraCapture.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 40;
+				CURRENT_PROJECT_VERSION = 44;
 				DEVELOPMENT_TEAM = R9QFK9NM3Y;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = YapLockedCameraCapture/Info.plist;
@@ -2864,7 +2990,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = YapLockedCameraCapture/YapLockedCameraCapture.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 40;
+				CURRENT_PROJECT_VERSION = 44;
 				DEVELOPMENT_TEAM = R9QFK9NM3Y;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = YapLockedCameraCapture/Info.plist;
@@ -2890,7 +3016,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = YapShareExtension/YapShareExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 40;
+				CURRENT_PROJECT_VERSION = 44;
 				DEVELOPMENT_TEAM = R9QFK9NM3Y;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = YapShareExtension/Info.plist;
@@ -2916,7 +3042,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = YapShareExtension/YapShareExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 40;
+				CURRENT_PROJECT_VERSION = 44;
 				DEVELOPMENT_TEAM = R9QFK9NM3Y;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = YapShareExtension/Info.plist;
@@ -2933,6 +3059,56 @@
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		A991E0000000000000000028 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 44;
+				DEVELOPMENT_TEAM = R9QFK9NM3Y;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = YapAppleWatch/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.88;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.yap-dictate.ios.watchkitapp";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Debug;
+		};
+		A991E0000000000000000029 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 44;
+				DEVELOPMENT_TEAM = R9QFK9NM3Y;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = YapAppleWatch/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.88;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.yap-dictate.ios.watchkitapp";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
 			};
 			name = Release;
 		};
@@ -2998,6 +3174,15 @@
 			buildConfigurations = (
 				E024A0000000000000000008 /* Debug */,
 				E024A0000000000000000009 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A991E000000000000000002A /* Build configuration list for PBXNativeTarget "YapAppleWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A991E0000000000000000028 /* Debug */,
+				A991E0000000000000000029 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

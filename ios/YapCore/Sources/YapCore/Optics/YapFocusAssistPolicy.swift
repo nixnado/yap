@@ -76,3 +76,53 @@ public enum YapFocusLoupe {
         return min(frameWidth, frameHeight, max(8, diameter / magnification / scale))
     }
 }
+
+/// Maps an upright rendered frame into a Core Image (bottom-left origin) drawable canvas so it lines up
+/// pixel-for-pixel with `AVCaptureVideoPreviewLayer`.
+public enum YapViewfinderPlacement {
+    /// Computes the destination rectangle in Core Image coordinates (origin at bottom-left, units in drawable
+    /// pixels) for an upright image of `imageSize` inside a drawable of `canvasSize`.
+    ///
+    /// When `normalizedPreviewRect` is provided (UIKit top-left origin, normalized to `previewLayer.bounds`,
+    /// from `layerRectConverted(fromMetadataOutputRect: CGRect(x: 0, y: 0, width: 1, height: 1))`), the frame
+    /// is placed into that exact rectangle as long as its aspect ratio matches the image (preventing distortion
+    /// from a stale pre-rotation or uninitialized preview rect). Otherwise it falls back to centered aspect-fill.
+    public static func destinationRect(
+        imageSize: CGSize,
+        canvasSize: CGSize,
+        normalizedPreviewRect: CGRect?
+    ) -> CGRect {
+        guard imageSize.width > 0, imageSize.height > 0,
+              canvasSize.width > 0, canvasSize.height > 0,
+              imageSize.width.isFinite, imageSize.height.isFinite,
+              canvasSize.width.isFinite, canvasSize.height.isFinite else {
+            return .zero
+        }
+        if let raw = normalizedPreviewRect {
+            let rect = raw.standardized
+            if rect.width > 0, rect.height > 0,
+               rect.minX.isFinite, rect.minY.isFinite, rect.width.isFinite, rect.height.isFinite {
+                let dst = CGRect(
+                    x: rect.minX * canvasSize.width,
+                    y: (1 - rect.minY - rect.height) * canvasSize.height,
+                    width: rect.width * canvasSize.width,
+                    height: rect.height * canvasSize.height
+                )
+                let imageAspect = imageSize.width / imageSize.height
+                let dstAspect = dst.width / dst.height
+                if abs(dstAspect - imageAspect) / imageAspect <= 0.03 {
+                    return dst
+                }
+            }
+        }
+        let scale = max(canvasSize.width / imageSize.width, canvasSize.height / imageSize.height)
+        let width = imageSize.width * scale
+        let height = imageSize.height * scale
+        return CGRect(
+            x: (canvasSize.width - width) / 2,
+            y: (canvasSize.height - height) / 2,
+            width: width,
+            height: height
+        )
+    }
+}

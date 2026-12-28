@@ -269,7 +269,7 @@ final class YapperPagesTests: XCTestCase {
         // It is a sheet, and the alert it took the place of is gone.
         let page = try source("YapperID/YapperPage.swift")
         XCTAssertTrue(page.contains("YapperApprovalSheet(desk: desk, yapper: yapper, question: question)"))
-        XCTAssertFalse(page.contains("Use the Yapper ID From Your iPhone?"))
+        XCTAssertFalse(page.contains("Use the alo ID From Your iPhone?"))
     }
 
     /// Nothing is read from the clipboard, taken from a file or put on the clipboard once the lock is on,
@@ -318,7 +318,7 @@ final class YapperPagesTests: XCTestCase {
     func testThePagesSayWhatWasAgreed() throws {
         let page = try source("YapperID/YapperPage.swift")
         for words in [
-            "Two Yapper IDs", #"numbered(1, "Open alo on \(name)")"#, #"numbered(2, "Choose the one to keep")"#,
+            "Two alo IDs", #"numbered(1, "Open alo on \(name)")"#, #"numbered(2, "Choose the one to keep")"#,
             #"numbered(3, "Click Allow here when both show the same four digits")"#, #"Text("Waiting for \(name)…")"#,
             #"Button("Check Again") { desk.ask() }"#, "Let them scan this with alo on an iPhone.", ".frame(width: 148, height: 148)",
             #"Text("Share Card…")"#, #"Button("Copy Link") { copy(share.webLink) }"#, #"Text("AirDrop File…")"#, #"Menu("Add Contact")"#,
@@ -332,7 +332,7 @@ final class YapperPagesTests: XCTestCase {
                       "This replaces the ID on this Mac. Your contacts stay."] { XCTAssertTrue(sheets.contains(words), words) }
         let hub = try source("People/PeopleHubView.swift")
         XCTAssertFalse(hub.contains("YapperHubCard"), "one card says who the user is")
-        for words in [#"MeAvatar(yapper: yapper, size: 44, glyph: "person.fill")"#, "Set Up Your Yapper ID", #"Text("Link?")"#, #"Text("Yapper Contact")"#,
+        for words in [#"MeAvatar(yapper: yapper, size: 44, glyph: "person.fill")"#, "Set Up Your alo ID", #"Text("Link?")"#, #"Text("alo Contact")"#,
                       #"Text("Is this \(contact.name) from your contacts?")"#, #"Button("Not Them")"#, #"Menu("Link to a Contact…")"#, "Linked to \\($0.name)"] {
             XCTAssertTrue(hub.contains(words), words)
         }
@@ -340,12 +340,12 @@ final class YapperPagesTests: XCTestCase {
         for words in [
             "Your Card", "Who Can Find You", "You’re Set", "I already have one", "Everyone", "Contacts Only", "Nobody for Now", "Add Your First Contact", "Make a Recovery Kit…",
             "alo has no server. Messages go straight between your devices and nearby alo devices. Everyone is on by default so people nearby can find you right away, with no extra battery use.",
-            #""Found your Yapper ID on \($0). Your contacts and teams come with it.""#, "@State private var name = CollabNames.defaultDisplayName",
+            #""Found your alo ID on \($0). Your contacts and teams come with it.""#, "@State private var name = CollabNames.defaultDisplayName",
         ] { XCTAssertTrue(setup.contains(words), words) }
         XCTAssertTrue(setup.contains("if chosenReach.givesConsent { store.mesh.choose(chosenReach) } else { store.mesh.answerNearby() }"))
         let list = try source("Mesh/ChatListView.swift")
         for words in [#"Section("Who Can Find You")"#, #"Text("\(names.count) nearby").fixedSize()"#, ".help(names.joined(separator: \", \"))", "Chat with people near you",
-                      #"Button("Start Chatting") { desk.startChatting() }"#, #"Button("Make My Yapper ID") { desk.onSetUpIdentity() }"#,
+                      #"Button("Start Chatting") { desk.startChatting() }"#, #"Button("Make My alo ID") { desk.onSetUpIdentity() }"#,
                       "You’re hidden. Messages wait until you’re visible."] { XCTAssertTrue(list.contains(words), words) }
         XCTAssertFalse(list.contains(".lineLimit(1)\n                    Spacer(minLength: 0)\n                    Button(\"Turn Off\")"), "no name is cut short beside a button")
     }

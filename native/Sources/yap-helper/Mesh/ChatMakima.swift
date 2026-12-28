@@ -60,7 +60,8 @@ private extension YapMakimaSource {
         case .meetingTurn: kind = .meeting
         // The notes of a meeting.
         case .sessionMeta: kind = hit.isAmbient ? .ambient : .meeting
-        case .bookmark: kind = .note
+        case .bookmark:
+            kind = (hit.itemID.hasPrefix("l-") || hit.subtitle.caseInsensitiveCompare("Open loop") == .orderedSame) ? .loop : .note
         case .visual:
             kind = .visual
             text = [hit.title, text].filter { !$0.isEmpty }.joined(separator: ". ")
@@ -269,7 +270,8 @@ struct ChatMakimaStart: View {
     }
 }
 
-/// Under something Makima says: the lines it is from, each a click away. Two of them, and the rest for whoever asks.
+/// Under something Makima says: a collapsed Sources disclosure holding the meetings, conversations, notes, and
+/// other items it drew from, each a click away once expanded.
 ///
 /// It is what the turn it is given says: drawn again when that is another one, and not when she says something else.
 struct ChatMakimaSources: View, Equatable {
@@ -279,37 +281,76 @@ struct ChatMakimaSources: View, Equatable {
     let open: (YapMakimaSource) -> Void
     @Environment(\.colorScheme) private var scheme
     @State private var hovered: String?
-    @State private var showsAll = false
-
-    static let shownAtFirst = 2
+    @State private var toggleHovered = false
+    @State private var isExpanded = false
 
     static func == (a: ChatMakimaSources, b: ChatMakimaSources) -> Bool { a.turn == b.turn && a.maxWidth == b.maxWidth }
 
-    private var hidden: Int { max(0, turn.sources.count - Self.shownAtFirst) }
+    private var distinctKinds: [YapMakimaSource.Kind] {
+        var seen: [YapMakimaSource.Kind] = []
+        for source in turn.sources where !seen.contains(source.kind) {
+            seen.append(source.kind)
+            if seen.count == 3 { break }
+        }
+        return seen
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(turn.sources.prefix(showsAll ? turn.sources.count : Self.shownAtFirst)) { source in
-                Button { open(source) } label: {
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: symbol(source.kind)).font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary).frame(width: 18, height: 16)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(source.text).font(.system(size: 12)).foregroundStyle(Palette.ink(scheme)).lineLimit(3).multilineTextAlignment(.leading)
-                            Text(meta(source)).font(.system(size: 10.5).monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+        VStack(alignment: .leading, spacing: 5) {
+            if !turn.sources.isEmpty {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.16)) { isExpanded.toggle() }
+                } label: {
+                    HStack(spacing: 5) {
+                        HStack(spacing: 3) {
+                            ForEach(distinctKinds, id: \.rawValue) { kind in
+                                Image(systemName: symbol(kind))
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                            }
                         }
-                        Spacer(minLength: 0)
+                        Text("Sources (\(turn.sources.count))")
+                            .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                            .foregroundStyle(Palette.ink(scheme).opacity(0.85))
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                            .rotationEffect(.degrees(isExpanded ? 90 : 0))
                     }
-                    .padding(.horizontal, 9).padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(hovered == source.id ? Surface.wash(scheme) : Surface.stage(scheme)))
-                    .contentShape(Rectangle())
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(toggleHovered ? Surface.wash(scheme) : Surface.stage(scheme)))
+                    .overlay(Capsule().strokeBorder(Surface.hairline(scheme), lineWidth: 0.5))
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .onHover { hovered = $0 ? source.id : hovered == source.id ? nil : hovered }
-                .help("Show it where it’s from")
-                .accessibilityElement(children: .combine)
-            }
-            if hidden > 0 {
-                Button(showsAll ? "Show fewer" : "Show \(hidden) more") { showsAll.toggle() }.buttonStyle(QuietButtonStyle()).padding(.leading, 3)
+                .onHover { toggleHovered = $0 }
+                .help(isExpanded ? "Hide sources" : "Show sources")
+                .accessibilityLabel(isExpanded ? "Hide \(turn.sources.count) sources" : "Show \(turn.sources.count) sources")
+
+                if isExpanded {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(turn.sources) { source in
+                            Button { open(source) } label: {
+                                HStack(alignment: .top, spacing: 8) {
+                                    Image(systemName: symbol(source.kind)).font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary).frame(width: 18, height: 16)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(source.text).font(.system(size: 12)).foregroundStyle(Palette.ink(scheme)).lineLimit(3).multilineTextAlignment(.leading)
+                                        Text(meta(source)).font(.system(size: 10.5).monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 9).padding(.vertical, 7)
+                                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(hovered == source.id ? Surface.wash(scheme) : Surface.stage(scheme)))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .onHover { hovered = $0 ? source.id : hovered == source.id ? nil : hovered }
+                            .help("Show it where it’s from")
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
+                }
             }
             if turn.asks {
                 HStack {

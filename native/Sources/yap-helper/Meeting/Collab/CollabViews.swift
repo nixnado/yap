@@ -323,7 +323,7 @@ struct YourVoiceIDCard: View {
                         }
                         Text(profile?.hasVoiceprint == true
                             ? "alo labels you as you in meetings and on Macs you sync with."
-                            : "Read one sentence for 10 seconds so alo knows it’s you, here and with other Yappers.")
+                            : "Read one sentence for 10 seconds so alo knows it’s you, here and with nearby alo devices.")
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -432,8 +432,8 @@ struct VoiceprintSyncSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Sync with Nearby Yapper").font(.system(size: 14, weight: .semibold))
-                    Text("Share speaker profiles with other Yappers nearby.")
+                    Text("Sync with Nearby alo").font(.system(size: 14, weight: .semibold))
+                    Text("Share speaker profiles with nearby alo devices.")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
@@ -554,7 +554,7 @@ struct VoiceprintSyncSheet: View {
                 CollabCard {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Nearby is off").font(.system(size: 12.5, weight: .semibold))
-                        Text("Turn it on to find other Yappers on this network. macOS will ask to allow Local Network access.")
+                        Text("Turn it on to find nearby alo devices on this network. macOS will ask to allow Local Network access.")
                             .font(.system(size: 11)).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                         Button("Turn On Nearby") {
@@ -680,7 +680,7 @@ private struct NearbyPeerRow: View {
                 .foregroundStyle(.secondary)
                 .frame(width: 22)
             VStack(alignment: .leading, spacing: 1) {
-                Text(peer.displayName ?? "Yapper \(index + 1)").font(.system(size: 12.5, weight: .medium))
+                Text(peer.displayName ?? "Nearby Mac \(index + 1)").font(.system(size: 12.5, weight: .medium))
                 Text(statusText).font(.system(size: 10.5)).foregroundStyle(.secondary)
             }
             Spacer()
@@ -760,7 +760,7 @@ struct LocalNetworkDeniedCard: View {
                     Image(systemName: "wifi.exclamationmark").foregroundStyle(.orange)
                     Text("Local Network access is off").font(.system(size: 12.5, weight: .semibold))
                 }
-                Text("alo can’t see other Yappers. Turn on alo in System Settings ▸ Privacy & Security ▸ Local Network.")
+                Text("alo can’t see nearby alo devices. Turn on alo in System Settings ▸ Privacy & Security ▸ Local Network.")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Button("Open System Settings") { store.onOpenSystemSettings?("Privacy_LocalNetwork") }
@@ -785,8 +785,8 @@ struct NearbySettingsSection: View {
                     if on { store.markNearbyIntroSeen() }
                 }
             )) {
-                Text("Find other Yappers")
-                Text("Sync Voice IDs with other Yappers nearby, end-to-end encrypted on your network.")
+                Text("Find nearby alo devices")
+                Text("Sync Voice IDs with nearby alo devices, end-to-end encrypted on your network.")
             }
 
             if store.config.collabEnabled && store.nearbySnapshot.permissionDenied {
@@ -798,10 +798,10 @@ struct NearbySettingsSection: View {
                 get: { store.config.collabVisible },
                 set: { on in store.updateConfig { $0.collabVisible = on } }
             )) {
-                Text("Visible to other Yappers")
+                Text("Visible to nearby alo devices")
                 Text(store.yapper.broadcast(isAmbientRecording: false) == nil
-                    ? "Other Yappers on this network can see your name and connect."
-                    : "Other Yappers on this network can connect. My Yapper ID in People decides whether they see your name.")
+                    ? "Nearby alo devices on this network can see your name and connect."
+                    : "Nearby alo devices on this network can connect. My alo ID in People decides whether they see your name.")
             }
             .disabled(!store.config.collabEnabled)
 
@@ -815,8 +815,8 @@ struct NearbySettingsSection: View {
                 .onSubmit(commitName)
                 .onDisappear(perform: commitName)
             } label: {
-                Text("Your name to other Yappers")
-                Text("Shown to nearby Yappers and in shared rooms.")
+                Text("Your name to nearby alo devices")
+                Text("Shown to nearby alo devices and in shared rooms.")
             }
             .disabled(!store.config.collabEnabled)
 
@@ -887,13 +887,13 @@ struct NearbySettingsSection: View {
 
     private var footerText: String {
         guard store.config.collabEnabled else {
-            return "Off. alo doesn’t look for or announce itself to other Yappers."
+            return "Off. alo doesn’t look for or announce itself to nearby alo devices."
         }
         let count = store.nearbySnapshot.peers.count
         if !store.nearbySnapshot.isBrowsing { return "Nearby turns on after the walkthrough." }
         switch count {
         case 0: return "Looking for Macs running alo on this network."
-        case 1: return "1 Yapper nearby."
+        case 1: return "1 Mac running alo nearby."
         default: return "\(count) Macs running alo nearby."
         }
     }
@@ -938,7 +938,7 @@ struct NearbyIntroStage: View {
                 get: { store.config.collabEnabled },
                 set: { on in store.updateConfig { $0.collabEnabled = on } }
             )) {
-                Text("Find other Yappers").font(.system(size: 12, weight: .medium))
+                Text("Find nearby alo devices").font(.system(size: 12, weight: .medium))
             }
             .toggleStyle(.switch)
             .controlSize(.small)

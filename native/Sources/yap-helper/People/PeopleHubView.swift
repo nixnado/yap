@@ -463,7 +463,7 @@ private struct YouCard: View {
                 Button(action: face == .nobody ? onSetUp : onCard) {
                     HStack(spacing: 8) {
                         Image(systemName: "person.text.rectangle").font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 18)
-                        Text(face == .nobody ? "Set Up Your Yapper ID" : "My Yapper ID & Contacts").font(.system(size: 12.5, weight: .medium))
+                        Text(face == .nobody ? "Set Up Your alo ID" : "My alo ID & Contacts").font(.system(size: 12.5, weight: .medium))
                         Spacer(minLength: 6)
                         if face == .card { Text(contacts).font(.system(size: 11)).foregroundStyle(.secondary) }
                         Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(.tertiary)
@@ -1002,7 +1002,7 @@ private struct PersonPage: View {
         if !isYou, person.entry.hasVoiceprint, yapper.snapshot.card != nil {
             PeopleCard {
                 VStack(alignment: .leading, spacing: 9) {
-                    Text("Yapper Contact").font(.system(size: 12.5, weight: .semibold))
+                    Text("alo Contact").font(.system(size: 12.5, weight: .semibold))
                     if let contact {
                         HStack(spacing: 10) {
                             YapperAvatarView(yapper: yapper, card: contact.card, avatar: contact.avatar, size: 36)
@@ -1028,7 +1028,7 @@ private struct PersonPage: View {
                             }
                             .fixedSize()
                             .disabled(yapper.snapshot.book.contacts.isEmpty)
-                            if yapper.snapshot.book.contacts.isEmpty { YapperHint("Add somebody in My Yapper ID first.") }
+                            if yapper.snapshot.book.contacts.isEmpty { YapperHint("Add somebody in My alo ID first.") }
                         }
                         YapperHint("Their photo and name from your contacts show here. It syncs to your own devices, sealed, and to nobody else.")
                     }

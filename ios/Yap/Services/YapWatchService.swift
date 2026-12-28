@@ -15,6 +15,14 @@ final class YapWatchService: ObservableObject {
     let manager: AloWatchManager
     /// What the watch said of the last weeks, for the timeline. Whoever shows it asks for the lock.
     @Published private(set) var days = YapWatchDay()
+    /// Transient non-private banner state for watch voice-note capture/save feedback.
+    enum WatchNoteBanner: Equatable {
+        case recording
+        case transcribing
+        case saved
+        case empty
+    }
+    @Published private(set) var watchNoteBanner: WatchNoteBanner?
 
     private unowned let app: YapAppModel
     private let file: YapWatchLedgerFile
@@ -27,15 +35,21 @@ final class YapWatchService: ObservableObject {
     private var pause: (until: Date, isByWatch: Bool)?
     /// What the wearer says into the watch, until it is among their dictations.
     private let jots = AloJots()
+    private var bannerClear: Task<Void, Never>?
     /// Goes up with every Privacy Lock and Ghost Mode.
     private var turn = 0
     private var background: YapBackgroundHold?
+    private var transferBackgroundHold: YapBackgroundHold?
+    private var transferProgress: YapBackgroundProgress?
+    private var transferFinish: CheckedContinuation<Bool, Never>?
+    private var transferActive = false
 
     private var pauseEnds: Task<Void, Never>?
     private var presenceDue: Task<Void, Never>?
     private var songDue: Task<Void, Never>?
     private var saving: Task<Void, Never>?
     private var ring: Task<Void, Never>?
+    private var timelineRefresh: Task<Void, Never>?
     private var courier: Task<Void, Never>?
     /// What each Mac was last given, by the token of its pairing.
     private var given: [String: (parcel: Data, at: Date)] = [:]
@@ -55,6 +69,9 @@ final class YapWatchService: ObservableObject {
         ledger = file.load()
         days = ledger.day
         manager.host = host()
+        manager.onTimelineSettingsChanged = { [weak self] in
+            self?.scheduleTimelineRefresh(immediate: true)
+        }
         setUpJots()
         follow()
         manager.start()
@@ -79,6 +96,11 @@ final class YapWatchService: ObservableObject {
         host.linked = { [weak self] in self?.linked($0) }
         host.strength = { [weak self] in self?.heard(at: $0) }
         host.keyChanged = { [weak self] in self?.syncKey(always: true) }
+        host.snapshotChanged = { [weak self] in self?.syncKey(always: false) }
+        host.onLog = { event, fields in
+            // Privacy-safe structured telemetry (numeric/enum BLE, power & audio stats only — never transcripts or keys).
+            YapDiagnosticLog.shared.log(.watch, event, fields: fields)
+        }
         return host
     }
 
@@ -103,6 +125,10 @@ final class YapWatchService: ObservableObject {
             .store(in: &observations)
         manager.$mayListen.removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.hold() }
             .store(in: &observations)
+        manager.$update.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.syncTransferKeepAlive() }
+            .store(in: &observations)
+        manager.$appWork.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.syncTransferKeepAlive() }
+            .store(in: &observations)
         let center = NotificationCenter.default
         center.publisher(for: .NSSystemTimeZoneDidChange).merge(with: center.publisher(for: .NSSystemClockDidChange))
             .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.manager.timeChanged() }.store(in: &observations)
@@ -112,6 +138,18 @@ final class YapWatchService: ObservableObject {
         app.library.$ambient.map { snapshot in snapshot.days.first?.episodes.map { DateInterval(start: $0.start, end: max($0.start, $0.end)) } ?? [] }
             .removeDuplicates().debounce(for: .seconds(60), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in self?.drawRing() }.store(in: &observations)
+
+        // Rebuild Pebble Timeline pins whenever iPhone Ambient, Mac Vibes/Ambient, Meetings, Marks, or Voice Notes update.
+        Publishers.MergeMany(
+            app.library.$ambient.map { _ in () }.eraseToAnyPublisher(),
+            app.vibes.$snapshot.map { _ in () }.eraseToAnyPublisher(),
+            app.$meetings.map { _ in () }.eraseToAnyPublisher(),
+            app.$bookmarks.map { _ in () }.eraseToAnyPublisher(),
+            app.$history.map { _ in () }.eraseToAnyPublisher()
+        )
+        .debounce(for: .seconds(5), scheduler: DispatchQueue.main)
+        .sink { [weak self] in self?.scheduleTimelineRefresh(immediate: false) }
+        .store(in: &observations)
     }
 
     // MARK: - Privacy
@@ -119,8 +157,14 @@ final class YapWatchService: ObservableObject {
     /// Privacy Lock was switched. The watch locks and opens with this iPhone.
     func lockChanged() {
         if app.isPrivacyLockOnOrUnknown { dropJots() }
+        if app.isPrivacyLockOnOrUnknown { finishTransferKeepAlive(success: false) }
+        if app.isPrivacyLockOnOrUnknown { timelineRefresh?.cancel() }
         manager.refreshLock()
-        guard app.isPrivacyLockOnOrUnknown else { return drawRing() }
+        guard app.isPrivacyLockOnOrUnknown else {
+            drawRing()
+            scheduleTimelineRefresh(immediate: false)
+            return
+        }
         ledger.pause(at: Date())
     }
 
@@ -244,14 +288,20 @@ final class YapWatchService: ObservableObject {
             guard recording.kind == .jot else { return app.speechService.watchBegan(at: recording.startedAt) }
             app.speechService.setJotting(true)
             jots.began(recording)
+            showBanner(.recording, clearAfter: nil)
         case .heard(let recording, let samples):
             if recording.kind == .jot { jots.heard(samples) } else { app.speechService.watchHeard(samples) }
         case .ended(let recording, let isKept):
             guard recording.kind == .jot else { return app.speechService.watchEnded(isKept: isKept) }
             app.speechService.setJotting(false)
             jots.ended(isKept: isKept)
-            // This iPhone may be asleep in a pocket, and reading takes a moment.
-            if jots.isReading, background == nil { background = YapBackgroundHold(name: "Yap watch recording") }
+            if jots.isReading {
+                showBanner(.transcribing, clearAfter: nil)
+                // This iPhone may be asleep in a pocket, and reading takes a moment.
+                if background == nil { background = YapBackgroundHold(name: "Yap watch recording") }
+            } else if watchNoteBanner == .recording {
+                showBanner(isKept ? .empty : nil, clearAfter: isKept ? 4 : nil)
+            }
         }
     }
 
@@ -262,14 +312,47 @@ final class YapWatchService: ObservableObject {
             guard let app = self?.app else { return nil }
             return await app.speechService.readJot(samples, preferred: app.settings.speechEngine)
         }
-        jots.keep = { [weak self] in self?.app.keepJot($0, said: $1) }
-        jots.lost = { [weak self] in self?.manager.tellNothingWasKept() }
-        jots.done = { [weak self] in self?.background = nil }
+        jots.keep = { [weak self] words, said in
+            self?.app.keepJot(words, said: said)
+            self?.showBanner(.saved, clearAfter: 5)
+        }
+        jots.lost = { [weak self] in
+            self?.manager.tellNothingWasKept()
+            self?.showBanner(.empty, clearAfter: 4)
+        }
+        jots.done = { [weak self] in
+            self?.background = nil
+            if self?.watchNoteBanner == .transcribing {
+                self?.showBanner(nil, clearAfter: nil)
+            }
+        }
+    }
+
+    private func showBanner(_ next: WatchNoteBanner?, clearAfter seconds: TimeInterval?) {
+        bannerClear?.cancel()
+        bannerClear = nil
+        guard !app.isPrivacyLockOnOrUnknown else {
+            watchNoteBanner = nil
+            return
+        }
+        watchNoteBanner = next
+        if let seconds, next != nil {
+            bannerClear = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(seconds))
+                guard !Task.isCancelled, let self, self.watchNoteBanner == next else { return }
+                self.watchNoteBanner = nil
+            }
+        }
+    }
+
+    func dismissWatchNoteBanner() {
+        showBanner(nil, clearAfter: nil)
     }
 
     private func dropJots() {
         turn += 1
         jots.drop()
+        showBanner(nil, clearAfter: nil)
     }
 
     // MARK: - Pauses
@@ -323,7 +406,10 @@ final class YapWatchService: ObservableObject {
 
     private func linked(_ isLinked: Bool) {
         let now = Date()
-        if isLinked { presence.connected(at: now) } else {
+        if isLinked {
+            presence.connected(at: now)
+            scheduleTimelineRefresh(immediate: true)
+        } else {
             presence.disconnected(at: now)
             ledger.pause(at: now)
         }
@@ -373,7 +459,303 @@ final class YapWatchService: ObservableObject {
         ownerIsHere()
         manager.refreshLock()
         manager.stateChanged()
+        syncTransferKeepAlive()
         drawRing()
+        scheduleTimelineRefresh(immediate: false)
+    }
+
+    // MARK: - Pebble Timeline (Phone + Mac Ambient & Activity)
+
+    /// Refreshes the unified Phone + Mac Ambient Mode pins and pushes changes to the watch's native Pebble Timeline.
+    func refreshTimelinePinsNow() {
+        scheduleTimelineRefresh(immediate: true)
+    }
+
+    private func scheduleTimelineRefresh(immediate: Bool) {
+        timelineRefresh?.cancel()
+        guard manager.hasWatch, !app.isPrivacyLockOnOrUnknown, !isGhost else { return }
+        if immediate {
+            pushTimelinePins(syncNow: true)
+        } else {
+            timelineRefresh = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(1.5))
+                guard !Task.isCancelled, let self else { return }
+                self.pushTimelinePins(syncNow: true)
+            }
+        }
+    }
+
+    private func pushTimelinePins(syncNow: Bool) {
+        guard !app.isPrivacyLockOnOrUnknown, !isGhost else { return }
+        let pins = buildPhoneAndMacTimelinePins()
+        manager.setTimelinePins(pins, syncNow: syncNow)
+    }
+
+    /// Combines iPhone Ambient episodes, synced Mac Ambient moments & meetings, iPhone meetings,
+    /// marked moments, voice notes, and daily activity recaps into Pebble Timeline pins.
+    private func buildPhoneAndMacTimelinePins() -> [PebbleTimelinePin] {
+        guard !app.isPrivacyLockOnOrUnknown, !isGhost else { return [] }
+        let now = Date()
+        let cutoff = now.addingTimeInterval(-Double(max(24, manager.timelineSettings.windowHours)) * 3600)
+        var pins: [PebbleTimelinePin] = []
+        let macName = app.sync.primaryMac?.macName ?? "Mac"
+
+        // 1. iPhone Ambient Mode episodes (spoken moments)
+        var iphoneAmbientTodayCount = 0
+        var iphoneAmbientTodayMins = 0
+        let todayKey = YapVibesDates.dayKey(for: now, calendar: .current)
+
+        for day in app.library.ambient.days {
+            for episode in day.episodes where episode.start >= cutoff {
+                let mins = UInt16(max(1, min(720, Int((episode.durationSeconds / 60).rounded()))))
+                if day.key == todayKey {
+                    iphoneAmbientTodayCount += 1
+                    iphoneAmbientTodayMins += Int(mins)
+                }
+                let headline = episode.headline.trimmingCharacters(in: .whitespacesAndNewlines)
+                var headings: [String] = []
+                var paragraphs: [String] = []
+                if !episode.openLoops.isEmpty {
+                    headings.append("Open Loops")
+                    paragraphs.append(episode.openLoops.prefix(3).map { "• " + $0 }.joined(separator: "\n"))
+                }
+                if !episode.decisions.isEmpty {
+                    headings.append("Decisions")
+                    paragraphs.append(episode.decisions.prefix(3).map { "• " + $0 }.joined(separator: "\n"))
+                }
+                let namedSpeakers = episode.speakers.filter { !$0.isEmpty }
+                if !namedSpeakers.isEmpty {
+                    headings.append("Speakers")
+                    paragraphs.append(namedSpeakers.prefix(5).joined(separator: ", "))
+                }
+                let bodyText = episode.preview.isEmpty ? (episode.turns.first?.text ?? "") : episode.preview
+                pins.append(PebbleTimelinePin(
+                    sourceKey: "iphone-ambient:\(episode.id)",
+                    source: .iphoneAmbient,
+                    deviceLabel: "iPhone",
+                    timestamp: episode.start,
+                    durationMinutes: mins,
+                    title: headline.isEmpty ? "Ambient Moment" : headline,
+                    subtitle: episode.metaLine.isEmpty ? "Ambient · iPhone" : "iPhone · \(episode.metaLine)",
+                    body: bodyText,
+                    headings: headings,
+                    paragraphs: paragraphs
+                ))
+            }
+        }
+
+        // 2. Mac Ambient Mode moments & Mac Meetings (already synced from Mac via E2EE PhoneSync)
+        var macAmbientTodayCount = 0
+        var macAmbientTodayMins = 0
+        for item in app.vibes.snapshot.meetings {
+            guard !item.isLocked, let created = item.createdDate, created >= cutoff else { continue }
+            let mins = UInt16(max(1, min(720, Int((item.durationSeconds / 60).rounded()))))
+            if item.isAmbient, item.date == todayKey {
+                macAmbientTodayCount += 1
+                macAmbientTodayMins += Int(mins)
+            }
+            let title = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            var headings: [String] = []
+            var paragraphs: [String] = []
+            if !item.highlights.isEmpty {
+                headings.append("Highlights")
+                paragraphs.append(item.highlights.prefix(3).map { "• " + $0 }.joined(separator: "\n"))
+            }
+            if let mood = item.dominantMoodLabel, !mood.isEmpty {
+                headings.append("Vibe")
+                paragraphs.append(mood)
+            }
+            let bodyText = (item.summary?.isEmpty == false ? item.summary : item.caption) ?? ""
+            pins.append(PebbleTimelinePin(
+                sourceKey: item.isAmbient ? "mac-ambient:\(item.id)" : "mac-meeting:\(item.id)",
+                source: item.isAmbient ? .macAmbient : .meeting,
+                deviceLabel: macName,
+                timestamp: created,
+                durationMinutes: mins,
+                title: title.isEmpty ? (item.isAmbient ? "Mac Ambient Moment" : "Mac Meeting") : title,
+                subtitle: item.isAmbient ? "Ambient · \(macName)" : "Meeting · \(macName)",
+                body: bodyText,
+                headings: headings,
+                paragraphs: paragraphs,
+                isCalendarLayout: !item.isAmbient
+            ))
+        }
+
+        // 3. iPhone Meetings
+        for meeting in app.meetings where meeting.startedAt >= cutoff {
+            let end = meeting.endedAt ?? now
+            let mins = UInt16(max(1, min(720, Int((max(60, end.timeIntervalSince(meeting.startedAt)) / 60).rounded()))))
+            let title = meeting.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            var headings: [String] = []
+            var paragraphs: [String] = []
+            if !meeting.participants.isEmpty {
+                headings.append("People")
+                paragraphs.append(meeting.participants.prefix(6).joined(separator: ", "))
+            }
+            pins.append(PebbleTimelinePin(
+                sourceKey: "iphone-meeting:\(meeting.id.uuidString)",
+                source: .meeting,
+                deviceLabel: "iPhone",
+                timestamp: meeting.startedAt,
+                durationMinutes: mins,
+                title: title.isEmpty ? "Meeting" : title,
+                subtitle: "Meeting · iPhone",
+                body: meeting.notes,
+                headings: headings,
+                paragraphs: paragraphs,
+                isCalendarLayout: true
+            ))
+        }
+
+        // 4. Marked Moments
+        for mark in app.bookmarks where mark.timestamp >= cutoff {
+            pins.append(PebbleTimelinePin(
+                sourceKey: "mark:\(mark.id.uuidString)",
+                source: .mark,
+                deviceLabel: "iPhone",
+                timestamp: mark.timestamp,
+                durationMinutes: 1,
+                title: "Marked Moment",
+                subtitle: mark.source == .ambient ? "Marked · Ambient" : "Marked · Meeting",
+                body: "Saved moment in alo timeline."
+            ))
+        }
+
+        // 5. Recent Voice Notes / Jots (including wrist dictations)
+        for item in app.history.prefix(25) where item.createdAt >= cutoff {
+            let text = item.formattedText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            let previewTitle = String(text.prefix(56))
+            let device = item.source == .watch ? "Watch" : "iPhone"
+            pins.append(PebbleTimelinePin(
+                sourceKey: "note:\(item.id.uuidString)",
+                source: .voiceNote,
+                deviceLabel: device,
+                timestamp: item.createdAt,
+                durationMinutes: UInt16(max(1, Int((item.durationSeconds / 60).rounded()))),
+                title: previewTitle,
+                subtitle: "Voice Note · \(device)",
+                body: text
+            ))
+        }
+
+        // 6. Daily Ambient Activity Summary (Phone + Mac combined)
+        let totalMoments = iphoneAmbientTodayCount + macAmbientTodayCount
+        if totalMoments > 0 {
+            let totalMins = iphoneAmbientTodayMins + macAmbientTodayMins
+            var parts: [String] = []
+            if iphoneAmbientTodayCount > 0 { parts.append("iPhone: \(iphoneAmbientTodayCount) (\(iphoneAmbientTodayMins)m)") }
+            if macAmbientTodayCount > 0 { parts.append("\(macName): \(macAmbientTodayCount) (\(macAmbientTodayMins)m)") }
+            pins.append(PebbleTimelinePin(
+                sourceKey: "activity-day:\(todayKey)",
+                source: .activity,
+                deviceLabel: "Phone & Mac",
+                timestamp: now,
+                durationMinutes: 1,
+                title: "Today · \(totalMoments) Ambient \(totalMoments == 1 ? "Moment" : "Moments")",
+                subtitle: "\(totalMins)m total · Phone & Mac",
+                body: parts.joined(separator: " · "),
+                headings: ["Breakdown"],
+                paragraphs: [parts.joined(separator: "\n")]
+            ))
+        }
+
+        return pins
+    }
+
+    // MARK: - Background keep-alive for watch transfers
+
+    /// Keeps firmware and watchface transfers alive when the iPhone sleeps or backgrounds, using
+    /// `BGContinuedProcessingTask` (iOS 26+) plus a `UIApplication` background hold safety net.
+    private func syncTransferKeepAlive() {
+        let isRunning = !app.isPrivacyLockOnOrUnknown && (manager.update.isRunning || manager.appWork?.isRunning == true)
+        guard isRunning else {
+            let succeeded: Bool
+            switch (manager.update, manager.appWork) {
+            case (.done, _), (.upToDate, _): succeeded = !app.isPrivacyLockOnOrUnknown
+            case (.idle, nil): succeeded = !app.isPrivacyLockOnOrUnknown
+            default: succeeded = false
+            }
+            finishTransferKeepAlive(success: succeeded)
+            return
+        }
+
+        let (fraction, subtitle) = transferStatus()
+        if transferBackgroundHold == nil {
+            transferBackgroundHold = YapBackgroundHold(name: "Yap watch update")
+        }
+        transferProgress?.report(fraction, message: subtitle)
+        guard !transferActive else { return }
+        transferActive = true
+
+        Task { @MainActor [weak self] in
+            _ = await YapBackgroundTaskManager.shared.run(
+                .watchUpdate,
+                title: "Updating Pebble Watch",
+                subtitle: subtitle
+            ) { [weak self] progress in
+                guard let self, self.transferActive, !self.app.isPrivacyLockOnOrUnknown else { return false }
+                self.transferProgress = progress
+                let current = self.transferStatus()
+                progress.report(current.fraction, message: current.subtitle)
+                return await withTaskCancellationHandler {
+                    await withCheckedContinuation { continuation in
+                        if !self.transferActive || self.app.isPrivacyLockOnOrUnknown {
+                            continuation.resume(returning: false)
+                        } else {
+                            self.transferFinish = continuation
+                        }
+                    }
+                } onCancel: {
+                    Task { @MainActor [weak self] in
+                        self?.cancelTransferFromSystem()
+                    }
+                }
+            }
+        }
+    }
+
+    private func transferStatus() -> (fraction: Double, subtitle: String) {
+        switch manager.update {
+        case .checking:
+            return (0.02, "Checking for pebbalo os…")
+        case .downloading(let version):
+            return (0.10, "Downloading pebbalo os \(version.description)…")
+        case .sending(let version, let part):
+            let clamped = min(1, max(0, part))
+            return (0.15 + clamped * 0.80, "Sending pebbalo os \(version.description) · \(Int(clamped * 100))%")
+        case .restarting(let version):
+            return (0.97, "Restarting into pebbalo os \(version.description)…")
+        case .idle, .upToDate, .done, .failed:
+            switch manager.appWork {
+            case .adding(let part):
+                let clamped = min(1, max(0, part))
+                return (max(0.05, clamped * 0.95), "Sending watchface · \(Int(clamped * 100))%")
+            case .removing:
+                return (0.50, "Removing watchface…")
+            case .failed, nil:
+                return (0.01, "Preparing watch transfer…")
+            }
+        }
+    }
+
+    private func cancelTransferFromSystem() {
+        manager.cancelUpdate()
+        finishTransferKeepAlive(success: false)
+    }
+
+    private func finishTransferKeepAlive(success: Bool) {
+        let wasActive = transferActive
+        transferActive = false
+        transferProgress = nil
+        if let continuation = transferFinish {
+            transferFinish = nil
+            continuation.resume(returning: success)
+        } else if wasActive {
+            YapBackgroundTaskManager.shared.cancel(.watchUpdate)
+        }
+        transferBackgroundHold?.end()
+        transferBackgroundHold = nil
     }
 
     // MARK: - The ring of the day

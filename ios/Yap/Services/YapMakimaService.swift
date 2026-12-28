@@ -55,6 +55,30 @@ final class YapMakimaService {
                 snapshot: { [weak self] in await self?.buildJournalSnapshot() }
             )
         }
+        chat.means?.agentStep = { [weak self] backend in
+            guard let self, backend == .mac else { return nil }
+            let route = self.app.sync.route(for: .makima)
+            guard route.usesMac, !self.lock.isLocked, !YapSharedStore.shared.loadPrivacyLockEnabled() else { return nil }
+            return { [weak self] messages, tools, show in
+                guard let self, !self.lock.isLocked, !YapSharedStore.shared.loadPrivacyLockEnabled() else { return nil }
+                let liveRoute = self.app.sync.route(for: .makima)
+                guard liveRoute.usesMac else { return nil }
+                let flattened = YapMakimaAgent.flattenForLocalChat(messages: messages, tools: tools)
+                let lock = self.lock
+                let answer = await self.app.sync.compute.chat(
+                    flattened,
+                    maxTokens: YapMakimaAgent.agentAnswerTokens,
+                    route: liveRoute,
+                    gate: {
+                        lock.isLocked ? .closed : YapSharedStore.shared.loadComputeLockGate()
+                    },
+                    onText: { await show($0) }
+                )
+                guard let answer, !self.lock.isLocked, !YapSharedStore.shared.loadPrivacyLockEnabled() else { return nil }
+                let calls = YapMakimaAgent.parseTextToolCalls(answer.text)
+                return YapAgentModelTurn(content: answer.text, toolCalls: calls, by: answer.by)
+            }
+        }
         chat.setLocked(lock.isLocked)
     }
 
@@ -119,6 +143,7 @@ final class YapMakimaService {
         let peopleRecords = app.people.contents.people
 
         var meetings: [YapJournalMeeting] = []
+        var journalLoops: [YapJournalLoop] = []
         for entry in entries where !entry.isRecording && !entry.isAmbient {
             if entry.isLocked {
                 meetings.append(YapJournalMeeting(
@@ -133,6 +158,14 @@ final class YapMakimaService {
             }
             let decisions = entry.brief.decisions.map { item in item.speaker.map { "\($0): \(item.text)" } ?? item.text }
             let actions = entry.brief.actions.map { item in item.speaker.map { "\($0): \(item.text)" } ?? item.text }
+            for (idx, action) in entry.brief.actions.enumerated() {
+                let text = action.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else { continue }
+                journalLoops.append(YapJournalLoop(
+                    id: "\(entry.id)#action-\(idx)", text: text, completed: false,
+                    withSpeaker: action.speaker ?? "", sessionId: entry.id,
+                    sessionTitle: entry.title, spokenAt: entry.startedAt))
+            }
             meetings.append(YapJournalMeeting(
                 id: entry.id, title: entry.title, startedAt: entry.startedAt,
                 durationSeconds: entry.durationSeconds, isAmbient: false, isSealed: false,
@@ -148,6 +181,14 @@ final class YapMakimaService {
                     id: episode.id, title: episode.headline, startedAt: first.at,
                     durationSeconds: episode.durationSeconds,
                     isAmbient: true, isSealed: false, speakers: episode.speakers, turns: turns))
+                for (idx, loopText) in episode.openLoops.enumerated() {
+                    let trimmed = loopText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty else { continue }
+                    journalLoops.append(YapJournalLoop(
+                        id: "\(episode.id)#loop-\(idx)", text: trimmed, completed: false,
+                        withSpeaker: episode.speakers.first ?? "", sessionId: episode.id,
+                        sessionTitle: episode.headline, spokenAt: first.at))
+                }
             }
         }
         let journalNotes = notes.filter { !$0.isBlank }.map { n in
@@ -186,7 +227,7 @@ final class YapMakimaService {
         guard !lock.isLocked, !YapSharedStore.shared.loadPrivacyLockEnabled() else { return nil }
         return YapJournalSnapshot(
             meetings: meetings, notes: journalNotes, photos: journalPhotos,
-            dictations: [], people: journalPeople, loops: [], chats: journalChats)
+            dictations: [], people: journalPeople, loops: journalLoops, chats: journalChats)
     }
 
     /// Only what may be read right now: nothing locked, and no meeting that is still going on.
@@ -196,7 +237,15 @@ final class YapMakimaService {
         var all: [YapMakimaSource] = []
         for episode in days.lazy.flatMap(\.episodes) {
             all += episode.turns.map {
-                YapMakimaSource(kind: .ambient, session: episode.id, item: $0.id.uuidString, speaker: $0.speaker, text: $0.text, at: $0.timestamp)
+                YapMakimaSource(kind: .ambient, session: episode.id, item: $0.id.uuidString, title: episode.headline, speaker: $0.speaker, text: $0.text, at: $0.timestamp)
+            }
+            for (idx, loopText) in episode.openLoops.enumerated() {
+                let trimmed = loopText.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { continue }
+                all.append(YapMakimaSource(
+                    kind: .loop, session: episode.id, item: "\(episode.id)#loop-\(idx)",
+                    title: episode.headline, speaker: episode.speakers.first ?? "",
+                    text: trimmed, at: episode.start))
             }
         }
         // Also one from a Mac that came without a word of what was said: it is there by its title at least.
@@ -393,7 +442,14 @@ extension YapAppModel {
         case .visual:
             guard YapVisualCaptureService.shared.moments.contains(where: { $0.id == id && !$0.isLocked }) else { return false }
             jump(.visual)
-        case .dictation, .person, .chat, .loop:
+        case .loop:
+            if let meeting = source.session, library.entry(meeting) != nil {
+                tapeDestination = source
+                showMeetingsTab(.meetings, route: .meeting(meeting))
+            } else {
+                jump(.ambientTurn)
+            }
+        case .dictation, .person, .chat:
             jump(.ambientTurn)
         }
         return true

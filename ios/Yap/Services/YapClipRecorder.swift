@@ -106,14 +106,35 @@ final class YapClipRecorder: NSObject, AVCaptureFileOutputRecordingDelegate {
             guard session.canAddOutput(output) else { return nil }
             session.addOutput(output)
         }
-        if let connection = output.connection(with: .video), connection.isVideoStabilizationSupported {
-            connection.preferredVideoStabilizationMode = .auto
-        }
+        // Keep video stabilization off while framing stills so AVCaptureVideoPreviewLayer does not
+        // apply stabilization overscan crop (~15–23%), which would otherwise shrink AVCaptureVideoDataOutput
+        // overlays (Focus Peaking, Zebras, Film, Long Exposure) and widen stills relative to the viewfinder.
+        setVideoStabilization(enabled: false)
         guard track == .sound else {
             removeMicrophone(from: session)
             return track
         }
         return addMicrophone(to: session)
+    }
+
+    /// Enables video stabilization only while recording a clip, and disables it while idle so the
+    /// viewfinder, video data output, and still photo output share an identical field of view.
+    /// On the session queue.
+    func setVideoStabilization(enabled: Bool) {
+        guard let connection = output.connection(with: .video), connection.isVideoStabilizationSupported else { return }
+        guard enabled else {
+            if connection.preferredVideoStabilizationMode != .off {
+                connection.preferredVideoStabilizationMode = .off
+            }
+            return
+        }
+        let device = (connection.inputPorts.first?.input as? AVCaptureDeviceInput)?.device
+        let mode: AVCaptureVideoStabilizationMode = device?.activeFormat.isVideoStabilizationModeSupported(.standard) == true
+            ? .standard
+            : .auto
+        if connection.preferredVideoStabilizationMode != mode {
+            connection.preferredVideoStabilizationMode = mode
+        }
     }
 
     /// Sets `session` up for clips once more after iOS had taken the camera away: a call
@@ -215,6 +236,7 @@ final class YapClipRecorder: NSObject, AVCaptureFileOutputRecordingDelegate {
         completion: @escaping (YapRecordedClip?) -> Void
     ) -> Bool {
         guard !output.isRecording, let connection = output.connection(with: .video) else { return false }
+        setVideoStabilization(enabled: true)
         if let rotationAngle, connection.isVideoRotationAngleSupported(rotationAngle) {
             connection.videoRotationAngle = rotationAngle
         }

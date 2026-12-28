@@ -144,7 +144,7 @@ extension PhoneSyncEngine {
                 }
                 heard(bundle.card)
             case .fetch:
-                guard let mine else { return Self.refusal(503, "No Yapper ID on this Mac", "unavailable") }
+                guard let mine else { return Self.refusal(503, "No alo ID on this Mac", "unavailable") }
                 guard await isApproved(.give(mine)) else { return declined }
                 expected = mine.identityKey
             case .merge:
@@ -164,7 +164,7 @@ extension PhoneSyncEngine {
                     heard(bundle.card)
                     expected = bundle.card.identityKey
                 } else {
-                    guard let mine else { return Self.refusal(503, "No Yapper ID on this Mac", "unavailable") }
+                    guard let mine else { return Self.refusal(503, "No alo ID on this Mac", "unavailable") }
                     expected = mine.identityKey
                 }
             }
@@ -182,11 +182,11 @@ extension PhoneSyncEngine {
         } catch YapperVault.Failure.locked {
             return Self.refusal(403, "People & Voices is locked on this Mac", "privacy_locked")
         } catch YapperVault.Failure.alreadyThere {
-            return Self.refusal(409, "This Mac has another Yapper ID", "not_allowed")
+            return Self.refusal(409, "This Mac has another alo ID", "not_allowed")
         } catch YapperVault.Failure.erased {
-            return Self.refusal(410, "The Yapper ID was deleted on this Mac", "not_allowed")
+            return Self.refusal(410, "The alo ID was deleted on this Mac", "not_allowed")
         } catch YapperID.Failure.notAuthentic, YapperVault.Failure.noIdentity {
-            return Self.refusal(403, "Not the same Yapper ID", "not_allowed")
+            return Self.refusal(403, "Not the same alo ID", "not_allowed")
         } catch is YapperID.Failure {
             return Self.refusal(400, "Invalid request", "invalid")
         } catch {

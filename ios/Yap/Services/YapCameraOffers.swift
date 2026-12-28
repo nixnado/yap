@@ -3,6 +3,7 @@ import Combine
 import CoreImage
 import SwiftUI
 import UIKit
+import VideoToolbox
 import YapCore
 import YapSpaces
 import YapVision
@@ -32,10 +33,29 @@ final class YapCameraOffers: ObservableObject {
         }
     }
 
+    /// One captured take from alo's RAM-only Pre-Roll + Shutter + Post-Roll Moment Stack.
+    struct MomentTake: Identifiable, Equatable {
+        let id: UUID
+        /// Seconds relative to shutter click (`< 0` pre-roll, `0` primary shutter, `> 0` post-roll).
+        let offset: TimeInterval
+        let thumbnail: UIImage
+        let isPrimary: Bool
+        var isSaved: Bool
+
+        var offsetLabel: String {
+            if isPrimary { return "Click" }
+            return String(format: "%+.1fs", offset)
+        }
+    }
+
     @Published private(set) var words: Words?
     @Published private(set) var isCaptioned = false
     /// The picture right after the photo, which came out better.
     @Published private(set) var after: UIImage?
+    /// All distinct good takes captured around the shutter click (primary + pre-roll + post-roll).
+    @Published private(set) var momentTakes: [MomentTake] = []
+    /// Live pre-roll RAM depth (`0...3`) reflected as subtle segments on the Pure Porcelain shutter.
+    @Published private(set) var preRollDepth: Int = 0
     @Published private(set) var page: YapCameraUnderstandingPolicy.PageOffer?
     /// Who took a photo across the table at the same time.
     @Published private(set) var swapWith: String?
@@ -43,26 +63,73 @@ final class YapCameraOffers: ObservableObject {
     private(set) var momentID: UUID?
     private var shutter = Date.distantPast
     private var afterFile: Data?
+    private var takeFiles: [UUID: Data] = [:]
+    private var preRollSnapshot: [YapPreRollRing.Frame] = []
     private var ticking: Task<Void, Never>?
     private var subscription: AnyCancellable?
     private let frames = YapAfterFrames()
+    private let preRoll = YapPreRollRing()
     private var visual: YapVisualCaptureService { .shared }
+
+    // MARK: Pre-Roll RAM Buffer (Fail-Closed)
+
+    /// Keeps a tiny `-0.45s` RAM-only pre-roll ring while the viewfinder is open.
+    /// Purges instantaneously when Privacy Lock, Ghost Mode, or Private Shutter is active.
+    func updatePreRoll(camera: YapCameraController, isPrivateShutter: Bool, isActive: Bool) {
+        let allowed = isActive && YapPreRollMomentStackPolicy.mayBufferInRAM(
+            isPrivacyLocked: visual.isLockedNow(),
+            isGhostNearby: visual.isGhostNearby,
+            isPrivateShutter: isPrivateShutter
+        )
+        guard allowed else {
+            preRoll.purge()
+            if preRollDepth != 0 { preRollDepth = 0 }
+            return
+        }
+        preRoll.setAllowed(true)
+        preRoll.start(
+            camera.frames,
+            mayBuffer: {
+                YapSharedStore.shared.isPrivacyLockConfirmedOff() && !isPrivateShutter
+            },
+            onDepthChange: { [weak self] depth in
+                Task { @MainActor in
+                    let scaled = min(3, depth)
+                    if self?.preRollDepth != scaled { self?.preRollDepth = scaled }
+                }
+            }
+        )
+    }
+
+    func purgePreRoll() {
+        preRoll.purge()
+        preRollSnapshot = []
+        if preRollDepth != 0 { preRollDepth = 0 }
+    }
 
     // MARK: The Shutter
 
-    /// The camera has taken the photo on. Only from here on are frames kept, and for a second and a half.
+    /// The camera has taken the photo on. Captures any RAM pre-roll snapshot + post-shutter frames.
     func shutterWasPressed(_ camera: YapCameraController, keepsFrames: Bool) {
+        let angle = camera.captureRotationAngle() ?? camera.previewOrientation.angle
+        let snapped = keepsFrames && YapPreRollMomentStackPolicy.mayBufferInRAM(
+            isPrivacyLocked: visual.isLockedNow(),
+            isGhostNearby: visual.isGhostNearby,
+            isPrivateShutter: false
+        ) ? preRoll.snapshotAndClear(at: ProcessInfo.processInfo.systemUptime, angle: angle) : []
         clear()
         guard keepsFrames, !visual.isLockedNow() else { return }
-        frames.begin(camera.frames, angle: camera.captureRotationAngle() ?? camera.previewOrientation.angle)
+        preRollSnapshot = snapped
+        frames.begin(camera.frames, angle: angle)
     }
 
     /// The photo is kept, and its pill is up.
-    func show(for moment: YapVisualMoment, takenAt date: Date, page: YapCameraUnderstandingPolicy.PageOffer?) {
+    func show(for moment: YapVisualMoment, takenAt date: Date, page: YapCameraUnderstandingPolicy.PageOffer?, roomName: String? = nil) {
         guard !moment.isLocked, !visual.isLockedNow() else { return clear() }
         momentID = moment.id
         shutter = date
         self.page = page
+        bindAmbientRoomContext(roomName, to: moment)
         lookAfter(moment)
         YapTableSwapDesk.shared.took(moment)
         subscription = visual.app?.$turns.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.listen() }
@@ -76,6 +143,14 @@ final class YapCameraOffers: ObservableObject {
         }
     }
 
+    /// Binds local-only room/Space context into the moment's searchable `YapSnapContext` when open.
+    private func bindAmbientRoomContext(_ roomName: String?, to moment: YapVisualMoment) {
+        guard let room = roomName?.trimmingCharacters(in: .whitespacesAndNewlines), !room.isEmpty else { return }
+        let gate = YapCameraWordsGate(isPrivacyLocked: visual.isLockedNow(), isPhotoLocked: moment.isLocked, isGhostNearby: visual.isGhostNearby)
+        guard gate.isOpen else { return }
+        visual.setAmbientTopic(moment.id, room)
+    }
+
     /// The pill is gone, the photo is locked, or Privacy Lock came on. No frame is left either.
     func clear() {
         frames.drop()
@@ -83,9 +158,12 @@ final class YapCameraOffers: ObservableObject {
         subscription = nil
         momentID = nil
         afterFile = nil
+        takeFiles = [:]
+        preRollSnapshot = []
         if words != nil { words = nil }
         if isCaptioned { isCaptioned = false }
         if after != nil { after = nil }
+        if !momentTakes.isEmpty { momentTakes = [] }
         if page != nil { page = nil }
         if swapWith != nil { swapWith = nil }
     }
@@ -133,33 +211,152 @@ final class YapCameraOffers: ObservableObject {
         AccessibilityNotification.Announcement("Caption added").post()
     }
 
-    // MARK: The One After
+    // MARK: The One After & Multi-Version Pre-Roll / Post-Roll Stack
 
     private func lookAfter(_ moment: YapVisualMoment) {
         guard !moment.isVideo, moment.page == nil, let photo = visual.store.visualMomentImageData(for: moment) else { return frames.drop() }
         let id = moment.id, start = shutter
+        let preFrames = preRollSnapshot
+        preRollSnapshot = []
         Task { [weak self] in
             // Until the last of them is in.
             guard await YapPolling.pause(YapOneAfterPolicy.window), let self, self.momentID == id else { return }
-            let kept = self.frames.take()
-            guard !kept.isEmpty, !self.visual.isLockedNow() else { return }
+            let postFrames = self.frames.take()
+            guard (!postFrames.isEmpty || !preFrames.isEmpty), !self.visual.isLockedNow() else { return }
+            let ghost = self.visual.isGhostNearby
             let laughed = self.visual.app?.turns.contains {
                 $0.soundTags.contains(.laughter) && abs($0.timestamp.timeIntervalSince(start)) < 3
             } ?? false
-            let chosen = await Task.detached(priority: .utility) { () -> Data? in
-                guard let photo = YapVisualImageProcessor.decode(photo, maxPixel: 960), let before = YapCameraVision.faceQualities(in: photo), !before.isEmpty else { return nil }
-                let looked = kept.map { frame in
-                    YapOneAfterPolicy.Frame(
-                        offset: frame.offset,
-                        faceQualities: YapVisualImageProcessor.decode(frame.file, maxPixel: 960).flatMap(YapCameraVision.faceQualities) ?? [], hasLaughter: laughed)
+
+            struct EvaluatedResult: Sendable {
+                let bestAfter: Data?
+                let primaryThumb: Data
+                let alternates: [(id: UUID, offset: TimeInterval, file: Data)]
+            }
+
+            let evaluated = await Task.detached(priority: .utility) { () -> EvaluatedResult? in
+                guard YapSharedStore.shared.isPrivacyLockConfirmedOff(),
+                      let primaryCG = YapVisualImageProcessor.decode(photo, maxPixel: 960) else { return nil }
+                let beforeFaces = YapCameraVision.faceQualities(in: primaryCG) ?? []
+                let primaryQuality: Double = beforeFaces.isEmpty ? 0.65 : (beforeFaces.min() ?? 0.5) * 0.7 + (beforeFaces.reduce(0, +) / Double(beforeFaces.count)) * 0.3
+
+                // 1. Legacy best single post-shutter frame ("The One After")
+                var bestAfter: Data?
+                if !beforeFaces.isEmpty && !postFrames.isEmpty {
+                    let looked = postFrames.map { frame in
+                        YapOneAfterPolicy.Frame(
+                            offset: frame.offset,
+                            faceQualities: YapVisualImageProcessor.decode(frame.file, maxPixel: 960).flatMap(YapCameraVision.faceQualities) ?? [],
+                            hasLaughter: laughed
+                        )
+                    }
+                    let place = YapOneAfterPolicy.choice(
+                        photo: beforeFaces,
+                        frames: looked,
+                        isPrivacyLocked: !YapSharedStore.shared.isPrivacyLockConfirmedOff()
+                    )
+                    bestAfter = place.map { postFrames[$0].file }
                 }
-                let place = YapOneAfterPolicy.choice(photo: before, frames: looked, isPrivacyLocked: !YapSharedStore.shared.isPrivacyLockConfirmedOff())
-                return place.map { kept[$0].file }
+
+                // 2. Multi-version Pre-Roll + Post-Roll Moment Stack (keeps primary + all good distinct takes)
+                var candidateList: [YapPreRollMomentStackPolicy.Candidate] = []
+                var filesByID: [UUID: Data] = [:]
+
+                let context = CIContext(options: [.cacheIntermediates: false, .priorityRequestLow: true])
+                for pre in preFrames {
+                    // Made into pictures here, the lock read again for each.
+                    guard YapSharedStore.shared.isPrivacyLockConfirmedOff() else { return nil }
+                    guard let file = pre.file(in: context) else { continue }
+                    let cid = UUID()
+                    let faces = YapVisualImageProcessor.decode(file, maxPixel: 640).flatMap(YapCameraVision.faceQualities) ?? []
+                    let q: Double = faces.isEmpty ? 0.68 : (faces.min() ?? 0.5) * 0.7 + (faces.reduce(0, +) / Double(faces.count)) * 0.3
+                    candidateList.append(.init(id: cid, offset: pre.offset, quality: q, faceCount: faces.count, hasLaughter: laughed))
+                    filesByID[cid] = file
+                }
+                for post in postFrames {
+                    let cid = UUID()
+                    let faces = YapVisualImageProcessor.decode(post.file, maxPixel: 640).flatMap(YapCameraVision.faceQualities) ?? []
+                    let q: Double = faces.isEmpty ? 0.68 : (faces.min() ?? 0.5) * 0.7 + (faces.reduce(0, +) / Double(faces.count)) * 0.3
+                    candidateList.append(.init(id: cid, offset: post.offset, quality: q, faceCount: faces.count, hasLaughter: laughed))
+                    filesByID[cid] = post.file
+                }
+
+                let selected = YapPreRollMomentStackPolicy.selectAlternates(
+                    primaryQuality: primaryQuality,
+                    primaryFaceCount: beforeFaces.count,
+                    candidates: candidateList,
+                    isPrivacyLocked: !YapSharedStore.shared.isPrivacyLockConfirmedOff(),
+                    isGhostNearby: ghost
+                )
+                let alternates = selected.compactMap { c -> (id: UUID, offset: TimeInterval, file: Data)? in
+                    guard let file = filesByID[c.id] else { return nil }
+                    return (c.id, c.offset, file)
+                }
+                return EvaluatedResult(bestAfter: bestAfter, primaryThumb: photo, alternates: alternates)
             }.value
-            guard let chosen, self.momentID == id, !self.visual.isLockedNow() else { return }
-            self.afterFile = chosen
-            self.after = YapVisualImageProcessor.decode(chosen, maxPixel: 320).map { UIImage(cgImage: $0) }
+
+            guard let evaluated, self.momentID == id, !self.visual.isLockedNow() else { return }
+            if let bestAfter = evaluated.bestAfter {
+                self.afterFile = bestAfter
+                self.after = YapVisualImageProcessor.decode(bestAfter, maxPixel: 320).map { UIImage(cgImage: $0) }
+            }
+            if !evaluated.alternates.isEmpty {
+                var takes: [MomentTake] = []
+                var files: [UUID: Data] = [:]
+                for alt in evaluated.alternates where alt.offset < 0 {
+                    if let img = YapVisualImageProcessor.decode(alt.file, maxPixel: 240).map({ UIImage(cgImage: $0) }) {
+                        takes.append(MomentTake(id: alt.id, offset: alt.offset, thumbnail: img, isPrimary: false, isSaved: false))
+                        files[alt.id] = alt.file
+                    }
+                }
+                if let primaryImg = YapVisualImageProcessor.decode(evaluated.primaryThumb, maxPixel: 240).map({ UIImage(cgImage: $0) }) {
+                    takes.append(MomentTake(id: id, offset: 0, thumbnail: primaryImg, isPrimary: true, isSaved: true))
+                }
+                for alt in evaluated.alternates where alt.offset > 0 {
+                    if let img = YapVisualImageProcessor.decode(alt.file, maxPixel: 240).map({ UIImage(cgImage: $0) }) {
+                        takes.append(MomentTake(id: alt.id, offset: alt.offset, thumbnail: img, isPrimary: false, isSaved: false))
+                        files[alt.id] = alt.file
+                    }
+                }
+                if takes.count > 1 {
+                    self.takeFiles = files
+                    self.momentTakes = takes
+                }
+            }
         }
+    }
+
+    /// Saves a single alternate take alongside the original shutter photo (never overwrites the original!).
+    func keepTake(_ takeID: UUID) async -> Bool {
+        guard !visual.isLockedNow(), let file = takeFiles[takeID], let moment else { return false }
+        guard let index = momentTakes.firstIndex(where: { $0.id == takeID }), !momentTakes[index].isSaved else { return false }
+        let takeOffset = momentTakes[index].offset
+        let saved = await visual.capture(
+            photoData: file,
+            kind: moment.kind,
+            capturedAt: moment.capturedAt.addingTimeInterval(takeOffset),
+            look: .unattested,
+            session: moment.cameraSessionID,
+            locks: moment.isLocked,
+            checksPaper: false
+        )
+        guard saved != nil else { return false }
+        if let idx = momentTakes.firstIndex(where: { $0.id == takeID }) {
+            momentTakes[idx].isSaved = true
+        }
+        YapHaptics.cameraCue(.preRollMomentRipple)
+        return true
+    }
+
+    /// Saves all unsaved good versions from the Pre-Roll / Post-Roll stack beside the original shutter photo.
+    func keepAllTakes() async -> Int {
+        guard !visual.isLockedNow() else { return 0 }
+        let unsaved = momentTakes.filter { !$0.isSaved && !$0.isPrimary }.map(\.id)
+        var count = 0
+        for tid in unsaved {
+            if await keepTake(tid) { count += 1 }
+        }
+        return count
     }
 
     /// The one after takes the photo's place.
@@ -248,6 +445,142 @@ private final class YapAfterFrames: @unchecked Sendable {
             return self.tap
         }
         tap?.listen(Self.key, nil)
+    }
+}
+
+/// Tiny `-0.45 s` RAM-only pre-roll ring buffer active while the live viewfinder is open.
+/// Never touches disk while previewing and purges instantaneously on Privacy Lock, Ghost Mode, or stop.
+///
+/// It keeps the frames as the camera gave them, each copied into a buffer of its own that is used again: the camera
+/// wants its own back. They are made into pictures after the shutter, and only those of them that are left then: as
+/// they come that would be eight JPEGs a second for as long as the camera is open, and nearly all of them for nothing.
+private final class YapPreRollRing: @unchecked Sendable {
+    /// One frame from before the shutter, not worked on yet.
+    struct Frame: @unchecked Sendable {
+        let offset: TimeInterval
+        fileprivate let picture: CVPixelBuffer
+        /// Clockwise, to be upright.
+        let angle: CGFloat
+
+        /// The picture as a file. Takes a while: never on the main thread.
+        func file(in context: CIContext) -> Data? {
+            autoreleasepool {
+                let image = CIImage(cvPixelBuffer: picture).yapTurned(clockwise: angle)
+                return context.createCGImage(image, from: image.extent).flatMap { YapVisualImageProcessor.jpegData($0, quality: 0.88) }
+            }
+        }
+    }
+
+    /// How far two frames are apart.
+    private static let spacing: TimeInterval = 0.13
+    private static let key = "pre-roll-ring"
+
+    private let lock = NSLock()
+    private let queue = DispatchQueue(label: "com.yap-dictate.ios.camera.preroll", qos: .utility)
+    private var entries: [(timestamp: TimeInterval, value: CVPixelBuffer)] = []
+    private var generation = 0
+    private var isBusy = false
+    private var isAllowed = false
+    private var lastCapturedAt: TimeInterval = 0
+    private weak var tap: YapCameraFrameTap?
+    // Only touched on `queue`.
+    private var copier: VTPixelTransferSession?
+    private var pool: (buffers: CVPixelBufferPool, width: Int, height: Int, format: OSType)?
+
+    func setAllowed(_ allowed: Bool) {
+        lock.withLock { isAllowed = allowed }
+    }
+
+    func start(
+        _ frames: YapCameraFrameTap,
+        mayBuffer: @escaping @Sendable () -> Bool,
+        onDepthChange: @escaping @Sendable (Int) -> Void
+    ) {
+        let alreadyActive = lock.withLock { tap === frames }
+        if alreadyActive { return }
+        purge()
+        let mine = lock.withLock { () -> Int in
+            isAllowed = true
+            tap = frames
+            return generation
+        }
+        frames.listen(Self.key) { [weak self] sample in
+            guard let self, let buffer = CMSampleBufferGetImageBuffer(sample) else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            let isDue = self.lock.withLock { () -> Bool in
+                guard self.isAllowed, self.generation == mine, !self.isBusy, now - self.lastCapturedAt >= Self.spacing else { return false }
+                self.isBusy = true
+                self.lastCapturedAt = now
+                return true
+            }
+            guard isDue else { return }
+            nonisolated(unsafe) let picture = buffer
+            self.queue.async {
+                defer { self.lock.withLock { self.isBusy = false } }
+                // The lock is read before anything is made of the frame, and again before it is kept.
+                guard mayBuffer() else {
+                    self.purge()
+                    return onDepthChange(0)
+                }
+                guard let copy = self.copy(of: picture) else { return }
+                guard mayBuffer() else {
+                    self.purge()
+                    return onDepthChange(0)
+                }
+                let depth = self.lock.withLock { () -> Int? in
+                    guard self.isAllowed, self.generation == mine else { return nil }
+                    self.entries = YapPreRollMomentStackPolicy.prunePreRoll(
+                        self.entries + [(timestamp: now, value: copy)], now: now, mayBuffer: true)
+                    return self.entries.count
+                }
+                if let depth { onDepthChange(depth) }
+            }
+        }
+    }
+
+    /// - Parameter angle: how a photo taken now is turned to be upright.
+    func snapshotAndClear(at shutterUptime: TimeInterval, angle: CGFloat) -> [Frame] {
+        let items = lock.withLock { () -> [(timestamp: TimeInterval, value: CVPixelBuffer)] in
+            defer { entries = [] }
+            return isAllowed ? YapPreRollMomentStackPolicy.prunePreRoll(entries, now: shutterUptime, mayBuffer: true) : []
+        }
+        return items.map { Frame(offset: $0.timestamp - shutterUptime, picture: $0.value, angle: angle) }
+    }
+
+    func purge() {
+        let currentTap = lock.withLock { () -> YapCameraFrameTap? in
+            isAllowed = false
+            generation += 1
+            entries = []
+            lastCapturedAt = 0
+            defer { tap = nil }
+            return tap
+        }
+        currentTap?.listen(Self.key, nil)
+        // And the buffers they were in.
+        queue.async { self.pool = nil }
+    }
+
+    /// On `queue`.
+    private func copy(of frame: CVPixelBuffer) -> CVPixelBuffer? {
+        let width = CVPixelBufferGetWidth(frame), height = CVPixelBufferGetHeight(frame), format = CVPixelBufferGetPixelFormatType(frame)
+        if copier == nil { VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &copier) }
+        if pool.map({ $0.width != width || $0.height != height || $0.format != format }) ?? true {
+            var made: CVPixelBufferPool?
+            let kind: [CFString: Any] = [
+                kCVPixelBufferWidthKey: width, kCVPixelBufferHeightKey: height, kCVPixelBufferPixelFormatTypeKey: format,
+                kCVPixelBufferIOSurfacePropertiesKey: [CFString: Any]()
+            ]
+            CVPixelBufferPoolCreate(nil, nil, kind as CFDictionary, &made)
+            pool = made.map { ($0, width, height, format) }
+        }
+        guard let copier, let pool else { return nil }
+        var copy: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool.buffers, &copy) == kCVReturnSuccess, let copy,
+              VTPixelTransferSessionTransferImage(copier, from: frame, to: copy) == noErr else { return nil }
+        // Its colours are said beside it.
+        CVBufferPropagateAttachments(frame, copy)
+        return copy
     }
 }
 

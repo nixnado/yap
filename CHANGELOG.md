@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.1.109 · Dec 28, 2026
+
+- **Full Pebble Companion App inside `alo` (iOS + macOS):** Turned the Pebble Watch section into a self-contained companion app on iPhone (with a floating glass tab bar for `Watch`, `Faces`, `Timeline`, `Buttons`, and `Settings`) and segmented tabs on Mac. Exposes official PebbleOS `BlobDB` watch customization — Display & Backlight (including Time 2 / Round 2 text size scaling), Quiet Time & weekday/weekend schedules, Vibration & Sound patterns, Notifications & Media controls, all 8 Quick Launch button slots, Clock & Units, Watchface/Watchapp launch & reorder (`0xABCD`), and Ping / Clock Sync.
+- **iPhone + Mac Ambient Mode on Pebble Timeline (iOS + macOS):** Pushes Ambient Mode moments, meetings, voice notes, marked moments, and daily activity recaps from both your iPhone and Mac directly into your watch's native Pebble Timeline app (`BlobDB` pins) with deterministic IDs, delta sync, per-source filters, discreet *Titles & Times Only* mode, watch-card preview, Test Pin, and Clear alo Pins. Strictly local over Bluetooth — respects Ghost Mode, skips encrypted Mac Ambient Vault sessions, and wipes alo Timeline pins fail-closed when Privacy Lock turns on.
+- **alo for iOS `0.1.88` (Build 44):**
+  - Full Pebble Companion mini-app with bottom floating glass tab bar (`Watch`, `Faces`, `Timeline`, `Buttons`, `Settings`), official PebbleOS settings sync over BlobDB, and native Pebble Timeline sync for iPhone & Mac Ambient Mode moments.
+
+## 0.1.108 · Dec 28, 2026
+
+- **Pixel-Exact Focus Peaking, Zebras & Viewfinder Overlay Alignment (iOS):** Disabled idle movie video stabilization overscan on `AVCaptureMovieFileOutput` while framing stills (re-enabling low-latency video stabilization only while recording clips) and mapped full-screen rendered overlays (`Focus Peaking`, `Zebras`, `Film` preview, and `Long Exposure`) directly to `AVCaptureVideoPreviewLayer`'s exact transformed frame rectangle. Eliminates the ~23% scale mismatch on iPhone 16 Pro, keeps still-photo framing true to the viewfinder, and reduces idle viewfinder heat.
+- **alo for iOS `0.1.88` (Build 43):**
+  - Pixel-accurate Focus Peaking, Zebras, Film Look, and Long Exposure viewfinder alignment with lower idle viewfinder power.
+
+## 0.1.107 · Dec 27, 2026
+
+- **`alo` for Apple Watch (watchOS + iOS):** Built a native watchOS 10+ companion app (`alo` on Apple Watch) featuring voice notes (16 kHz AAC transfer → local iPhone Parakeet ASR with `WKExtendedRuntimeSession` keep-alive and watchOS 11 Double Tap support), offline-safe Moment Marks, Strike Last 30s, Ask Makima by voice or watchOS dictation, 5m/15m Quick Catch-Up, Today's Moments feed, CoreMotion wrist activity & battery context, instant Ghost Mode toggle, and Panic Privacy Lock — strictly fail-closed everywhere.
+- **60fps Zero-Drop Low-Power alo Camera + Hardware 5× Lens Ramp + Zoom Pill Border Fix (iOS):** Replaced the 120 Hz software zoom timer with native hardware `ramp(toVideoZoomFactor:withRate:)` for silky 0.5× / 1× / 2× / 5× transitions on iPhone 16 Pro, fixed the zoom pill active border clipping with a cleanly inset 46×36 sliding capsule, isolated high-frequency horizon/histogram/control redraws for zero-drop 60fps scrolling, and deferred pre-roll JPEG encoding until shutter (cutting pre-roll CPU from 14.3% to 0.2% and eliminating idle viewfinder heat).
+- **Makima Best Local MLX Agent & Yesterday Summaries (macOS + iOS):** Powered Makima chat with multi-step tool-calling over local MLX/GPU models (`yap-mlx`) and Apple Foundation Models, collapsed sources by default, and added yesterday summaries.
+- **10 `alo` Keyboard SVG Logo Themes & Swipe-Word Whole-Word Backspace Undo (iOS):** Added 10 distinct `alo` logo themes (defaulting to Signature cobalt-coral gradient) in alo Keyboard, and fixed swipe-typed word backspace undo so hitting Backspace deletes the entire swiped word cleanly across single-word windows, smart-curled contractions, and unobservable hosts.
+- **Pebble Watch Hero UI, Telemetry & Full E2EE iPhone → Mac Sync (macOS + iOS):** Upgraded Pebble Watch settings with a Hero card, detailed battery/radio/audio telemetry, optimization logging, and sealed E2EE iPhone → Mac watch-day sync.
+- **Messages Scroll UX Overhaul & `alo ID` Rename (macOS + iOS):** Rewrote chat thread scroll tracking so typing, composer growth, window resizes, and streaming answers stay pinned cleanly without pulling you back when reading older messages, and renamed all user-facing "Yapper / Yapper ID" copy to **alo ID**.
+- **alo for iOS `0.1.88` (Build 42):**
+  - Ships `alo` for Apple Watch, 60fps low-power Camera UI with native 5× lens ramp and clean zoom pill insets, Makima best local LLM agent, 10 `alo` SVG keyboard logo themes, single-backspace whole-word swipe undo, Pebble Hero UI & E2EE telemetry sync, Messages scroll overhaul, and `alo ID` copy rename.
+
+## 0.1.106 · Dec 27, 2026
+
+- **alo Camera Pro Mode, Tactile Gestures & Multi-State Pure Porcelain Shutter (iOS):** Rebuilt alo Camera as a tactile precision instrument with a real **Pro Mode** (live 16-bin histogram, `AE·L`, `SS · ISO · WB · MF` dock, 180° cinema shutter angle, and stereo VU meters), **14 perceptual OKLab film stocks** including 5 new alo Signatures (*Daylight Paper*, *Kyoto Mist*, *Amber Hour*, *Silver Gelatin*, *Midnight 500T*), **logarithmic seamless optical lens transitions** with switchover hysteresis and preview-frame veil, **CoreHaptics** (13 mechanical/optical signatures), a **12-state Pure Porcelain shutter** with multi-axis flicks, **cyclable Auto Scene Modes** (`Auto → Photo → Portrait → Night → Macro → Page`), **Honest Sensor (`Natural`) default ON**, **dual-mode Horizon & Flat-Lay crosshairs** everywhere, **7 conflict-free viewfinder gestures** (horizontal film-roll swipe, center knurled optical rotation ring, two-finger Physical Privacy Curtain, left-edge film strength rail, hold-last-capture whisper memory), and a fail-closed RAM-only **Pre-Roll (`-0.45 s`) + Post-Roll (`+1.0 s`) Multi-Version Moment Stack**.
+- **3-Stage LLM Open-Loop Extraction & Gemma E4B / Qwen Action Models (macOS):** Replaced regex open-loop extraction with a 3-stage local LLM pipeline backed by Apple Intelligence (`FoundationModels`) and local MLX/GPU models (`Gemma 4 E4B` / `Qwen`) with deterministic quality gating.
+- **iOS Keyboard Command Bar Customization (iOS):** Added a customizable Command Bar, drawer layout upgrades, and live studio preview in alo Keyboard.
+- **Expanded Pebble Watch & `pebbalo os` Controls (macOS + iOS):** Added Pebble Watch renaming, Buzz Watch & Live Activity status, Voice Notes & Swipe-Down Strike toggles, and improved lock-sync reliability on both Mac and iPhone.
+- **alo for iOS `0.1.88` (Build 41):**
+  - Ships alo Camera Pro Mode, 5 new alo Signature perceptual film stocks, seamless optical lens transitions, CoreHaptics & 12-state Pure Porcelain shutter, 7 tactile viewfinder gestures, cyclable Auto Scene Modes, dual-mode Horizon & Flat-Lay crosshairs, RAM-only Pre-Roll Moment Stack, Keyboard Command Bar customization, and expanded Pebble Watch controls.
+
 ## 0.1.105 · Dec 27, 2026
 
 - **Cobalt-Blue / Pearl Theme & One-Click Chat Downloads (macOS + iOS):** Refreshed **alo** in its cobalt-blue and pearl palette across Mac and iPhone, and made file downloads in Chat one-click.

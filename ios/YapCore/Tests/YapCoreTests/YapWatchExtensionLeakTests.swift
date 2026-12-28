@@ -5,7 +5,7 @@ import XCTest
 /// before anything is built.
 final class YapWatchExtensionLeakTests: XCTestCase {
     private let extensions = ["YapKeyboard", "YapLiveActivity", "YapShareExtension", "YapLockedCameraCapture"]
-    private let appFiles = ["AloWatchBluetooth.swift", "YapWatchService.swift", "YapWatchView.swift"]
+    private let appFiles = ["AloWatchBluetooth.swift", "YapWatchService.swift", "YapWatchView.swift", "YapPebbleTimelineTabView.swift", "YapPebbleCompanionSubpages.swift"]
 
     private var root: URL {
         URL(fileURLWithPath: #filePath)
@@ -111,7 +111,11 @@ final class YapWatchExtensionLeakTests: XCTestCase {
     func testNothingOfItIsLoggedOrShared() throws {
         let files = try swiftFiles(in: "ios/YapCore/Sources/YapWatch") + swiftFiles(in: "ios/YapCore/Sources/YapCore/Watch")
             + ["ios/YapCore/Sources/YapCore/MacParityExtra/YapSealedParcelClient.swift"]
-            + appFiles.map { $0 == "YapWatchView.swift" ? "ios/Yap/Views/\($0)" : "ios/Yap/Services/\($0)" }
+            + appFiles.map { file in
+                if file == "YapWatchView.swift" { return "ios/Yap/Views/\(file)" }
+                if file.hasPrefix("YapPebble") { return "ios/Yap/Views/Pebble/\(file)" }
+                return "ios/Yap/Services/\(file)"
+            }
         for file in files {
             let source = try text(file)
             for word in ["yapLog(", "Log.info(", "NSLog(", "os_log(", "Logger(", " print(", "dump(", "containerURL", "group.com", "UserDefaults"] {
@@ -168,15 +172,16 @@ final class YapWatchExtensionLeakTests: XCTestCase {
         XCTAssertTrue(try text("ios/Yap/Services/YapEditorialLibraryModel.swift").contains("YapAmbientTimeline.watchByDay($0, isPrivacyLocked: $1)"))
     }
 
-    /// The page has one thing to set, the watch's microphone, and no figures about the wearer.
+    /// The page has clear input-client feature switches and zero biometric figures about the wearer.
     func testThePageHasOneSwitchAndNoFigures() throws {
         let page = try text("ios/Yap/Views/YapWatchView.swift")
-        XCTAssertEqual(page.components(separatedBy: "Toggle(").count - 1, 1)
         XCTAssertTrue(page.contains("watch.setMayListen($0)"))
+        XCTAssertTrue(page.contains("watch.setAllowVoiceNotes($0)"))
+        XCTAssertTrue(page.contains("watch.setAllowMarks($0)"))
         for word in ["Picker(", "Slider(", "Stepper(", "Chart", "step count", "heart", "sleep"] {
             XCTAssertNil(page.range(of: word, options: .caseInsensitive), word)
         }
         XCTAssertTrue(page.contains("if isLocked {"))
-        XCTAssertTrue(page.contains("private var isLocked: Bool { watch.isLocked || model.settings.privacyLockEnabled }"))
+        XCTAssertTrue(page.contains("private var isLocked: Bool { watch.isLocked || model.isPrivacyLockOnOrUnknown }"))
     }
 }

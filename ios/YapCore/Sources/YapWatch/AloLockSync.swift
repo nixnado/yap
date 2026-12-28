@@ -62,6 +62,8 @@ struct AloLockSync: Codable, Equatable, Sendable {
 struct AloWatchCard: Codable, Equatable, Sendable {
     /// What this device's Bluetooth calls it. Another device has another name for it.
     var id: UUID?
+    /// Optional user-chosen display name for this watch on this device.
+    var name: String?
     var board: AloWatchBoard?
     var version: AloOSVersion?
     /// This app paired the watch with the phone, so no other app has the Pebble Protocol of it, and the watch looks to
@@ -75,6 +77,25 @@ struct AloWatchCard: Codable, Equatable, Sendable {
     var followedLock: UInt32?
     /// The user let this device listen through the watch. Nil is no.
     var mayListen: Bool?
+    /// Accept voice dictations initiated on the watch (`alo Record`, watchface, Quick Launch). Nil is yes.
+    var allowVoiceNotes: Bool?
+    /// Accept timeline marks from the watch (`alo Mark`, swipe up). Nil is yes.
+    var allowMarks: Bool?
+    /// Accept swipe-down strike requests from the watch. Nil is yes.
+    var allowStrikes: Bool?
+    /// Draw today's activity ring on the `alo` watchface (timing only, zero words). Nil is yes.
+    var showDayRing: Bool?
+    /// Official PebbleOS watch preferences (display, quiet time, vibration, quick launch, clock/units).
+    var watchPrefs: PebbleWatchPrefs?
+    /// True when local watch preferences have changes waiting to be synced to the watch over BlobDB.
+    var pendingPrefsSync: Bool?
+    /// Pebble Timeline Ambient & Activity pin sync preferences.
+    var timelineSettings: PebbleTimelineSettings?
+    /// Active watchface UUID last launched from alo.
+    var activeWatchfaceID: UUID?
+    /// Opaque deterministic pin UUID -> content SHA-256 digest currently pushed to the watch's Timeline BlobDB.
+    /// Contains zero transcript text or titles; cleared on Privacy Lock wipe or Forget.
+    var syncedPinDigests: [UUID: String]?
     /// Numbers of the last events that were dealt with. They can come again.
     var handled: [UInt32] = []
 

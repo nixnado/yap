@@ -3,7 +3,7 @@
 Read [CONTRIBUTING.md](CONTRIBUTING.md) first for alo's **life journal** product vision (*simple, social, private*), accepted vs. rejected changes, repo map, and test commands. This file adds operational rules for AI coding agents working in this repository.
 
 ## The Name
-The product is **alo**, always lowercase, in everything a person reads. Until December 2026 it was Yap, and identifiers, folders, wire formats, `yap://`, the `yap` command and Swift names still are: never rename those. [CONTRIBUTING.md](CONTRIBUTING.md#the-name) lists them. "Yapper" and "Yapper ID" are feature names and stay.
+The product is **alo**, always lowercase, in everything a person reads. Until December 2026 it was Yap, and identifiers, folders, wire formats, `yap://`, the `yap` command and Swift names still are: never rename those. [CONTRIBUTING.md](CONTRIBUTING.md#the-name) lists them. In user-facing copy, use **alo ID** (never "Yapper" or "Yapper ID"); internal `Yapper*` Swift identifiers and `.yapper` files stay.
 
 ## Product Filter (Check Before Writing Code)
 - **Simple:** Zero-friction capture, minimal UI chrome, plain concrete copy. Do not add settings toggles, modal alerts, or dashboards unless truly necessary.

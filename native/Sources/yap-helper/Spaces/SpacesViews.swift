@@ -390,7 +390,7 @@ struct DimensionSheet: View {
                             Toggle(contact.name, isOn: Binding(
                                 get: { members.contains(contact.id) }, set: { if $0 { members.insert(contact.id) } else { members.remove(contact.id) } }))
                         }
-                        if book.contacts.isEmpty { Text("Add somebody in My Yapper ID first.").foregroundStyle(.secondary) }
+                        if book.contacts.isEmpty { Text("Add somebody in My alo ID first.").foregroundStyle(.secondary) }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }

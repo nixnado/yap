@@ -20,6 +20,8 @@ enum Paths {
     static let log = home.appendingPathComponent("Library/Logs/yap/yap.log")
     /// Diagnostic lines sent by paired iPhones, written only by iPhone Sync (mode 0600, rotated at 5 MB).
     static let phoneLog = home.appendingPathComponent("Library/Logs/yap/iphone.log")
+    /// Privacy-safe Pebble Watch BLE, battery & audio optimization telemetry log (mode 0600, rotated at 2 MB).
+    static let watchLog = home.appendingPathComponent("Library/Logs/yap/watch.log")
     /// Local event hooks, written only by the Swift binary (sidecar lock + atomic rename, mode 0600).
     static let hooks = home.appendingPathComponent(".config/yap/hooks.json")
     /// Non-unlinked sidecar `flock` file that serializes every `hooks.json` writer.

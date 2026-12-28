@@ -1513,7 +1513,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             self.store?.reloadMeetings()
             self.emitMeetingFinalized(id: id, reason: .roomUpgrade)
             if self.config.hud && self.phase.isIdle {
-                self.hud.flash(symbol: "checkmark.circle.fill", "Room transcript ready", detail: "Updated with every Yapper's mic", for: 2.4)
+                self.hud.flash(symbol: "checkmark.circle.fill", "Room transcript ready", detail: "Updated with every participant’s mic", for: 2.4)
             }
             Log.info("collab room: session \(id.prefix(8)) upgraded to the full room transcript")
         }
@@ -2873,7 +2873,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             chat: { [weak self] job, onText in
                 guard let self else { throw PhoneSyncComputeFailure.unavailable }
                 let keepWarm = await MainActor.run { self.config.localPolish || self.speaker.isSpeaking }
-                return try await PhoneSyncComputePipeline.chat(job, keepServerWarm: keepWarm, onText: onText)
+                return try await PhoneSyncComputePipeline.chat(job, keepServerWarm: keepWarm, priority: "normal", onText: onText)
             },
             prewarmPolish: { [weak self] in
                 // A dictation begun here since the iPhone's first piece has this Mac to itself.
@@ -6218,6 +6218,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 changed: { [weak self] in if self?.windowController?.isVisible == true { self?.store?.reloadHistory() } })
             store.watch = WatchDesk(
                 radio: radio, ambient: ambientController, meeting: meetingController, ghost: ghost, gate: store.peopleVoices.gate, notebook: notebook)
+            let macName = Host.current().localizedName ?? "Mac"
+            store.watch?.timelineProvider = { [weak store] in
+                guard let store else { return [] }
+                let hours = store.watch?.manager.timelineSettings.windowHours ?? 48
+                return WatchDesk.buildTimelinePins(
+                    sessions: store.meetingSessions,
+                    history: History.entries(limit: 40),
+                    deviceName: macName,
+                    windowHours: hours
+                )
+            }
             store.watch?.onJotting = { [weak self] in
                 self?.isJottingOnWatch = $0
                 self?.syncAmbientDictationFlag()
@@ -7667,6 +7678,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     ) {
         if config.ambientExtractOpenLoops {
             let docCopy = doc
+            let sessionDir = MeetingStore.sessionDirectory(id: doc.id)
             notesIOQueue.async { [weak self] in
                 let selfAliases = Set(
                     SpeakerVoiceprintStore.load()
@@ -7674,9 +7686,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                         .map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
                         .filter { !$0.isEmpty }
                 )
-                let updated = AmbientOpenLoopStore.ingestCommitments(from: docCopy, youAliases: selfAliases)
+                OpenLoopExtractor.shared.enqueue(
+                    document: docCopy,
+                    youAliases: selfAliases,
+                    isFinal: true,
+                    mayProceed: {
+                        guard !JournalCLI.isPrivacyLocked() else { return false }
+                        let cfg = Config.load()
+                        return cfg.ambientExtractOpenLoops
+                            && !cfg.ambientEncryptWithSecureEnclave
+                            && !MeetingStore.isSessionLocked(sessionDir)
+                    },
+                    onUpdate: { updated in
+                        self?.openLoopsDidUpdate(updated)
+                    }
+                )
                 DispatchQueue.main.async {
-                    self?.openLoopsDidUpdate(updated)
                     self?.checkOpenLoopCompletions(in: docCopy)
                 }
             }
