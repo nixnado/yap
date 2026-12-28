@@ -65,6 +65,9 @@ struct YapCameraCraftActions {
 @Observable
 final class YapCameraZoomLevel: Equatable {
     var raw: CGFloat
+    /// The lens that was tapped, while the camera glides there: the mark goes to it at once, and the row is not drawn
+    /// again for every zoom on the way.
+    var targetLensID: String?
 
     init(_ raw: CGFloat = 1) {
         self.raw = raw
@@ -73,7 +76,8 @@ final class YapCameraZoomLevel: Equatable {
     static func == (one: YapCameraZoomLevel, other: YapCameraZoomLevel) -> Bool { one === other }
 }
 
-/// Whatever goes by the zoom: `YapCameraDeckState.rawZoom` and what is worked out from it.
+/// Whatever goes by the zoom, `YapCameraDeckState.rawZoom` and what is worked out from it, or by anything else that
+/// moves with a finger: the focus and the brightness. It alone is drawn again.
 struct YapCameraZoomed<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
@@ -170,7 +174,7 @@ struct YapCameraDeckState: Equatable {
     }
 
     var activeLensID: String? {
-        zoomSetup.activeLensID(forRawZoom: rawZoom)
+        zoom.targetLensID ?? zoomSetup.activeLensID(forRawZoom: rawZoom)
     }
 
     var dial: YapLensDial {
@@ -181,8 +185,14 @@ struct YapCameraDeckState: Equatable {
     var zoomLabel: String {
         guard isBackCamera else { return "Front" }
         guard !lenses.isEmpty else { return "1×" }
-        let factor = YapCameraLensPlanner.displayFactor(forRawZoom: rawZoom, wideRawFactor: zoomSetup.wideRawFactor)
-        return YapCameraLensPlanner.formattedZoom(factor, isSelected: true)
+        return YapCameraLensPlanner.formattedZoom(zoomSetup.displayFactor(forRawZoom: rawZoom), isSelected: true)
+    }
+
+    /// What a stop says: the zoom as it is right now on the one in use, and its own number on the others. On the way
+    /// to one that was tapped that is where it is going.
+    func label(of option: YapCameraLensOption, isActive: Bool) -> String {
+        guard isActive else { return option.label }
+        return zoom.targetLensID == option.id ? option.label + "×" : zoomLabel
     }
 }
 
@@ -1075,6 +1085,7 @@ private struct YapCameraTEDeck: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("camera_lens_picker")
+            .animation(.spring(response: 0.28, dampingFraction: 0.82), value: activeID)
         }
     }
 
@@ -1146,6 +1157,9 @@ private struct YapCameraTEDeck: View {
 private struct YapCameraAlabasterDeck: View {
     let state: YapCameraDeckState
     let actions: YapCameraDeckActions
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var lensSlide
 
     private var d: YapDeck { state.deck }
 
@@ -1254,18 +1268,23 @@ private struct YapCameraAlabasterDeck: View {
         return HStack(spacing: 4) {
             ForEach(state.lenses) { option in
                 let isActive = option.id == activeID
+                let shownLabel = isActive ? state.label(of: option, isActive: true) : option.label + "×"
                 Button {
                     if state.hapticsEnabled { YapHaptics.light() }
                     actions.selectLens(option)
                 } label: {
-                    Text(isActive ? state.zoomLabel : option.label + "×")
+                    Text(shownLabel)
                         .font(.deckMono(isActive ? 12.5 : 11.5, .semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
                         .foregroundStyle(isActive ? Color.white : d.ink)
                         .frame(width: 42, height: 34)
                         .background {
-                            if isActive { Capsule().fill(Color(hex: 0x151515)) }
+                            if isActive {
+                                Capsule()
+                                    .fill(Color(hex: 0x151515))
+                                    .matchedGeometryEffect(id: "activeLens", in: lensSlide)
+                            }
                         }
                         .padding(.vertical, 5)
                         .contentShape(Rectangle())
@@ -1281,6 +1300,7 @@ private struct YapCameraAlabasterDeck: View {
         .background(Color.white.opacity(0.55), in: Capsule())
         .overlay(Capsule().strokeBorder(Color.white.opacity(0.8), lineWidth: 0.75))
         .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
+        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82), value: activeID)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("camera_lens_picker")
     }

@@ -563,7 +563,7 @@ public final class YapJournalEngine: @unchecked Sendable {
 
         var sealedCount = 0
         var meetingRows: [[String: Any]] = []
-        var ambientRows: [[String: Any]] = []
+        var ambientTurnPool: [(meeting: YapJournalMeeting, turn: YapJournalTurn)] = []
         for m in snapshot.meetings.sorted(by: { $0.startedAt < $1.startedAt }) {
             let inSpan = span.contains(m.startedAt) || m.turns.contains { span.contains($0.at) }
             guard inSpan else { continue }
@@ -577,92 +577,133 @@ public final class YapJournalEngine: @unchecked Sendable {
             }
             if m.isAmbient {
                 for t in m.turns where span.contains(t.at) {
-                    let s = YapMakimaSource(kind: .ambient, session: m.id, item: t.id, title: m.title, speaker: t.speaker, text: t.text, at: t.at, offset: t.offsetSeconds)
-                    let ref = track(s)
-                    ambientRows.append([
-                        "ref": ref, "sessionId": m.id, "title": m.title, "at": iso(t.at), "time": timeLabel(t.at),
-                        "speaker": t.speaker, "text": t.text,
-                    ])
+                    ambientTurnPool.append((m, t))
                 }
             } else {
                 let summaryText = [m.summary, m.decisions.joined(separator: "; "), m.actions.joined(separator: "; "), m.notes]
                     .filter { !$0.isEmpty }.joined(separator: " | ")
+                let fallbackSample = m.turns.prefix(3).map { "\($0.speaker): \($0.text)" }.joined(separator: " / ")
                 let metaSource = YapMakimaSource(
                     kind: .meeting, session: m.id, item: "\(m.id)#meta", title: m.title,
                     speaker: m.speakers.joined(separator: ", "),
-                    text: summaryText.isEmpty ? "Meeting: \(m.title)" : summaryText, at: m.startedAt)
+                    text: !summaryText.isEmpty ? summaryText : (!fallbackSample.isEmpty ? fallbackSample : "Meeting: \(m.title)"),
+                    at: m.startedAt)
                 let ref = track(metaSource)
                 var row: [String: Any] = [
                     "ref": ref, "id": m.id, "title": m.title, "startedAt": iso(m.startedAt), "day": dayLabel(m.startedAt),
                     "speakers": m.speakers, "turnCount": m.turns.count, "sealed": false,
                 ]
-                if !m.summary.isEmpty { row["summary"] = m.summary }
-                if !m.decisions.isEmpty { row["decisions"] = m.decisions }
-                if !m.actions.isEmpty { row["actions"] = m.actions }
-                if !m.notes.isEmpty { row["notes"] = m.notes }
+                if !m.summary.isEmpty { row["summary"] = String(m.summary.prefix(600)) }
+                if !m.decisions.isEmpty { row["decisions"] = m.decisions.prefix(8).map { String($0.prefix(200)) } }
+                if !m.actions.isEmpty { row["actions"] = m.actions.prefix(8).map { String($0.prefix(200)) } }
+                if !m.notes.isEmpty { row["notes"] = String(m.notes.prefix(500)) }
+                if m.summary.isEmpty, !m.turns.isEmpty {
+                    let step = max(1, m.turns.count / 4)
+                    var samples: [[String: Any]] = []
+                    var idx = 0
+                    while idx < m.turns.count, samples.count < 4 {
+                        let t = m.turns[idx]
+                        let ts = YapMakimaSource(
+                            kind: .meeting, session: m.id, item: t.id, title: m.title,
+                            speaker: t.speaker, text: t.text, at: t.at, offset: t.offsetSeconds)
+                        let tref = track(ts)
+                        samples.append(["ref": tref, "time": timeLabel(t.at), "speaker": t.speaker, "text": String(t.text.prefix(200))])
+                        idx += step
+                    }
+                    row["sampleTurns"] = samples
+                }
                 meetingRows.append(row)
             }
         }
 
+        // Keep ambient output compact so a busy day never overflows a local 4k-token model.
+        // Pick up to 28 representative turns spread evenly across the day's ambient turns.
+        let maxAmbientRows = 28
+        let selectedAmbient: [(meeting: YapJournalMeeting, turn: YapJournalTurn)]
+        if ambientTurnPool.count <= maxAmbientRows {
+            selectedAmbient = ambientTurnPool
+        } else {
+            var picked: [(meeting: YapJournalMeeting, turn: YapJournalTurn)] = []
+            let strideVal = Double(ambientTurnPool.count) / Double(maxAmbientRows)
+            for i in 0..<maxAmbientRows {
+                let idx = min(ambientTurnPool.count - 1, Int(Double(i) * strideVal))
+                picked.append(ambientTurnPool[idx])
+            }
+            selectedAmbient = picked
+        }
+        let ambientRows: [[String: Any]] = selectedAmbient.map { pair in
+            let m = pair.meeting, t = pair.turn
+            let s = YapMakimaSource(kind: .ambient, session: m.id, item: t.id, title: m.title, speaker: t.speaker, text: t.text, at: t.at, offset: t.offsetSeconds)
+            let ref = track(s)
+            return [
+                "ref": ref, "sessionId": m.id, "title": m.title, "at": iso(t.at), "time": timeLabel(t.at),
+                "speaker": t.speaker, "text": String(t.text.prefix(220)),
+            ]
+        }
+
         let noteRows: [[String: Any]] = snapshot.notes.filter { span.contains($0.updatedAt) }
-            .sorted(by: { $0.updatedAt < $1.updatedAt }).map { n in
+            .sorted(by: { $0.updatedAt < $1.updatedAt }).prefix(16).map { n in
                 let s = YapMakimaSource(kind: .note, item: n.id, title: n.title, text: n.text, at: n.updatedAt)
                 let ref = track(s)
-                return ["ref": ref, "id": n.id, "title": n.title, "updatedAt": iso(n.updatedAt), "text": n.text]
+                return ["ref": ref, "id": n.id, "title": n.title, "updatedAt": iso(n.updatedAt), "text": String(n.text.prefix(320))]
             }
 
         let photoRows: [[String: Any]] = snapshot.photos.filter { !$0.isLocked && span.contains($0.capturedAt) }
-            .sorted(by: { $0.capturedAt < $1.capturedAt }).map { p in
+            .sorted(by: { $0.capturedAt < $1.capturedAt }).prefix(12).map { p in
                 let combined = [p.caption, p.ocrText].filter { !$0.isEmpty }.joined(separator: " · ")
                 let s = YapMakimaSource(kind: .visual, session: p.sessionId, item: p.id, title: p.caption, text: combined, at: p.capturedAt)
                 let ref = track(s)
                 return [
                     "ref": ref, "id": p.id, "kind": p.kind, "capturedAt": iso(p.capturedAt),
-                    "sessionId": p.sessionId ?? "", "caption": p.caption, "ocrText": p.ocrText,
+                    "sessionId": p.sessionId ?? "", "caption": String(p.caption.prefix(200)), "ocrText": String(p.ocrText.prefix(200)),
                 ]
             }
 
         let dictationRows: [[String: Any]] = snapshot.dictations.filter { span.contains($0.at) }
-            .sorted(by: { $0.at < $1.at }).map { d in
+            .sorted(by: { $0.at < $1.at }).prefix(16).map { d in
                 let s = YapMakimaSource(kind: .dictation, item: d.id, title: d.app, speaker: "You", text: d.text, at: d.at)
                 let ref = track(s)
-                return ["ref": ref, "id": d.id, "at": iso(d.at), "time": timeLabel(d.at), "app": d.app, "text": d.text]
+                return ["ref": ref, "id": d.id, "at": iso(d.at), "time": timeLabel(d.at), "app": d.app, "text": String(d.text.prefix(220))]
             }
 
-        let loopRows: [[String: Any]] = snapshot.loops.filter { span.contains($0.spokenAt) || !$0.completed }
+        let loopRows: [[String: Any]] = snapshot.loops.filter { daysCount == 1 ? span.contains($0.spokenAt) : (span.contains($0.spokenAt) || !$0.completed) }
             .sorted(by: { $0.spokenAt > $1.spokenAt }).prefix(20).map { l in
                 let s = YapMakimaSource(kind: .loop, session: l.sessionId, item: l.id, title: l.sessionTitle, speaker: l.withSpeaker, text: l.text, at: l.spokenAt)
                 let ref = track(s)
                 return [
-                    "ref": ref, "id": l.id, "text": l.text, "completed": l.completed,
+                    "ref": ref, "id": l.id, "text": String(l.text.prefix(220)), "completed": l.completed,
                     "withSpeaker": l.withSpeaker, "sessionTitle": l.sessionTitle, "spokenAt": iso(l.spokenAt),
                     "suggestedDoneQuote": l.suggestedDoneQuote,
                 ]
             }
 
         let chatRows: [[String: Any]] = snapshot.chats.filter { span.contains($0.at) }
-            .sorted(by: { $0.at < $1.at }).map { c in
+            .sorted(by: { $0.at < $1.at }).prefix(20).map { c in
                 let s = YapMakimaSource(kind: .chat, session: c.chatId, item: c.id, title: c.chatTitle, speaker: c.sender, text: c.text, at: c.at)
                 let ref = track(s)
                 return [
                     "ref": ref, "chatTitle": c.chatTitle, "sender": c.sender, "at": iso(c.at),
-                    "time": timeLabel(c.at), "text": c.text,
+                    "time": timeLabel(c.at), "text": String(c.text.prefix(220)),
                 ]
             }
 
-        let payload: [String: Any] = [
+        var payload: [String: Any] = [
             "now": iso(nowDate),
             "from": dayKey(startDate),
             "through": dayKey(endDay),
             "sealedCount": sealedCount,
             "meetings": meetingRows,
             "ambient": ambientRows,
+            "totalAmbientTurns": ambientTurnPool.count,
             "notes": noteRows,
             "photos": photoRows,
             "dictations": dictationRows,
             "openLoops": loopRows,
             "chats": chatRows,
         ]
+        if ambientTurnPool.count > selectedAmbient.count {
+            payload["ambientTruncated"] = true
+        }
         return (payload, sources, refs, sealedCount)
     }
 
@@ -726,7 +767,9 @@ public final class YapJournalEngine: @unchecked Sendable {
                 }
                 continue
             }
-            let wantsThisKind = m.isAmbient ? (kindFilter == "all" || kindFilter == "ambient") : (kindFilter == "all" || kindFilter == "meeting")
+            let wantsThisKind = m.isAmbient
+                ? (kindFilter == "all" || kindFilter == "ambient" || kindFilter == "speech")
+                : (kindFilter == "all" || kindFilter == "meeting" || kindFilter == "meetings")
             guard wantsThisKind else { continue }
 
             // Check meeting metadata/summary/decisions/actions/notes

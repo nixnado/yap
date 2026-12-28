@@ -1,55 +1,35 @@
 import Foundation
 
-/// Equal ratios travel equal distances, with zero velocity at both ends.
-public struct YapLensTransitionCurve: Sendable {
-    public let start: Double
-    public let target: Double
+/// How a tap on a lens gets there: one glide the camera makes by itself (`AVCaptureDevice.ramp`), at a pace that
+/// looks the same from every lens.
+///
+/// The camera scales its zoom by `pow(2, rate * time)`, so equal ratios take equal time and the picture grows
+/// evenly. It moves with the camera's own frames, through the change from one lens to the next, and nothing has to
+/// be told to it on the way. Set step by step from the screen's clock instead, each step waits for the camera to be
+/// free, and it is not while it changes lenses: that is where the way to 5× stood still.
+public struct YapLensRamp: Equatable, Sendable {
+    /// Doublings a second, as the camera counts them. 0 when it is there already.
+    public let rate: Float
+    /// About how long it takes, without the moment the camera takes to get going and to come to rest.
     public let duration: TimeInterval
 
-    public init(start: Double, target: Double) {
-        let start = start.isFinite && start > 0 ? start : 1
-        self.start = start
-        self.target = target.isFinite && target > 0 ? target : start
-        let distance = abs(log(self.target) - log(start))
-        duration = distance == 0 ? 0 : min(0.28, 0.19 + 0.09 * (distance - log(2.0)) / log(5.0))
-    }
+    /// One doubling, such as 1× to 2×, and what each further one adds: a longer way is a little longer, and faster.
+    static let firstDoubling = 0.26
+    static let furtherDoubling = 0.07
+    static let shortest = 0.16
+    static let longest = 0.46
+    /// By then the camera has come to rest, and what it says its zoom is counts again.
+    public static let settleTime: TimeInterval = 0.5
 
-    public func value(at elapsed: TimeInterval) -> Double {
-        guard elapsed > 0 else { return start }
-        guard elapsed < duration else { return target }
-        let t = elapsed / duration
-        let progress = t * t * (3 - 2 * t)
-        let raw = exp(log(start) + (log(target) - log(start)) * progress)
-        return min(max(start, target), max(min(start, target), raw))
-    }
-}
-
-/// Keep the device on its current side of the boundary through small pinch
-/// reversals. Taps bypass the band so an exact prime is always reachable.
-public struct YapLensSwitchoverHysteresis: Sendable {
-    private let boundaries: [Double]
-    public private(set) var zoom: Double
-
-    public init(switchOvers: [Double], initialZoom: Double) {
-        boundaries = Array(Set(switchOvers.filter { $0.isFinite && $0 > 0 })).sorted()
-        zoom = initialZoom
-    }
-
-    public mutating func move(to requested: Double, pinching: Bool) -> Bool {
-        guard requested.isFinite, requested > 0 else { return false }
-        let old = zoom
-        var next = requested
-        if pinching {
-            for boundary in boundaries {
-                if old < boundary, next >= boundary, next < boundary * 1.05 {
-                    next = max(old, boundary * 0.9999)
-                } else if old >= boundary, next < boundary, next > boundary * 0.95 {
-                    next = boundary
-                }
-            }
+    public init(from start: Double, to target: Double) {
+        guard start.isFinite, start > 0, target.isFinite, target > 0, abs(target - start) > start * 0.001 else {
+            (rate, duration) = (0, 0)
+            return
         }
-        zoom = next
-        return boundaries.contains { (old < $0) != (next < $0) }
+        let doublings = abs(log2(target / start))
+        let time = min(Self.longest, max(Self.shortest, Self.firstDoubling + Self.furtherDoubling * (doublings - 1)))
+        rate = Float(doublings / time)
+        duration = time
     }
 }
 
@@ -75,28 +55,5 @@ public struct YapLensDetentTracker: Sendable {
         muted = muted.filter { abs(zoom - $0) < $0 * 0.05 }
         last = zoom
         return rising ? crossed : crossed.reversed()
-    }
-}
-
-/// Monotonic time only. The preview owns the single frame for the dissolve.
-public struct YapLensTransitionVeilPolicy: Sendable {
-    public static let veilDuration = 0.045
-    public static let exposureHoldDuration = 0.180
-    private var crossing: TimeInterval?
-    public var holdUntil: TimeInterval? { crossing.map { $0 + Self.exposureHoldDuration } }
-
-    public init() {}
-
-    public mutating func crossedSwitchover(at time: TimeInterval) {
-        crossing = time
-    }
-
-    public mutating func update(at time: TimeInterval, privacyConfirmedOff: Bool) -> (opacity: Double, hold: Bool) {
-        guard privacyConfirmedOff, let crossing, time >= crossing,
-              time < crossing + Self.exposureHoldDuration else {
-            self.crossing = nil
-            return (0, false)
-        }
-        return (max(0, 1 - (time - crossing) / Self.veilDuration), true)
     }
 }

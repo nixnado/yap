@@ -58,34 +58,43 @@ struct YapCameraGlassDeck: View {
         }
     }
 
+    /// The mark under the lens in use, and how far the capsule is from it on every side.
+    private static let mark = CGSize(width: 46, height: 36)
+    private static let markInset: CGFloat = 4
+
+    /// One mark, which slides from lens to lens. Every key is as wide as the next, so it is the same size under `1×` as
+    /// under `0.5×` and `10×`, and the capsule is that much larger all round: its curve and the mark's have one centre,
+    /// also at both ends of the row.
     private var lenses: some View {
-        HStack(spacing: 3) {
+        let active = state.activeLensID
+        let place = state.lenses.firstIndex { $0.id == active }
+        return HStack(spacing: 0) {
             ForEach(state.lenses) { option in
                 YapCameraLensKey(state: state, actions: actions, option: option) { isActive, label in
                     Text(label)
                         .font(.system(size: isActive ? 13 : 12, weight: .semibold).monospacedDigit())
                         .foregroundStyle(isActive ? Color(red: 0.99, green: 0.98, blue: 0.95) : .white.opacity(0.74))
                         .lineLimit(1)
-                        .minimumScaleFactor(0.65)
-                        .frame(width: isActive ? 36 : 30, height: isActive ? 36 : 30)
-                        .background(
-                            isActive ? Color.white.opacity(0.18) : Color.clear,
-                            in: Circle()
-                        )
-                        .overlay {
-                            if isActive {
-                                Circle().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.75)
-                            }
-                        }
-                        .frame(width: 40, height: 44)
+                        .minimumScaleFactor(0.8)
+                        .padding(.horizontal, 5)
+                        // To the touch as tall as the capsule.
+                        .frame(width: Self.mark.width, height: Self.mark.height + 2 * Self.markInset)
                         .contentShape(Rectangle())
                 }
             }
         }
-        .padding(.horizontal, 5)
-        .frame(height: 40)
+        .background(alignment: .leading) {
+            if let place {
+                Capsule()
+                    .fill(Color.white.opacity(0.2))
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.26), lineWidth: 0.75))
+                    .frame(width: Self.mark.width, height: Self.mark.height)
+                    .padding(.leading, CGFloat(place) * Self.mark.width)
+            }
+        }
+        .padding(.horizontal, Self.markInset)
         .yapCameraTactile(in: Capsule())
-        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: state.activeLensID)
+        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82), value: active)
         .modifier(YapCameraByHandHold(isOn: !state.showsSurfaces, begin: actions.byHand))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("camera_lens_picker")

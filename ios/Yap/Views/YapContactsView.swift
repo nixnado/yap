@@ -117,7 +117,7 @@ struct YapContactsView: View {
                     Button { isSwapping = true } label: { Label("Swap in Person", systemImage: "qrcode.viewfinder") }
                         .buttonStyle(YapCardActionStyle(isAccent: true))
                         .accessibilityIdentifier("contacts_swap")
-                    ShareLink(item: share.webLink, preview: SharePreview("\(card.name)’s Yapper ID")) {
+                    ShareLink(item: share.webLink, preview: SharePreview("\(card.name)’s alo ID")) {
                         Label("Share Card", systemImage: "square.and.arrow.up")
                     }
                     .buttonStyle(YapCardActionStyle())
@@ -129,12 +129,12 @@ struct YapContactsView: View {
             VStack(spacing: 14) {
                 YapMeAvatar(yapper: yapper, size: 68, isLocked: isLocked, glyph: "person.fill")
                 VStack(spacing: 6) {
-                    Text("Your Yapper ID").font(.yap(22, .bold, relativeTo: .title2, limit: 1.4))
+                    Text("Your alo ID").font(.yap(22, .bold, relativeTo: .title2, limit: 1.4))
                     Text("A card to hand to people you meet, so you can chat when you’re near each other. No account, no server.")
                         .font(.yap(15, relativeTo: .subheadline, limit: 2)).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                 }
-                Button("Set Up Your Yapper ID") { model.isSettingUpYapperID = true }
+                Button("Set Up Your alo ID") { model.isSettingUpYapperID = true }
                     .buttonStyle(YapCardActionStyle(isAccent: true))
                     .accessibilityIdentifier("contacts_set_up")
             }

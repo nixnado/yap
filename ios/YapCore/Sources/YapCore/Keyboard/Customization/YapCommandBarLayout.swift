@@ -83,38 +83,73 @@ public enum YapWaveformInstrument: String, CaseIterable, Codable, Identifiable, 
     public var id: String { rawValue }
 }
 
-/// Visual style of the top-left `alo` global menu mark on the keyboard bar.
+/// Visual theme of the top-left cursive `alo` curve SVG mark on the keyboard bar.
 public enum YapAloWordmarkStyle: String, CaseIterable, Codable, Identifiable, Sendable {
-    /// Clean lowercase rounded bold `alo`.
+    /// Default iconic cobalt-to-indigo gradient with coral flourish & lift shadow (`alo-layered.svg`).
     case wordmark
-    /// Monospace typewriter `alo`.
-    case mono
-    /// Italic editorial serif `alo`.
-    case serif
-    /// Compact capsule badge `alo`.
+    /// Translucent 3D sculpted glass tubes with specular highlight ridge & frost refraction.
+    case glass3D
+    /// Mirror-polished liquid chrome with horizon reflections and rose-silver tail.
+    case liquidChrome
+    /// Dynamically matches the active keyboard theme's ink and accent colors.
+    case themeAdaptive
+    /// Full pearl-lavender-blush capsule card with the Signature blue & coral mark inside.
     case pill
-    /// Minimal `alo` with cobalt dot accent.
-    case dot
+    /// Luminous triple-bloom electric cyan-blue & magenta-coral neon tube.
+    case neonPulse
+    /// Sculpted brushed 18k champagne gold with warm burnished copper flourish.
+    case goldEmboss
+    /// Warm tangerine-magenta-violet sunset gradient with golden flourish.
+    case sunsetAura
+    /// Iridescent emerald-teal-sapphire aurora ribbon with orchid flourish.
+    case aurora
+    /// Quiet sculptural matte monochrome ink with satin highlight ridge.
+    case obsidianInk
 
     public var id: String { rawValue }
 
     public var title: String {
         switch self {
-        case .wordmark: return "Classic"
-        case .mono: return "Mono"
-        case .serif: return "Editorial"
-        case .pill: return "Badge"
-        case .dot: return "Minimal"
+        case .wordmark: return "Signature"
+        case .glass3D: return "3D Glass"
+        case .liquidChrome: return "Chrome"
+        case .themeAdaptive: return "Theme Match"
+        case .pill: return "Pearl Pill"
+        case .neonPulse: return "Neon Glow"
+        case .goldEmboss: return "Brushed Gold"
+        case .sunsetAura: return "Sunset"
+        case .aurora: return "Aurora"
+        case .obsidianInk: return "Obsidian"
         }
     }
 
     public var note: String {
         switch self {
-        case .wordmark: return "Clean rounded lowercase alo wordmark"
-        case .mono: return "Crisp monospace hardware stamp"
-        case .serif: return "Italic editorial alo signature"
-        case .pill: return "Soft-filled alo capsule pill"
-        case .dot: return "Lowercase alo with accent dot"
+        case .wordmark: return "Signature cobalt blue gradient with coral tail"
+        case .glass3D: return "Translucent sculpted 3D glass with bright specular edge"
+        case .liquidChrome: return "Mirror-polished metallic mercury with crisp reflections"
+        case .themeAdaptive: return "Automatically adopts your active keyboard theme colors"
+        case .pill: return "Soft pearl, lavender & blush capsule with Signature curve"
+        case .neonPulse: return "Luminous triple-glow electric cyan and coral neon"
+        case .goldEmboss: return "Warm brushed 18k gold lettering with copper accent"
+        case .sunsetAura: return "Tangerine, magenta & violet dusk gradient with gold tail"
+        case .aurora: return "Northern lights emerald-to-indigo gradient with orchid tail"
+        case .obsidianInk: return "Sculpted monochrome ink with subtle satin highlight"
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        if let direct = Self(rawValue: raw) {
+            self = direct
+            return
+        }
+        // Gracefully migrate legacy pre-SVG styles into the closest vector themes.
+        switch raw {
+        case "mono": self = .obsidianInk
+        case "serif": self = .goldEmboss
+        case "dot": self = .themeAdaptive
+        default: self = .wordmark
         }
     }
 }

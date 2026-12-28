@@ -273,7 +273,7 @@ struct YapChatListView: View {
 
     @ViewBuilder private var trouble: some View {
         switch chats.status.trouble {
-        case .notYours: YapChatOldChats(chats: chats, text: "The chats on this iPhone belong to an earlier Yapper ID.")
+        case .notYours: YapChatOldChats(chats: chats, text: "The chats on this iPhone belong to an earlier alo ID.")
         case .unreadable: YapPeopleProblem(text: "Chats can’t be read right now. Nothing was changed.")
         case .removed: YapPeopleProblem(text: "This iPhone was removed from your devices. It gets no more messages.")
         case nil: EmptyView()
@@ -294,7 +294,7 @@ struct YapChatListView: View {
                     Button("Start a Chat") { isStarting = true }.buttonStyle(YapMatteButtonStyle(height: 44)).accessibilityIdentifier("chats_start")
                 }
             } else {
-                Button("Make My Yapper ID") { model.isSettingUpYapperID = true }.buttonStyle(YapMatteButtonStyle(height: 44))
+                Button("Make My alo ID") { model.isSettingUpYapperID = true }.buttonStyle(YapMatteButtonStyle(height: 44))
                     .accessibilityIdentifier("chats_make_id")
             }
         }
@@ -321,7 +321,7 @@ struct YapChatListView: View {
                 } label: {
                     YapMeAvatar(yapper: model.yapper, size: 28, isLocked: chats.isLocked || model.settings.privacyLockEnabled)
                 }
-                .accessibilityLabel("My Yapper ID")
+                .accessibilityLabel("My alo ID")
                 .accessibilityIdentifier("chats_my_id")
             }
             if chats.hasIdentity {
@@ -375,7 +375,7 @@ struct YapChatOldChats: View {
         VStack(alignment: .leading, spacing: 4) {
             YapPeopleProblem(text: text)
             Button("Delete Old Chats…", role: .destructive) { isAsking = true }.frame(minHeight: 44)
-                .confirmationDialog("Delete the chats of your earlier Yapper ID?", isPresented: $isAsking, titleVisibility: .visible) {
+                .confirmationDialog("Delete the chats of your earlier alo ID?", isPresented: $isAsking, titleVisibility: .visible) {
                     Button("Delete", role: .destructive) { chats.eraseAll() }
                 } message: { Text("They can’t be brought back.") }
         }

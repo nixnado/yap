@@ -211,7 +211,7 @@ enum MacSettingsCatalog {
         Entry("watch", .watch, "Pebble Watch", "pebble watch pebbalo pebbalo os alo os switch os watchface wrist bluetooth round time 2 firmware pbw pair input client"),
         Entry("general-pebble", .pebble, "Pebble Watch (App-Only)", "pebble watch wearable wrist round time alo ink watchface face pair setup code install pbw disconnect unlock"),
         Entry("compute-servers", .computeServers, "Linux compute servers", "linux server gpu nvidia docker self-hosted ollama vllm llama yap server compute offload pair pairing code titles briefs"),
-        Entry("meetings-nearby", .nearby, "Nearby Yappers & Voice ID sync", "meetings nearby yappers collab collaborative multi-mic multi mic voice id voiceprint sync trusted mac pairing code local network bonjour other macs auto-sync speakers shared rooms"),
+        Entry("meetings-nearby", .nearby, "Nearby alo & Voice ID sync", "meetings nearby alo id yappers collab collaborative multi-mic multi mic voice id voiceprint sync trusted mac pairing code local network bonjour other macs auto-sync speakers shared rooms"),
         Entry("spaces-host", .spaces, "Host Spaces & Dimensions", "host spaces dimensions ar room pins 3d scan splat share nearby group public"),
         // Agents
         Entry("ai-skills", .ai, "Coding agents & alo Skill", "ai skill agents claude code codex cursor antigravity opencode gemini copilot windsurf cline roo goose kiro droid symlink global install custom advanced hooks"),

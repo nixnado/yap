@@ -48,7 +48,7 @@ struct ChatPeoplePicker: View {
                     }
                     .toggleStyle(.checkbox).disabled(!isVerified).padding(.vertical, 4)
                 }
-                if people.isEmpty { YapperHint("Nobody else yet. Add somebody in People → My Yapper ID.").padding(10) }
+                if people.isEmpty { YapperHint("Nobody else yet. Add somebody in People → My alo ID.").padding(10) }
             }
         }
     }

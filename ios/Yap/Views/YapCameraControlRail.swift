@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import YapCore
 
 // Everything the photographer can set, one tap away while they shoot: a row of small glass keys over the deck, each
@@ -44,6 +45,36 @@ enum YapCameraRailKey: String, CaseIterable, Identifiable {
     }
 }
 
+/// The brightness the user has the picture at, in stops. Apart from the camera, as the zoom is
+/// (`YapCameraZoomLevel`): it moves with the finger, and only what shows it is drawn again.
+@Observable
+final class YapCameraBrightness {
+    var bias = 0.0
+}
+
+/// How far the finger has the next film rolled in.
+@Observable
+final class YapFilmWipe {
+    var progress = 0.0
+}
+
+/// What is measured many times a second. It holds them and never says anything itself, so that whoever keeps this is
+/// not drawn again with each reading: the small views that show one observe it.
+@MainActor
+final class YapCameraGauges: ObservableObject {
+    let histogram = YapCameraHistogramWatcher()
+    let horizon = YapCameraHorizonWatcher()
+}
+
+/// The histogram in the rail's exposure panel, which alone is drawn again with each reading.
+private struct YapCameraLiveHistogram: View {
+    @ObservedObject var histogram: YapCameraHistogramWatcher
+
+    var body: some View {
+        if histogram.isActive { YapCameraHistogramStrip(bins: histogram.bins) }
+    }
+}
+
 /// What the camera does for the rail. Each of them reads the saved Privacy Lock again.
 struct YapCameraRailActions {
     var isLockedNow: () -> Bool
@@ -67,9 +98,11 @@ struct YapCameraControlRail<Spaces: View>: View {
     @Binding var open: YapCameraRailKey?
     @ObservedObject var craft: YapCameraCraft
     @ObservedObject var assist: YapCameraAssist
-    @ObservedObject var histogram: YapCameraHistogramWatcher
+    /// Not observed here: the row would be drawn again eight times a second, also under a finger that scrolls it.
+    let histogram: YapCameraHistogramWatcher
     let mode: YapCameraByHand.Mode
-    let exposureBias: Double
+    /// Read inside a `YapCameraZoomed`, or the whole rail goes by it.
+    let brightness: YapCameraBrightness
     let canFocus: Bool
     let canScanPages: Bool
     let hasLooks: Bool
@@ -79,6 +112,8 @@ struct YapCameraControlRail<Spaces: View>: View {
     @ViewBuilder let spaces: Spaces
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var exposureBias: Double { brightness.bias }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -113,7 +148,7 @@ struct YapCameraControlRail<Spaces: View>: View {
     private var keys: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 7) {
-                ForEach(shown) { button(for: $0) }
+                ForEach(shown) { key in YapCameraZoomed { button(for: key) } }
             }
             .padding(.horizontal, 14)
         }
@@ -231,20 +266,24 @@ struct YapCameraControlRail<Spaces: View>: View {
         case .exposure:
             VStack(spacing: 4) {
                 HStack(spacing: 10) {
-                    if histogram.isActive { YapCameraHistogramStrip(bins: histogram.bins) }
-                    VStack(spacing: 3) {
-                        evTickRuler
-                        Slider(value: Binding(get: { exposureBias }, set: actions.setEV), in: YapExposureCompensationPolicy.range)
-                            .tint(YapDeckInk.orange)
-                            .accessibilityLabel("Exposure")
-                            .accessibilityValue(YapExposureCompensationPolicy.label(for: exposureBias))
-                            .accessibilityIdentifier("camera_ev_slider")
+                    YapCameraLiveHistogram(histogram: histogram)
+                    YapCameraZoomed {
+                        VStack(spacing: 3) {
+                            evTickRuler
+                            Slider(value: Binding(get: { exposureBias }, set: actions.setEV), in: YapExposureCompensationPolicy.range)
+                                .tint(YapDeckInk.orange)
+                                .accessibilityLabel("Exposure")
+                                .accessibilityValue(YapExposureCompensationPolicy.label(for: exposureBias))
+                                .accessibilityIdentifier("camera_ev_slider")
+                        }
                     }
                 }
                 .padding(.horizontal, 14)
                 strip {
-                    chip(YapExposureCompensationPolicy.label(for: exposureBias), isOn: exposureBias != 0, id: "camera_ev_reset_button") { actions.setEV(0) }
-                        .accessibilityLabel("Reset Exposure Compensation")
+                    YapCameraZoomed {
+                        chip(YapExposureCompensationPolicy.label(for: exposureBias), isOn: exposureBias != 0, id: "camera_ev_reset_button") { actions.setEV(0) }
+                            .accessibilityLabel("Reset Exposure Compensation")
+                    }
                     chip("Zebras", isOn: assist.showsZebras, id: "camera_zebras") {
                         assist.showsZebras.toggle()
                         actions.note(.assist, assist.showsZebras ? "Zebras" : nil)
@@ -388,21 +427,9 @@ struct YapReelLight: View {
         ZStack {
             if recorder.isRolling {
                 Button(action: stop) {
-                    ZStack {
-                        Circle()
-                            .fill(YapDeckInk.red.opacity(0.24))
-                            .frame(width: 18, height: 18)
-                        Circle()
-                            .fill(YapDeckInk.red)
-                            .frame(width: 8.5, height: 8.5)
-                            .shadow(color: YapDeckInk.red.opacity(0.55), radius: 4)
-                    }
-                    .phaseAnimator(reduceMotion ? [1.0] : [1.0, 0.42]) { view, opacity in
-                        view.opacity(opacity)
-                    } animation: { _ in
-                        .easeInOut(duration: 1.0)
-                    }
-                    .frame(width: 44, height: 44)
+                    YapReelPulse(isStill: reduceMotion)
+                        .frame(width: 18, height: 18)
+                        .frame(width: 44, height: 44)
                     .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -413,5 +440,65 @@ struct YapReelLight: View {
             }
         }
         .animation(.easeOut(duration: 0.18), value: recorder.isRolling)
+    }
+}
+
+/// The light itself. It breathes for as long as the camera is open, so it is Core Animation's to move, ten times a
+/// second and without Yap: an animation of SwiftUI's worked out every frame of the screen in the app, for a dot.
+private struct YapReelPulse: UIViewRepresentable {
+    let isStill: Bool
+
+    func makeUIView(context: Context) -> Lamp { Lamp() }
+    func updateUIView(_ lamp: Lamp, context: Context) { lamp.isStill = isStill }
+
+    final class Lamp: UIView {
+        var isStill = true { didSet { if isStill != oldValue { breathe() } } }
+        private let halo = CALayer()
+        private let dot = CALayer()
+
+        init() {
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+            let red = UIColor(YapDeckInk.red)
+            halo.backgroundColor = red.withAlphaComponent(0.24).cgColor
+            dot.backgroundColor = red.cgColor
+            for (part, side) in [(halo, 18.0), (dot, 8.5)] {
+                part.bounds = CGRect(x: 0, y: 0, width: side, height: side)
+                part.cornerRadius = side / 2
+                layer.addSublayer(part)
+            }
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for part in [halo, dot] { part.position = CGPoint(x: bounds.midX, y: bounds.midY) }
+            CATransaction.commit()
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            breathe()
+        }
+
+        private func breathe() {
+            layer.removeAnimation(forKey: "breath")
+            guard window != nil, !isStill else { return }
+            let breath = CABasicAnimation(keyPath: "opacity")
+            breath.fromValue = 1
+            breath.toValue = 0.42
+            breath.duration = 1
+            breath.autoreverses = true
+            breath.repeatCount = .infinity
+            breath.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            breath.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 10)
+            // Yap can have been in the background meanwhile.
+            breath.isRemovedOnCompletion = false
+            layer.add(breath, forKey: "breath")
+        }
     }
 }

@@ -24,6 +24,10 @@ final class YapCameraSense: ObservableObject {
     @Published private(set) var shutter = YapCameraShutterShape.circle
     /// Something is held close, and is lifted out of the photo as it is taken.
     @Published private(set) var isPickingUp = false
+    /// The lens is focused on something near, and there is little light: for the scene's name at the top. Looked at
+    /// here a few times a second, and only said when it changes.
+    @Published private(set) var isFocusedClose = false
+    @Published private(set) var isDark = false
     @Published private(set) var byHand = YapCameraByHand()
 
     /// The photo that was taken from here before.
@@ -101,6 +105,8 @@ final class YapCameraSense: ObservableObject {
         (earlier, room, placeToken) = (nil, nil, nil)
         (paper, sweep, still) = (YapSensitivePaperWatch(), YapRoomSweepDetector(), YapDarkAndStillDetector())
         isRoomOffered = false
+        if isFocusedClose { isFocusedClose = false }
+        if isDark { isDark = false }
         byHand = YapCameraByHand()
         latch.reset()
         shutter = .circle
@@ -144,8 +150,13 @@ final class YapCameraSense: ObservableObject {
         let now = Self.now
         var needsSettle = false
         if watchPage(camera.hasPage, now) { needsSettle = true }
+        let lens = camera.lensPosition, iso = camera.isoFraction ?? 0
+        // Further off to stop being it, or the name would come and go.
+        let isClose = (lens ?? 1) < (isFocusedClose ? 0.28 : 0.22), hasLittleLight = iso >= (isDark ? 0.62 : 0.72)
+        if isFocusedClose != isClose { isFocusedClose = isClose }
+        if isDark != hasLittleLight { isDark = hasLittleLight }
         // Not the user's own turning of it.
-        if pickUp.see(lens: camera.isFocusedByHand ? nil : camera.lensPosition, at: now) {
+        if pickUp.see(lens: camera.isFocusedByHand ? nil : lens, at: now) {
             isPickingUp = pickUp.isHolding
             if isPickingUp { YapHaptics.selection() }
         }

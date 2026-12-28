@@ -151,13 +151,21 @@ actor SpeechRewriter {
 
     /// Resolves the engine for `choice`: MLX whenever `yap-mlx` is available and the model is an MLX one,
     /// else `llama-server` (the legacy GGUF), else nil.
+    /// When `choice == .auto` and `bestCachedMLX` is provided (from disk), uses the strongest already-cached
+    /// MLX model that fits this Mac's unified memory so Makima automatically runs the best local model on disk.
     static func backend(
         for choice: LocalLLMModelChoice,
         mlxBinary: URL?,
         llamaServer: String?,
-        physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory
+        physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory,
+        bestCachedMLX: LocalLLMModelChoice? = nil
     ) -> Backend? {
-        let model = choice.resolved(physicalMemory: physicalMemory)
+        let model: LocalLLMModelChoice
+        if choice == .auto, let cached = bestCachedMLX, cached.engine == .mlx, cached.fits(physicalMemory: physicalMemory) {
+            model = cached
+        } else {
+            model = choice.resolved(physicalMemory: physicalMemory)
+        }
         if model.engine == .mlx, let mlxBinary {
             return .mlx(model: model, binary: mlxBinary)
         }
@@ -168,7 +176,11 @@ actor SpeechRewriter {
     }
 
     static var currentBackend: Backend? {
-        backend(for: selectedModel, mlxBinary: LocalLLMPaths.mlxBinary(), llamaServer: locateLlamaServer())
+        backend(
+            for: selectedModel,
+            mlxBinary: LocalLLMPaths.mlxBinary(),
+            llamaServer: locateLlamaServer(),
+            bestCachedMLX: selectedModel == .auto ? LocalLLMPaths.bestCachedMLX() : nil)
     }
 
     /// True when some local engine can run (bundled `yap-mlx` or Homebrew `llama-server`).
@@ -422,7 +434,10 @@ actor SpeechRewriter {
     func completeHearing(
         _ samples: [Float], instructions: String, prompt: String, maxTokens: Int, timeoutSeconds: Double = 12
     ) async -> String? {
-        guard isRunning, serverPort != 0, case .mlx(.gemma4_e2b, _)? = runningBackend, !samples.isEmpty else { return nil }
+        guard isRunning, serverPort != 0,
+              case .mlx(let model, _)? = runningBackend,
+              model == .gemma4_e2b || model == .gemma4_e4b,
+              !samples.isEmpty else { return nil }
         let port = serverPort
         if hearing?.port != port {
             // A `yap-mlx` from before it could hear leaves out what it does not know and answers all the

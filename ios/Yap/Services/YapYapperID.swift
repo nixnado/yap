@@ -163,7 +163,7 @@ struct YapYapperKitPage: Transferable {
 
     static var transferRepresentation: some TransferRepresentation {
         DataRepresentation(exportedContentType: .pdf) { page in await page.pdf() }
-            .suggestedFileName("Yapper ID Recovery Kit.pdf")
+            .suggestedFileName("alo ID Recovery Kit.pdf")
     }
 
     @MainActor
@@ -177,7 +177,7 @@ struct YapYapperKitPage: Transferable {
                     in: CGRect(x: margin, y: y, width: page.width - 2 * margin, height: height),
                     withAttributes: [.font: font, .foregroundColor: UIColor.black])
             }
-            draw("Yapper ID Recovery Kit", .systemFont(ofSize: 24, weight: .bold), y: 56, height: 34)
+            draw("alo ID Recovery Kit", .systemFont(ofSize: 24, weight: .bold), y: 56, height: 34)
             draw("\(name) · \(Date().formatted(date: .long, time: .omitted))", .systemFont(ofSize: 13), y: 92, height: 20)
             draw(
                 "Lost your devices? Open alo on a new one, choose Restore from a Recovery Kit, and scan this code. "

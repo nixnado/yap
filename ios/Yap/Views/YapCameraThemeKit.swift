@@ -715,16 +715,17 @@ struct YapCameraLensKey<Face: View>: View {
 
     var body: some View {
         let isActive = option.id == state.activeLensID
+        let shownLabel = state.label(of: option, isActive: isActive)
         Button {
             guard !isRowHeld else { return }
             if state.hapticsEnabled { YapHaptics.camera(state.feel.key) }
             actions.selectLens(option)
         } label: {
-            face(isActive, isActive ? state.zoomLabel : option.label)
+            face(isActive, shownLabel)
         }
         .buttonStyle(YapDeckPressStyle())
         .disabled(!state.isOperable)
-        .yapCameraLens(option, isActive: isActive, value: state.zoomLabel)
+        .yapCameraLens(option, isActive: isActive, value: shownLabel)
         .accessibilityShowsLargeContentViewer { Label("\(option.label)×", systemImage: "camera.aperture") }
     }
 }

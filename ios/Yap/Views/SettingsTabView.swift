@@ -337,7 +337,7 @@ struct SettingsTabView: View {
         Section {
             // Not whether there is one, and not who: this row is there with Privacy Lock on too.
             YapSettingsLink(
-                .yapperID, "My Yapper ID",
+                .yapperID, "My alo ID",
                 systemImage: "person.text.rectangle",
                 value: model.settings.privacyLockEnabled ? "Locked" : "",
                 identifier: "settings_yapper_id"

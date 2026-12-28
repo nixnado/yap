@@ -31,15 +31,54 @@ struct WatchNotebook {
     }
 }
 
+/// Rotating privacy-safe telemetry log for Pebble Watch on macOS (`~/Library/Logs/yap/watch.log`).
+/// Records only numeric/enum BLE, battery, and audio performance counters — never transcripts, keys, or names.
+final class MacWatchTelemetryLog: @unchecked Sendable {
+    let url: URL
+    private let rotatedURL: URL
+    private let lock = NSLock()
+    private static let maxBytes = 2 * 1024 * 1024
+
+    init(url: URL = Paths.watchLog) {
+        self.url = url
+        self.rotatedURL = url.deletingLastPathComponent().appendingPathComponent(url.lastPathComponent + ".1")
+    }
+
+    func append(event: String, fields: [String: String], at date: Date = Date()) {
+        guard !TestDataGuard.refusesToTouch(url) else { return }
+        // Also guard real Logs/yap under XCTest.
+        if TestDataGuard.isRunningUnderXCTest, url.path.contains("/Library/Logs/yap/") { return }
+        let entry = AloWatchLogEntry(at: date, event: event, fields: fields)
+        let line = entry.formattedLine + "\n"
+        lock.withLock {
+            let fm = FileManager.default
+            try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if fm.fileExists(atPath: url.path),
+               let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+               size >= Self.maxBytes / 2
+            {
+                try? fm.removeItem(at: rotatedURL)
+                try? fm.moveItem(at: url, to: rotatedURL)
+            }
+            let fd = open(url.path, O_WRONLY | O_APPEND | O_CREAT, 0o600)
+            guard fd >= 0 else { return }
+            defer { close(fd) }
+            let bytes = Array(line.utf8)
+            _ = bytes.withUnsafeBufferPointer { write(fd, $0.baseAddress, $0.count) }
+        }
+    }
+}
+
 /// The user's Pebble on the Mac. The iPhone has it while it is near; when the iPhone is away this Mac finds the watch by
 /// itself, with the key the iPhone gave it. It locks when the watch locks, and forgets what the wearer strikes. What they
 /// say into it is one of their dictations, and if they let it, it listens for an Ambient that has no microphone here. It
 /// keeps nothing else of what the watch says about them: that is for the iPhone's journal.
 ///
-/// The code under it is the iPhone's (`AloWatchManager`), and a test compares the two. Nothing here is logged.
+/// The code under it is the iPhone's (`AloWatchManager`), and a test compares the two.
 @MainActor
 final class WatchDesk {
     let manager: AloWatchManager
+    let telemetryLog: MacWatchTelemetryLog
     private let ambient: AmbientRecordingController
     private let meeting: MeetingController
     private let isGhostNear: () -> Bool
@@ -75,6 +114,7 @@ final class WatchDesk {
         self.ambient = ambient
         self.meeting = meeting
         self.notebook = notebook
+        self.telemetryLog = MacWatchTelemetryLog()
         isGhostNear = { [weak ghost] in ghost?.isPausedNearby ?? false }
         // Privacy Mute is this Mac's Privacy Lock. Asked of the recorder itself, on any thread.
         manager = AloWatchManager(
@@ -89,6 +129,9 @@ final class WatchDesk {
         manager.host.state = { [weak self] in self.map { $0.needsEars && $0.manager.mayListen } == true ? .ambient : [] }
         manager.host.takesJots = { [weak self] in self?.notebook.isOpen() ?? false }
         manager.host.audio = { [weak self] in self?.take($0) }
+        manager.host.onLog = { [telemetryLog] event, fields in
+            telemetryLog.append(event: event, fields: fields)
+        }
         jots.mayKeep = { [weak self] in self.map { !$0.manager.host.isLocked() && !$0.manager.host.isGhost() } ?? false }
         jots.turn = { [weak self] in self.map { $0.turn + $0.ambient.privacyMuteCount } ?? 0 }
         jots.read = { [weak self] in await self?.notebook.read($0) }

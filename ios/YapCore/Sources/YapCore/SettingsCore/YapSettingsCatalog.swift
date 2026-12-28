@@ -498,8 +498,8 @@ public enum YapSettingsCatalog {
     ]
 
     private static let destinations: [YapSettingsDestination] = [
-        .init(id: "people.yapperID", title: "My Yapper ID",
-              keywords: ["identity", "contact card", "contacts", "qr code", "teams", "recovery kit", "ghost", "nearby", "visibility"],
+        .init(id: "people.yapperID", title: "My alo ID",
+              keywords: ["alo id", "identity", "contact card", "contacts", "qr code", "teams", "recovery kit", "ghost", "nearby", "visibility", "yapper"],
               page: .privacyAndStorage),
         .init(id: "watch.page", title: "Pebble Watch",
               keywords: ["watch", "pebble", "pebble watch", "pebbalo", "pebbalo os", "alo os", "switch os", "watchface", "wrist", "bluetooth", "round", "time", "pair", "firmware", "input client"],

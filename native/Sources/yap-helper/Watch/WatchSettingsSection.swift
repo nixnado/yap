@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -7,7 +8,7 @@ struct WatchSettingsSection: View {
 
     var body: some View {
         Section {
-            if let desk { WatchRows(watch: desk.manager) } else {
+            if let desk { WatchRows(watch: desk.manager, logURL: desk.telemetryLog.url) } else {
                 LabeledContent("Pebble Watch") { Text("Open this app from the Applications folder to use it").foregroundStyle(.secondary) }
             }
         } header: { Text("Pebble Watch") }
@@ -16,10 +17,13 @@ struct WatchSettingsSection: View {
 
 private struct WatchRows: View {
     @ObservedObject var watch: AloWatchManager
+    let logURL: URL
     @State private var isAddingApp = false
     @State private var isForgetting = false
     @State private var isRenaming = false
     @State private var draftName = ""
+    @State private var showDiagnostics = false
+    @State private var copiedLogs = false
 
     var body: some View {
         if watch.isLocked {
@@ -89,9 +93,12 @@ private struct WatchRows: View {
     // MARK: The watch
 
     @ViewBuilder private var known: some View {
+        let t = watch.telemetry
         LabeledContent {
-            HStack(spacing: 10) {
-                Text(WatchCopy.link(watch.link, battery: watch.battery)).foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                Text(WatchCopy.link(watch.link, battery: watch.battery, telemetry: t))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
                 Button("Rename…") {
                     draftName = watch.name ?? ""
                     isRenaming = true
@@ -101,10 +108,20 @@ private struct WatchRows: View {
             Text(watch.displayName)
             if let board = watch.board {
                 let modelText = watch.name != nil ? "\(board.kind.name) · \(board.name)" : board.name
-                Text("\(modelText) · Input client (stores nothing on watch)")
+                let syncNote = t.isFromPeerSnapshot && t.peerUpdatedAt != nil
+                    ? " · Synced \(t.peerUpdatedAt!.formatted(date: .omitted, time: .shortened))"
+                    : ""
+                Text("\(modelText) · Stateless input client\(syncNote)")
+            } else {
+                Text("Stateless input client · 0 B stored on watch")
             }
         }
-        .onChange(of: watch.isLocked) { _, locked in if locked { isRenaming = false } }
+        .onAppear { watch.setInspectingTelemetry(!watch.isLocked) }
+        .onDisappear { watch.setInspectingTelemetry(false) }
+        .onChange(of: watch.isLocked) { _, locked in
+            watch.setInspectingTelemetry(!locked)
+            if locked { (isRenaming, showDiagnostics) = (false, false) }
+        }
         .alert("Rename Pebble Watch", isPresented: $isRenaming) {
             TextField(watch.board?.kind.name ?? "Pebble Watch", text: $draftName)
             Button("Save") { watch.setName(draftName) }
@@ -112,6 +129,76 @@ private struct WatchRows: View {
         } message: {
             Text("Leave blank to use the default model name.")
         }
+
+        // Detailed Watch Resources & Telemetry (synced from iPhone or live over Mac BLE)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                macResourceTile(
+                    title: "Battery",
+                    value: watch.battery.map { "\($0)%" + (t.isCharging ? " ⚡" : "") } ?? "—",
+                    detail: t.bodyLabel == "—" ? (watch.isConnected ? "Active" : (t.isConnectedOnPeer ? "On iPhone" : "Standby")) : t.bodyLabel
+                )
+                macResourceTile(
+                    title: "BLE Signal",
+                    value: t.rssi.map { "\($0) dBm" } ?? "—",
+                    detail: t.writeLimitBytes > 0 ? "\(t.signalQualityLabel) · MTU \(t.writeLimitBytes) B" : t.signalQualityLabel
+                )
+                macResourceTile(
+                    title: "Audio & Radio",
+                    value: t.audioFramesReceived > 0 ? "\(t.audioFramesReceived) frm" : "\(t.packetsSent + t.packetsReceived) pkt",
+                    detail: t.audioFramesReceived > 0
+                        ? "\(Self.formatBytes(t.audioBytesReceived)) · \(String(format: "%.1f", t.audioDropRatePercent))% drop"
+                        : "TX \(t.packetsSent) / RX \(t.packetsReceived)"
+                )
+                macResourceTile(
+                    title: "Flash & Storage",
+                    value: t.slotLabel ?? "Dual-slot",
+                    detail: "\(t.installedAppsCount) apps · \(Self.formatBytes(t.installedAppsBytes)) · 0 B data"
+                )
+            }
+
+            DisclosureGroup("Detailed Hardware & Watch Logs", isExpanded: $showDiagnostics) {
+                VStack(alignment: .leading, spacing: 4) {
+                    macDiagLine("Board", watch.board.map { "\($0.kind.name) (\($0.name))" } ?? "Unknown")
+                    macDiagLine("Firmware", t.firmwareTag ?? watch.version.map { "pebbalo os \($0.description)" } ?? "PebbleOS")
+                    if let commit = t.firmwareCommit, !commit.isEmpty { macDiagLine("Commit", commit) }
+                    macDiagLine("Protocol", t.protocolVersion.map { "AES-GCM E2EE v\($0)" } ?? "AES-GCM E2EE")
+                    macDiagLine("BLE MTU / RSSI", "\(t.writeLimitBytes > 0 ? "\(t.writeLimitBytes) B" : "—") · \(t.rssi.map { "\($0) dBm (\($0 >= -72 ? "strong" : "moderate"))" } ?? "—")")
+                    macDiagLine("Packets TX/RX/Err", "\(t.packetsSent) / \(t.packetsReceived) / \(t.controlErrors)")
+                    macDiagLine("Audio Stream", "\(t.audioFramesReceived) frm · \(t.audioFramesDropped) drops · \(Self.formatBytes(t.audioBytesReceived))")
+                    macDiagLine("On-Wrist Storage", "0 B (stateless client)")
+                    HStack(spacing: 8) {
+                        Button(copiedLogs ? "Copied Logs" : "Copy Watch Logs") {
+                            let dump = watch.exportLogsText()
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(dump.isEmpty ? "No watch log events yet." : dump, forType: .string)
+                            copiedLogs = true
+                            Task {
+                                try? await Task.sleep(for: .seconds(1.5))
+                                copiedLogs = false
+                            }
+                        }.buttonStyle(MatteButtonStyle())
+                        Button("Reveal Log Folder") {
+                            let dir = logURL.deletingLastPathComponent()
+                            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                            if FileManager.default.fileExists(atPath: logURL.path) {
+                                NSWorkspace.shared.activateFileViewerSelecting([logURL])
+                            } else {
+                                NSWorkspace.shared.open(dir)
+                            }
+                        }.buttonStyle(MatteButtonStyle())
+                        Spacer()
+                        Text("\(watch.recentLogs.count) events · watch.log + iphone.log")
+                            .font(.system(size: 10.5).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.top, 4)
+                }
+                .padding(.top, 4)
+            }
+            .font(.system(size: 12))
+        }
+        .padding(.vertical, 4)
         LabeledContent {
             HStack(spacing: 10) {
                 system
@@ -209,13 +296,57 @@ private struct WatchRows: View {
             if let data = try? file.read(upToCount: PebbleAppBundle.maxBytes + 1) { watch.add(app: data) }
         }
     }
+
+    private func macResourceTile(title: String, value: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.system(size: 13.5, weight: .semibold).monospacedDigit())
+                .lineLimit(1)
+            Text(detail)
+                .font(.system(size: 10.5).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func macDiagLine(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text(value)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+
+    private static func formatBytes(_ bytes: Int) -> String {
+        if bytes <= 0 { return "0 B" }
+        if bytes < 1024 { return "\(bytes) B" }
+        let kb = Double(bytes) / 1024.0
+        if kb < 1024 { return String(format: "%.1f KB", kb) }
+        return String(format: "%.2f MB", kb / 1024.0)
+    }
 }
 
 /// The words of the section, short and plain.
 enum WatchCopy {
-    static func link(_ link: AloWatchManager.Link, battery: Int?) -> String {
+    static func link(_ link: AloWatchManager.Link, battery: Int?, telemetry: AloWatchTelemetry = AloWatchTelemetry()) -> String {
         switch link {
-        case .none, .away: return "With your iPhone, or away"
+        case .none, .away:
+            if telemetry.isFromPeerSnapshot, telemetry.isConnectedOnPeer {
+                return battery.map { "Connected on iPhone · \($0)%" } ?? "Connected on iPhone"
+            }
+            return battery.map { "With your iPhone · \($0)%" } ?? "With your iPhone, or away"
         case .bluetoothOff: return "Bluetooth is off"
         case .bluetoothDenied: return "Bluetooth not allowed"
         case .connecting: return "Connecting…"

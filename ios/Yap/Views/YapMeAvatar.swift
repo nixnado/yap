@@ -241,7 +241,7 @@ struct YapYapperConflictBanner: View {
         if Self.theirs(autoSync.status, mine: yapper.snapshot.card, macs: macs) != nil {
             VStack(alignment: .leading, spacing: 10) {
                 Label {
-                    Text("Your Mac has a different Yapper ID").font(.yap(15, .semibold, relativeTo: .subheadline, limit: 2))
+                    Text("Your Mac has a different alo ID").font(.yap(15, .semibold, relativeTo: .subheadline, limit: 2))
                         .fixedSize(horizontal: false, vertical: true)
                 } icon: {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(YapEditorialPalette.ochre)

@@ -1373,12 +1373,21 @@ final class YapKeyboardCustomizationTests: XCTestCase {
         XCTAssertEqual(decodedLegacy.leadingAction, .aloMenu)
         XCTAssertEqual(decodedLegacy.logoStyle, .wordmark)
 
-        var layout = YapCommandBarLayout.default
-        layout.leadingAction = .emoji
-        layout.logoStyle = .pill
-        let roundTrip = try JSONDecoder().decode(YapCommandBarLayout.self, from: JSONEncoder().encode(layout))
-        XCTAssertEqual(roundTrip.leadingAction, .emoji)
-        XCTAssertEqual(roundTrip.logoStyle, .pill)
+        XCTAssertEqual(YapAloWordmarkStyle.allCases.count, 10, "10 distinct SVG logo themes")
+        for style in YapAloWordmarkStyle.allCases {
+            var layout = YapCommandBarLayout.default
+            layout.leadingAction = .emoji
+            layout.logoStyle = style
+            let roundTrip = try JSONDecoder().decode(YapCommandBarLayout.self, from: JSONEncoder().encode(layout))
+            XCTAssertEqual(roundTrip.leadingAction, .emoji)
+            XCTAssertEqual(roundTrip.logoStyle, style)
+        }
+        // Legacy pre-SVG raw values migrate gracefully to valid SVG themes.
+        for (raw, expected) in [("mono", YapAloWordmarkStyle.obsidianInk), ("serif", .goldEmboss), ("dot", .themeAdaptive), ("unknown_future", .wordmark)] {
+            let payload = Data("{\"logoStyle\":\"\(raw)\"}".utf8)
+            let decoded = try JSONDecoder().decode(YapCommandBarLayout.self, from: payload)
+            XCTAssertEqual(decoded.logoStyle, expected, raw)
+        }
     }
 
     @MainActor

@@ -15,6 +15,8 @@ public enum YapLogSubsystem: String, CaseIterable, Sendable {
     case island
     case sync
     case audio
+    /// Pebble Watch BLE telemetry, audio streaming & link optimization events.
+    case watch
 }
 
 /// How far the log has been sent to the Mac: a position in one of the log's two files.
@@ -122,6 +124,26 @@ public final class YapDiagnosticLog: @unchecked Sendable {
             event: event,
             fields: fields
         )
+        append(line)
+    }
+
+    /// Dictionary-backed variant for structured hardware/BLE telemetry emitters.
+    /// Keys are sorted deterministically and every value passes through the same privacy sanitizer.
+    public func log(_ subsystem: YapLogSubsystem, _ event: String, fields: [String: String]) {
+        lock.lock()
+        defer { lock.unlock() }
+        var line = "\(timestampFormatter.string(from: now())) [\(subsystem.rawValue)] \(Self.sanitizeName(event))"
+        for key in fields.keys.sorted() {
+            guard let raw = fields[key], let rendered = Self.render(raw) else { continue }
+            line += " \(Self.sanitizeName(key))=\(rendered)"
+        }
+        if line.utf8.count > Self.maxLineBytes {
+            var cut = line
+            while cut.utf8.count > Self.maxLineBytes - 1 {
+                cut.removeLast()
+            }
+            line = cut + "…"
+        }
         append(line)
     }
 

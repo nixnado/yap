@@ -525,11 +525,14 @@ final class YapLockedCamera: NSObject, ObservableObject, @unchecked Sendable {
             guard let self, let device = self.device,
                   (try? device.lockForConfiguration()) != nil else { return }
             defer { device.unlockForConfiguration() }
-            if device.isRampingVideoZoom {
-                device.cancelVideoZoomRamp()
-            }
             let clamped = min(max(target, device.minAvailableVideoZoomFactor), device.maxAvailableVideoZoomFactor)
-            device.ramp(toVideoZoomFactor: clamped, withRate: 12)
+            // From the middle of another glide it goes on from there.
+            let ramp = YapLensRamp(from: Double(device.videoZoomFactor), to: Double(clamped))
+            guard ramp.rate > 0 else {
+                device.videoZoomFactor = clamped
+                return
+            }
+            device.ramp(toVideoZoomFactor: clamped, withRate: ramp.rate)
         }
     }
 

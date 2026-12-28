@@ -23,36 +23,65 @@ final class LocalLLMModelChoiceTests: XCTestCase {
     }
 
     func testCatalog() {
-        XCTAssertEqual(LocalLLMModelChoice.allCases.count, 7)
+        XCTAssertEqual(LocalLLMModelChoice.allCases.count, 9)
         XCTAssertEqual(
             LocalLLMModelChoice.models,
-            [.qwen35_08b, .gemma4_e2b, .qwen3_4b, .gemma4_e4b, .lfm25_8b_moe, .lfm25_12b_gguf]
+            [.qwen35_08b, .gemma4_e2b, .qwen3_4b, .gemma4_e4b, .qwen3_8b, .lfm25_8b_moe, .qwen3_30b_a3b, .lfm25_12b_gguf]
         )
         XCTAssertEqual(LocalLLMModelChoice.qwen35_08b.mlxRepoID, "mlx-community/Qwen3.5-0.8B-4bit")
         XCTAssertEqual(LocalLLMModelChoice.gemma4_e2b.mlxRepoID, "mlx-community/gemma-4-e2b-it-4bit")
         XCTAssertEqual(LocalLLMModelChoice.qwen3_4b.mlxRepoID, "mlx-community/Qwen3-4B-Instruct-2507-4bit")
         XCTAssertEqual(LocalLLMModelChoice.gemma4_e4b.mlxRepoID, "mlx-community/gemma-4-e4b-it-4bit")
+        XCTAssertEqual(LocalLLMModelChoice.qwen3_8b.mlxRepoID, "mlx-community/Qwen3-8B-4bit")
         XCTAssertEqual(LocalLLMModelChoice.lfm25_8b_moe.mlxRepoID, "mlx-community/LFM2.5-8B-A1B-MLX-4bit")
+        XCTAssertEqual(LocalLLMModelChoice.qwen3_30b_a3b.mlxRepoID, "mlx-community/Qwen3-30B-A3B-4bit")
         XCTAssertNil(LocalLLMModelChoice.lfm25_12b_gguf.mlxRepoID)
         XCTAssertNil(LocalLLMModelChoice.auto.mlxRepoID)
         XCTAssertEqual(LocalLLMModelChoice.lfm25_12b_gguf.engine, .llamaServer)
         XCTAssertEqual(LocalLLMModelChoice.gemma4_e2b.engine, .mlx)
         XCTAssertEqual(LocalLLMModelChoice.qwen3_4b.engine, .mlx)
         XCTAssertEqual(LocalLLMModelChoice.gemma4_e4b.engine, .mlx)
+        XCTAssertEqual(LocalLLMModelChoice.qwen3_8b.engine, .mlx)
+        XCTAssertEqual(LocalLLMModelChoice.qwen3_30b_a3b.engine, .mlx)
         XCTAssertEqual(LocalLLMModelChoice.qwen35_08b.minRAMGB, 8)
         XCTAssertEqual(LocalLLMModelChoice.gemma4_e2b.minRAMGB, 16)
         XCTAssertEqual(LocalLLMModelChoice.qwen3_4b.minRAMGB, 16)
         XCTAssertEqual(LocalLLMModelChoice.gemma4_e4b.minRAMGB, 24)
+        XCTAssertEqual(LocalLLMModelChoice.qwen3_8b.minRAMGB, 24)
         XCTAssertEqual(LocalLLMModelChoice.lfm25_8b_moe.minRAMGB, 24)
+        XCTAssertEqual(LocalLLMModelChoice.qwen3_30b_a3b.minRAMGB, 32)
         XCTAssertEqual(LocalLLMModelChoice.qwen35_08b.approxRAMGB, 0.7)
         XCTAssertEqual(LocalLLMModelChoice.gemma4_e2b.approxRAMGB, 2.8)
         XCTAssertEqual(LocalLLMModelChoice.qwen3_4b.approxRAMGB, 2.6)
         XCTAssertEqual(LocalLLMModelChoice.gemma4_e4b.approxRAMGB, 4.8)
+        XCTAssertEqual(LocalLLMModelChoice.qwen3_8b.approxRAMGB, 5.5)
         XCTAssertEqual(LocalLLMModelChoice.lfm25_8b_moe.approxRAMGB, 5.0)
-        XCTAssertEqual(LocalLLMModelChoice.allCases.filter(\.requiresNoThinkPrefill), [.lfm25_8b_moe])
+        XCTAssertEqual(LocalLLMModelChoice.qwen3_30b_a3b.approxRAMGB, 17.5)
+        XCTAssertEqual(LocalLLMModelChoice.allCases.filter(\.requiresNoThinkPrefill), [.qwen3_8b, .lfm25_8b_moe, .qwen3_30b_a3b])
         XCTAssertEqual(LocalLLMModelChoice.gemma4_e2b.displayName, "Gemma 4 E2B (4-bit)")
         XCTAssertEqual(LocalLLMModelChoice.qwen3_4b.displayName, "Qwen 3 4B Instruct (4-bit)")
         XCTAssertEqual(LocalLLMModelChoice.gemma4_e4b.displayName, "Gemma 4 E4B (4-bit)")
+        XCTAssertEqual(LocalLLMModelChoice.qwen3_8b.displayName, "Qwen 3 8B (4-bit)")
+        XCTAssertEqual(LocalLLMModelChoice.qwen3_30b_a3b.displayName, "Qwen 3 30B-A3B MoE (4-bit)")
+    }
+
+    func testBestCachedMLXPrefersStrongestFittingModel() {
+        let on64GB = LocalLLMPaths.bestCachedMLX(fitting: 64 * gb) {
+            $0 == .gemma4_e2b || $0 == .gemma4_e4b || $0 == .qwen3_30b_a3b
+        }
+        XCTAssertEqual(on64GB, .qwen3_30b_a3b)
+
+        // 24 GB Mac skips 32 GB+ Qwen 3 30B-A3B and chooses Gemma 4 E4B.
+        let on24GB = LocalLLMPaths.bestCachedMLX(fitting: 24 * gb) {
+            $0 == .gemma4_e2b || $0 == .gemma4_e4b || $0 == .qwen3_30b_a3b
+        }
+        XCTAssertEqual(on24GB, .gemma4_e4b)
+
+        // 16 GB Mac falls back to cached Gemma 4 E2B.
+        let on16GB = LocalLLMPaths.bestCachedMLX(fitting: 16 * gb) {
+            $0 == .gemma4_e2b || $0 == .gemma4_e4b
+        }
+        XCTAssertEqual(on16GB, .gemma4_e2b)
     }
 
     func testFitsAndGigabytes() {
@@ -109,6 +138,11 @@ final class SpeechRewriterEngineTests: XCTestCase {
         XCTAssertEqual(
             SpeechRewriter.backend(for: .auto, mlxBinary: mlx, llamaServer: "/opt/homebrew/bin/llama-server", physicalMemory: 36 * gb),
             .mlx(model: .gemma4_e2b, binary: mlx))
+        XCTAssertEqual(
+            SpeechRewriter.backend(
+                for: .auto, mlxBinary: mlx, llamaServer: "/opt/homebrew/bin/llama-server",
+                physicalMemory: 64 * gb, bestCachedMLX: .qwen3_30b_a3b),
+            .mlx(model: .qwen3_30b_a3b, binary: mlx))
         XCTAssertEqual(
             SpeechRewriter.backend(for: .auto, mlxBinary: mlx, llamaServer: nil, physicalMemory: 8 * gb),
             .mlx(model: .qwen35_08b, binary: mlx))

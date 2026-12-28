@@ -27,22 +27,23 @@ struct YapChatThreadView: View {
     }
 
     @State private var isOnScreen = false
+    /// The end of what was said is in sight, or on its way there: the page goes along with whatever comes. Only somebody
+    /// who moves the page up ends that.
     @State private var isAtEnd = true
-    /// The page goes along with what Makima writes, until somebody moves it. A long piece at once takes the end out of
-    /// sight, which is not somebody reading further up.
-    @State private var isFollowing = false
-    /// Before iOS 18 nothing says that a finger moves the page. There the end going out of sight has to stand for it, or
-    /// nobody could read further up while she writes.
-    private static var tellsWhoMoves: Bool { if #available(iOS 18.0, *) { true } else { false } }
-    /// Before the keyboard came up.
-    @State private var wasAtEnd = false
-    @State private var footHeight: CGFloat = 0
+    /// Far enough up for the button that leads back.
+    @State private var isFarUp = false
+    @State private var place = YapChatPlace()
+    /// The page is where it opens. Until then nothing of it is shown: it would be seen jumping there.
     @State private var hasLanded = false
+    /// The end of the page as it was last scrolled to. When there is another one, it glides in.
+    @State private var shownTail: YapChatTail?
     @State private var cameMeanwhile = 0
-    @State private var showJumpButton = false
-    @State private var distanceFromBottom: CGFloat = 0
-    @State private var jumpToken = 0
-    @State private var jumpTask: Task<Void, Never>?
+    /// What was the first message when earlier ones were asked for. It stays where it is as they come in over it.
+    @State private var firstBefore: Data?
+    /// Before iOS 18 nothing says that a finger moves the page, or how far it is from the end. There the end coming into
+    /// sight and going out of it has to stand for that.
+    private static var tellsWhoMoves: Bool { if #available(iOS 18.0, *) { true } else { false } }
+    @State private var footHeight: CGFloat = 0
     @State private var flashing: Data?
     @State private var asking: Asking?
     @State private var details: YapMeshMessage?
@@ -82,8 +83,7 @@ struct YapChatThreadView: View {
             .toolbar { if !isLocked { bar } }
             .onAppear { isOnScreen = true }
             .onDisappear {
-                jumpTask?.cancel()
-                jumpTask = nil
+                place.settling?.cancel()
                 isOnScreen = false
                 chats.leave(id)
             }
@@ -91,6 +91,8 @@ struct YapChatThreadView: View {
             .onChange(of: isLocked) { _, isLocked in
                 guard isLocked else { return }
                 (asking, details, viewing, isClearing, flashing) = (nil, nil, nil, false, nil)
+                // The page is made anew after the lock, and opens as it does the first time.
+                (isAtEnd, isFarUp, hasLanded, shownTail, cameMeanwhile, firstBefore) = (true, false, false, nil, 0, nil)
                 isPickingMakimaPhoto = false
                 makimaPhotoItem = nil
                 isReadingMakimaPhoto = false
@@ -105,10 +107,18 @@ struct YapChatThreadView: View {
             }
     }
 
+    /// Somebody types or records, or Makima is about to answer.
+    private var live: YapMeshLive? {
+        (group == nil ? chats.status.live[id] : nil) ?? (thread.makima.map { $0.isAnswering && $0.partial == nil } == true ? .typing : nil)
+    }
+
+    private var tail: YapChatTail { YapChatTail(last: thread.messages.last?.id, isLive: live != nil) }
+    /// Something new is under the end that was scrolled to: it is let in there, and then the page glides down to it.
+    private var isComing: Bool { !reduceMotion && shownTail != nil && shownTail != tail }
+
     /// What the lines are drawn from. A key in the field, a toast and a tick of what plays change nothing of it.
     private func seen(_ page: CGSize) -> YapChatSeen {
-        let live = (group == nil ? chats.status.live[id] : nil) ?? (thread.makima.map { $0.isAnswering && $0.partial == nil } == true ? .typing : nil)
-        return YapChatSeen(
+        YapChatSeen(
             rows: thread.rowsRevision, width: page.width, isLarge: typeSize.isAccessibilitySize, flashing: flashing, typing: live, name: name,
             names: group?.members.map { chats.name($0) } ?? [], near: group == nil ? [] : chats.status.linked, hasMore: thread.hasMore,
             isReady: thread.hasLoaded, showsWaitingNote: thread.showsWaitingNote, isProtected: !thread.allowsScreenshots,
@@ -119,107 +129,72 @@ struct YapChatThreadView: View {
         .init(
             open: { if !thread.isLockedNow { viewing = $0 } }, quote: { if !thread.isLockedNow { show($0, scroller) } },
             info: { if !thread.isLockedNow { details = $0 } }, delete: { if !thread.isLockedNow { asking = .delete($0) } },
-            takeBack: { if !thread.isLockedNow { asking = .takeBack($0) } }, atEnd: { $0 ? arrivedAtEnd() : leftEnd() })
-    }
-
-    private func leftEnd() {
-        if !Self.tellsWhoMoves { isFollowing = false }
-        if !isFollowing { isAtEnd = false }
-    }
-
-    private func updateScrollDistance(_ distance: CGFloat) {
-        distanceFromBottom = distance
-        let atBottom = distance <= 36
-        if atBottom {
-            if !isAtEnd { arrivedAtEnd() }
-            if showJumpButton { showJumpButton = false }
-        } else {
-            if !isFollowing && distance > 64 && isAtEnd { isAtEnd = false }
-            let shouldShow = distance > 120
-            if showJumpButton != shouldShow { showJumpButton = shouldShow }
-        }
+            takeBack: { if !thread.isLockedNow { asking = .takeBack($0) } },
+            older: {
+                firstBefore = thread.messages.first?.id
+                thread.loadOlder()
+            },
+            atEnd: { if !Self.tellsWhoMoves { $0 ? arrivedAtEnd() : (isAtEnd = false) } })
     }
 
     private var showsScrollToBottom: Bool {
-        guard thread.hasLoaded, !thread.recorder.isRecording else { return false }
-        if #available(iOS 18.0, *) {
-            return showJumpButton || cameMeanwhile > 0
-        } else {
-            return !isAtEnd
-        }
+        guard hasLanded, !thread.recorder.isRecording, !isAtEnd else { return false }
+        return isFarUp || cameMeanwhile > 0 || !Self.tellsWhoMoves
     }
 
     private var page: some View {
-        GeometryReader { place in
+        GeometryReader { room in
             ScrollViewReader { scroller in
                 ScrollView {
-                    YapChatMessageList(seen: seen(place.size), thread: thread, chats: chats, player: player, does: does(scroller)).equatable()
+                    YapChatMessageList(seen: seen(room.size), thread: thread, chats: chats, player: player, does: does(scroller)).equatable()
                 }
+                .opacity(hasLanded ? 1 : 0)
                 .scrollDismissesKeyboard(.interactively)
                 .modifier(YapChatSoftScrollEdges())
                 .modifier(YapChatHeldAtEnd(
-                    isAtEnd: isAtEnd,
-                    jumpToken: jumpToken,
-                    reduceMotion: reduceMotion,
-                    moved: {
-                        jumpTask?.cancel()
-                        jumpTask = nil
-                        isFollowing = false
-                    },
-                    distanceChanged: { updateScrollDistance($0) }
-                ))
-                .onChange(of: thread.rowsRevision) { _, _ in
-                    guard isFollowing else { return }
-                    // Once it has been laid out.
-                    DispatchQueue.main.async { if isFollowing { scroller.scrollTo(Self.end, anchor: .bottom) } }
-                }
+                    hasLanded: hasLanded, isAtEnd: isAtEnd, isComing: isComing, place: place, page: room.size.height, foot: footHeight,
+                    moved: { moved(isUp: $0, bySomebody: $1, scroller) }, rested: { rested(scroller) }, resized: { resized(scroller) }))
+                .onChange(of: thread.rowsRevision) { _, _ in rowsChanged(scroller) }
                 .overlay(alignment: .bottomTrailing) {
-                    if showsScrollToBottom {
-                        Button { if !thread.isLockedNow { jumpToEnd(scroller) } } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .accessibilityHidden(true)
-                                if cameMeanwhile > 0 {
-                                    Text("\(cameMeanwhile)")
-                                        .font(YapChatType.figures(13, .semibold, relativeTo: .footnote, limit: 1.2))
+                    // The button alone is animated, and not the messages under it.
+                    ZStack {
+                        if showsScrollToBottom {
+                            Button { if !thread.isLockedNow { toEnd(scroller) } } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "chevron.down")
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .accessibilityHidden(true)
+                                    if cameMeanwhile > 0 {
+                                        Text("\(cameMeanwhile)")
+                                            .font(YapChatType.figures(13, .semibold, relativeTo: .footnote, limit: 1.2))
+                                    }
                                 }
+                                .padding(.horizontal, cameMeanwhile > 0 ? 12 : 0)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Capsule())
+                                .yapChatGlass(in: Capsule())
                             }
-                            .padding(.horizontal, cameMeanwhile > 0 ? 12 : 0)
-                            .frame(minWidth: 44, minHeight: 44)
+                            .buttonStyle(.plain)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityAddTraits(.isButton)
                             .contentShape(Capsule())
-                            .yapChatGlass(in: Capsule())
+                            .padding(.trailing, YapChatMetrics.margin)
+                            .padding(.bottom, 10)
+                            .transition(reduceMotion ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
+                            .accessibilityLabel(cameMeanwhile > 0 ? "\(cameMeanwhile) new message\(cameMeanwhile == 1 ? "" : "s")" : "To the latest message")
+                            .accessibilityIdentifier("chat_scroll_to_bottom")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityAddTraits(.isButton)
-                        .contentShape(Capsule())
-                        .padding(.trailing, YapChatMetrics.margin)
-                        .padding(.bottom, 10)
-                        .transition(.scale(scale: 0.85).combined(with: .opacity))
-                        .accessibilityLabel(cameMeanwhile > 0 ? "\(cameMeanwhile) new message\(cameMeanwhile == 1 ? "" : "s")" : "To the latest message")
-                        .accessibilityIdentifier("chat_scroll_to_bottom")
                     }
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: showsScrollToBottom)
                 }
-                .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: showsScrollToBottom)
                 .safeAreaInset(edge: .top, spacing: 0) { head }
-                .safeAreaInset(edge: .bottom, spacing: 0) { foot(scroller) }
+                .safeAreaInset(edge: .bottom, spacing: 0) { foot }
                 .onChange(of: thread.hasLoaded, initial: true) { _, hasLoaded in if hasLoaded { land(scroller) } }
                 .onChange(of: thread.messages.last?.id) { old, _ in newest(after: old, scroller) }
+                .onChange(of: tail) { _, _ in tailChanged(scroller) }
                 .onChange(of: thread.makima?.isAnswering) { was, _ in
                     guard was == true, hasLanded, let last = thread.makima?.messages.last, !last.isMine else { return }
                     AccessibilityNotification.Announcement(YapMeshWords.spoken(last, name: name)).post()
-                }
-                // What is under it grew, and the last message is not to be behind it.
-                .onChange(of: footHeight) { old, new in if new > old, isAtEnd || wasAtEnd { toEnd(scroller) } }
-                // The keyboard takes its room: the end stays in sight as it comes, and not a moment after it.
-                .onChange(of: place.size.height) { old, new in if new < old, isAtEnd || wasAtEnd { scroller.scrollTo(Self.end, anchor: .bottom) } }
-                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { coming in
-                    wasAtEnd = isAtEnd
-                    guard isAtEnd else { return }
-                    // In the keyboard's own time.
-                    let seconds = coming.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: seconds)) { scroller.scrollTo(Self.end, anchor: .bottom) }
                 }
             }
         }
@@ -449,13 +424,8 @@ struct YapChatThreadView: View {
         .overlay(alignment: .bottom) { YapHairline() }
     }
 
-    private func foot(_ scroller: ScrollViewProxy) -> some View {
+    private var foot: some View {
         VStack(spacing: 8) {
-            if let toast = thread.toast {
-                Text(toast).font(.yap(13, .medium, relativeTo: .footnote, limit: 2.2)).multilineTextAlignment(.center)
-                    .padding(.horizontal, 14).padding(.vertical, 8).yapChatGlass(in: Capsule(), isInteractive: false)
-                    .transition(.opacity)
-            }
             if let part = chats.preparing {
                 HStack(spacing: 10) {
                     ProgressView(value: part).progressViewStyle(.circular)
@@ -497,83 +467,135 @@ struct YapChatThreadView: View {
                     isAttaching: attaching.isWorking || isReadingMakimaPhoto)
             }
         }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: thread.toast)
         .modifier(YapChatEdgeBackdrop(edge: .bottom))
-        .background { GeometryReader { place in Color.clear.onChange(of: place.size.height, initial: true) { _, height in footHeight = height } } }
+        .background { GeometryReader { own in Color.clear.onChange(of: own.size.height, initial: true) { _, height in footHeight = height } } }
+        // Over the messages, and not between them and the field: for two seconds nothing is to make room.
+        .overlay(alignment: .top) {
+            ZStack {
+                if let toast = thread.toast {
+                    Text(toast).font(.yap(13, .medium, relativeTo: .footnote, limit: 2.2)).multilineTextAlignment(.center)
+                        .padding(.horizontal, 14).padding(.vertical, 8).yapChatGlass(in: Capsule(), isInteractive: false)
+                        .transition(.opacity)
+                }
+            }
+            .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: thread.toast)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 16)
+            .alignmentGuide(.top) { $0[.bottom] + 8 }
+            .allowsHitTesting(false)
+        }
     }
 
     // MARK: Moving
 
-    /// On the line where the new ones begin, and not at the end.
+    /// On the line where the new ones begin, or at the end, where the page is by itself.
     private func land(_ scroller: ScrollViewProxy) {
         guard !hasLanded else { return }
-        hasLanded = true
-        if thread.firstNew != nil { DispatchQueue.main.async { scroller.scrollTo("new", anchor: .top) } } else if thread.makima != nil {
-            // Her cards are only as high as they are once they are drawn, and the end is further down each time.
-            Task {
-                for pause in [0, 60, 160] {
-                    try? await Task.sleep(for: .milliseconds(pause))
-                    scroller.scrollTo(Self.end, anchor: .bottom)
-                }
-            }
+        if thread.firstNew != nil { isAtEnd = false }
+        // Once it has been laid out.
+        DispatchQueue.main.async {
+            guard !isLocked, thread.hasLoaded else { return }
+            if thread.firstNew != nil { scroller.scrollTo("new", anchor: .top) } else { goToEnd(scroller) }
+            (hasLanded, shownTail) = (true, tail)
+            DispatchQueue.main.async(execute: stay)
         }
     }
+
+    /// The page was sent somewhere. When that is the end, or it did not have to move, it stays there with what comes.
+    private func stay() { if Self.tellsWhoMoves, !isAtEnd, place.isNearEnd { arrivedAtEnd() } }
 
     private func arrivedAtEnd() {
         isAtEnd = true
         cameMeanwhile = 0
-        if thread.makima != nil { isFollowing = true }
+    }
+
+    /// Asked of what is so now: a scroll is told a moment later, and somebody may have sent something in between.
+    private func moved(isUp: Bool, bySomebody: Bool, _ scroller: ScrollViewProxy) {
+        let isFar = place.below > YapChatPlace.far
+        if isFarUp != isFar { isFarUp = isFar }
+        guard isAtEnd else {
+            // On a long way up the lines are measured anew, and for a moment the page seems to end where it is.
+            if place.isNearEnd { DispatchQueue.main.async { if !isAtEnd, place.isNearEnd { isAtEnd = true } } }
+            return
+        }
+        if isUp, bySomebody, !place.isNearEnd { return isAtEnd = false }
+        // What came while the page was moved is counted until it rests.
+        if !place.isMoving, cameMeanwhile > 0 { cameMeanwhile = 0 }
+        if place.below > 1, !bySomebody { settle(scroller) }
+    }
+
+    private func rested(_ scroller: ScrollViewProxy) {
+        guard hasLanded, isAtEnd else { return }
+        cameMeanwhile = 0
+        // Something came while it was moved.
+        if !place.isNearEnd { goToEnd(scroller) }
+    }
+
+    /// Before iOS 18 the end is out of sight by then, and `YapChatHeldAtEnd17` has asked whether it was not.
+    private func resized(_ scroller: ScrollViewProxy) { if hasLanded, isAtEnd || !Self.tellsWhoMoves, !place.isMoving { goToEnd(scroller) } }
+
+    private func rowsChanged(_ scroller: ScrollViewProxy) {
+        if let first = firstBefore, thread.messages.first?.id != first {
+            firstBefore = nil
+            // Under the button and the day, about where it was.
+            if thread.messages.contains(where: { $0.id == first }) { scroller.scrollTo(YapMeshRow.id(of: first), anchor: UnitPoint(x: 0.5, y: 0.12)) }
+        }
+        guard !Self.tellsWhoMoves, hasLanded, isAtEnd else { return }
+        DispatchQueue.main.async { goToEnd(scroller) }
+    }
+
+    /// Another message, or the dots of one: once it is laid out under the end, the page glides down to it.
+    private func tailChanged(_ scroller: ScrollViewProxy) {
+        guard hasLanded else { return }
+        DispatchQueue.main.async {
+            guard hasLanded else { return }
+            shownTail = tail
+            guard isAtEnd, !place.isMoving else { return }
+            withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { goToEnd(scroller) }
+            settle(scroller)
+        }
     }
 
     private func newest(after old: Data?, _ scroller: ScrollViewProxy) {
-        guard hasLanded, let last = thread.messages.last, let old, let place = thread.messages.lastIndex(where: { $0.id == old }) else { return }
-        if last.isMine || isAtEnd {
-            if thread.makima != nil { (isFollowing, isAtEnd) = (true, true) }
-            withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { scroller.scrollTo(Self.end, anchor: .bottom) }
-        } else { cameMeanwhile += thread.messages[(place + 1)...].filter { !$0.isMine }.count }
+        guard hasLanded, let last = thread.messages.last, let old, let index = thread.messages.lastIndex(where: { $0.id == old }) else { return }
+        if last.isMine {
+            // Whoever sends something wants to see it, wherever the page is. `tailChanged` takes it there.
+            arrivedAtEnd()
+            (place.isMoving, place.sent) = (false, Date())
+        } else if !isAtEnd || place.isMoving { cameMeanwhile += thread.messages[(index + 1)...].filter { !$0.isMine }.count }
         // One that is still being written is read out when it is done.
         if !last.isMine, thread.makima == nil { AccessibilityNotification.Announcement(YapMeshWords.spoken(last, name: author(last))).post() }
     }
 
     private func toEnd(_ scroller: ScrollViewProxy) {
-        jumpToken &+= 1
-        withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) { scroller.scrollTo(Self.end, anchor: .bottom) }
+        arrivedAtEnd()
+        DispatchQueue.main.async { withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) { goToEnd(scroller) } }
     }
 
-    /// Reliably jumps all the way to the bottom even when scrolled far up in a long LazyVStack
-    /// with unmeasured rows or dynamic-height Makima cards.
-    private func jumpToEnd(_ scroller: ScrollViewProxy) {
-        jumpTask?.cancel()
-        cameMeanwhile = 0
-        if thread.makima != nil { isFollowing = true }
-        let lastRowID = thread.rows.last?.id
-        jumpToken &+= 1
-        withAnimation(reduceMotion ? nil : .snappy(duration: 0.32)) {
-            if let lastRowID { scroller.scrollTo(lastRowID, anchor: .bottom) }
-            scroller.scrollTo(Self.end, anchor: .bottom)
+    /// The end is out of sight and nobody moved the page: something grew in a moment in which nothing held it. When it is
+    /// still so a little later, the page goes there.
+    private func settle(_ scroller: ScrollViewProxy) {
+        place.settling?.cancel()
+        place.settling = Task {
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled, hasLanded, isAtEnd, !place.isMoving else { return }
+            withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { goToEnd(scroller) }
         }
-        jumpTask = Task { @MainActor in
-            for delay in [120, 280] {
-                try? await Task.sleep(for: .milliseconds(delay))
-                guard !Task.isCancelled else { return }
-                if distanceFromBottom > 12 || !isAtEnd {
-                    jumpToken &+= 1
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
-                        scroller.scrollTo(Self.end, anchor: .bottom)
-                    }
-                } else {
-                    break
-                }
-            }
-        }
+    }
+
+    private func goToEnd(_ scroller: ScrollViewProxy) {
+        place.sent = Date()
+        scroller.scrollTo(Self.end, anchor: .bottom)
     }
 
     private func show(_ id: Data, _ scroller: ScrollViewProxy) {
         guard thread.messages.contains(where: { $0.id == id }) else { return thread.show("That is further back.") }
-        withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) { scroller.scrollTo(YapMeshRow.id(of: id), anchor: .center) }
+        isAtEnd = false
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) { scroller.scrollTo(YapMeshRow.id(of: id), anchor: .center) }
         flashing = id
         Task {
             try? await Task.sleep(for: .seconds(0.9))
+            stay()
             withAnimation(.easeOut(duration: 0.3)) { if flashing == id { flashing = nil } }
         }
     }
@@ -658,62 +680,119 @@ private struct YapChatEdgeBackdrop: ViewModifier {
     }
 }
 
-/// The end of what was said stays in sight when the page gets lower or what is on it grows: the keyboard, a field with
-/// another line. Only for whoever is at the end: somebody who reads further up is left where they are.
-/// On iOS 18+, also binds `ScrollPosition` and observes exact scroll geometry so the jump-to-bottom button
-/// always reaches the true bottom even when `LazyVStack` has unmeasured rows far below.
+/// The last message, and whether another one is on its way.
+private struct YapChatTail: Equatable {
+    let last: Data?
+    let isLive: Bool
+}
+
+/// Where the page is. Kept beside the view: it changes with every frame of a scroll, and nothing is drawn from it.
+@MainActor
+private final class YapChatPlace {
+    /// This close to the end counts as there.
+    static let near: CGFloat = 36
+    static let far: CGFloat = 120
+    /// From the end of what was said to the end of what is seen.
+    var below: CGFloat = 0
+    /// A finger moves the page, or it still runs from that.
+    var isMoving = false
+    /// Something else runs it: a press on the clock, VoiceOver, or this page itself.
+    var isRunning = false
+    /// When this page last sent itself to the end.
+    var sent = Date.distantPast
+    var settling: Task<Void, Never>?
+    var isNearEnd: Bool { below <= Self.near }
+    var isMovedBySomebody: Bool { isMoving || (isRunning && Date().timeIntervalSince(sent) > 0.6) }
+}
+
+/// Whoever is at the end stays there: with the keyboard, a field with another line, words that are being written and
+/// sources that open. Somebody who reads further up is left where they are, whatever comes.
 private struct YapChatHeldAtEnd: ViewModifier {
+    let hasLanded: Bool
     let isAtEnd: Bool
-    let jumpToken: Int
-    let reduceMotion: Bool
-    /// A finger moves the page.
-    let moved: () -> Void
-    let distanceChanged: (CGFloat) -> Void
+    /// What is new is let in under the end first.
+    let isComing: Bool
+    let place: YapChatPlace
+    let page: CGFloat
+    let foot: CGFloat
+    /// Whether it went up, and whether somebody did that.
+    let moved: (Bool, Bool) -> Void
+    let rested: () -> Void
+    /// There is another room for the page.
+    let resized: () -> Void
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
-            content.modifier(YapChatHeldAtEnd18(
-                isAtEnd: isAtEnd,
-                jumpToken: jumpToken,
-                reduceMotion: reduceMotion,
-                moved: moved,
-                distanceChanged: distanceChanged
-            ))
+            content.modifier(YapChatHeldAtEnd18(hasLanded: hasLanded, isAtEnd: isAtEnd, isComing: isComing, place: place, page: page, foot: foot, moved: moved, rested: rested, resized: resized))
         } else {
-            content.defaultScrollAnchor(.bottom)
+            content.modifier(YapChatHeldAtEnd17(isAtEnd: isAtEnd, page: page, foot: foot, resized: resized))
         }
     }
 }
 
+/// What grows on the page is held by the anchor, in the same frame. It knows nothing of the room for the page: that is
+/// the keyboard, and a field with another line.
 @available(iOS 18.0, *)
 private struct YapChatHeldAtEnd18: ViewModifier {
+    let hasLanded: Bool
     let isAtEnd: Bool
-    let jumpToken: Int
-    let reduceMotion: Bool
-    let moved: () -> Void
-    let distanceChanged: (CGFloat) -> Void
+    let isComing: Bool
+    let place: YapChatPlace
+    let page: CGFloat
+    let foot: CGFloat
+    let moved: (Bool, Bool) -> Void
+    let rested: () -> Void
+    let resized: () -> Void
+    @State private var isMoving = false
 
-    @State private var scrollPosition = ScrollPosition(edge: .bottom)
+    private struct Seen: Equatable {
+        let top: CGFloat, below: CGFloat
+    }
 
     func body(content: Content) -> some View {
         content
-            .scrollPosition($scrollPosition)
-            .defaultScrollAnchor(.bottom, for: .initialOffset)
-            .defaultScrollAnchor(isAtEnd ? .bottom : nil, for: .sizeChanges)
+            // Only until it is open: kept, it takes a jump to the top back to the end.
+            .defaultScrollAnchor(hasLanded ? nil : .bottom, for: .initialOffset)
+            .defaultScrollAnchor(isAtEnd && !isMoving && !isComing ? .bottom : nil, for: .sizeChanges)
+            .onChange(of: [page, foot]) { _, _ in resized() }
             .onScrollPhaseChange { _, phase in
-                if phase == .interacting { moved() }
+                let isMoving = phase == .interacting || phase == .decelerating
+                (place.isMoving, place.isRunning) = (isMoving, phase == .animating)
+                if self.isMoving != isMoving { self.isMoving = isMoving }
+                if phase == .idle { rested() }
             }
-            .onScrollGeometryChange(for: CGFloat.self) { geo in
-                let remaining = geo.contentSize.height - geo.visibleRect.maxY
-                return max(0, remaining)
-            } action: { _, distance in
-                distanceChanged(distance)
+            .onScrollGeometryChange(for: Seen.self) { page in
+                Seen(top: page.visibleRect.minY, below: max(0, page.contentSize.height - page.visibleRect.maxY))
+            } action: { was, now in
+                place.below = now.below
+                // What grows under the end, or goes at the top, moves the page as well, and is nobody reading further up.
+                moved(now.top < was.top - 0.5, place.isMovedBySomebody)
             }
-            .onChange(of: jumpToken) { _, _ in
-                withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) {
-                    scrollPosition.scrollTo(edge: .bottom)
-                }
+    }
+}
+
+/// One anchor is for all of it here, and it lets go when what is under the page grows.
+private struct YapChatHeldAtEnd17: ViewModifier {
+    let isAtEnd: Bool
+    let page: CGFloat
+    let foot: CGFloat
+    let resized: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// It was at the end as the keyboard began to come.
+    @State private var isComingUp = false
+
+    func body(content: Content) -> some View {
+        content.defaultScrollAnchor(.bottom)
+            .onChange(of: foot) { was, now in if now > was, isAtEnd { resized() } }
+            .onChange(of: page) { was, now in if now < was, isAtEnd || isComingUp { resized() } }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { coming in
+                isComingUp = isAtEnd
+                guard isAtEnd else { return }
+                // In the keyboard's own time.
+                let seconds = coming.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
+                withAnimation(reduceMotion ? nil : .easeOut(duration: seconds)) { resized() }
             }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in isComingUp = false }
     }
 }
 
@@ -752,6 +831,8 @@ private struct YapChatMessageList: View, Equatable {
         let info: (YapMeshMessage) -> Void
         let delete: (YapMeshMessage) -> Void
         let takeBack: (YapMeshMessage) -> Void
+        /// Earlier messages.
+        let older: () -> Void
         /// The end came into sight, or went out of it.
         let atEnd: (Bool) -> Void
     }
@@ -774,7 +855,7 @@ private struct YapChatMessageList: View, Equatable {
     var body: some View {
         LazyVStack(spacing: 0) {
             if seen.hasMore {
-                Button("Earlier Messages") { thread.loadOlder() }.buttonStyle(YapQuietActionStyle()).frame(minHeight: 44)
+                Button("Earlier Messages", action: does.older).buttonStyle(YapQuietActionStyle()).frame(minHeight: 44)
             }
             if seen.isReady, thread.messages.isEmpty {
                 if let makima = thread.makima { YapChatMakimaStart(makima: makima, service: chats.makima) } else { empty }

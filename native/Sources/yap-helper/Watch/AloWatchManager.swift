@@ -40,8 +40,182 @@ public struct AloWatchHost {
     public var strength: (Double) -> Void = { _ in }
     /// The key of the watch is another one, or gone: the user's other devices are to hear of it.
     public var keyChanged: () -> Void = {}
+    /// Watch identity or live telemetry changed (name, OS version, battery, signal, etc.) and should sync to paired devices.
+    public var snapshotChanged: () -> Void = {}
+    /// Privacy-safe technical optimization event emitted by the watch manager (event name + numeric/enum fields; never transcripts or secrets).
+    public var onLog: (String, [String: String]) -> Void = { _, _ in }
 
     public init() {}
+}
+
+/// Live & synced hardware/radio/audio resource telemetry for the user's Pebble Watch.
+/// Cleared fail-closed whenever Privacy Lock is enabled or the watch is forgotten.
+public struct AloWatchTelemetry: Equatable, Sendable {
+    public var isCharging = false
+    public var body: AloBody?
+    public var rssi: Int?
+    public var rssiUpdatedAt: Date?
+    public var writeLimitBytes = 0
+    public var protocolVersion: UInt8?
+    public var firmwareTag: String?
+    public var firmwareCommit: String?
+    public var runningSlot: Int?
+    public var connectedSince: Date?
+    public var lastStatusAt: Date?
+    public var packetsSent = 0
+    public var packetsReceived = 0
+    public var controlErrors = 0
+    public var reconnectCount = 0
+    public var audioFramesReceived = 0
+    public var audioFramesDropped = 0
+    public var audioBytesReceived = 0
+    public var audioSessionsCompleted = 0
+    public var installedAppsCount = 0
+    public var installedAppsBytes = 0
+    public var portsCount = 0
+    /// True when the displayed telemetry came from a synced peer (e.g. iPhone → Mac while watch is on iPhone).
+    public var isFromPeerSnapshot = false
+    public var isConnectedOnPeer = false
+    public var peerUpdatedAt: Date?
+
+    public init() {}
+
+    /// 0..4 signal strength bars from BLE RSSI in dBm.
+    public var signalBars: Int {
+        guard let rssi else { return 0 }
+        if rssi >= -60 { return 4 }
+        if rssi >= -72 { return 3 }
+        if rssi >= -84 { return 2 }
+        return 1
+    }
+
+    public var signalQualityLabel: String {
+        guard let rssi else { return "—" }
+        if rssi >= -60 { return "Excellent" }
+        if rssi >= -72 { return "Good" }
+        if rssi >= -84 { return "Fair" }
+        return "Weak"
+    }
+
+    public var bodyLabel: String {
+        if isCharging { return "On charger" }
+        switch body {
+        case .still: return "On wrist · Still"
+        case .onFeet: return "On wrist · Standing"
+        case .walking: return "On wrist · Walking"
+        case .inTransit: return "In transit"
+        case .asleep: return "Asleep"
+        case .offWrist: return "Off wrist"
+        case .onCharger: return "On charger"
+        case .unknown, nil: return "—"
+        }
+    }
+
+    public var slotLabel: String? {
+        guard let runningSlot else { return nil }
+        return runningSlot == 0 ? "Slot A" : "Slot B"
+    }
+
+    public var audioDropRatePercent: Double {
+        let total = audioFramesReceived + audioFramesDropped
+        guard total > 0 else { return 0 }
+        return (Double(audioFramesDropped) / Double(total)) * 100.0
+    }
+}
+
+/// One privacy-safe watch telemetry/lifecycle event captured for ongoing performance and battery optimization.
+/// Never contains spoken transcripts, message text, or keys.
+public struct AloWatchLogEntry: Codable, Equatable, Identifiable, Sendable {
+    public let id: UUID
+    public let at: Date
+    public let event: String
+    public let fields: [String: String]
+
+    public init(id: UUID = UUID(), at: Date, event: String, fields: [String: String] = [:]) {
+        self.id = id
+        self.at = at
+        self.event = event
+        self.fields = fields
+    }
+
+    public var formattedLine: String {
+        let ts = Self.isoFormatter.string(from: at)
+        let kv = fields.keys.sorted().compactMap { key -> String? in
+            guard let val = fields[key], !val.isEmpty else { return nil }
+            let clean = val.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\r", with: " ")
+            return "\(key)=\(clean)"
+        }.joined(separator: " ")
+        return kv.isEmpty ? "\(ts) [watch] \(event)" : "\(ts) [watch] \(event) \(kv)"
+    }
+
+    private static let isoFormatter: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        f.timeZone = TimeZone(identifier: "UTC")
+        return f
+    }()
+}
+
+/// Rotating JSONL log store for watch telemetry events inside the app's private watch folder.
+private final class AloWatchLogFile: @unchecked Sendable {
+    private let fileURL: URL
+    private let rotatedURL: URL
+    private let lock = NSLock()
+    private static let maxBytes = 256 * 1024
+    private static let maxLoaded = 300
+
+    init(folder: URL) {
+        self.fileURL = folder.appendingPathComponent("watch-telemetry.jsonl")
+        self.rotatedURL = folder.appendingPathComponent("watch-telemetry.1.jsonl")
+    }
+
+    func append(_ entry: AloWatchLogEntry) {
+        lock.withLock {
+            guard var data = try? JSONEncoder().encode(entry) else { return }
+            data.append(0x0A)
+            let fm = FileManager.default
+            try? fm.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if fm.fileExists(atPath: fileURL.path) {
+                if let size = try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize, size >= Self.maxBytes / 2 {
+                    try? fm.removeItem(at: rotatedURL)
+                    try? fm.moveItem(at: fileURL, to: rotatedURL)
+                }
+            }
+            if let handle = try? FileHandle(forWritingTo: fileURL) {
+                defer { try? handle.close() }
+                _ = try? handle.seekToEnd()
+                try? handle.write(contentsOf: data)
+            } else {
+                #if os(iOS)
+                try? data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                #else
+                try? data.write(to: fileURL, options: [.atomic])
+                #endif
+            }
+        }
+    }
+
+    func loadRecent(limit: Int = maxLoaded) -> [AloWatchLogEntry] {
+        lock.withLock {
+            var all: [AloWatchLogEntry] = []
+            for url in [rotatedURL, fileURL] {
+                guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
+                for line in text.split(separator: "\n") {
+                    guard let data = line.data(using: .utf8),
+                          let entry = try? JSONDecoder().decode(AloWatchLogEntry.self, from: data) else { continue }
+                    all.append(entry)
+                }
+            }
+            return Array(all.suffix(limit))
+        }
+    }
+
+    func clear() {
+        lock.withLock {
+            try? FileManager.default.removeItem(at: fileURL)
+            try? FileManager.default.removeItem(at: rotatedURL)
+        }
+    }
 }
 
 /// The user's watch: finds it, pairs it, keeps a session with it, and puts `alo os` and watchfaces on it. On the main
@@ -161,6 +335,10 @@ public final class AloWatchManager: ObservableObject {
     @Published public private(set) var showDayRing = true
     /// Last observable watch activity for the settings screen. Cleared when locked.
     @Published public private(set) var lastActivity: Activity?
+    /// Live and synced hardware, BLE, power, audio, and flash telemetry. Cleared fail-closed under Privacy Lock.
+    @Published public private(set) var telemetry = AloWatchTelemetry()
+    /// Recent privacy-safe watch diagnostic events for tuning battery, BLE, and audio reliability. Cleared when locked.
+    @Published public private(set) var recentLogs: [AloWatchLogEntry] = []
 
     public var host: AloWatchHost
 
@@ -170,6 +348,7 @@ public final class AloWatchManager: ObservableObject {
     private let feed: AloReleaseFeed
     private let shelf: PebbleShelf
     private let file: AloWatchCardFile
+    private let logFile: AloWatchLogFile
     private let policy: AloInstallPolicy
     let timing: Timing
     private let now: () -> Date
@@ -223,6 +402,10 @@ public final class AloWatchManager: ObservableObject {
     private var waiters: [(port: AloWatchPort, answer: CheckedContinuation<Bool, Never>)] = []
     private var bundle: AloFirmwareBundle?
     private var expected: (version: AloOSVersion, giveUp: Task<Void, Never>)?
+    private var isInspectingTelemetry = false
+    private var lastLoggedRSSI: (value: Int, at: Date)?
+    private var lastLoggedBattery: (value: Int, charging: Bool, at: Date)?
+    private var syncedSnapshotDebounce: Task<Void, Never>?
 
     init(
         radio: AloWatchRadio, role: Role, keys: AloWatchKeyStore, feed: AloReleaseFeed, folder: URL, policy: AloInstallPolicy = .standard,
@@ -238,6 +421,7 @@ public final class AloWatchManager: ObservableObject {
         self.now = now
         shelf = PebbleShelf(folder: folder.appendingPathComponent("Apps", isDirectory: true))
         file = AloWatchCardFile(folder: folder)
+        logFile = AloWatchLogFile(folder: folder)
         card = file.load()
         radio.onEvent = { [weak self] in self?.take($0) }
     }
@@ -251,6 +435,7 @@ public final class AloWatchManager: ObservableObject {
         retry?.cancel()
         pulse?.cancel()
         work?.cancel()
+        syncedSnapshotDebounce?.cancel()
     }
 
     /// Whether there is a watch to speak of. Bluetooth is not touched, nor asked for, before there is.
@@ -278,8 +463,12 @@ public final class AloWatchManager: ObservableObject {
 
     private func lockChanged(to locked: Bool) {
         isLocked = locked
+        recordWatchLog("lock.changed", ["locked": locked ? "true" : "false"])
         if locked {
             // Nothing that was begun goes on behind it, and the screen has nothing left to show.
+            isInspectingTelemetry = false
+            syncedSnapshotDebounce?.cancel()
+            syncedSnapshotDebounce = nil
             endRecording(isKept: false)
             stopListening()
             if pairing != nil { cancelPairing() }
@@ -287,10 +476,14 @@ public final class AloWatchManager: ObservableObject {
             if appWork != nil { work?.cancel() }
             (name, board, version, battery, apps, mayListen) = (nil, nil, nil, nil, [], false)
             (isRecordingVoiceNote, lastActivity) = (false, nil)
+            telemetry = AloWatchTelemetry()
+            recentLogs = []
+            pulse?.cancel()
+            pulse = nil
             closeProtocol()
         } else {
-            show()
             if record == nil { load() }
+            show()
         }
         act(card.lock.switched(isLockedHere: locked, isConnected: isConnected))
         if !locked {
@@ -325,15 +518,168 @@ public final class AloWatchManager: ObservableObject {
     }
 
     private func show() {
-        name = card.name
-        board = info?.board ?? card.board
-        version = info?.version ?? card.version
+        let peer = record?.snapshot
+        name = card.name ?? peer?.name
+        board = info?.board ?? card.board ?? peer?.board
+        version = info?.version ?? card.version ?? peer?.version
         apps = shelf.items
         mayListen = card.mayListen == true
         allowVoiceNotes = card.allowVoiceNotes ?? true
         allowMarks = card.allowMarks ?? true
         allowStrikes = card.allowStrikes ?? true
         showDayRing = card.showDayRing ?? true
+        if !isConnected, let peer {
+            applyPeerSnapshot(peer)
+        } else {
+            telemetry.installedAppsCount = apps.count
+            telemetry.installedAppsBytes = shelf.totalBytes
+            telemetry.writeLimitBytes = radio.writeLimit
+            if let info {
+                telemetry.protocolVersion = session?.version ?? info.protocolVersion
+                telemetry.firmwareTag = info.tag
+            }
+        }
+        recentLogs = logFile.loadRecent()
+    }
+
+    /// Applies synced watch identity & resource telemetry received from the user's other device (e.g. iPhone → Mac)
+    /// whenever this device does not currently hold a direct BLE connection to the watch.
+    private func applyPeerSnapshot(_ peer: AloWatchSyncedSnapshot) {
+        guard !isLocked else { return }
+        if card.name == nil, let peerName = peer.name { name = peerName }
+        if let peerBoard = peer.board {
+            board = peerBoard
+            if card.board == nil { card.board = peerBoard }
+        }
+        if let peerVersion = peer.version {
+            version = peerVersion
+            if card.version == nil { card.version = peerVersion }
+        }
+        if !isConnected {
+            battery = peer.battery
+            var next = AloWatchTelemetry()
+            next.isCharging = peer.isCharging ?? false
+            next.body = peer.bodyRaw.flatMap(AloBody.init(rawValue:))
+            next.rssi = peer.rssi
+            next.rssiUpdatedAt = peer.updatedAt
+            next.writeLimitBytes = peer.writeLimitBytes ?? 0
+            next.protocolVersion = peer.protocolVersion
+            next.firmwareTag = peer.firmwareTag
+            next.firmwareCommit = peer.firmwareCommit
+            next.runningSlot = peer.runningSlot
+            next.lastStatusAt = peer.updatedAt
+            next.packetsSent = peer.packetsSent ?? 0
+            next.packetsReceived = peer.packetsReceived ?? 0
+            next.audioFramesReceived = peer.audioFramesReceived ?? 0
+            next.audioFramesDropped = peer.audioFramesDropped ?? 0
+            next.audioBytesReceived = peer.audioBytesReceived ?? 0
+            next.installedAppsCount = peer.installedAppsCount ?? apps.count
+            next.installedAppsBytes = peer.installedAppsBytes ?? shelf.totalBytes
+            next.isFromPeerSnapshot = true
+            next.isConnectedOnPeer = peer.isConnectedOnPeer ?? false
+            next.peerUpdatedAt = peer.updatedAt
+            telemetry = next
+        }
+    }
+
+    /// Saves the watch's current non-private identity & telemetry into `AloWatchRecord` so paired devices
+    /// (e.g. alo desktop on Mac) see the exact same watch name, model, OS version, battery, and resource stats.
+    private func scheduleSyncedSnapshot(immediate: Bool = false) {
+        guard !isLocked, let current = record, current.key != nil else { return }
+        // Only publish snapshots from a device that holds direct watch info (the phone or a currently connected guest).
+        guard role == .phone || isConnected else { return }
+        let write = { [weak self] in
+            guard let self, !self.isLocked, var current = self.record, current.key != nil else { return }
+            let snap = AloWatchSyncedSnapshot(
+                name: self.card.name,
+                board: self.info?.board ?? self.card.board,
+                version: self.info?.version ?? self.card.version,
+                battery: self.battery,
+                isCharging: self.telemetry.isCharging,
+                bodyRaw: self.telemetry.body?.rawValue,
+                rssi: self.telemetry.rssi,
+                writeLimitBytes: self.telemetry.writeLimitBytes > 0 ? self.telemetry.writeLimitBytes : self.radio.writeLimit,
+                protocolVersion: self.telemetry.protocolVersion ?? self.session?.version ?? self.info?.protocolVersion,
+                firmwareTag: self.telemetry.firmwareTag ?? self.info?.tag,
+                firmwareCommit: self.telemetry.firmwareCommit,
+                runningSlot: self.telemetry.runningSlot,
+                installedAppsCount: self.apps.count,
+                installedAppsBytes: self.shelf.totalBytes,
+                isConnectedOnPeer: self.isConnected,
+                packetsSent: self.telemetry.packetsSent,
+                packetsReceived: self.telemetry.packetsReceived,
+                audioFramesReceived: self.telemetry.audioFramesReceived,
+                audioFramesDropped: self.telemetry.audioFramesDropped,
+                audioBytesReceived: self.telemetry.audioBytesReceived,
+                updatedAt: self.now()
+            )
+            current.snapshot = snap
+            if let saved = try? self.keys.keep(current) {
+                self.record = saved
+                self.host.snapshotChanged()
+            }
+        }
+        syncedSnapshotDebounce?.cancel()
+        if immediate {
+            syncedSnapshotDebounce = nil
+            write()
+        } else {
+            syncedSnapshotDebounce = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(1.5))
+                guard !Task.isCancelled, self != nil else { return }
+                write()
+            }
+        }
+    }
+
+    /// Records a privacy-safe watch diagnostic event to memory, local rotating JSONL log, and the host's diagnostic log.
+    private func recordWatchLog(_ event: String, _ fields: [String: String] = [:]) {
+        let entry = AloWatchLogEntry(at: now(), event: event, fields: fields)
+        logFile.append(entry)
+        if !isLocked {
+            recentLogs.append(entry)
+            if recentLogs.count > 300 {
+                recentLogs.removeFirst(recentLogs.count - 300)
+            }
+        }
+        host.onLog(event, fields)
+    }
+
+    /// Enables/disables live RSSI & status polling while the user is inspecting the Watch telemetry screen.
+    public func setInspectingTelemetry(_ active: Bool) {
+        let wanted = active && !isLocked
+        guard wanted != isInspectingTelemetry else { return }
+        isInspectingTelemetry = wanted
+        if wanted, isConnected {
+            radio.readStrength()
+            send(.requestStatus)
+        }
+        startPulse()
+    }
+
+    /// Returns a shareable plain-text dump of the watch's diagnostic & resource optimization log. Empty while locked.
+    public func exportLogsText() -> String {
+        guard mayGoOn() else { return "" }
+        let entries = logFile.loadRecent(limit: 500)
+        var header: [String] = [
+            "# alo Pebble Watch Telemetry & Optimization Log",
+            "# Device: \(displayName) (\(board?.kind.name ?? "Unknown") · \(board?.name ?? "unknown"))",
+            "# OS: \(version.map { "pebbalo os \($0.description)" } ?? "PebbleOS")",
+            "# Link: \(link)",
+        ]
+        if let battery { header.append("# Battery: \(battery)%\(telemetry.isCharging ? " (charging)" : "")") }
+        if let rssi = telemetry.rssi { header.append("# RSSI: \(rssi) dBm (\(telemetry.signalQualityLabel)) · MTU: \(telemetry.writeLimitBytes) B") }
+        header.append("# Packets TX/RX: \(telemetry.packetsSent)/\(telemetry.packetsReceived) · Audio frames/drops/bytes: \(telemetry.audioFramesReceived)/\(telemetry.audioFramesDropped)/\(telemetry.audioBytesReceived)")
+        header.append("# Entries: \(entries.count)")
+        header.append("")
+        return (header + entries.map(\.formattedLine)).joined(separator: "\n")
+    }
+
+    /// Clears the local watch optimization log file (only while unlocked).
+    public func clearLogs() {
+        guard mayGoOn() else { return }
+        logFile.clear()
+        recentLogs = []
     }
 
     /// Renames the watch on this device. Empty resets to the default model name.
@@ -344,6 +690,7 @@ public final class AloWatchManager: ObservableObject {
         guard card.name != next else { return }
         card.name = next
         name = next
+        scheduleSyncedSnapshot(immediate: true)
     }
 
     public func setAllowVoiceNotes(_ next: Bool) {
@@ -373,13 +720,16 @@ public final class AloWatchManager: ObservableObject {
         guard mayGoOn(), isConnected else { return }
         send(.haptic([60, 80, 60]))
         lastActivity = Activity(label: "Watch buzzed", at: now())
+        recordWatchLog("watch.buzz")
     }
 
     /// Asks the connected watch for a fresh status reply so the user can verify the link is live.
     public func refreshWatchStatus() {
         guard mayGoOn(), isConnected else { return }
+        radio.readStrength()
         send(.requestStatus)
         lastActivity = Activity(label: "Status check sent", at: now())
+        recordWatchLog("watch.status_check")
     }
 
     /// Stops an active voice-note recording running on the watch.
@@ -451,12 +801,32 @@ public final class AloWatchManager: ObservableObject {
         case .value(let port, let data): received(port, data)
         case .written(let port, let error): if port == .control { written(error) }
         case .failed(let port): answered(port, false)
-        case .strength(let value): if isConnected, !isLocked, host.state().contains(.ambient) { host.strength(Double(value)) }
+        case .strength(let value):
+            if isConnected, !isLocked {
+                telemetry.rssi = value
+                telemetry.rssiUpdatedAt = now()
+                let stamp = now()
+                let shouldLog = lastLoggedRSSI.map { abs($0.value - value) >= 6 || stamp.timeIntervalSince($0.at) >= 15 } ?? true
+                if shouldLog {
+                    lastLoggedRSSI = (value, stamp)
+                    recordWatchLog("rssi.sample", [
+                        "dbm": "\(value)",
+                        "quality": telemetry.signalQualityLabel.lowercased(),
+                        "mtu": "\(telemetry.writeLimitBytes)",
+                    ])
+                }
+                scheduleSyncedSnapshot()
+                if host.state().contains(.ambient) { host.strength(Double(value)) }
+            }
         }
     }
 
     private func powerChanged(_ next: AloRadioPower) {
+        let changed = power != next
         power = next
+        if changed {
+            recordWatchLog("ble.power", ["state": "\(next)"])
+        }
         switch next {
         case .on:
             if case .looking = pairing { radio.look(known: nil, unpaired: true) } else { look() }
@@ -495,6 +865,12 @@ public final class AloWatchManager: ObservableObject {
     private func connected(_ id: UUID, _ found: Set<AloWatchPort>) {
         guard id == target else { return }
         (ports, info, ownership, isControlOn, refusals, bondTries) = (found, nil, nil, false, 0, 0)
+        if !isLocked {
+            telemetry.portsCount = found.count
+            telemetry.writeLimitBytes = radio.writeLimit
+            telemetry.isFromPeerSnapshot = false
+        }
+        recordWatchLog("ble.connected", ["ports": "\(found.count)", "mtu": "\(radio.writeLimit)"])
         setLink(.connecting)
         if found.contains(.pebbleStatus), role == .phone || pairing != nil || card.isPairedHere { radio.read(.pebbleStatus) }
         guard found.contains(.info), found.contains(.control) else {
@@ -511,11 +887,32 @@ public final class AloWatchManager: ObservableObject {
 
     private func disconnected() {
         let wasOpen = isConnected
+        let uptimeSec = telemetry.connectedSince.map { Int(max(0, now().timeIntervalSince($0))) }
+        recordWatchLog("ble.disconnected", [
+            "wasOpen": wasOpen ? "true" : "false",
+            "uptimeSec": uptimeSec.map(String.init) ?? "0",
+            "tx": "\(telemetry.packetsSent)",
+            "rx": "\(telemetry.packetsReceived)",
+            "audioFrames": "\(telemetry.audioFramesReceived)",
+            "audioDrops": "\(telemetry.audioFramesDropped)",
+            "audioBytes": "\(telemetry.audioBytesReceived)",
+            "errors": "\(telemetry.controlErrors)",
+        ])
         // The watch sends nothing of it again: what came is all there is.
         endRecording(isKept: true)
         isListening = false
         (target, ports, info, ownership, isControlOn, session, battery) = (nil, [], nil, nil, false, nil, nil)
         (toldState, isWatchGhost, isCharging) = (nil, false, false)
+        if !isLocked {
+            telemetry.isCharging = false
+            telemetry.body = nil
+            telemetry.rssi = nil
+            telemetry.rssiUpdatedAt = nil
+            telemetry.connectedSince = nil
+            telemetry.portsCount = 0
+            telemetry.isConnectedOnPeer = false
+            if wasOpen { telemetry.reconnectCount += 1 }
+        }
         opening?.cancel()
         opening = nil
         pulse?.cancel()
@@ -525,7 +922,10 @@ public final class AloWatchManager: ObservableObject {
         let waiting = waiters
         waiters = []
         waiting.forEach { $0.answer.resume(returning: false) }
-        if wasOpen { host.linked(false) }
+        if wasOpen {
+            host.linked(false)
+            scheduleSyncedSnapshot(immediate: true)
+        }
         if pairing != nil, pair != nil || pairing == .connecting {
             pair = nil
             pairing = .failed(.failed)
@@ -604,6 +1004,8 @@ public final class AloWatchManager: ObservableObject {
 
     private func written(_ error: UInt8?) {
         guard let error else { return }
+        if !isLocked { telemetry.controlErrors += 1 }
+        recordWatchLog("ble.write_error", ["code": String(format: "0x%02X", error), "refusals": "\(refusals + 1)"])
         if pair != nil, error == 0x05 || error == 0x0F {
             // The system is asking the user to pair the two, on this screen and on the watch. Again after that.
             pair = nil
@@ -664,6 +1066,7 @@ public final class AloWatchManager: ObservableObject {
     }
 
     private func heard(_ frame: Data) {
+        if !isLocked { telemetry.packetsReceived += 1 }
         if pair != nil, let (version, op, payload) = AloClearFrame.read(frame), op.rawValue <= AloOp.pairAbort.rawValue {
             guard version == 1, !isLocked else { return failPairing(.locked) }
             let steps = pair?.receive(op, payload) ?? []
@@ -728,9 +1131,29 @@ public final class AloWatchManager: ObservableObject {
         remember()
         card.spoken = max(card.spoken, session?.version ?? 1)
         setLink(.connected)
+        if !isLocked {
+            telemetry.connectedSince = now()
+            telemetry.writeLimitBytes = radio.writeLimit
+            telemetry.protocolVersion = session?.version ?? info?.protocolVersion
+            telemetry.firmwareTag = info?.tag
+            telemetry.installedAppsCount = apps.count
+            telemetry.installedAppsBytes = shelf.totalBytes
+            telemetry.isFromPeerSnapshot = false
+            telemetry.isConnectedOnPeer = false
+        }
+        recordWatchLog("session.opened", [
+            "proto": "\(session?.version ?? info?.protocolVersion ?? 1)",
+            "board": info?.board?.name ?? card.board?.name ?? "unknown",
+            "fw": info?.version.description ?? "pebbleos",
+            "battery": "\(status.battery)",
+            "charging": status.isCharging ? "true" : "false",
+            "mtu": "\(radio.writeLimit)",
+        ])
         host.linked(true)
         toldState = nil
         take(status)
+        if !isLocked { radio.readStrength() }
+        scheduleSyncedSnapshot()
         // It began while nobody here could hear it. A recording says so itself in every other case.
         if status.isRecording { send(.stopRecording) }
         tellState(isNew: true)
@@ -740,7 +1163,29 @@ public final class AloWatchManager: ObservableObject {
     }
 
     private func take(_ status: AloWatchStatus) {
-        if !isLocked { battery = status.battery }
+        let stamp = now()
+        if !isLocked {
+            battery = status.battery
+            telemetry.isCharging = status.isCharging
+            telemetry.body = status.body
+            telemetry.lastStatusAt = stamp
+            telemetry.writeLimitBytes = radio.writeLimit
+            let shouldLogStatus = lastLoggedBattery.map {
+                $0.value != status.battery || $0.charging != status.isCharging || stamp.timeIntervalSince($0.at) >= 60
+            } ?? true
+            if shouldLogStatus {
+                lastLoggedBattery = (status.battery, status.isCharging, stamp)
+                recordWatchLog("status.sample", [
+                    "battery": "\(status.battery)",
+                    "charging": status.isCharging ? "true" : "false",
+                    "body": status.body.map { "\($0)" } ?? "unknown",
+                    "listening": status.isListening ? "true" : "false",
+                    "recording": status.isRecording ? "true" : "false",
+                    "rssi": telemetry.rssi.map(String.init) ?? "none",
+                ])
+            }
+            scheduleSyncedSnapshot()
+        }
         isCharging = status.isCharging
         isWatchGhost = status.isGhost
         act(card.lock.status(isLocked: status.isLocked, number: status.lockNumber, isLockedHere: isLocked))
@@ -834,6 +1279,7 @@ public final class AloWatchManager: ObservableObject {
 
     private func send(_ command: AloCommand) {
         guard let frame = session?.seal(command) else { return }
+        if !isLocked { telemetry.packetsSent += 1 }
         radio.write(frame, to: command.channel == .enso ? .enso : .control)
     }
 
@@ -868,16 +1314,20 @@ public final class AloWatchManager: ObservableObject {
         if card.showDayRing ?? true, let next { send(.enso(next)) }
     }
 
-    /// The strength of the link is only asked for while Ambient Listening depends on it.
+    /// The strength of the link is polled while Ambient Listening depends on it OR while Watch telemetry is open.
     private func startPulse() {
         pulse?.cancel()
         pulse = nil
-        guard isConnected, host.state().contains(.ambient) else { return }
-        pulse = Task { [weak self, timing] in
+        guard isConnected, !isLocked, host.state().contains(.ambient) || isInspectingTelemetry else { return }
+        let interval = isInspectingTelemetry ? min(timing.strength, 4) : timing.strength
+        pulse = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(timing.strength))
+                try? await Task.sleep(for: .seconds(interval))
                 guard !Task.isCancelled, let self else { return }
-                if !self.host.isLocked() { self.radio.readStrength() }
+                if !self.host.isLocked() {
+                    self.radio.readStrength()
+                    if self.isInspectingTelemetry { self.send(.requestStatus) }
+                }
             }
         }
     }
@@ -930,6 +1380,12 @@ public final class AloWatchManager: ObservableObject {
         let now = now(), recording = AloRecording(number: new.number, kind: kind, startedAt: abs(now.timeIntervalSince(new.clock)) < 300 ? new.clock : now)
         guard let next = AloAudioStream(recording) else { return send(.stopRecording) }
         stream = next
+        recordWatchLog("audio.begin", [
+            "kind": kind == .jot ? "jot" : "ambient",
+            "mtu": "\(radio.writeLimit)",
+            "rssi": telemetry.rssi.map(String.init) ?? "none",
+            "battery": battery.map(String.init) ?? "none",
+        ])
         if kind == .jot {
             isRecordingVoiceNote = true
             if !isLocked { lastActivity = Activity(label: "Streaming voice note", at: now) }
@@ -941,8 +1397,16 @@ public final class AloWatchManager: ObservableObject {
         // It counts as heard even when nobody wants it.
         guard let plain = session?.receive(audio: frame), let packet = AloAudioPacket(plain), var stream else { return }
         guard mayTake(stream.recording.kind) else { return breakOff() }
+        let framesBefore = stream.totalFrames
+        let dropsBefore = stream.totalDroppedFrames
+        let bytesBefore = stream.totalPayloadBytes
         guard let samples = stream.take(packet) else { return }
         self.stream = stream
+        if !isLocked {
+            telemetry.audioFramesReceived += max(0, stream.totalFrames - framesBefore)
+            telemetry.audioFramesDropped += max(0, stream.totalDroppedFrames - dropsBefore)
+            telemetry.audioBytesReceived += max(0, stream.totalPayloadBytes - bytesBefore)
+        }
         host.audio(.heard(stream.recording, samples))
         if stream.recording.kind == .jot, stream.seconds >= timing.jot { breakOff() }
     }
@@ -960,8 +1424,25 @@ public final class AloWatchManager: ObservableObject {
     }
 
     private func endRecording(isKept: Bool) {
-        guard let ended = stream?.recording else { return }
+        guard let endedStream = stream else { return }
+        let ended = endedStream.recording
         stream = nil
+        let total = endedStream.totalFrames + endedStream.totalDroppedFrames
+        let dropPct = total > 0 ? String(format: "%.1f", (Double(endedStream.totalDroppedFrames) / Double(total)) * 100.0) : "0.0"
+        let avgFrameBytes = endedStream.totalFrames > 0 ? endedStream.totalPayloadBytes / endedStream.totalFrames : 0
+        if !isLocked { telemetry.audioSessionsCompleted += 1 }
+        recordWatchLog("audio.end", [
+            "kind": ended.kind == .jot ? "jot" : "ambient",
+            "kept": (isKept && mayKeep) ? "true" : "false",
+            "durationSec": String(format: "%.1f", endedStream.seconds),
+            "frames": "\(endedStream.totalFrames)",
+            "drops": "\(endedStream.totalDroppedFrames)",
+            "dropPct": dropPct,
+            "bytes": "\(endedStream.totalPayloadBytes)",
+            "avgFrameB": "\(avgFrameBytes)",
+            "rssi": telemetry.rssi.map(String.init) ?? "none",
+            "battery": battery.map(String.init) ?? "none",
+        ])
         if ended.kind == .jot {
             isRecordingVoiceNote = false
             if !isLocked {
@@ -1066,14 +1547,31 @@ public final class AloWatchManager: ObservableObject {
     /// Another of the user's devices has said what it knows of the watch.
     public func keyArrived() {
         let before = record?.key
+        let beforeSnapshot = record?.snapshot
         load()
-        guard let record, record.key != before else { return }
+        guard let record else { return }
+        if record.key == before {
+            // Same watch key, but fresher watch identity / telemetry arrived from the user's other device.
+            if let snap = record.snapshot, snap != beforeSnapshot {
+                if !isLocked { applyPeerSnapshot(snap) }
+                recordWatchLog("snapshot.synced", [
+                    "board": snap.board?.name ?? "unknown",
+                    "fw": snap.version?.description ?? "pebbleos",
+                    "battery": snap.battery.map(String.init) ?? "none",
+                    "rssi": snap.rssi.map(String.init) ?? "none",
+                ])
+            }
+            return
+        }
         guard record.key != nil else {
             // Forgotten there. This device may be the one that can tell the watch.
             if !isLocked { send(.unpair) }
             return letGo()
         }
         (card.lock, card.spoken, strangers) = (AloLockSync(), 1, [])
+        if !isLocked, let snap = record.snapshot {
+            applyPeerSnapshot(snap)
+        }
         if target != nil {
             radio.disconnect()
             disconnected()
@@ -1084,10 +1582,13 @@ public final class AloWatchManager: ObservableObject {
     /// Nothing is left here of a watch that was forgotten.
     private func letGo() {
         shelf.removeAll()
+        logFile.clear()
         card = AloWatchCard()
         (name, board, version, apps, mayListen) = (nil, nil, nil, [], false)
         (allowVoiceNotes, allowMarks, allowStrikes, showDayRing) = (true, true, true, true)
         (isRecordingVoiceNote, lastActivity) = (false, nil)
+        telemetry = AloWatchTelemetry()
+        recentLogs = []
         setLink(.none)
         // After the watch has heard it.
         later(timing.retry) { [weak self] in
@@ -1160,7 +1661,20 @@ public final class AloWatchManager: ObservableObject {
     /// On a watch that this app paired, nobody else sets the time or has its watchfaces.
     private func keepProtocolOpen() {
         guard card.isPairedHere, !isLocked, protocolSession == nil, opening == nil else { return }
-        Task { [weak self] in _ = try? await self?.openProtocol() }
+        Task { [weak self] in
+            guard let self, let proto = try? await self.openProtocol() else { return }
+            if !self.isLocked, self.telemetry.runningSlot == nil, let watchVer = try? await proto.watchVersion(), !self.isLocked {
+                self.telemetry.firmwareTag = watchVer.running.tag
+                self.telemetry.firmwareCommit = watchVer.running.commit
+                self.telemetry.runningSlot = watchVer.running.slot
+                self.recordWatchLog("protocol.version", [
+                    "slot": watchVer.running.slot.map { $0 == 0 ? "A" : "B" } ?? "unknown",
+                    "fwTag": watchVer.running.tag,
+                    "commit": watchVer.running.commit,
+                ])
+                self.scheduleSyncedSnapshot()
+            }
+        }
     }
 
     /// Leaves the Pebble Protocol to whoever else wants it, once the watch has heard the last word.
@@ -1244,7 +1758,13 @@ public final class AloWatchManager: ObservableObject {
             }
             newer = latest
         }
-        let (board, _) = try AloFirmwareInstaller.target(try await openProtocol().watchVersion(), info: info, policy: policy)
+        let watchVer = try await openProtocol().watchVersion()
+        if !isLocked {
+            telemetry.firmwareTag = watchVer.running.tag
+            telemetry.firmwareCommit = watchVer.running.commit
+            telemetry.runningSlot = watchVer.running.slot
+        }
+        let (board, _) = try AloFirmwareInstaller.target(watchVer, info: info, policy: policy)
         // The one that was found to be newer, and not whatever the list says when it is read again: an older one is as
         // well signed.
         let release: AloRelease
@@ -1334,6 +1854,11 @@ public final class AloWatchManager: ObservableObject {
 
     private func finishApps(_ error: Error?) {
         apps = isLocked ? [] : shelf.items
+        if !isLocked {
+            telemetry.installedAppsCount = apps.count
+            telemetry.installedAppsBytes = shelf.totalBytes
+            scheduleSyncedSnapshot()
+        }
         switch error {
         case nil: appWork = nil
         case Problem.ownedElsewhere?, Problem.unsupported?: appWork = .failed(.unknownWatch)

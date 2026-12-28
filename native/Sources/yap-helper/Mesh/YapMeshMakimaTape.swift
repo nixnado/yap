@@ -56,6 +56,8 @@ public enum YapMakimaSearch {
     private static let soft = YapMakimaText.stems([
         "promise", "promised", "decide", "decided", "agree", "agreed", "plan", "plans", "planned", "need", "needed", "want", "wanted", "think",
         "thought", "suggest", "suggested", "offer", "offered", "send", "sent", "important", "update", "thing", "things", "topic", "topics",
+        "action", "actions", "item", "items", "todo", "todos", "task", "tasks", "loop", "loops", "open", "pending",
+        "follow", "followup", "followups", "commitment", "commitments", "step", "steps", "next", "deliverable", "deliverables", "owe", "owed",
     ])
 
     /// Whether what somebody is called is somebody else's first name, or all of it.
@@ -97,9 +99,12 @@ public enum YapMakimaSearch {
         if question.isOpenJournalQuestion {
             let latestAt = all.map(\.at).max() ?? Date()
             let recentCutoff = latestAt.addingTimeInterval(-7 * 86_400)
-            let pool = all.filter { $0.at >= recentCutoff }
-            let chosen = pool.isEmpty ? all : pool
+            let pool = all.filter { $0.at >= recentCutoff && (question.wantsActionItems || $0.kind != .loop) }
+            let chosen = pool.isEmpty ? all.filter { question.wantsActionItems || $0.kind != .loop } : pool
             return chosen.sorted { a, b in
+                if question.wantsActionItems, (a.kind == .loop) != (b.kind == .loop) {
+                    return a.kind == .loop
+                }
                 let aLen = YapMakimaText.words(a.text).count, bLen = YapMakimaText.words(b.text).count
                 let aSubstantive = aLen >= 4, bSubstantive = bLen >= 4
                 if aSubstantive != bSubstantive { return aSubstantive }
@@ -135,6 +140,9 @@ public enum YapMakimaSearch {
         struct Found { let source: YapMakimaSource; let matched: Set<String>; let gentle: Int; let isTheirs: Bool; let meaning: Double; let length: Int }
         var found: [Found] = [], frequency: [String: Int] = [:], seen = Set<String>()
         for source in all where question.when?.range.contains(source.at) ?? true {
+            // Only pull open-loop / action-item records when the user explicitly asked for them
+            // or searched for specific terms that match them.
+            if source.kind == .loop, hard.isEmpty, !question.wantsActionItems { continue }
             if hasExactTitleMatch, let title, YapMakimaText.words(source.title) != title { continue }
             let words = YapMakimaText.words(source.text)
             guard !words.isEmpty else { continue }
@@ -175,6 +183,13 @@ public enum YapMakimaSearch {
             // Without words to go by, a sentence that says something goes before "okay", and recent days come first.
             if hard.isEmpty {
                 score += 0.8 * min(1, Double(one.length) / 16)
+                if question.wantsActionItems, one.source.kind == .loop {
+                    score += 1.4
+                }
+                if question.wantsAll, one.source.kind == .meeting,
+                   one.source.item.hasSuffix("#meta") || one.source.item.hasSuffix("#0") || one.source.item.hasSuffix("#summary") {
+                    score += 0.6
+                }
                 if question.when == nil {
                     let ageDays = max(0, newestAt.timeIntervalSince(one.source.at) / 86_400)
                     score += 0.6 / (1 + ageDays / 3)
@@ -376,8 +391,13 @@ public struct YapMakimaPrompt: Equatable, Sendable, YapperSecret {
         switch fit {
         case .near: return "Context: No line matched every part of the question; these are the closest related lines."
         case .nothing: return "Context: No matching lines were found in the record."
-        case .exact where question.wantsAll && question.place == nil && sources.count > 2:
-            return "Context: Summarize what mattered most — decisions, commitments, and open items — in three to five sentences in your own words."
+        case .exact where question.wantsAll && question.place == nil && sources.count > 1:
+            if question.wantsActionItems {
+                return "Context: Write a concise 2–4 sentence summary of what happened in your own words, then clearly list the action items, commitments, and open loops from the record."
+            }
+            return "Context: Write a clear, natural summary of what happened across these meetings and conversations in 3–5 sentences in your own words. Do not list action items or to-dos, and do not copy raw transcript lines verbatim."
+        case .exact where question.wantsActionItems && question.place == nil && !sources.isEmpty:
+            return "Context: List the action items, commitments, and open loops from the record concisely."
         case .exact:
             guard let place = question.place, !sources.isEmpty, place < sources.count else { return nil }
             return "The user means T\(place < 0 ? sources.count : place + 1)."
@@ -687,8 +707,12 @@ public struct YapMakimaAnswer: Equatable, Sendable, YapperSecret {
         }
         if !cited.isEmpty {
             let evidence = cited.map(prompt.evidence).joined(separator: " ")
-            let derived = Self.derivedNumbers(from: cited, evidence: evidence, now: prompt.now, calendar: prompt.calendar)
-            if isGrounded(text, in: evidence, question: prompt.around, derivedNumbers: derived), isTheirs(text, cited) {
+            var derived = Self.derivedNumbers(from: cited, evidence: evidence, now: prompt.now, calendar: prompt.calendar)
+            if prompt.question.wantsAll, lines.count > 1 {
+                for n in 1...lines.count { derived.insert("\(n)") }
+            }
+            let minOverlap = (prompt.question.wantsAll || cited.count >= 2) ? 0.12 : 0.20
+            if isGrounded(text, in: evidence, question: prompt.around, derivedNumbers: derived, minOverlap: minOverlap), isTheirs(text, cited) {
                 return (attributed(text, to: cited[0]), cited)
             }
         }
@@ -767,8 +791,16 @@ public struct YapMakimaAnswer: Equatable, Sendable, YapperSecret {
             left.subtract(best.1)
         }
         let ratio = Double(stems.count - left.count) / Double(stems.count)
-        guard !from.isEmpty, ratio >= 0.45,
-              isGrounded(text, in: from.map(prompt.evidence).joined(separator: " "), question: prompt.around), isTheirs(text, from) else { return nil }
+        let minRatio = prompt.question.wantsAll ? 0.30 : 0.45
+        let evidence = from.map(prompt.evidence).joined(separator: " ")
+        var derived = Self.derivedNumbers(from: from, evidence: evidence, now: prompt.now, calendar: prompt.calendar)
+        if prompt.question.wantsAll, lines.count > 1 {
+            for n in 1...lines.count { derived.insert("\(n)") }
+        }
+        let minOverlap = prompt.question.wantsAll ? 0.12 : 0.20
+        guard !from.isEmpty, ratio >= minRatio,
+              isGrounded(text, in: evidence, question: prompt.around, derivedNumbers: derived, minOverlap: minOverlap),
+              isTheirs(text, from) else { return nil }
         return from
     }
 
@@ -855,7 +887,9 @@ public struct YapMakimaAnswer: Equatable, Sendable, YapperSecret {
     /// Words that begin with a capital wherever they stand.
     private static let capitals: Set<String> = [
         "i", "i'm", "i'll", "i've", "i'd", "you", "yap", "alo", "makima", "lyla", "mac", "iphone", "ipad", "ios", "macos", "testflight", "shortcut", "shortcuts", "ambient",
-        "today", "yesterday", "tomorrow", "tonight", "morning", "afternoon", "evening", "notes", "meeting", "photo",
+        "today", "yesterday", "tomorrow", "tonight", "morning", "afternoon", "evening", "notes", "note", "meeting", "meetings", "photo", "photos",
+        "summary", "overview", "highlights", "conversation", "conversations", "topic", "topics", "action", "actions", "item", "items",
+        "next", "step", "steps", "open", "loop", "loops", "decision", "decisions", "key", "discussion", "discussions", "overall", "main", "brief", "recap",
         "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "january", "february",
         "march", "april", "may", "june", "july", "august", "september", "october", "november", "december",
     ]
@@ -866,13 +900,15 @@ public struct YapMakimaAnswer: Equatable, Sendable, YapperSecret {
     ]
     private static let english: Set<String> = ["the", "to", "is", "was", "of", "and", "that", "will", "said", "for", "in", "has", "with"]
 
-    static func isGrounded(_ text: String, in evidence: String, question: String, derivedNumbers: Set<String> = []) -> Bool {
+    static func isGrounded(
+        _ text: String, in evidence: String, question: String, derivedNumbers: Set<String> = [], minOverlap: Double = 0.20
+    ) -> Bool {
         let around = evidence + " " + question
         guard namesOnly(text, in: around, derivedNumbers: derivedNumbers) else { return false }
         // What it says has to be about what they say. Other words for it are fine, another matter is not.
         let stems = YapMakimaText.stems(YapMakimaText.words(text))
         guard stems.count >= 4 else { return true }
-        return Double(stems.intersection(YapMakimaText.stems(YapMakimaText.words(evidence))).count) / Double(stems.count) >= 0.20
+        return Double(stems.intersection(YapMakimaText.stems(YapMakimaText.words(evidence))).count) / Double(stems.count) >= minOverlap
     }
 
     /// Every factual digit number and every name in it is one that is there.
@@ -942,9 +978,135 @@ public struct YapMakimaAnswer: Equatable, Sendable, YapperSecret {
     /// The lines themselves, for when no model answered or none of what it wrote could be traced back.
     static func excerpts(_ question: YapMakimaQuestion, _ found: [YapMakimaSource], fit: YapMakimaPrompt.Fit = .exact, again: Bool = false) -> YapMakimaAnswer {
         // Those that say most, in the order they were said.
-        let kept = Set(found.sorted { $0.text.count > $1.text.count }.prefix(mostCards).map(\.id))
-        let shown = found.count <= mostCards ? found : found.filter { kept.contains($0.id) }
+        let filtered = question.wantsActionItems ? found : found.filter { $0.kind != .loop }
+        let pool = filtered.isEmpty ? found : filtered
+        let kept = Set(pool.sorted { $0.text.count > $1.text.count }.prefix(mostCards).map(\.id))
+        let shown = pool.count <= mostCards ? pool : pool.filter { kept.contains($0.id) }
+        if !again, fit == .exact, question.wantsAll, !shown.isEmpty {
+            return YapMakimaAnswer(text: synthesizedFallback(question: question, sources: shown), sources: shown)
+        }
+        if !again, fit == .exact, question.wantsActionItems, !shown.isEmpty {
+            let loops = shown.filter { $0.kind == .loop }
+            let items = (loops.isEmpty ? shown : loops).prefix(5).map { one -> String in
+                let prefix = one.speaker.isEmpty ? "" : "\(one.speaker): "
+                return "• \(prefix)\(clipFallback(one.text, maxChars: 140))"
+            }
+            let head = "Action items\(scope(question)):"
+            return YapMakimaAnswer(text: ([head] + items).joined(separator: "\n"), sources: shown)
+        }
         return YapMakimaAnswer(text: again ? "This is all there is around that." : fit == .near ? "Nothing fits that exactly. This is the closest there is." : "Here’s what I found\(scope(question)).", sources: shown)
+    }
+
+    private static func synthesizedFallback(question: YapMakimaQuestion, sources: [YapMakimaSource]) -> String {
+        let nonLoops = sources.filter { $0.kind != .loop }
+        let loops = question.wantsActionItems ? sources.filter { $0.kind == .loop } : []
+
+        // Group meetings by session ID (or title) while preserving chronological order.
+        var meetingOrder: [String] = []
+        var meetingMap: [String: (title: String, lines: [YapMakimaSource])] = [:]
+        var ambientOrder: [String] = []
+        var ambientMap: [String: [YapMakimaSource]] = [:]
+        var notes: [YapMakimaSource] = []
+        var visuals: [YapMakimaSource] = []
+        var others: [YapMakimaSource] = []
+
+        for src in nonLoops {
+            switch src.kind {
+            case .meeting:
+                let key = src.session ?? (src.title.isEmpty ? src.id : src.title)
+                if meetingMap[key] == nil {
+                    meetingOrder.append(key)
+                    meetingMap[key] = (src.title, [])
+                }
+                meetingMap[key]?.lines.append(src)
+            case .ambient:
+                let key = src.session ?? src.id
+                if ambientMap[key] == nil {
+                    ambientOrder.append(key)
+                    ambientMap[key] = []
+                }
+                ambientMap[key]?.append(src)
+            case .note: notes.append(src)
+            case .visual: visuals.append(src)
+            default: others.append(src)
+            }
+        }
+
+        var counts: [String] = []
+        if !meetingOrder.isEmpty { counts.append(meetingOrder.count == 1 ? "1 meeting" : "\(meetingOrder.count) meetings") }
+        if !ambientOrder.isEmpty { counts.append(ambientOrder.count == 1 ? "1 conversation" : "\(ambientOrder.count) conversations") }
+        if !notes.isEmpty { counts.append(notes.count == 1 ? "1 note" : "\(notes.count) notes") }
+        if !visuals.isEmpty { counts.append(visuals.count == 1 ? "1 photo" : "\(visuals.count) photos") }
+        if !others.isEmpty, counts.isEmpty { counts.append(others.count == 1 ? "1 item" : "\(others.count) items") }
+
+        let whenText: String
+        if let phrase = question.when?.phrase, !phrase.isEmpty {
+            whenText = phrase.prefix(1).uppercased() + phrase.dropFirst()
+        } else {
+            whenText = "Summary"
+        }
+
+        var sentences: [String] = []
+        if !counts.isEmpty {
+            let list = counts.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
+            sentences.append("\(whenText) included \(list).")
+        }
+
+        for key in meetingOrder.prefix(3) {
+            guard let group = meetingMap[key] else { continue }
+            let title = group.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let best = group.lines.first { !$0.text.hasPrefix("Meeting:") } ?? group.lines.first
+            if let best {
+                let cleaned = clipFallback(best.text, maxChars: 130)
+                if !title.isEmpty, !cleaned.lowercased().hasPrefix("meeting:") {
+                    sentences.append("\(title): \(cleaned)")
+                } else {
+                    sentences.append(cleaned)
+                }
+            }
+        }
+
+        for key in ambientOrder.prefix(2) {
+            guard let lines = ambientMap[key], let best = lines.max(by: { $0.text.count < $1.text.count }) else { continue }
+            let cleaned = clipFallback(best.text, maxChars: 130)
+            let speakers = Array(NSOrderedSet(array: lines.map(\.speaker).filter { !$0.isEmpty })) as? [String] ?? []
+            if let who = speakers.first {
+                sentences.append("\(who) noted: “\(cleaned)”")
+            } else {
+                sentences.append(cleaned)
+            }
+        }
+
+        if let note = notes.first {
+            let label = note.title.isEmpty ? "Note" : note.title
+            sentences.append("\(label): \(clipFallback(note.text, maxChars: 120))")
+        }
+        if let photo = visuals.first {
+            sentences.append("Photo: \(clipFallback(photo.text, maxChars: 120))")
+        }
+
+        var body = sentences.joined(separator: " ")
+        if body.isEmpty {
+            body = "Here’s what I found\(scope(question))."
+        }
+        if question.wantsActionItems, !loops.isEmpty {
+            let items = loops.prefix(5).map { one -> String in
+                let prefix = one.speaker.isEmpty ? "" : "\(one.speaker): "
+                return "• \(prefix)\(clipFallback(one.text, maxChars: 140))"
+            }
+            body += "\n\nAction items:\n" + items.joined(separator: "\n")
+        }
+        return body
+    }
+
+    private static func clipFallback(_ raw: String, maxChars: Int) -> String {
+        let clean = YapMakimaText.oneLine(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard clean.count > maxChars else { return clean }
+        let prefix = String(clean.prefix(maxChars))
+        if let space = prefix.lastIndex(of: " "), prefix.distance(from: prefix.startIndex, to: space) > maxChars / 2 {
+            return String(prefix[..<space]) + "…"
+        }
+        return prefix + "…"
     }
 
     /// Nothing there is about it, said with what was looked for, so that a wrong guess is seen, and with what to try.
@@ -1037,7 +1199,7 @@ public extension YapMakimaSource {
         // (the multi-step YapJournalTools layer always returns summary, decisions, actions, and turns together).
         if entry.turns.isEmpty {
             told += [entry.brief.summary ?? "", entry.vibes?.summary ?? ""] + entry.brief.keyPoints
-            told += (entry.brief.decisions + entry.brief.actions + entry.brief.questions).map { item in
+            told += (entry.brief.decisions + entry.brief.questions).map { item in
                 item.speaker.map { "\($0): \(item.text)" } ?? item.text
             }
             told += entry.vibes?.highlights ?? []
@@ -1046,6 +1208,14 @@ public extension YapMakimaSource {
         for (index, text) in told.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }).enumerated() where !text.isEmpty {
             guard seen.insert(text).inserted else { continue }
             all.append(YapMakimaSource(kind: .meeting, session: entry.id, item: "\(entry.id)#\(index)", title: entry.title, text: text, at: entry.startedAt))
+        }
+        // Always include structured meeting action items as `.loop` sources (filtered out unless the user asks for action items).
+        for (index, action) in entry.brief.actions.enumerated() {
+            let trimmed = action.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            all.append(YapMakimaSource(
+                kind: .loop, session: entry.id, item: "\(entry.id)#action-\(index)", title: entry.title,
+                speaker: action.speaker ?? "", text: trimmed, at: entry.startedAt))
         }
         let title = entry.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard all.isEmpty, !title.isEmpty else { return all }

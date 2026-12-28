@@ -1513,7 +1513,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             self.store?.reloadMeetings()
             self.emitMeetingFinalized(id: id, reason: .roomUpgrade)
             if self.config.hud && self.phase.isIdle {
-                self.hud.flash(symbol: "checkmark.circle.fill", "Room transcript ready", detail: "Updated with every Yapper's mic", for: 2.4)
+                self.hud.flash(symbol: "checkmark.circle.fill", "Room transcript ready", detail: "Updated with every participant’s mic", for: 2.4)
             }
             Log.info("collab room: session \(id.prefix(8)) upgraded to the full room transcript")
         }
@@ -2873,7 +2873,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             chat: { [weak self] job, onText in
                 guard let self else { throw PhoneSyncComputeFailure.unavailable }
                 let keepWarm = await MainActor.run { self.config.localPolish || self.speaker.isSpeaking }
-                return try await PhoneSyncComputePipeline.chat(job, keepServerWarm: keepWarm, onText: onText)
+                return try await PhoneSyncComputePipeline.chat(job, keepServerWarm: keepWarm, priority: "normal", onText: onText)
             },
             prewarmPolish: { [weak self] in
                 // A dictation begun here since the iPhone's first piece has this Mac to itself.

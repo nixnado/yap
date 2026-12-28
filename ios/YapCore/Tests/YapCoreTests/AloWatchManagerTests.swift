@@ -1001,6 +1001,130 @@ final class AloWatchManagerTests: XCTestCase {
         XCTAssertThrowsError(try store.take(parcel: Data("{}".utf8)))
         XCTAssertEqual(try store.record()?.key, two, "and nonsense changes nothing")
     }
+
+    func testTelemetryCapturesLiveResourceMetricsAndOptimizationLogs() async throws {
+        var loggedEvents: [String] = []
+        let key = try XCTUnwrap(AloWatchKey(Data(0...31)))
+        try AloWatchKeyStore(secrets: secrets).keep(AloWatchRecord(key: key, changedAt: Date(timeIntervalSince1970: 1_000)))
+        watch.alo = FakeAlo(key: key)
+        watch.alo?.newest = 2
+        watch.version = AloOSVersion(0, 2, 0)
+        watch.hasOwner = true
+        watch.isOurs = true
+
+        var timing = AloWatchManager.Timing()
+        (timing.listen, timing.subscribe, timing.guestWait, timing.retry, timing.strength, timing.restart) = (0.05, 1, 0.1, 0.05, 0.05, 3)
+        (timing.packets.acknowledge, timing.packets.reset) = (0.2, 0.2)
+        var host = AloWatchHost()
+        host.isLocked = { [unowned self] in self.isLocked }
+        host.isGhost = { [unowned self] in self.isGhost || self.isGhostOn }
+        host.isGhostOn = { [unowned self] in self.isGhostOn }
+        host.state = { [unowned self] in self.state }
+        host.takesJots = { true }
+        host.audio = { [unowned self] in self.sounds.append($0) }
+        host.onLog = { event, _ in loggedEvents.append(event) }
+
+        let manager = AloWatchManager(
+            radio: watch, role: .phone, keys: AloWatchKeyStore(secrets: secrets),
+            feed: AloReleaseFeed(isLocked: { [saved] in saved.isOn }, key: AloReleaseKey(maker.publicKey)) { _, _ in throw AloReleaseFeed.Failure.offline },
+            folder: folder, policy: .standard, host: host, timing: timing
+        )
+        manager.start()
+        await until("connected") { manager.link == .connected }
+
+        XCTAssertEqual(manager.telemetry.rssi, -60)
+        XCTAssertGreaterThan(manager.telemetry.writeLimitBytes, 0)
+        XCTAssertEqual(manager.telemetry.protocolVersion, 2)
+        XCTAssertGreaterThan(manager.telemetry.packetsReceived, 0)
+        XCTAssertTrue(loggedEvents.contains("session.opened"))
+        XCTAssertFalse(manager.recentLogs.isEmpty)
+
+        // Stream voice frames and verify audio resource counters + log capture
+        watch.record(9, kind: 0)
+        watch.talk(0..<3, of: 9)
+        watch.stopRecording(9)
+        await until("audio ended") { manager.telemetry.audioSessionsCompleted >= 1 }
+        XCTAssertGreaterThanOrEqual(manager.telemetry.audioFramesReceived, 3)
+        XCTAssertGreaterThan(manager.telemetry.audioBytesReceived, 0)
+        XCTAssertTrue(loggedEvents.contains("audio.end"))
+
+        let exported = manager.exportLogsText()
+        XCTAssertTrue(exported.contains("session.opened"))
+        XCTAssertTrue(exported.contains("audio.end"))
+    }
+
+    func testSyncedSnapshotPropagatesWatchDetailsAndTelemetryToMac() async throws {
+        let key = try XCTUnwrap(AloWatchKey(Data(0...31)))
+        let phoneKeys = AloWatchKeyStore(secrets: secrets)
+        try phoneKeys.keep(AloWatchRecord(key: key, changedAt: Date(timeIntervalSince1970: 1_000)))
+        watch.alo = FakeAlo(key: key)
+        watch.alo?.newest = 2
+        watch.version = AloOSVersion(0, 2, 0)
+        watch.hasOwner = true
+        watch.isOurs = true
+
+        var snapshotCallbacks = 0
+        var timing = AloWatchManager.Timing()
+        (timing.listen, timing.subscribe, timing.guestWait, timing.retry, timing.strength, timing.restart) = (0.05, 1, 0.1, 0.05, 0.05, 3)
+        (timing.packets.acknowledge, timing.packets.reset) = (0.2, 0.2)
+        var phoneHost = AloWatchHost()
+        phoneHost.isLocked = { false }
+        phoneHost.snapshotChanged = { snapshotCallbacks += 1 }
+        let phone = AloWatchManager(
+            radio: watch, role: .phone, keys: phoneKeys,
+            feed: AloReleaseFeed(isLocked: { false }, key: AloReleaseKey(maker.publicKey)) { _, _ in throw AloReleaseFeed.Failure.offline },
+            folder: folder, policy: .standard, host: phoneHost, timing: timing
+        )
+        phone.start()
+        await until("phone connected") { phone.link == .connected }
+        phone.setName("Raj's pebble")
+        await until("snapshot synced to key store") {
+            (try? phoneKeys.record()?.snapshot?.name) == "Raj's pebble"
+        }
+        XCTAssertGreaterThan(snapshotCallbacks, 0)
+
+        let parcel = try XCTUnwrap(try phoneKeys.parcel())
+
+        // Mac (guest) receives the E2EE watch-key parcel while watch is away from Mac BLE
+        let macFolder = FileManager.default.temporaryDirectory.appendingPathComponent("alo-mac-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: macFolder) }
+        let macKeys = AloWatchKeyStore(secrets: YapperMemorySecrets())
+        XCTAssertTrue(try macKeys.take(parcel: parcel))
+
+        let macRadio = FakeWatch()
+        var macHost = AloWatchHost()
+        macHost.isLocked = { false }
+        let mac = AloWatchManager(
+            radio: macRadio, role: .guest, keys: macKeys,
+            feed: AloReleaseFeed(isLocked: { false }, key: AloReleaseKey(maker.publicKey)) { _, _ in throw AloReleaseFeed.Failure.offline },
+            folder: macFolder, policy: .standard, host: macHost, timing: timing
+        )
+        mac.start()
+        mac.keyArrived()
+
+        XCTAssertEqual(mac.name, "Raj's pebble")
+        XCTAssertEqual(mac.board, .getafixDVT2)
+        XCTAssertEqual(mac.version, AloOSVersion(0, 2, 0))
+        XCTAssertNotNil(mac.battery)
+        XCTAssertTrue(mac.telemetry.isFromPeerSnapshot)
+        XCTAssertTrue(mac.telemetry.isConnectedOnPeer)
+        XCTAssertEqual(mac.telemetry.rssi, -60)
+    }
+
+    func testPrivacyLockWipesTelemetryAndWatchLogsFailClosed() async throws {
+        let manager = try await paired()
+        await until("connected") { manager.link == .connected }
+        XCTAssertNotNil(manager.telemetry.rssi)
+        XCTAssertFalse(manager.recentLogs.isEmpty)
+
+        isLocked = true
+        manager.refreshLock()
+        XCTAssertNil(manager.telemetry.rssi)
+        XCTAssertEqual(manager.telemetry.packetsReceived, 0)
+        XCTAssertEqual(manager.telemetry.audioFramesReceived, 0)
+        XCTAssertTrue(manager.recentLogs.isEmpty)
+        XCTAssertEqual(manager.exportLogsText(), "")
+    }
 }
 
 // MARK: - A watch

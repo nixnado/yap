@@ -109,7 +109,7 @@ struct NearbyRoomBanner: View {
 
     @ViewBuilder
     private func content(for room: NearbyRoomAnnouncement) -> some View {
-        let name = room.hostName ?? "A Yapper nearby"
+        let name = room.hostName ?? "Someone nearby"
         switch store.roomJoinPhase {
         case .connecting(let id) where id == room.id:
             RoomBannerText(title: "Joining \(room.hostName.map { "\($0)’s" } ?? "the") room…", detail: "Setting up a private connection")

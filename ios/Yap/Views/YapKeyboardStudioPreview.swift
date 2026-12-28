@@ -522,22 +522,35 @@ struct YapStudioPainter {
         if barConfig.leadingAction == .aloMenu {
             let width = YapAloWordmarkBadge.width(for: barConfig.logoStyle, isOpen: false)
             let rect = CGRect(x: frame.minX + 4, y: frame.minY, width: width, height: frame.height)
+            let themeFlourish = bar.returnTone?.fill ?? bar.micTone?.fill ?? bar.spaceTone?.fill ?? YapTheme.accent
             if barConfig.logoStyle == .pill {
-                let pillRect = CGRect(x: rect.minX + 2, y: rect.midY - 12, width: rect.width - 4, height: 24)
-                context.fill(Path(roundedRect: pillRect, cornerRadius: 12), with: .color(bar.functionKey.opacity(0.9)))
+                let pillRect = CGRect(x: rect.minX + 2, y: rect.midY - 12.5, width: rect.width - 4, height: 25)
+                YapAloCurveRenderer.drawPearlPillBackground(in: &context, rect: pillRect)
+                let logoRect = pillRect.insetBy(dx: 7.5, dy: 4.5)
+                YapAloCurveRenderer.draw(
+                    style: .wordmark,
+                    in: &context,
+                    bounds: logoRect,
+                    themeInk: bar.label,
+                    themeAccent: themeFlourish
+                )
+            } else {
+                let logoHeight: CGFloat = 18.5
+                let logoWidth = logoHeight * YapAloCurvePaths.aspectRatio
+                let logoRect = CGRect(
+                    x: rect.midX - logoWidth / 2,
+                    y: rect.midY - logoHeight / 2,
+                    width: logoWidth,
+                    height: logoHeight
+                )
+                YapAloCurveRenderer.draw(
+                    style: barConfig.logoStyle,
+                    in: &context,
+                    bounds: logoRect,
+                    themeInk: bar.label,
+                    themeAccent: themeFlourish
+                )
             }
-            let font: Font = switch barConfig.logoStyle {
-            case .wordmark: .system(size: 15, weight: .bold, design: .rounded)
-            case .mono: .system(size: 13.5, weight: .bold, design: .monospaced)
-            case .serif: .system(size: 16, weight: .semibold, design: .serif).italic()
-            case .pill: .system(size: 13, weight: .bold, design: .rounded)
-            case .dot: .system(size: 15, weight: .semibold, design: .rounded)
-            }
-            let label = barConfig.logoStyle == .dot ? "alo·" : "alo"
-            context.draw(
-                Text(label).font(font).foregroundStyle(bar.label),
-                at: CGPoint(x: rect.midX, y: rect.midY)
-            )
             return rect.maxX
         }
         let drawers = CGRect(x: frame.minX + 4, y: frame.minY, width: Self.drawerKeyWidth, height: frame.height)

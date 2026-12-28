@@ -727,7 +727,7 @@ final class CollabService: @unchecked Sendable {
             return
         }
         guard let transport = dial(peerId: peerId) else {
-            store.roomJoinPhase = .failed("That Yapper is no longer nearby.")
+            store.roomJoinPhase = .failed("That device is no longer nearby.")
             return
         }
         store.roomJoinPhase = .connecting(peerId: peerId)

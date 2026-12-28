@@ -129,6 +129,26 @@ final class YapCameraViewfinderFormatTests: XCTestCase {
         }
     }
 
+    func testWithNoPageInSightItIsLookedForLessOftenAndFoundAllTheSame() {
+        let page = YapPageQuad(
+            topLeft: .init(x: 0.2, y: 0.2), topRight: .init(x: 0.8, y: 0.2), bottomRight: .init(x: 0.8, y: 0.8), bottomLeft: .init(x: 0.2, y: 0.8))
+        for isWarm in [false, true] {
+            var stability = YapPageStability(), last = 0.0, sighting = 0.0, idleLooks = 0, settledAt: Double?
+            for frame in 1...900 {
+                let now = Double(frame) / 60
+                guard YapViewfinderAnalysis.isDue(at: now, last: last, isWarm: isWarm, lastSighting: sighting) else { continue }
+                last = now
+                // Laid down after ten seconds.
+                let seen = now >= 10 ? page : nil
+                if seen != nil { sighting = now }
+                if (4..<10).contains(now) { idleLooks += 1 }
+                if stability.see(seen, at: now) != nil, settledAt == nil { settledAt = now }
+            }
+            XCTAssertLessThanOrEqual(idleLooks, 13)
+            XCTAssertLessThan(settledAt ?? .infinity, 11.6, "warm: \(isWarm)")
+        }
+    }
+
     // MARK: - The Saved Lock
 
     /// The lock is asked for between two frames, so what the settings say is only worked out again when
@@ -210,6 +230,19 @@ final class YapCameraViewfinderFormatTests: XCTestCase {
         let screen = String(camera[try XCTUnwrap(camera.range(of: "struct YapCameraCaptureView: View {")).lowerBound...])
         XCTAssertFalse(screen.contains("camera.currentRawZoom"))
         XCTAssertFalse(screen.contains("@ObservedObject private var meter"))
+        // Nor the level, the histogram, the brightness and the focus, each of which is a small view's to hear of.
+        XCTAssertFalse(camera.contains("@Published private(set) var exposureBias"))
+        XCTAssertFalse(screen.contains("StateObject private var horizon"))
+        XCTAssertFalse(screen.contains("StateObject private var histogram"))
+        let gauges = try block("final class YapCameraGauges: ObservableObject {", in: code("Yap/Views/YapCameraControlRail.swift"))
+        XCTAssertFalse(gauges.contains("@Published"))
+        let rail = try block("struct YapCameraControlRail<Spaces: View>: View {", in: code("Yap/Views/YapCameraControlRail.swift"))
+        XCTAssertTrue(rail.contains("    let histogram: YapCameraHistogramWatcher"))
+        XCTAssertFalse(try code("Yap/Services/YapCameraAssist.swift").contains("@Published private(set) var focus"))
+        // The controls are drawn for the reel while they are still, and never under a row that scrolls.
+        let reel = try code("Yap/Services/YapCameraSessionReelRecorder.swift")
+        XCTAssertTrue(reel.contains("RunLoop.main.add(timer, forMode: .default)"))
+        XCTAssertFalse(reel.contains("forMode: .common"))
         // A deck that is left as it is has actions from before, which only know of the scene as it was then.
         XCTAssertTrue(screen.contains("actions: deckActions, scenePhase: scenePhase"))
         XCTAssertTrue(try code("Yap/Views/YapCameraDecks.swift").contains("one.state == other.state && one.scenePhase == other.scenePhase"))

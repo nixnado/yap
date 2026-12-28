@@ -152,8 +152,13 @@ final class YapCameraController: NSObject, ObservableObject, AVCapturePhotoCaptu
     @Published private(set) var canFocusByHand = false
     /// The lens is where the user put it, and not where the camera would.
     @Published private(set) var isFocusedByHand = false
-    /// Manual EV compensation in stops (−2.0 ... +2.0), adjusted via vertical viewfinder drag.
-    @Published private(set) var exposureBias: Double = 0
+    /// Manual EV compensation in stops (−2.0 ... +2.0), adjusted via vertical viewfinder drag. As the zoom, it moves
+    /// with the finger and is not the camera's to announce.
+    let brightness = YapCameraBrightness()
+    private(set) var exposureBias: Double {
+        get { brightness.bias }
+        set { if brightness.bias != newValue { brightness.bias = newValue } }
+    }
     /// The long exposure that is being taken.
     @Published private(set) var exposure: YapLongExposureShot?
     /// A word to the user about the shutter: why there was no long exposure.
@@ -235,21 +240,23 @@ final class YapCameraController: NSObject, ObservableObject, AVCapturePhotoCaptu
     /// Follows the device's zoom, so the picker is right when the Camera Control's own
     /// slider zooms as well. Only touched on the session queue.
     private var zoomObservation: NSKeyValueObservation?
-    // Display link and policy are main-thread only. The ticket also invalidates
-    // obsolete writes already waiting behind a camera configuration.
-    private var opticalCurve: YapLensTransitionCurve?
-    private var opticalRampStartedAt: TimeInterval = 0
-    private var opticalDisplayLink: CADisplayLink?
-    private let zoomTicket = OSAllocatedUnfairLock(initialState: 0)
-    private var pendingZoom: Int?
-    private var opticalVeilPolicy = YapLensTransitionVeilPolicy()
-    private var opticalHysteresis = YapLensSwitchoverHysteresis(switchOvers: [], initialZoom: 1)
+    /// Whether the camera is on its way to a lens. Only touched on the session queue.
+    private var rampObservation: NSKeyValueObservation?
+    /// The zoom a finger wants, until the session queue has set it: only the newest counts. The ticket goes up with
+    /// whatever takes the zoom somewhere else, and what was asked for before that is not done.
+    private struct ZoomRequest: Sendable {
+        var ticket = 0
+        var raw: CGFloat?
+    }
+    private let zoomRequest = OSAllocatedUnfairLock(initialState: ZoomRequest())
+    /// The brightness a finger wants, in the same way.
+    private let biasRequest = OSAllocatedUnfairLock<Double?>(initialState: nil)
+    /// A finger's zoom is not set yet, and what the camera says its zoom is lags behind it. Main thread.
+    private var isZoomPending = false
+    /// The way to a tapped lens the camera is on, by its ticket, and whether it has set out. Main thread.
+    private var glide: Int?
+    private var hasGlideBegun = false
     private var opticalDetents = YapLensDetentTracker(stops: [], initialZoom: 1)
-    private var veilZoom: CGFloat = 1
-    fileprivate weak var previewView: YapCameraPreviewUIView?
-    private var previewFrame: YapLensFrame?
-    // Session queue only. Restore only modes that this transition locked.
-    private var settling: (device: AVCaptureDevice, ae: Bool, awb: Bool)?
     /// The zoom to come back to while the camera is away. Main thread.
     private var heldZoom: CGFloat?
 
@@ -402,6 +409,8 @@ final class YapCameraController: NSObject, ObservableObject, AVCapturePhotoCaptu
             pages.isPaused = true
             zoomObservation?.invalidate()
             zoomObservation = nil
+            rampObservation?.invalidate()
+            rampObservation = nil
             pressureObservation?.invalidate()
             pressureObservation = nil
             // It opens with all its lenses, and focusing by itself.
@@ -422,7 +431,6 @@ final class YapCameraController: NSObject, ObservableObject, AVCapturePhotoCaptu
         queue.async { [weak self] in
             guard let self, self.lifecycle.isCurrent(ticket) else { return }
             self.activeTicket = ticket
-            self.releaseOpticalHold()
             // Opened, or "Try Again": all the tries there are.
             self.retries.reset()
             self.isRetryPending = false
@@ -770,9 +778,17 @@ final class YapCameraController: NSObject, ObservableObject, AVCapturePhotoCaptu
         }
         #endif
         let clampedPreview = YapExposureCompensationPolicy.clamped(ev)
-        if exposureBias != clampedPreview { exposureBias = clampedPreview }
+        exposureBias = clampedPreview
+        // One is on its way already, and takes this one with it.
+        guard biasRequest.withLock({ waiting in
+            defer { waiting = clampedPreview }
+            return waiting == nil
+        }) else { return }
         queue.async { [weak self] in
-            guard let self, self.isConfigured, !self.isRefusedByPrivacyLock(),
+            guard let self, let ev = self.biasRequest.withLock({ waiting in
+                defer { waiting = nil }
+                return waiting
+            }), self.isConfigured, !self.isRefusedByPrivacyLock(),
                   let device = self.input?.device,
                   (try? device.lockForConfiguration()) != nil else { return }
             defer { device.unlockForConfiguration() }
@@ -782,8 +798,10 @@ final class YapCameraController: NSObject, ObservableObject, AVCapturePhotoCaptu
                 deviceMax: Double(device.maxExposureTargetBias)
             )
             device.setExposureTargetBias(Float(clamped), completionHandler: nil)
+            // What the camera made of it, unless the finger has moved on.
+            guard clamped != ev else { return }
             DispatchQueue.main.async {
-                if self.exposureBias != clamped { self.exposureBias = clamped }
+                if self.exposureBias == ev { self.exposureBias = clamped }
             }
         }
     }
@@ -798,7 +816,6 @@ final class YapCameraController: NSObject, ObservableObject, AVCapturePhotoCaptu
         }
         #endif
         queue.async { [weak self] in
-            self?.releaseOpticalHold()
             guard let self, self.isConfigured, !self.isRefusedByPrivacyLock(),
                   let device = self.input?.device,
                   (try? device.lockForConfiguration()) != nil else { return }
@@ -837,7 +854,6 @@ final class YapCameraController: NSObject, ObservableObject, AVCapturePhotoCaptu
         if isSimulated { return }
         #endif
         queue.async { [weak self] in
-            self?.releaseOpticalHold()
             guard let self, self.isConfigured, !self.isRefusedByPrivacyLock(),
                   let device = self.input?.device,
                   (try? device.lockForConfiguration()) != nil else { return }
@@ -873,7 +889,6 @@ final class YapCameraController: NSObject, ObservableObject, AVCapturePhotoCaptu
         }
         #endif
         queue.async { [weak self] in
-            self?.releaseOpticalHold()
             guard let self, self.isConfigured, !self.isRefusedByPrivacyLock(),
                   let device = self.input?.device,
                   (try? device.lockForConfiguration()) != nil else { return }
@@ -1226,149 +1241,109 @@ final class YapCameraController: NSObject, ObservableObject, AVCapturePhotoCaptu
 
     // MARK: Zoom
 
+    // A tapped lens is the camera's to glide to (`YapLensRamp`): the ramp runs with its own frames, eases in and out, and
+    // hands one lens over to the next. A finger's zoom is set as it moves, the newest only. Nothing is done round a
+    // change of lens: the camera matches the two pictures, and their light, by itself.
+
     private func resetZoomTracking() {
-        let raw = Double(currentRawZoom)
-        opticalHysteresis = YapLensSwitchoverHysteresis(switchOvers: zoomSetup.switchOverRawFactors, initialZoom: raw)
-        opticalDetents = YapLensDetentTracker(stops: lensOptions.map(\.rawZoomFactor), initialZoom: raw)
+        opticalDetents = YapLensDetentTracker(stops: lensOptions.map(\.rawZoomFactor), initialZoom: Double(currentRawZoom))
     }
 
+    /// The zoom stays where it is by now, and nothing that was asked of it is done any more. Main thread.
     func cancelOpticalRamp() {
-        zoomTicket.withLock { $0 &+= 1 }
-        pendingZoom = nil
+        zoomRequest.withLock {
+            $0.ticket &+= 1
+            $0.raw = nil
+        }
+        isZoomPending = false
         zoomAtPinchStart = nil
-        opticalCurve = nil
-        opticalDisplayLink?.invalidate()
-        opticalDisplayLink = nil
-        _ = opticalVeilPolicy.update(at: CACurrentMediaTime(), privacyConfirmedOff: false)
-        stopSampling()
-        previewView?.purgeVeil()
-        queue.async { [weak self] in self?.releaseOpticalHold() }
-    }
-
-    private func sampleWhileMoving() {
-        guard !isSimulated, previewFrame == nil, !zoomSetup.switchOverRawFactors.isEmpty else { return }
-        let frame = YapLensFrame()
-        previewFrame = frame
-        frames.listen("lens-switch") { [weak frame] sample in frame?.receive(sample) }
-    }
-
-    private func stopSampling() {
-        frames.listen("lens-switch", nil)
-        previewFrame?.purge()
-        previewFrame = nil
-    }
-
-    private func startDisplayLink() {
-        guard opticalDisplayLink == nil else { return }
-        let link = CADisplayLink(target: self, selector: #selector(advanceOpticalRamp(_:)))
-        opticalDisplayLink = link
-        link.add(to: .main, forMode: .common)
-    }
-
-    private func startOpticalRamp(to target: CGFloat) {
-        let curve = YapLensTransitionCurve(start: Double(currentRawZoom), target: Double(target))
-        cancelOpticalRamp()
-        guard curve.duration > 0 else { return }
-        resetZoomTracking()
-        sampleWhileMoving()
-        opticalCurve = curve
-        opticalRampStartedAt = CACurrentMediaTime()
-        startDisplayLink()
-    }
-
-    @objc private func advanceOpticalRamp(_ link: CADisplayLink) {
-        guard link === opticalDisplayLink else { return }
-        guard isOperable, exposure == nil, UIApplication.shared.applicationState == .active,
-              YapSharedStore.shared.isPrivacyLockConfirmedOff() else {
-            cancelOpticalRamp()
-            return
+        guard glide != nil else { return }
+        forgetGlide()
+        queue.async { [weak self] in
+            guard let device = self?.input?.device, device.isRampingVideoZoom, (try? device.lockForConfiguration()) != nil else { return }
+            defer { device.unlockForConfiguration() }
+            device.cancelVideoZoomRamp()
         }
-        let now = CACurrentMediaTime()
-        if let curve = opticalCurve {
-            let elapsed = now - opticalRampStartedAt
-            applyZoom(curve.value(at: elapsed), pinching: false, at: now)
-            if elapsed >= curve.duration {
-                opticalCurve = nil
-                stopSampling()
+    }
+
+    private func forgetGlide() {
+        glide = nil
+        hasGlideBegun = false
+        if zoom.targetLensID != nil { zoom.targetLensID = nil }
+    }
+
+    /// Has the camera glide to `target`. From the middle of another glide it goes on from there.
+    private func startOpticalRamp(to target: CGFloat, lens: String) {
+        #if DEBUG && targetEnvironment(simulator)
+        if isSimulated {
+            currentRawZoom = target
+            return resetZoomTracking()
+        }
+        #endif
+        guard let device else { return }
+        let ticket = zoomRequest.withLock { request -> Int in
+            request.ticket &+= 1
+            request.raw = nil
+            return request.ticket
+        }
+        isZoomPending = false
+        zoomAtPinchStart = nil
+        glide = ticket
+        hasGlideBegun = false
+        zoom.targetLensID = lens
+        queue.async { [weak self] in
+            guard let self, self.lifecycle.isWanted, self.input?.device === device, !self.isRefusedByPrivacyLock(),
+                  self.zoomRequest.withLock({ $0.ticket }) == ticket, (try? device.lockForConfiguration()) != nil else {
+                DispatchQueue.main.async { self?.glideEnded(ticket) }
+                return
+            }
+            defer { device.unlockForConfiguration() }
+            let end = min(max(target, device.minAvailableVideoZoomFactor), device.maxAvailableVideoZoomFactor)
+            let ramp = YapLensRamp(from: Double(device.videoZoomFactor), to: Double(end))
+            if ramp.rate > 0 {
+                device.ramp(toVideoZoomFactor: end, withRate: ramp.rate)
+            } else {
+                device.videoZoomFactor = end
+            }
+            DispatchQueue.main.async { if self.glide == ticket { self.hasGlideBegun = true } }
+            // Should the camera never say that it is there: it was taken away on the way, or was there already.
+            DispatchQueue.main.asyncAfter(deadline: .now() + ramp.duration + YapLensRamp.settleTime) { [weak self] in
+                self?.glideEnded(ticket)
             }
         }
-        let veil = opticalVeilPolicy.update(at: now, privacyConfirmedOff: true)
-        previewView?.updateVeil(opacity: veil.opacity, scale: currentRawZoom / veilZoom)
-        if !veil.hold && opticalCurve == nil {
-            link.invalidate()
-            opticalDisplayLink = nil
-        }
     }
 
-    private func applyZoom(_ requested: Double, pinching: Bool, at now: TimeInterval) {
-        let crossed = opticalHysteresis.move(to: requested, pinching: pinching)
-        let raw = CGFloat(opticalHysteresis.zoom)
+    /// The camera is there, or is not going. What it says its zoom is counts again. Main thread.
+    private func glideEnded(_ ticket: Int) {
+        guard glide == ticket else { return }
+        forgetGlide()
+        if let device { zoomChanged(on: device) }
+    }
+
+    /// The zoom a finger wants now. While the camera is still setting the last one only the newest waits.
+    private func applyZoom(_ raw: CGFloat) {
         guard raw != currentRawZoom else { return }
-        if crossed {
-            opticalVeilPolicy.crossedSwitchover(at: now)
-            veilZoom = currentRawZoom
-            if let sample = previewFrame?.take() {
-                previewView?.showVeil(sample, angle: previewOrientation.angle)
-            }
-            startDisplayLink()
-        }
         if !opticalDetents.crossed(to: Double(raw)).isEmpty { YapHaptics.light() }
         currentRawZoom = raw
         guard let device else { return }
-        let ticket = zoomTicket.withLock { $0 &+= 1; return $0 }
-        pendingZoom = ticket
-        let holdUntil = opticalVeilPolicy.holdUntil
+        isZoomPending = true
+        guard zoomRequest.withLock({ request -> Bool in
+            defer { request.raw = raw }
+            return request.raw == nil
+        }) else { return }
         queue.async { [weak self] in
-            guard let self, self.lifecycle.isWanted, self.input?.device === device,
-                  self.zoomTicket.withLock({ $0 }) == ticket, !self.isRefusedByPrivacyLock() else { return }
-            if let holdUntil { self.holdOptics(on: device, until: holdUntil) }
-            guard self.zoomTicket.withLock({ $0 }) == ticket else { return }
-            self.setZoom(raw, on: device)
-            let applied = device.videoZoomFactor
-            DispatchQueue.main.async {
-                guard self.pendingZoom == ticket else { return }
-                self.pendingZoom = nil
-                self.zoomChanged(to: applied, on: device)
+            guard let self, let raw = self.zoomRequest.withLock({ request -> CGFloat? in
+                defer { request.raw = nil }
+                return request.raw
+            }) else { return }
+            if self.lifecycle.isWanted, self.input?.device === device, !self.isRefusedByPrivacyLock() {
+                self.setZoom(raw, on: device)
             }
-        }
-    }
-
-    /// The session queue owns the lock and its deadline. Manual exposure and
-    /// white balance, including a change during the hold, belong to the user.
-    private var opticalRelease: DispatchWorkItem?
-    private var opticalDeadline: TimeInterval?
-
-    private func holdOptics(on device: AVCaptureDevice, until deadline: TimeInterval) {
-        let remaining = deadline - CACurrentMediaTime()
-        guard remaining > 0, deadline != opticalDeadline else { return }
-        if settling == nil {
-            guard (try? device.lockForConfiguration()) != nil else { return }
-            defer { device.unlockForConfiguration() }
-            let ae = device.exposureMode == .continuousAutoExposure && device.isExposureModeSupported(.locked)
-            let awb = device.whiteBalanceMode == .continuousAutoWhiteBalance && device.isWhiteBalanceModeSupported(.locked)
-            if ae { device.exposureMode = .locked }
-            if awb { device.whiteBalanceMode = .locked }
-            settling = (device, ae, awb)
-        }
-        opticalRelease?.cancel()
-        let release = DispatchWorkItem { [weak self] in self?.releaseOpticalHold() }
-        opticalRelease = release
-        opticalDeadline = deadline
-        queue.asyncAfter(deadline: .now() + remaining, execute: release)
-    }
-
-    private func releaseOpticalHold() {
-        opticalRelease?.cancel()
-        opticalRelease = nil
-        guard let (device, ae, awb) = settling, YapSharedStore.shared.isPrivacyLockConfirmedOff(),
-              (try? device.lockForConfiguration()) != nil else { return }
-        defer { device.unlockForConfiguration() }
-        settling = nil
-        if ae, device.exposureMode == .locked, device.isExposureModeSupported(.continuousAutoExposure) {
-            device.exposureMode = .continuousAutoExposure
-        }
-        if awb, device.whiteBalanceMode == .locked, device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
-            device.whiteBalanceMode = .continuousAutoWhiteBalance
+            DispatchQueue.main.async {
+                guard self.zoomRequest.withLock({ $0.raw }) == nil else { return }
+                self.isZoomPending = false
+                self.zoomChanged(on: device)
+            }
         }
     }
 
@@ -1398,21 +1373,29 @@ final class YapCameraController: NSObject, ObservableObject, AVCapturePhotoCaptu
     private func observeZoom(of device: AVCaptureDevice) {
         zoomObservation?.invalidate()
         zoomObservation = device.observe(\.videoZoomFactor, options: [.new]) { [weak self] device, _ in
-            let zoom = device.videoZoomFactor
+            DispatchQueue.main.async { self?.zoomChanged(on: device) }
+        }
+        rampObservation?.invalidate()
+        rampObservation = device.observe(\.isRampingVideoZoom, options: [.new]) { [weak self] device, _ in
+            guard !device.isRampingVideoZoom else { return }
             DispatchQueue.main.async {
-                self?.zoomChanged(to: zoom, on: device)
+                // One glide can have taken the place of another, which this is about.
+                guard let self, self.hasGlideBegun, let glide = self.glide, !device.isRampingVideoZoom else { return }
+                self.glideEnded(glide)
             }
         }
     }
 
     /// The device says its zoom changed: a ramp on its way, a pinch, or the Camera
     /// Control's slider. Main thread.
-    private func zoomChanged(to zoom: CGFloat, on device: AVCaptureDevice) {
-        // While the camera is away its zoom is not one the user chose.
-        guard device == self.device, heldZoom == nil, pendingZoom == nil, opticalCurve == nil,
-              lifecycle.isWanted, zoom == device.videoZoomFactor, abs(zoom - currentRawZoom) > 0.001 else { return }
+    private func zoomChanged(on device: AVCaptureDevice) {
+        // While the camera is away its zoom is not one the user chose, and a finger is ahead of what the camera says.
+        guard device == self.device, heldZoom == nil, !isZoomPending, lifecycle.isWanted else { return }
+        // As it is by now, and not as it was when this was sent.
+        let zoom = device.videoZoomFactor
+        guard abs(zoom - currentRawZoom) > 0.001 else { return }
         currentRawZoom = zoom
-        resetZoomTracking()
+        if glide == nil { resetZoomTracking() }
     }
 
     /// A tap on a stop in the lens picker: the camera glides there.
@@ -1423,7 +1406,7 @@ final class YapCameraController: NSObject, ObservableObject, AVCapturePhotoCaptu
             return
         }
         let target = CGFloat(zoomSetup.clamped(option.rawZoomFactor))
-        startOpticalRamp(to: target)
+        startOpticalRamp(to: target, lens: option.id)
     }
 
     /// Where the zoom was as two fingers came down. Main thread.
@@ -1442,7 +1425,6 @@ final class YapCameraController: NSObject, ObservableObject, AVCapturePhotoCaptu
 
     func endPinch() {
         zoomAtPinchStart = nil
-        stopSampling()
     }
 
     /// `1.4×`, as the user counts it.
@@ -1459,10 +1441,10 @@ final class YapCameraController: NSObject, ObservableObject, AVCapturePhotoCaptu
             cancelOpticalRamp()
             return
         }
-        if opticalCurve != nil { cancelOpticalRamp() }
-        if isPinched { sampleWhileMoving() }
+        // Setting the zoom ends the camera's own way there.
+        if glide != nil { forgetGlide() }
         let clamped = min(max(rawFactor, minRawZoom), max(minRawZoom, maxPinchRawZoom))
-        applyZoom(Double(clamped), pinching: isPinched, at: CACurrentMediaTime())
+        applyZoom(clamped)
     }
 
     // MARK: Coming Back
@@ -2185,6 +2167,8 @@ final class YapPageWatcher: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     private var paused = true
     private var held = false
     private var slowedDown = false
+    /// When there last was a page in the picture, or when looking began.
+    private var lastSighting: TimeInterval = ProcessInfo.processInfo.systemUptime
     /// Only touched on `queue`.
     private var lastLook: TimeInterval = 0
     // Only touched on `looking`.
@@ -2195,7 +2179,10 @@ final class YapPageWatcher: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     var isPaused: Bool {
         get { lock.withLock { paused || held } }
         set {
-            lock.withLock { paused = newValue }
+            lock.withLock {
+                paused = newValue
+                if !newValue { lastSighting = ProcessInfo.processInfo.systemUptime }
+            }
             if newValue { forget() }
         }
     }
@@ -2253,7 +2240,8 @@ final class YapPageWatcher: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         frames.pass(sampleBuffer)
         let now = ProcessInfo.processInfo.systemUptime
-        guard YapViewfinderAnalysis.isDue(at: now, last: lastLook, isWarm: isSlowedDown), !isPaused,
+        let (isWarm, sighting) = lock.withLock { (slowedDown, lastSighting) }
+        guard YapViewfinderAnalysis.isDue(at: now, last: lastLook, isWarm: isWarm, lastSighting: sighting), !isPaused,
               let frame = CMSampleBufferGetImageBuffer(sampleBuffer),
               lock.withLock({ () -> Bool in
                   defer { isLooking = true }
@@ -2269,7 +2257,9 @@ final class YapPageWatcher: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
 
     private func look(at frame: CVPixelBuffer, taken: TimeInterval) {
         guard !isPaused else { return }
-        let settled = stability.see(YapPageVision.page(inFrame: frame), at: taken)
+        let page = YapPageVision.page(inFrame: frame)
+        if page != nil { lock.withLock { lastSighting = taken } }
+        let settled = stability.see(page, at: taken)
         // A clip may have begun while this was looking.
         guard !isPaused else { return }
         show(settled)
@@ -2282,33 +2272,6 @@ final class YapPageWatcher: NSObject, AVCaptureVideoDataOutputSampleBufferDelega
     }
 }
 
-/// One replaceable frame during manual or animated zoom. No image is
-/// dispatched to main, where it could outlive cancellation.
-private final class YapLensFrame: @unchecked Sendable {
-    private let lock = NSLock()
-    private var sample: CMSampleBuffer?
-    private var closed = false
-
-    func receive(_ frame: CMSampleBuffer) {
-        guard YapSharedStore.shared.isPrivacyLockConfirmedOff() else { return purge() }
-        lock.withLock { if !closed { sample = frame } }
-    }
-
-    func take() -> CMSampleBuffer? {
-        lock.withLock {
-            defer { sample = nil }
-            return sample
-        }
-    }
-
-    func purge() {
-        lock.withLock {
-            closed = true
-            sample = nil
-        }
-    }
-}
-
 // MARK: - Preview
 
 /// The viewfinder. It also carries the interaction that makes the hardware buttons a shutter.
@@ -2317,7 +2280,6 @@ private final class YapLensFrame: @unchecked Sendable {
 /// taken down: see `YapCameraController`.
 private final class YapCameraPreviewUIView: UIView {
     private let previewLayer: AVCaptureVideoPreviewLayer
-    private var veil: AVSampleBufferDisplayLayer?
 
     var onShutter: ((YapShutterEvent) -> Void)?
     /// The hardware buttons are the shutter's. Off as soon as anything covers the viewfinder, and
@@ -2348,7 +2310,6 @@ private final class YapCameraPreviewUIView: UIView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil {
-            purgeVeil()
             removeCaptureInteraction()
         } else {
             installCaptureInteraction()
@@ -2388,41 +2349,6 @@ private final class YapCameraPreviewUIView: UIView {
         removeCaptureInteraction()
         onShutter = nil
         rotation = nil
-        purgeVeil()
-    }
-
-    // AVCaptureVideoPreviewLayer renders out of process. Use a copy of the
-    // preview-sized sample so changing display timing cannot affect recording.
-    func showVeil(_ sample: CMSampleBuffer, angle: CGFloat) {
-        purgeVeil()
-        guard window != nil, !bounds.isEmpty, YapSharedStore.shared.isPrivacyLockConfirmedOff(),
-              let copy = try? CMSampleBuffer(copying: sample) else { return }
-        guard copy.numSamples > 0 else { return }
-        copy.sampleAttachments[0][.displayImmediately] = true
-        let overlay = AVSampleBufferDisplayLayer()
-        overlay.videoGravity = .resizeAspectFill
-        overlay.position = CGPoint(x: bounds.midX, y: bounds.midY)
-        overlay.bounds.size = abs(sin(angle * .pi / 180)) > 0.5 ? CGSize(width: bounds.height, height: bounds.width) : bounds.size
-        overlay.setAffineTransform(CGAffineTransform(rotationAngle: angle * .pi / 180))
-        layer.addSublayer(overlay)
-        overlay.sampleBufferRenderer.enqueue(copy)
-        veil = overlay
-    }
-
-    func updateVeil(opacity: Double, scale: CGFloat) {
-        guard let veil else { return }
-        guard opacity > 0 else { return purgeVeil() }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        veil.opacity = Float(opacity)
-        veil.setValue(scale, forKeyPath: "transform.scale")
-        CATransaction.commit()
-    }
-
-    func purgeVeil() {
-        veil?.removeFromSuperlayer()
-        veil?.sampleBufferRenderer.flush(removingDisplayedImage: true)
-        veil = nil
     }
 
     func setDevice(_ device: AVCaptureDevice?) {
@@ -2487,7 +2413,6 @@ private struct YapCameraPreview: UIViewRepresentable {
         view.onShutter = onShutter
         view.isShutterEnabled = isShutterEnabled
         view.setDevice(camera.device)
-        camera.previewView = view
     }
 
     static func dismantleUIView(_ view: YapCameraPreviewUIView, coordinator: ()) {
@@ -2535,10 +2460,11 @@ struct YapCameraCaptureView: View {
     @State private var hintDismissal: Task<Void, Never>?
     /// "Wipe your lens", for a few seconds.
     @StateObject private var lens = YapLensSmudgeWatcher()
-    /// Live 16-bin luminance histogram active while the Exposure panel or Pro Mode is open.
-    @StateObject private var histogram = YapCameraHistogramWatcher()
-    /// Live horizon & flat-lay level watcher (silent within ±3.5° or flat-lay in normal mode; always visible in Pro Mode).
-    @StateObject private var horizon = YapCameraHorizonWatcher()
+    /// The histogram and the level. Kept here and not observed: each says something new many times a second, and is
+    /// drawn by a small view that hears of it by itself.
+    @StateObject private var gauges = YapCameraGauges()
+    private var histogram: YapCameraHistogramWatcher { gauges.histogram }
+    private var horizon: YapCameraHorizonWatcher { gauges.horizon }
     @State private var isProMode = false
     @State private var proParam: YapCameraProParam = .ss
     @State private var proShutterIndex = 0
@@ -2557,7 +2483,7 @@ struct YapCameraCaptureView: View {
     @State private var justSavedFlashTask: Task<Void, Never>?
     /// Live horizontal Film-Stock Roll swipe state.
     @State private var filmSwipeAppliedDelta = 0
-    @State private var filmWipeProgress: Double = 0
+    @State private var filmWipe = YapFilmWipe()
     @State private var isFilmSwiping = false
     @State private var filmStamp: (code: String, name: String)?
     @State private var filmStampHideTask: Task<Void, Never>?
@@ -2707,8 +2633,8 @@ struct YapCameraCaptureView: View {
 
     /// Auto-detected or manually selected scene mode shown in the quiet top pill and shutter face.
     private var resolvedScene: YapCameraResolvedScene {
-        let isMacro = sense.isPickingUp || ((camera.lensPosition ?? 1.0) < 0.22 && camera.position == .back)
-        let isDark = (camera.isoFraction ?? 0) >= 0.72 || assist.exposure != .off
+        let isMacro = sense.isPickingUp || (sense.isFocusedClose && camera.position == .back)
+        let isDark = sense.isDark || assist.exposure != .off
         return YapCameraSceneModePolicy.resolve(
             selected: sceneMode,
             signals: YapCameraSceneSignals(
@@ -2946,6 +2872,7 @@ struct YapCameraCaptureView: View {
         // The clip ended without the shutter: it reached its longest, or iOS took the camera.
         .onChange(of: camera.isRecording) { _, isRecording in
             if !isRecording { press.clipEnded() }
+            reel.isClockRunning = isRecording
             YapHaptics.cameraCue(isRecording ? .videoRecordStart : .videoRecordStop)
         }
         .onChange(of: isReadingCodes, initial: true) { _, isReading in
@@ -3036,8 +2963,8 @@ struct YapCameraCaptureView: View {
             dismissNotice(after: seconds)
         }
         .onChange(of: isPrivacyLocked, initial: true) { _, locked in
-            if locked { camera.cancelOpticalRamp() }
             if locked { viewing = nil }
+            if locked { camera.cancelOpticalRamp() }
             if locked { flattening = nil }
             if locked { isChoosingLook = false }
             if locked { openedSpaceDimension = nil }
@@ -3342,7 +3269,7 @@ struct YapCameraCaptureView: View {
                 // everything a real one does. Storing, reading the text, Catch-Up, Vibes, the Mac.
                 YapCameraSampleScene(frames: wantsSampleFrames ? camera.frames : nil) {
                     (assist.focus.isManual ? assist.focus.position : nil,
-                     max(0.01, Double(camera.currentRawZoom) / Double(max(camera.wideRawZoom, 0.01))),
+                     max(0.01, Double(camera.zoom.raw) / Double(max(camera.wideRawZoom, 0.01))),
                      camera.exposure != nil)
                 }
                     .overlay { craftPicture }
@@ -3425,8 +3352,14 @@ struct YapCameraCaptureView: View {
         if let exposure = camera.exposure, !isPrivacyLocked {
             rendered(YapExposureStage(engine: exposure.engine, film: viewfinderStage))
         } else if let stage = viewfinderStage {
-            rendered(stage)
+            rendered(paced(stage))
         }
+    }
+
+    private func paced(_ stage: YapFilmStage) -> YapFilmStage {
+        var stage = stage
+        stage.interval = camera.pressure == .nominal ? 0 : YapFilmStage.warmInterval
+        return stage
     }
 
     private func rendered(_ stage: YapViewfinderStage) -> some View {
@@ -3480,17 +3413,19 @@ struct YapCameraCaptureView: View {
     @ViewBuilder
     private var focusWheel: some View {
         if assist.focus.isManual, surface == .capture, !isPrivacyLocked {
-            YapFocusWheel(
-                theme: theme, deck: YapDeck(camera: theme, base: model.deck), position: assist.focus.position, usesLoupe: assist.usesLoupe,
-                canRelease: !camera.isRecording,
-                turn: turnFocus,
-                rest: { assist.restFocus() }, release: toggleFocus,
-                toggleLoupe: {
-                    guard !isLockedNow() else { return }
-                    YapHaptics.light()
-                    assist.toggleLoupe()
-                }
-            )
+            YapCameraZoomed {
+                YapFocusWheel(
+                    theme: theme, deck: YapDeck(camera: theme, base: model.deck), position: assist.focus.position, usesLoupe: assist.usesLoupe,
+                    canRelease: !camera.isRecording,
+                    turn: turnFocus,
+                    rest: { assist.restFocus() }, release: toggleFocus,
+                    toggleLoupe: {
+                        guard !isLockedNow() else { return }
+                        YapHaptics.light()
+                        assist.toggleLoupe()
+                    }
+                )
+            }
             .disabled(!camera.isOperable || camera.exposure != nil)
             .overlay(alignment: .top) { loupe.offset(y: -YapFocusLoupe.diameter - 20) }
             .padding(.horizontal, 16)
@@ -3677,7 +3612,7 @@ struct YapCameraCaptureView: View {
             if rail != nil { rail = nil }
         case .changed:
             let step = YapViewfinderGestureGrammar.filmRollStep(dx: dx, predictedEndDx: dx)
-            filmWipeProgress = step.progress
+            filmWipe.progress = step.progress
             let deltaToApply = step.delta - filmSwipeAppliedDelta
             if deltaToApply != 0 {
                 filmSwipeAppliedDelta = step.delta
@@ -3698,7 +3633,7 @@ struct YapCameraCaptureView: View {
             }
             isFilmSwiping = false
             filmSwipeAppliedDelta = 0
-            filmWipeProgress = 0
+            filmWipe.progress = 0
             scheduleFilmStampHide()
         }
     }
@@ -4025,25 +3960,29 @@ struct YapCameraCaptureView: View {
         }
         .overlay {
             if isOpticalRingVisible, surface == .capture, !isPrivacyLocked, viewfinderNotice == nil {
-                let readout = opticalRingReadout
-                YapOpticalFocusBarrelOverlay(
-                    position: readout.position,
-                    parameterTitle: readout.title,
-                    valueLabel: readout.value,
-                    isProMode: isProMode,
-                    onCycleParameter: cycleOpticalRingParameter
-                )
+                YapCameraZoomed {
+                    let readout = opticalRingReadout
+                    YapOpticalFocusBarrelOverlay(
+                        position: readout.position,
+                        parameterTitle: readout.title,
+                        valueLabel: readout.value,
+                        isProMode: isProMode,
+                        onCycleParameter: cycleOpticalRingParameter
+                    )
+                }
                 .transition(.opacity.combined(with: .scale(scale: 0.94)))
             }
         }
         .overlay {
             if let stamp = filmStamp, surface == .capture, !isPrivacyLocked, viewfinderNotice == nil {
-                YapFilmRollStampOverlay(
-                    code: stamp.code,
-                    name: stamp.name,
-                    wipeProgress: filmWipeProgress,
-                    isDragging: isFilmSwiping
-                )
+                YapCameraZoomed {
+                    YapFilmRollStampOverlay(
+                        code: stamp.code,
+                        name: stamp.name,
+                        wipeProgress: filmWipe.progress,
+                        isDragging: isFilmSwiping
+                    )
+                }
                 .transition(.opacity.combined(with: .scale(scale: 0.94)))
             }
         }
@@ -4059,7 +3998,8 @@ struct YapCameraCaptureView: View {
         }
         .overlay(alignment: .trailing) {
             if showEVHud, surface == .capture, !isPrivacyLocked {
-                YapCameraEVOverlay(ev: camera.exposureBias, isDragging: evDragStart != nil).padding(.trailing, 14).transition(.opacity)
+                YapCameraZoomed { YapCameraEVOverlay(ev: camera.exposureBias, isDragging: evDragStart != nil) }
+                    .padding(.trailing, 14).transition(.opacity)
             }
         }
         .animation(.spring(response: 0.34, dampingFraction: 0.86), value: notice)
@@ -4073,7 +4013,7 @@ struct YapCameraCaptureView: View {
     /// Every option there is, over the deck (`YapCameraControlRail`).
     private var controlRail: some View {
         YapCameraControlRail(
-            open: $rail, craft: craft, assist: assist, histogram: histogram, mode: sense.byHand.mode, exposureBias: camera.exposureBias,
+            open: $rail, craft: craft, assist: assist, histogram: histogram, mode: sense.byHand.mode, brightness: camera.brightness,
             canFocus: camera.canFocusByHand, canScanPages: YapDocumentCamera.isSupported, hasLooks: !visual.looks.isEmpty,
             isLookOn: visual.lookSelection.look(in: visual.looks, today: todayKey) != nil, isPrivacyLocked: isPrivacyLocked, actions: railActions
         ) { YapCameraSpacesMenu(spaces: model.spaces, onOpen: openSpace) }

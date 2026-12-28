@@ -269,7 +269,7 @@ private struct YapYouCard: View {
             if face == .nobody {
                 Button(action: onSetUp) {
                     HStack(spacing: 8) {
-                        Text("Set Up Your Yapper ID").font(.yap(15, .medium, relativeTo: .subheadline))
+                        Text("Set Up Your alo ID").font(.yap(15, .medium, relativeTo: .subheadline))
                         Spacer(minLength: 4)
                         Image(systemName: "chevron.right").imageScale(.small).foregroundStyle(.tertiary)
                     }
@@ -559,7 +559,7 @@ struct YapPersonView: View {
     @ViewBuilder private func yapperContact(_ person: YapPersonSummary, _ contact: YapperContact?) -> some View {
         if person.profileID != nil, model.yapper.snapshot.card != nil {
             VStack(alignment: .leading, spacing: 12) {
-                YapEditorialSectionHeader(title: "Yapper Contact")
+                YapEditorialSectionHeader(title: "alo Contact")
                 if let contact {
                     HStack(spacing: 12) {
                         YapYapperAvatarView(yapper: model.yapper, card: contact.card, avatar: contact.avatar, size: 44)
@@ -681,7 +681,7 @@ struct YapPersonContactPicker: View {
                 } else if yapper.snapshot.book.contacts.isEmpty {
                     ContentUnavailableView(
                         "No Contacts Yet", systemImage: "person.crop.circle.badge.plus",
-                        description: Text("Add somebody in My Yapper ID, then link them here."))
+                        description: Text("Add somebody in My alo ID, then link them here."))
                 } else {
                     List(yapper.snapshot.book.sorted) { contact in
                         Button {

@@ -156,6 +156,14 @@ final class YapCameraTactilePoliciesTests: XCTestCase {
         // Tilted 2 deg -> visible, not snapped yet
         let near = policy.evaluate(gx: sin(2 * .pi / 180), gy: -cos(2 * .pi / 180), gz: 0, alwaysShowHorizon: false, isPrivacyLocked: false)
         XCTAssertEqual(near.mode, .horizon)
+        // A hand is never still. What moves by less than can be seen is drawn as it was, and level does not move.
+        func state(_ roll: Double, level: Bool = false) -> YapHorizonLevelState {
+            .init(mode: .horizon, rollDegrees: roll, flatOffsetX: 0, flatOffsetY: 0, isLevel: level, didSnapLevel: level)
+        }
+        XCTAssertEqual(state(2.04).drawn, state(1.95).drawn)
+        XCTAssertNotEqual(state(2.04).drawn, state(2.6).drawn)
+        XCTAssertEqual(state(0.4, level: true).drawn, state(-0.5, level: true).drawn)
+        XCTAssertFalse(state(0.4, level: true).drawn.didSnapLevel)
         XCTAssertFalse(near.isLevel)
         XCTAssertFalse(near.didSnapLevel)
 

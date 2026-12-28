@@ -436,7 +436,10 @@ public final class YapKeyboardTypingSession: ObservableObject {
     }
 
     private var lastDocumentID: String?
-    private var retryScheduled = false
+    private var reconcileRetryWorkItem: DispatchWorkItem?
+    /// Give iOS XPC `UITextDocumentProxy` a real window (~35 ms per retry) to echo a recent
+    /// insert before a deferred Backspace gives up — `DispatchQueue.main.async` fires in <1 ms.
+    private static let reconcileRetryDelay: TimeInterval = 0.035
     /// What the deck last measured, waiting for the turn of the run loop it is published on.
     private var pendingSurface: (barHeight: CGFloat, width: CGFloat)?
     private var surfacePublishScheduled = false
@@ -1659,6 +1662,7 @@ public final class YapKeyboardTypingSession: ObservableObject {
         // The words that are in the field stay there.
         leaveInk()
         endTypingElsewhere()
+        cancelReconcileRetry()
         newestGeneration.invalidate()
         requestedGeneration = nil
         displayedGeneration = nil
@@ -2043,6 +2047,8 @@ public final class YapKeyboardTypingSession: ObservableObject {
         onResult?(result, now)
         if result.needsReconcileRetry {
             scheduleReconcileRetry()
+        } else if !isLocalEdit {
+            cancelReconcileRetry()
         }
         if coordinator.ink.isTidying { checkInk(in: 0.12) }
         return result
@@ -2061,16 +2067,23 @@ public final class YapKeyboardTypingSession: ObservableObject {
         }
     }
 
-    /// The host is a callback behind: look again on the next turn of the run loop.
+    /// The host is a callback behind: look again after a short XPC round-trip delay, unless
+    /// a real host callback settles it first.
     private func scheduleReconcileRetry() {
-        guard !retryScheduled else { return }
-        retryScheduled = true
-        DispatchQueue.main.async { [weak self] in
+        guard reconcileRetryWorkItem == nil else { return }
+        let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            self.retryScheduled = false
+            self.reconcileRetryWorkItem = nil
             let now = Self.now()
             self.finish(self.coordinator.handleHostCallback(now: now), now: now, isLocalEdit: false)
         }
+        reconcileRetryWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.reconcileRetryDelay, execute: work)
+    }
+
+    private func cancelReconcileRetry() {
+        reconcileRetryWorkItem?.cancel()
+        reconcileRetryWorkItem = nil
     }
 
     /// Asks the serial queue for the bar that goes with the text as it is now.

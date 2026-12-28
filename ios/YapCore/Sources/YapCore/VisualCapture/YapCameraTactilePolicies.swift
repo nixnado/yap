@@ -503,6 +503,16 @@ public struct YapHorizonLevelState: Equatable, Sendable {
     public static let hidden = YapHorizonLevelState(
         mode: .hidden, rollDegrees: 0, flatOffsetX: 0, flatOffsetY: 0, isLevel: false, didSnapLevel: false
     )
+
+    /// What of it can be seen: a hand is never still, and a line that moves by less than a point is the same line.
+    /// Level, it does not move at all.
+    public var drawn: YapHorizonLevelState {
+        func step(_ value: Double, _ size: Double) -> Double { isLevel ? 0 : (value / size).rounded() * size }
+        return YapHorizonLevelState(
+            mode: mode, rollDegrees: step(rollDegrees, 0.25), flatOffsetX: step(flatOffsetX, 0.025), flatOffsetY: step(flatOffsetY, 0.025),
+            isLevel: isLevel, didSnapLevel: false
+        )
+    }
 }
 
 public struct YapHorizonLevelPolicy: Equatable, Sendable {

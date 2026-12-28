@@ -92,6 +92,11 @@ final class YapWatchService: ObservableObject {
         host.linked = { [weak self] in self?.linked($0) }
         host.strength = { [weak self] in self?.heard(at: $0) }
         host.keyChanged = { [weak self] in self?.syncKey(always: true) }
+        host.snapshotChanged = { [weak self] in self?.syncKey(always: false) }
+        host.onLog = { event, fields in
+            // Privacy-safe structured telemetry (numeric/enum BLE, power & audio stats only — never transcripts or keys).
+            YapDiagnosticLog.shared.log(.watch, event, fields: fields)
+        }
         return host
     }
 

@@ -236,13 +236,13 @@ final class YapFocusOpticsTests: XCTestCase {
         for (part, change) in [
             ("func setFocus(_ command: YapFocusControl.Command) {", "self.heldFocus = position"),
             ("private func applyZoom(", "self.setZoom("),
+            ("private func startOpticalRamp(", "device.ramp(toVideoZoomFactor:"),
             ("    func flip() {", "self.configure(position: next)")
         ] {
             try assertInOrder(["queue.async {", refused, change], in: block(part, in: camera))
         }
         for (part, change) in [
             ("func selectLens(_ option: YapCameraLensOption) {", "startOpticalRamp("),
-            ("func advanceOpticalRamp(", "applyZoom("),
             ("func setPinchZoom(rawFactor: CGFloat) {", "applyZoom("),
             ("    func flip() {", "queue.async {")
         ] {

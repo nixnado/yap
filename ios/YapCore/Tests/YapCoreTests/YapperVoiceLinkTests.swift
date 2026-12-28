@@ -442,10 +442,10 @@ final class YapperVoiceLinkTests: XCTestCase {
         XCTAssertTrue(sheets.contains(#"Button("Use \(received.card.name) on This iPhone") { accept(received, mac) }"#), "the yes to any other")
         // The page under it says what was agreed.
         for words in [
-            "One ID on Both Devices", "Checking \\(macName)…", "already share your Yapper ID.", "Sync Contacts & Photos Now",
-            "You have two Yapper IDs. Pick the one to keep on both.", "Your contacts stay. People who have the other card follow you when they next get your card.",
-            "has no Yapper ID yet.", "Put Mine on \\(macName)", "Neither has a Yapper ID yet.", "Create My Yapper ID",
-            "click Allow if it shows this number. alo must be open there.", "and this iPhone now share one Yapper ID.",
+            "One ID on Both Devices", "Checking \\(macName)…", "already share your alo ID.", "Sync Contacts & Photos Now",
+            "You have two alo IDs. Pick the one to keep on both.", "Your contacts stay. People who have the other card follow you when they next get your card.",
+            "has no alo ID yet.", "Put Mine on \\(macName)", "Neither has an alo ID yet.", "Create My alo ID",
+            "click Allow if it shows this number. alo must be open there.", "and this iPhone now share one alo ID.",
             #"Text("1 Passphrase")"#, #"Text("2 Save the kit")"#, "This replaces the ID on this iPhone. Your contacts stay.",
         ] { XCTAssertTrue(sheets.contains(words), words) }
         for words in ["Be \\(received.card.name) on This iPhone", "The other signs that it moved", "Bring Contacts and Photos in Step"] {
@@ -621,6 +621,6 @@ final class YapperVoiceLinkTests: XCTestCase {
         }
         let sidebar = try text("native/Sources/yap-helper/Mesh/ChatListView.swift")
         XCTAssertFalse(sidebar.contains(#"Button("Turn Off")"#))
-        XCTAssertTrue(sidebar.contains(#"Button("My Yapper ID…") { desk.onOpenIdentity() }"#))
+        XCTAssertTrue(sidebar.contains(#"Button("My alo ID…") { desk.onOpenIdentity() }"#))
     }
 }

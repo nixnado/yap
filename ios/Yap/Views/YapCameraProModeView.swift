@@ -255,33 +255,66 @@ final class YapCameraHorizonWatcher: ObservableObject {
     var isLevel: Bool { state.isLevel }
 
     private let motion = CMMotionManager()
-    private var policy = YapHorizonLevelPolicy()
+    private let reader = Reader()
     private var isRunning = false
-    private var alwaysShow = false
+    /// Goes up when what is under way is not to be heard of any more.
+    private var generation = 0
+
+    /// Works out the level twenty times a second, and not on the main thread, which has a finger to follow. The saved
+    /// lock is read there for each of them too.
+    private final class Reader: @unchecked Sendable {
+        let queue: OperationQueue = {
+            let queue = OperationQueue()
+            queue.name = "com.yap-dictate.ios.camera.level"
+            queue.qualityOfService = .utility
+            queue.maxConcurrentOperationCount = 1
+            return queue
+        }()
+        private let lock = NSLock()
+        private var policy = YapHorizonLevelPolicy()
+        private var shown = YapHorizonLevelState.hidden
+        private var alwaysShows = false
+
+        func setAlwaysShows(_ always: Bool) { lock.withLock { alwaysShows = always } }
+
+        func reset() {
+            lock.withLock {
+                policy.reset()
+                shown = .hidden
+            }
+        }
+
+        /// What to draw, and whether it has just come level. `nil` when that is what is drawn already.
+        func read(_ gravity: CMAcceleration) -> (state: YapHorizonLevelState, didSnap: Bool)? {
+            let isLocked = !YapSharedStore.shared.isPrivacyLockConfirmedOff()
+            return lock.withLock {
+                let next = policy.evaluate(
+                    gx: gravity.x, gy: gravity.y, gz: gravity.z, alwaysShowHorizon: alwaysShows, isPrivacyLocked: isLocked)
+                guard next.didSnapLevel || next.drawn != shown else { return nil }
+                shown = next.drawn
+                return (shown, next.didSnapLevel)
+            }
+        }
+    }
 
     func setActive(_ active: Bool, alwaysShowHorizon: Bool = false) {
-        alwaysShow = alwaysShowHorizon
+        reader.setAlwaysShows(alwaysShowHorizon)
         if active { start() } else { stop() }
     }
 
     private func start() {
         guard !isRunning, motion.isDeviceMotionAvailable else { return }
         isRunning = true
-        policy.reset()
+        generation += 1
+        let started = generation
+        reader.reset()
         motion.deviceMotionUpdateInterval = 1.0 / 20.0
-        motion.startDeviceMotionUpdates(to: .main) { [weak self] sample, _ in
-            guard let self, let g = sample?.gravity else { return }
-            let locked = !YapSharedStore.shared.isPrivacyLockConfirmedOff()
-            let next = self.policy.evaluate(
-                gx: g.x, gy: g.y, gz: g.z,
-                alwaysShowHorizon: self.alwaysShow,
-                isPrivacyLocked: locked
-            )
-            if next.didSnapLevel {
-                YapHaptics.cameraCue(.horizonMagneticSnap)
-            }
-            if next != self.state {
-                self.state = next
+        motion.startDeviceMotionUpdates(to: reader.queue) { [weak self, reader] sample, _ in
+            guard let gravity = sample?.gravity, let next = reader.read(gravity) else { return }
+            Task { @MainActor [weak self] in
+                guard let self, self.generation == started, self.isRunning else { return }
+                if next.didSnap { YapHaptics.cameraCue(.horizonMagneticSnap) }
+                if next.state != self.state { self.state = next.state }
             }
         }
     }
@@ -289,8 +322,9 @@ final class YapCameraHorizonWatcher: ObservableObject {
     func stop() {
         guard isRunning else { return }
         isRunning = false
+        generation += 1
         motion.stopDeviceMotionUpdates()
-        policy.reset()
+        reader.reset()
         if state != .hidden { state = .hidden }
     }
 
@@ -422,7 +456,8 @@ struct YapCameraProInstrumentDock: View {
     @Binding var activeParam: YapCameraProParam
     @ObservedObject var craft: YapCameraCraft
     @ObservedObject var assist: YapCameraAssist
-    @ObservedObject var meter: YapDeckMeter
+    /// Observed by the meter that shows it, and not here.
+    let meter: YapDeckMeter
     let shutterIndex: Int
     let cinemaAngleIndex: Int
     let isoIndex: Int
@@ -446,14 +481,16 @@ struct YapCameraProInstrumentDock: View {
                 quickUtilityRow
             }
 
-            dialWheel
+            YapCameraZoomed { dialWheel }
                 .padding(.horizontal, 20)
 
             HStack(spacing: 8) {
                 paramTile(.ss, value: shutterLabel)
                 paramTile(.iso, value: YapCameraProDial.isoStops[clampedIndex(isoIndex, count: YapCameraProDial.isoStops.count)].label)
                 paramTile(.wb, value: YapCameraProDial.kelvinStops[clampedIndex(kelvinIndex, count: YapCameraProDial.kelvinStops.count)].label)
-                paramTile(.mf, value: YapCameraProDial.focusLabel(isManual: assist.focus.isManual, position: assist.focus.position))
+                YapCameraZoomed {
+                    paramTile(.mf, value: YapCameraProDial.focusLabel(isManual: assist.focus.isManual, position: assist.focus.position))
+                }
             }
             .padding(.horizontal, 14)
         }

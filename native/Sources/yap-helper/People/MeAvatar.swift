@@ -171,7 +171,7 @@ struct YapperSetupSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             // Opened while it was locked already: no name, no card and nothing to type, only the way out.
             if yapper.isLocked {
-                PeopleNote(symbol: "lock.fill", text: "People & Voices is locked. You can make your Yapper ID when it’s unlocked.")
+                PeopleNote(symbol: "lock.fill", text: "People & Voices is locked. You can make your alo ID when it’s unlocked.")
                 HStack(spacing: 8) {
                     Spacer()
                     Button("Close") { dismiss() }.buttonStyle(MatteButtonStyle()).keyboardShortcut(.cancelAction)
@@ -239,7 +239,7 @@ struct YapperSetupSheet: View {
         if case .coming(let phone)? = phoneNote {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                PeopleNote(symbol: "iphone", text: "Found a Yapper ID on \(phone). Syncing it here…")
+                PeopleNote(symbol: "iphone", text: "Found an alo ID on \(phone). Syncing it here…")
             }
         }
         Menu("I already have one") {
@@ -298,7 +298,7 @@ struct YapperSetupSheet: View {
     @ViewBuilder private var done: some View {
         heading(
             "You’re Set",
-            foundOn.map { "Found your Yapper ID on \($0). Your contacts and teams come with it." }
+            foundOn.map { "Found your alo ID on \($0). Your contacts and teams come with it." }
                 ?? "This is your card. Hand it to somebody and you can chat when you’re near each other.")
         if let card = yapper.snapshot.card {
             PeopleCard {
@@ -401,26 +401,26 @@ struct OnboardingYapperStage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if yapper.isLocked {
-                PeopleNote(symbol: "lock.fill", text: "People & Voices is locked. You can make your Yapper ID there later.")
+                PeopleNote(symbol: "lock.fill", text: "People & Voices is locked. You can make your alo ID there later.")
             } else if let card = yapper.snapshot.card {
                 HStack(spacing: 10) {
                     YapperAvatarView(yapper: yapper, card: card, avatar: yapper.snapshot.avatar, size: 44)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(card.name).font(.system(size: 14, weight: .semibold)).lineLimit(2)
-                        Text("Your Yapper ID is ready.").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                        Text("Your alo ID is ready.").font(.system(size: 11.5)).foregroundStyle(.secondary)
                     }
                 }
             } else if case .coming(let phone)? = YapperPhoneNote.of(
                 phoneSync.snapshot.devices, isRunning: phoneSync.snapshot.isRunning, phones: desk.phones, snapshot: yapper.snapshot) {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("Syncing your Yapper ID from \(phone)…").font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                    Text("Syncing your alo ID from \(phone)…").font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
                 }
             } else {
                 YapperSetupFields(yapper: yapper, name: $name, color: $color, faceSize: 48)
                 if let problem = yapper.problem { PeopleNote(symbol: "exclamationmark.circle", text: problem, tint: .orange) }
                 HStack(spacing: 8) {
-                    Button(isWorking ? "Making It…" : "Create My Yapper ID") {
+                    Button(isWorking ? "Making It…" : "Create My alo ID") {
                         isWorking = true
                         Task { @MainActor in
                             _ = await yapper.setUp(name: name, color: color)
@@ -487,8 +487,8 @@ struct YapperApprovalSheet: View {
     }
 
     private var title: String {
-        if case .adopt = question.kind { return "Use the Yapper ID From \(question.deviceName)?" }
-        return "Give Your Yapper ID to \(question.deviceName)?"
+        if case .adopt = question.kind { return "Use the alo ID From \(question.deviceName)?" }
+        return "Give Your alo ID to \(question.deviceName)?"
     }
 
     private func detail(hasOther: Bool) -> String {

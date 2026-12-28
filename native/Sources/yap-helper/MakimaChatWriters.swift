@@ -46,62 +46,29 @@ enum MakimaChatWriters {
         guard backend == .mac, hasOwnModel else { return nil }
         return { messages, tools, show in
             guard isOpen() else { return nil }
-            let flattened = flattenForLocalChat(messages: messages, tools: tools)
-            let written = await own(flattened, keepsWarm: keepsModelWarm(), isOpen: isOpen, show: show)
+            let flattened = YapMakimaAgent.flattenForLocalChat(messages: messages, tools: tools)
+            let written = await own(
+                flattened, maxTokens: YapMakimaAgent.agentAnswerTokens, keepsWarm: keepsModelWarm(), isOpen: isOpen, show: show)
             guard let written, isOpen() else { return nil }
             let calls = YapMakimaAgent.parseTextToolCalls(written)
             return YapAgentModelTurn(content: written, toolCalls: calls, by: nil)
         }
     }
 
-    private static func flattenForLocalChat(messages: [YapAgentMessage], tools: [[String: Any]]) -> [[String: String]] {
-        var out: [[String: String]] = []
-        let toolHint: String
-        if tools.isEmpty {
-            toolHint = ""
-        } else {
-            let names = tools.compactMap { ($0["function"] as? [String: Any])?["name"] as? String }.joined(separator: ", ")
-            toolHint = """
-
-                Available tools: \(names).
-                To call one or more tools, respond ONLY with JSON (no prose): {"tool": "<name>", "arguments": {...}} or {"tools": [{"tool": "<name>", "arguments": {...}}]}.
-                Otherwise write your final cited answer directly.
-                """
-        }
-        for msg in messages {
-            switch msg.role {
-            case "system":
-                out.append(["role": "system", "content": msg.content + toolHint])
-            case "tool":
-                let name = msg.toolName ?? "tool"
-                out.append(["role": "user", "content": "[Tool result: \(name)]\n\(msg.content)"])
-            case "assistant":
-                let body: String
-                if !msg.toolCalls.isEmpty {
-                    let calls = msg.toolCalls.map { "{\"tool\": \"\($0.name)\", \"arguments\": \(YapJournalEngine.encodeJSON($0.arguments))}" }
-                    body = calls.joined(separator: "\n")
-                } else {
-                    body = msg.content
-                }
-                out.append(["role": "assistant", "content": body])
-            default:
-                out.append(["role": "user", "content": msg.content])
-            }
-        }
-        return out
-    }
-
     /// What this Mac's own model writes, a piece at a time. The model is let go of as soon as nobody wants the rest.
     @MainActor
     private static func own(
-        _ messages: [[String: String]], keepsWarm: Bool, isOpen: @escaping @Sendable () -> Bool, show: @escaping YapMakimaChatModel.Show
+        _ messages: [[String: String]], maxTokens: Int = YapMakimaPrompt.answerTokens, keepsWarm: Bool,
+        isOpen: @escaping @Sendable () -> Bool, show: @escaping YapMakimaChatModel.Show
     ) async -> String? {
         guard isOpen() else { return nil }
-        let job = PhoneSyncChatJob(messages: messages, maxTokens: YapMakimaPrompt.answerTokens, temperature: 0.2)
+        let job = PhoneSyncChatJob(messages: messages, maxTokens: maxTokens, temperature: 0.2)
         let (pieces, feed) = AsyncStream.makeStream(of: String.self, bufferingPolicy: .bufferingNewest(1))
         let work = Task.detached(priority: .userInitiated) { () -> String? in
             defer { feed.finish() }
-            return try? await PhoneSyncComputePipeline.chat(job, keepServerWarm: keepsWarm) { feed.yield($0) }.text
+            return try? await PhoneSyncComputePipeline.chat(job, keepServerWarm: keepsWarm, priority: "normal") {
+                feed.yield($0)
+            }.text
         }
         return await withTaskCancellationHandler {
             for await piece in pieces where !isOpen() || !show(piece) {

@@ -298,13 +298,13 @@ final class YapCameraHistogramWatcher: ObservableObject {
         isActive = true
         let throttle = self.throttle
         frames.listen("histogram") { [weak self] sample in
-            guard let self else { return }
+            // Whether it is time first, which costs nothing. The lock is a file, and is read for each that is looked at.
+            guard let self, throttle.shouldSample(now: CFAbsoluteTimeGetCurrent()) else { return }
             if isLocked() {
                 Task { @MainActor [weak self] in self?.purge() }
                 return
             }
-            guard throttle.shouldSample(now: CFAbsoluteTimeGetCurrent()),
-                  let pb = CMSampleBufferGetImageBuffer(sample) else { return }
+            guard let pb = CMSampleBufferGetImageBuffer(sample) else { return }
             let computed = Self.sampleBins(from: pb)
             Task { @MainActor [weak self] in
                 guard let self, self.isActive else { return }

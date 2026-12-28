@@ -72,7 +72,7 @@ struct CollabRoomSpeakerSyncPayload: Codable, Equatable, Sendable {
         guard !clean.isEmpty else { return nil }
         let name = CollabNames.sanitize(sourceDisplayName)
         return CollabRoomSpeakerSyncPayload(
-            roomId: cleanRoom, sourceDeviceId: source, sourceDisplayName: name.isEmpty ? "Yapper" : name, cards: clean)
+            roomId: cleanRoom, sourceDeviceId: source, sourceDisplayName: name.isEmpty ? "alo user" : name, cards: clean)
     }
 }
 

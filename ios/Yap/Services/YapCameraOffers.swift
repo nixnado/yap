@@ -3,6 +3,7 @@ import Combine
 import CoreImage
 import SwiftUI
 import UIKit
+import VideoToolbox
 import YapCore
 import YapSpaces
 import YapVision
@@ -88,7 +89,6 @@ final class YapCameraOffers: ObservableObject {
         preRoll.setAllowed(true)
         preRoll.start(
             camera.frames,
-            angle: { [weak camera] in camera?.captureRotationAngle() ?? camera?.previewOrientation.angle ?? 0 },
             mayBuffer: {
                 YapSharedStore.shared.isPrivacyLockConfirmedOff() && !isPrivateShutter
             },
@@ -111,15 +111,16 @@ final class YapCameraOffers: ObservableObject {
 
     /// The camera has taken the photo on. Captures any RAM pre-roll snapshot + post-shutter frames.
     func shutterWasPressed(_ camera: YapCameraController, keepsFrames: Bool) {
+        let angle = camera.captureRotationAngle() ?? camera.previewOrientation.angle
         let snapped = keepsFrames && YapPreRollMomentStackPolicy.mayBufferInRAM(
             isPrivacyLocked: visual.isLockedNow(),
             isGhostNearby: visual.isGhostNearby,
             isPrivateShutter: false
-        ) ? preRoll.snapshotAndClear(at: ProcessInfo.processInfo.systemUptime) : []
+        ) ? preRoll.snapshotAndClear(at: ProcessInfo.processInfo.systemUptime, angle: angle) : []
         clear()
         guard keepsFrames, !visual.isLockedNow() else { return }
         preRollSnapshot = snapped
-        frames.begin(camera.frames, angle: camera.captureRotationAngle() ?? camera.previewOrientation.angle)
+        frames.begin(camera.frames, angle: angle)
     }
 
     /// The photo is kept, and its pill is up.
@@ -261,12 +262,16 @@ final class YapCameraOffers: ObservableObject {
                 var candidateList: [YapPreRollMomentStackPolicy.Candidate] = []
                 var filesByID: [UUID: Data] = [:]
 
+                let context = CIContext(options: [.cacheIntermediates: false, .priorityRequestLow: true])
                 for pre in preFrames {
+                    // Made into pictures here, the lock read again for each.
+                    guard YapSharedStore.shared.isPrivacyLockConfirmedOff() else { return nil }
+                    guard let file = pre.file(in: context) else { continue }
                     let cid = UUID()
-                    let faces = YapVisualImageProcessor.decode(pre.file, maxPixel: 640).flatMap(YapCameraVision.faceQualities) ?? []
+                    let faces = YapVisualImageProcessor.decode(file, maxPixel: 640).flatMap(YapCameraVision.faceQualities) ?? []
                     let q: Double = faces.isEmpty ? 0.68 : (faces.min() ?? 0.5) * 0.7 + (faces.reduce(0, +) / Double(faces.count)) * 0.3
                     candidateList.append(.init(id: cid, offset: pre.offset, quality: q, faceCount: faces.count, hasLaughter: laughed))
-                    filesByID[cid] = pre.file
+                    filesByID[cid] = file
                 }
                 for post in postFrames {
                     let cid = UUID()
@@ -445,22 +450,42 @@ private final class YapAfterFrames: @unchecked Sendable {
 
 /// Tiny `-0.45 s` RAM-only pre-roll ring buffer active while the live viewfinder is open.
 /// Never touches disk while previewing and purges instantaneously on Privacy Lock, Ghost Mode, or stop.
+///
+/// It keeps the frames as the camera gave them, each copied into a buffer of its own that is used again: the camera
+/// wants its own back. They are made into pictures after the shutter, and only those of them that are left then: as
+/// they come that would be eight JPEGs a second for as long as the camera is open, and nearly all of them for nothing.
 private final class YapPreRollRing: @unchecked Sendable {
-    struct Frame: Sendable {
+    /// One frame from before the shutter, not worked on yet.
+    struct Frame: @unchecked Sendable {
         let offset: TimeInterval
-        let file: Data
+        fileprivate let picture: CVPixelBuffer
+        /// Clockwise, to be upright.
+        let angle: CGFloat
+
+        /// The picture as a file. Takes a while: never on the main thread.
+        func file(in context: CIContext) -> Data? {
+            autoreleasepool {
+                let image = CIImage(cvPixelBuffer: picture).yapTurned(clockwise: angle)
+                return context.createCGImage(image, from: image.extent).flatMap { YapVisualImageProcessor.jpegData($0, quality: 0.88) }
+            }
+        }
     }
+
+    /// How far two frames are apart.
+    private static let spacing: TimeInterval = 0.13
+    private static let key = "pre-roll-ring"
 
     private let lock = NSLock()
     private let queue = DispatchQueue(label: "com.yap-dictate.ios.camera.preroll", qos: .utility)
-    private var entries: [(timestamp: TimeInterval, value: Data)] = []
+    private var entries: [(timestamp: TimeInterval, value: CVPixelBuffer)] = []
     private var generation = 0
     private var isBusy = false
     private var isAllowed = false
     private var lastCapturedAt: TimeInterval = 0
     private weak var tap: YapCameraFrameTap?
-    private lazy var context = CIContext(options: [.cacheIntermediates: false, .priorityRequestLow: true])
-    private static let key = "pre-roll-ring"
+    // Only touched on `queue`.
+    private var copier: VTPixelTransferSession?
+    private var pool: (buffers: CVPixelBufferPool, width: Int, height: Int, format: OSType)?
 
     func setAllowed(_ allowed: Bool) {
         lock.withLock { isAllowed = allowed }
@@ -468,7 +493,6 @@ private final class YapPreRollRing: @unchecked Sendable {
 
     func start(
         _ frames: YapCameraFrameTap,
-        angle: @escaping @Sendable () -> CGFloat,
         mayBuffer: @escaping @Sendable () -> Bool,
         onDepthChange: @escaping @Sendable (Int) -> Void
     ) {
@@ -483,55 +507,44 @@ private final class YapPreRollRing: @unchecked Sendable {
         frames.listen(Self.key) { [weak self] sample in
             guard let self, let buffer = CMSampleBufferGetImageBuffer(sample) else { return }
             let now = ProcessInfo.processInfo.systemUptime
-            let shouldSample = self.lock.withLock {
-                self.isAllowed && self.generation == mine && !self.isBusy && (now - self.lastCapturedAt) >= 0.13
-            }
-            guard shouldSample else { return }
-            guard mayBuffer() else {
-                self.purge()
-                onDepthChange(0)
-                return
-            }
-            self.lock.withLock {
+            let isDue = self.lock.withLock { () -> Bool in
+                guard self.isAllowed, self.generation == mine, !self.isBusy, now - self.lastCapturedAt >= Self.spacing else { return false }
                 self.isBusy = true
                 self.lastCapturedAt = now
+                return true
             }
+            guard isDue else { return }
             nonisolated(unsafe) let picture = buffer
-            let rotation = angle()
             self.queue.async {
                 defer { self.lock.withLock { self.isBusy = false } }
-                guard self.lock.withLock({ self.isAllowed && self.generation == mine }), mayBuffer() else {
+                // The lock is read before anything is made of the frame, and again before it is kept.
+                guard mayBuffer() else {
                     self.purge()
-                    onDepthChange(0)
-                    return
+                    return onDepthChange(0)
                 }
-                let file: Data? = autoreleasepool {
-                    let image = CIImage(cvPixelBuffer: picture).yapTurned(clockwise: rotation)
-                    return self.context.createCGImage(image, from: image.extent).flatMap { YapVisualImageProcessor.jpegData($0, quality: 0.88) }
+                guard let copy = self.copy(of: picture) else { return }
+                guard mayBuffer() else {
+                    self.purge()
+                    return onDepthChange(0)
                 }
-                guard let file else { return }
-                let depth = self.lock.withLock { () -> Int in
-                    guard self.isAllowed, self.generation == mine else { return 0 }
-                    let appended = self.entries + [(timestamp: now, value: file)]
-                    self.entries = YapPreRollMomentStackPolicy.prunePreRoll(appended, now: now, mayBuffer: true)
+                let depth = self.lock.withLock { () -> Int? in
+                    guard self.isAllowed, self.generation == mine else { return nil }
+                    self.entries = YapPreRollMomentStackPolicy.prunePreRoll(
+                        self.entries + [(timestamp: now, value: copy)], now: now, mayBuffer: true)
                     return self.entries.count
                 }
-                onDepthChange(depth)
+                if let depth { onDepthChange(depth) }
             }
         }
     }
 
-    func snapshotAndClear(at shutterUptime: TimeInterval) -> [Frame] {
-        let items = lock.withLock { () -> [(timestamp: TimeInterval, value: Data)] in
-            guard isAllowed else {
-                entries = []
-                return []
-            }
-            let fresh = YapPreRollMomentStackPolicy.prunePreRoll(entries, now: shutterUptime, mayBuffer: true)
-            entries = []
-            return fresh
+    /// - Parameter angle: how a photo taken now is turned to be upright.
+    func snapshotAndClear(at shutterUptime: TimeInterval, angle: CGFloat) -> [Frame] {
+        let items = lock.withLock { () -> [(timestamp: TimeInterval, value: CVPixelBuffer)] in
+            defer { entries = [] }
+            return isAllowed ? YapPreRollMomentStackPolicy.prunePreRoll(entries, now: shutterUptime, mayBuffer: true) : []
         }
-        return items.map { Frame(offset: $0.timestamp - shutterUptime, file: $0.value) }
+        return items.map { Frame(offset: $0.timestamp - shutterUptime, picture: $0.value, angle: angle) }
     }
 
     func purge() {
@@ -544,6 +557,30 @@ private final class YapPreRollRing: @unchecked Sendable {
             return tap
         }
         currentTap?.listen(Self.key, nil)
+        // And the buffers they were in.
+        queue.async { self.pool = nil }
+    }
+
+    /// On `queue`.
+    private func copy(of frame: CVPixelBuffer) -> CVPixelBuffer? {
+        let width = CVPixelBufferGetWidth(frame), height = CVPixelBufferGetHeight(frame), format = CVPixelBufferGetPixelFormatType(frame)
+        if copier == nil { VTPixelTransferSessionCreate(allocator: nil, pixelTransferSessionOut: &copier) }
+        if pool.map({ $0.width != width || $0.height != height || $0.format != format }) ?? true {
+            var made: CVPixelBufferPool?
+            let kind: [CFString: Any] = [
+                kCVPixelBufferWidthKey: width, kCVPixelBufferHeightKey: height, kCVPixelBufferPixelFormatTypeKey: format,
+                kCVPixelBufferIOSurfacePropertiesKey: [CFString: Any]()
+            ]
+            CVPixelBufferPoolCreate(nil, nil, kind as CFDictionary, &made)
+            pool = made.map { ($0, width, height, format) }
+        }
+        guard let copier, let pool else { return nil }
+        var copy: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool.buffers, &copy) == kCVReturnSuccess, let copy,
+              VTPixelTransferSessionTransferImage(copier, from: frame, to: copy) == noErr else { return nil }
+        // Its colours are said beside it.
+        CVBufferPropagateAttachments(frame, copy)
+        return copy
     }
 }
 

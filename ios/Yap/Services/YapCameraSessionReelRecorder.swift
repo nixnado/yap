@@ -45,13 +45,19 @@ final class YapCameraSessionReelRecorder: ObservableObject {
     private var roller: Roller?
     private weak var frames: YapCameraFrameTap?
     private var snapshots: Timer?
-    private var dirtyUntil: TimeInterval = 0
-    private var lastSnapshot: TimeInterval = 0
+    /// When the controls first changed since they were last drawn, and when they last did. `nil`: they are as drawn.
+    private var changed: (first: TimeInterval, last: TimeInterval)?
+    private var lastTouch: TimeInterval = 0
+    /// A clip runs, and its clock with it, which tells nobody that it changes.
+    var isClockRunning = false { didSet { touchChrome() } }
     private var chromeHidden: [String: CGRect] = [:]
     private var isEnabled: () -> Bool = { false }
     private var isPaperPrivate = false
     private var hasCode = false
     private static let key = "session-reel"
+    /// In seconds: how long the finger and the controls have to be still before they are drawn, and how long that is
+    /// waited for.
+    private static let stillness = 0.4, longestWait = 2.5
 
     /// The view Yap's controls are in, and nothing else is.
     weak var chrome: UIView? { didSet { touchChrome() } }
@@ -215,6 +221,7 @@ final class YapCameraSessionReelRecorder: ObservableObject {
     /// A finger is on the screen, from 0 to 1.
     func touched(x: Double, y: Double) {
         guard isRolling, let session else { return }
+        lastTouch = ProcessInfo.processInfo.systemUptime
         roller?.touch(YapReelTouch(x: x, y: y, time: session.now))
         touchChrome()
     }
@@ -241,8 +248,11 @@ final class YapCameraSessionReelRecorder: ObservableObject {
 
     // MARK: Controls
 
-    /// The controls have changed, or are about to. They are drawn again for a moment, with whatever moves in them.
-    func touchChrome() { dirtyUntil = ProcessInfo.processInfo.systemUptime + 0.7 }
+    /// The controls have changed, or are about to. They are drawn again, once, when whatever moves in them has settled.
+    func touchChrome() {
+        let now = ProcessInfo.processInfo.systemUptime
+        changed = (changed?.first ?? now, now)
+    }
 
     /// A place on the screen that has words or somebody's photo in it. `nil` when it is gone.
     func hide(_ rect: CGRect?, key: String) {
@@ -255,17 +265,22 @@ final class YapCameraSessionReelRecorder: ObservableObject {
         guard snapshots == nil else { return }
         let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.takeSnapshot() } }
         timer.tolerance = 0.05
-        RunLoop.main.add(timer, forMode: .common)
+        // Not in `.common`: the main thread draws the controls for this, and has none to spare while a row scrolls.
+        RunLoop.main.add(timer, forMode: .default)
         snapshots = timer
         touchChrome()
     }
 
-    /// Yap's own controls, small, with the private places cleared. Five times a second while something changes, and
-    /// once a second otherwise.
+    /// Yap's own controls, small, with the private places cleared: once after each change, and never while nothing
+    /// does. Drawing them takes the main thread longer than a frame of the screen. Under a finger that is a stutter, so
+    /// it waits until all is still, or for `longestWait`. What the reel shows meanwhile is older, and has nothing private
+    /// in it either.
     private func takeSnapshot() {
         let now = ProcessInfo.processInfo.systemUptime
-        guard isRolling, let roller, now < dirtyUntil || now - lastSnapshot >= 1, let chrome, let window = chrome.window, chrome.bounds.width > 0 else { return }
-        lastSnapshot = now
+        guard isRolling, let roller, let changed,
+              now - max(changed.last, lastTouch) >= Self.stillness || now - changed.first >= Self.longestWait,
+              let chrome, let window = chrome.window, chrome.bounds.width > 0 else { return }
+        self.changed = isClockRunning ? (now, now + 1 - Self.stillness) : nil
         let screen = window.bounds, scale = CGFloat(roller.width) / screen.width
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -342,8 +357,11 @@ final class YapSessionReelRoller: @unchecked Sendable {
         let time = now
         let isDue = lock.withLock { () -> Bool in
             guard !isOver, !isPaused, !isDrawing, time - lastSeen >= 0.92 / Double(YapSessionReelPolicy.framesPerSecond) else { return false }
-            // A hot iPhone has the photos to think of.
-            guard ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue else { return false }
+            // A hot iPhone has the photos to think of. A warm one, or one that saves its battery, takes every second.
+            let heat = ProcessInfo.processInfo.thermalState
+            guard heat.rawValue < ProcessInfo.ThermalState.serious.rawValue else { return false }
+            if heat != .nominal || ProcessInfo.processInfo.isLowPowerModeEnabled,
+               time - lastSeen < 1.84 / Double(YapSessionReelPolicy.framesPerSecond) { return false }
             lastSeen = time
             isDrawing = true
             return true

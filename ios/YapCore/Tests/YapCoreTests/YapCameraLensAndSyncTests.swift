@@ -9,39 +9,33 @@ import XCTest
 /// does; how they are wired to it is checked by reading their source, as the earlier
 /// builds' tests do.
 final class YapCameraLensAndSyncTests: XCTestCase {
-    func testLensTransitionIsMonotonicLogarithmicAndClampedAtTheEnds() {
-        for (start, target) in [(0.5, 5.0), (5.0, 0.5), (1.0, 2.0), (2.0, 1.0)] {
-            let curve = YapLensTransitionCurve(start: start, target: target)
-            XCTAssertEqual(curve.value(at: -1), start)
-            XCTAssertEqual(curve.value(at: curve.duration), target)
-            XCTAssertEqual(curve.value(at: .infinity), target)
-            XCTAssertEqual(curve.value(at: curve.duration / 2), sqrt(start * target), accuracy: 1e-10)
-            let values = (0...100).map { curve.value(at: curve.duration * Double($0) / 100) }
-            XCTAssertTrue(zip(values, values.dropFirst()).allSatisfy { start < target ? $0 <= $1 : $0 >= $1 })
-            XCTAssertLessThan(abs(log(values[1] / start)), abs(log(values[50] / values[49])) / 20)
+    /// The iPhone 16 Pro counts 0.5×, 1×, 2× and 5× as 1, 2, 4 and 10.
+    func testALensIsGlidedToAtOnePaceWhicheverWayItIs() {
+        let stops = [1.0, 2, 4, 10]
+        for start in stops {
+            for target in stops where target != start {
+                let there = YapLensRamp(from: start, to: target), back = YapLensRamp(from: target, to: start)
+                XCTAssertGreaterThan(there.rate, 0)
+                XCTAssertEqual(there, back)
+                // `pow(2, rate * time)`, which is how the camera scales its zoom, ends on the lens.
+                XCTAssertEqual(abs(log2(target / start)), Double(there.rate) * there.duration, accuracy: 1e-5)
+                XCTAssertTrue((0.16...0.46).contains(there.duration), "\(start) to \(target)")
+            }
         }
-        XCTAssertEqual(YapLensTransitionCurve(start: 1, target: 2).duration, 0.19, accuracy: 1e-9)
-        XCTAssertEqual(YapLensTransitionCurve(start: 0.5, target: 5).duration, 0.28, accuracy: 1e-9)
-        XCTAssertEqual(YapLensTransitionCurve(start: 2, target: 2).duration, 0)
-        XCTAssertEqual(YapLensTransitionCurve(start: .nan, target: -.infinity).value(at: .nan), 1)
+        XCTAssertEqual(YapLensRamp(from: 2, to: 4).duration, 0.26, accuracy: 1e-9)
+        // Further is longer, and faster too: 1× to 5× is not five times 1× to 2×.
+        let short = YapLensRamp(from: 2, to: 4), long = YapLensRamp(from: 2, to: 10)
+        XCTAssertGreaterThan(long.duration, short.duration)
+        XCTAssertLessThan(long.duration, 0.4)
+        XCTAssertGreaterThan(long.rate, short.rate)
     }
 
-    func testLensSwitchoverHysteresisDoesNotFlicker() {
-        var lens = YapLensSwitchoverHysteresis(switchOvers: [10, 2, .nan, 2], initialZoom: 1)
-        for raw in [1.99, 2.01, 1.98, 2.09] {
-            XCTAssertFalse(lens.move(to: raw, pinching: true))
-            XCTAssertLessThan(lens.zoom, 2)
+    /// The camera ends Yap for a rate that is no number, and a rate of 0 never arrives.
+    func testThereIsNoGlideToWhereItIsAlready() {
+        for (start, target) in [(2.0, 2.0), (2, 2.001), (.nan, 2), (2, .infinity), (0, 2), (2, -1)] {
+            XCTAssertEqual(YapLensRamp(from: start, to: target).rate, 0)
+            XCTAssertEqual(YapLensRamp(from: start, to: target).duration, 0)
         }
-        XCTAssertTrue(lens.move(to: 2.1, pinching: true))
-        XCTAssertFalse(lens.move(to: 1.91, pinching: true))
-        XCTAssertEqual(lens.zoom, 2)
-        XCTAssertTrue(lens.move(to: 1.9, pinching: true))
-        XCTAssertTrue(lens.move(to: 2, pinching: false))
-        XCTAssertFalse(lens.move(to: 4, pinching: false), "2× crop")
-        XCTAssertTrue(lens.move(to: 10, pinching: false))
-        XCTAssertTrue(lens.move(to: 1, pinching: false))
-        XCTAssertFalse(lens.move(to: .nan, pinching: false))
-        XCTAssertEqual(lens.zoom, 1)
     }
 
     func testLensDetentsEmitOnceWhenCrossedInEitherDirection() {
@@ -52,20 +46,6 @@ final class YapCameraLensAndSyncTests: XCTestCase {
         XCTAssertEqual(tracker.crossed(to: 5), [1, 2, 3, 5])
         XCTAssertEqual(tracker.crossed(to: 5), [])
         XCTAssertEqual(tracker.crossed(to: 3), [3])
-    }
-
-    func testPrivacyLockCancelsAndPurgesTransitionVeilAndExposureHold() {
-        var policy = YapLensTransitionVeilPolicy()
-        policy.crossedSwitchover(at: 10)
-        XCTAssertEqual(policy.update(at: 10.0225, privacyConfirmedOff: true).opacity, 0.5, accuracy: 1e-9)
-        XCTAssertEqual(policy.update(at: 10.046, privacyConfirmedOff: true).opacity, 0)
-        XCTAssertTrue(policy.update(at: 10.179, privacyConfirmedOff: true).hold)
-        XCTAssertFalse(policy.update(at: 10.18, privacyConfirmedOff: true).hold)
-        policy.crossedSwitchover(at: 11)
-        let locked = policy.update(at: 11.001, privacyConfirmedOff: false)
-        XCTAssertEqual(locked.opacity, 0)
-        XCTAssertFalse(locked.hold)
-        XCTAssertFalse(policy.update(at: 11.002, privacyConfirmedOff: true).hold)
     }
 
     // MARK: - Reading the Sources
@@ -633,9 +613,16 @@ final class YapCameraLensAndSyncTests: XCTestCase {
 
         // A stop glides, a pinch follows the fingers, and both stay inside the limits.
         let select = block(in: camera, from: "func selectLens(_ option: YapCameraLensOption) {")
-        XCTAssertTrue(select.contains("startOpticalRamp(to: target)"))
-        XCTAssertFalse(select.contains("device.ramp(toVideoZoomFactor:"))
-        XCTAssertTrue(camera.contains("CADisplayLink(target: self, selector: #selector(advanceOpticalRamp(_:)))"))
+        XCTAssertTrue(select.contains("startOpticalRamp(to: target, lens: option.id)"))
+        // The camera's own ramp, told once. Nothing in Yap steps it, and nothing is done to the light or the picture
+        // while one lens takes over from another.
+        let ramp = block(in: camera, from: "private func startOpticalRamp(to target: CGFloat, lens: String) {")
+        XCTAssertTrue(ramp.contains("YapLensRamp(from: Double(device.videoZoomFactor), to: Double(end))"))
+        XCTAssertTrue(ramp.contains("min(max(target, device.minAvailableVideoZoomFactor), device.maxAvailableVideoZoomFactor)"))
+        XCTAssertEqual(camera.components(separatedBy: "device.ramp(toVideoZoomFactor: end, withRate: ramp.rate)").count - 1, 1)
+        for stepped in ["CADisplayLink", "AVSampleBufferDisplayLayer", "asyncAfter(deadline: .now() + remaining"] {
+            XCTAssertFalse(camera.contains(stepped), stepped)
+        }
         let pinch = block(in: camera, from: "func setPinchZoom(rawFactor: CGFloat) {")
         XCTAssertTrue(pinch.contains("min(max(rawFactor, minRawZoom), max(minRawZoom, maxPinchRawZoom))"))
         XCTAssertTrue(camera.contains("setPinchZoom(rawFactor: start * scale)"))
@@ -1254,7 +1241,7 @@ final class YapCameraLensAndSyncTests: XCTestCase {
         let zoomed = try XCTUnwrap(configure.range(of: "setZoom(zoom, on: device)"))
         XCTAssertLessThan(connected.lowerBound, zoomed.lowerBound)
         XCTAssertTrue(configure.contains("let zoom = CGFloat(setup.defaultRawFactor)"))
-        XCTAssertTrue(locked.contains("device.ramp(toVideoZoomFactor: clamped, withRate: 12)"))
+        XCTAssertTrue(locked.contains("device.ramp(toVideoZoomFactor: clamped, withRate: ramp.rate)"))
         XCTAssertTrue(locked.contains("UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))"))
         // The housings have the lenses, as in Yap's own camera.
         XCTAssertTrue(locked.contains("selectLens: { camera.selectLens($0) }"))

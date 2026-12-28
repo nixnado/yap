@@ -370,7 +370,7 @@ private struct OnboardingYapperStep: View {
         VStack(alignment: .leading, spacing: 22) {
             if let card = yapper.snapshot.card {
                 OnboardingHeader(
-                    title: "Your Yapper ID",
+                    title: "Your alo ID",
                     subtitle: "You’re set. This is the card you hand to people you meet.")
                 YapYapperHero(yapper: yapper, card: card)
                     .padding(16)
@@ -378,7 +378,7 @@ private struct OnboardingYapperStep: View {
                     .background(YapTheme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             } else {
                 OnboardingHeader(
-                    title: "Your Yapper ID",
+                    title: "Your alo ID",
                     subtitle: "A card you hand to people you meet, so you can chat when you’re near each other. No account and no server: it is made on this iPhone.")
                 YapYapperSetupFields(
                     yapper: yapper, name: $name, color: $color, photoWork: $photoWork,

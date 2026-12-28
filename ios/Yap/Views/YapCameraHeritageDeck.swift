@@ -77,7 +77,8 @@ struct YapCameraHeritageDeck: View {
 
     private func capsule<Cells: View>(@ViewBuilder _ cells: () -> Cells) -> some View {
         HStack(spacing: 1.5) { cells() }
-            .padding(3)
+            // Clear of the hairline round it by as much on every side.
+            .padding(4)
             .background(Color(hex: 0x111113), in: Capsule())
             .yapRecessedEdge(Capsule())
             .overlay(Capsule().strokeBorder(hairline, lineWidth: 1.25).allowsHitTesting(false))
@@ -120,6 +121,7 @@ struct YapCameraHeritageDeck: View {
                 }
             }
         }
+        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82), value: state.activeLensID)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("camera_lens_picker")
     }

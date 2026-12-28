@@ -13,6 +13,9 @@ struct YapWatchView: View {
     @State private var isRenaming = false
     @State private var draftName = ""
     @State private var showSwitchBackInfo = false
+    @State private var showDetailedTelemetry = false
+    @State private var showLogsSheet = false
+    @State private var copiedLogs = false
 
     /// Fail closed: re-read app lock state and manager lock state so unreadable settings stay locked.
     private var isLocked: Bool { watch.isLocked || model.isPrivacyLockOnOrUnknown }
@@ -33,6 +36,7 @@ struct YapWatchView: View {
                 Form {
                     if let pairing = watch.pairing { pair(pairing) } else if watch.hasWatch {
                         status
+                        resourcesSection
                         liveActivitySection
                         if watch.version != nil { controlsSection }
                         system
@@ -47,11 +51,22 @@ struct YapWatchView: View {
         .yapScreenAwake(.init(isRecording: !isLocked && (watch.update.isRunning || watch.appWork?.isRunning == true)))
         .navigationTitle("Pebble Watch")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { watch.refreshLock() }
-        .onChange(of: isLocked) { _, locked in
-            if locked { (isAddingApp, isForgetting, isRenaming, showSwitchBackInfo) = (false, false, false, false) }
+        .onAppear {
+            watch.refreshLock()
+            watch.setInspectingTelemetry(!isLocked)
         }
-        .onDisappear { if watch.pairing != nil { watch.cancelPairing() } }
+        .onChange(of: isLocked) { _, locked in
+            watch.setInspectingTelemetry(!locked)
+            if locked {
+                (isAddingApp, isForgetting, isRenaming, showSwitchBackInfo) = (false, false, false, false)
+                (showDetailedTelemetry, showLogsSheet) = (false, false)
+            }
+        }
+        .onDisappear {
+            watch.setInspectingTelemetry(false)
+            if watch.pairing != nil { watch.cancelPairing() }
+        }
+        .sheet(isPresented: $showLogsSheet) { watchLogsSheet }
         .alert("Rename Pebble Watch", isPresented: $isRenaming) {
             TextField(watch.board?.kind.name ?? "Pebble Watch", text: $draftName)
             Button("Save") { watch.setName(draftName) }
@@ -173,40 +188,425 @@ struct YapWatchView: View {
         .accessibilityElement(children: .combine)
     }
 
-    // MARK: The watch
+    // MARK: The watch (Hero Card)
 
     private var status: some View {
         Section {
-            LabeledContent {
-                Text(YapWatchCopy.link(watch.link, battery: watch.battery)).multilineTextAlignment(.trailing)
-            } label: {
-                Text(watch.displayName)
-                if let board = watch.board {
-                    Text(watch.name != nil ? "\(board.kind.name) · \(board.name)" : board.name)
-                        .font(.footnote).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .center, spacing: 14) {
+                    watchHardwareGlyph
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(watch.displayName)
+                                .font(.yap(20, .bold, relativeTo: .title3, limit: 1.4))
+                                .foregroundStyle(YapTheme.textPrimary)
+                                .lineLimit(1)
+                            Button {
+                                draftName = watch.name ?? ""
+                                isRenaming = true
+                            } label: {
+                                Image(systemName: "pencil")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                    .padding(6)
+                                    .background(Color.secondary.opacity(0.14), in: Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Rename watch")
+                            .accessibilityIdentifier("watch_rename")
+                        }
+
+                        if let board = watch.board {
+                            Text("\(board.kind.name) · \(board.name)")
+                                .font(.yap(12, relativeTo: .caption1, limit: 1.5).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+
+                        HStack(spacing: 6) {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(liveStateColor)
+                                    .frame(width: 7, height: 7)
+                                Text(YapWatchCopy.link(watch.link, battery: watch.battery))
+                                    .font(.yap(12, .semibold, relativeTo: .caption1, limit: 1.5).monospacedDigit())
+                                    .foregroundStyle(YapTheme.textPrimary)
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(liveStateColor.opacity(0.14), in: Capsule())
+                            .accessibilityIdentifier("watch_status")
+
+                            Text(watch.version.map { "pebbalo os \($0.description)" } ?? "PebbleOS")
+                                .font(.yap(11, .medium, relativeTo: .caption2, limit: 1.4).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Color.secondary.opacity(0.12), in: Capsule())
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+
+                Divider()
+
+                HStack(spacing: 8) {
+                    Image(systemName: "shield.lefthalf.filled")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Text("Stateless input client · 0 B stored on wrist")
+                        .font(.yap(12, relativeTo: .caption1, limit: 1.6))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if watch.isConnected {
+                        Button {
+                            YapHaptics.light()
+                            watch.refreshWatchStatus()
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 28, height: 28)
+                                .background(Color.secondary.opacity(0.12), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Refresh watch telemetry")
+                    }
                 }
             }
-            .frame(minHeight: 44)
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("watch_status")
-
-            Button {
-                draftName = watch.name ?? ""
-                isRenaming = true
-            } label: {
-                LabeledContent("Name", value: watch.displayName)
-                    .foregroundStyle(YapTheme.textPrimary)
-            }
-            .frame(minHeight: 44)
-            .accessibilityIdentifier("watch_rename")
-
-            LabeledContent("Role", value: "Input client · no data stored")
-                .frame(minHeight: 44)
+            .padding(.vertical, 6)
 
             if watch.link == .notRecognized {
                 Button("Pair Again") { watch.beginPairing() }.frame(minHeight: 44)
             }
         } footer: { if let obstacle { Text(obstacle) } }
+    }
+
+    /// Minimal hardware silhouette matching the watch's physical bezel (Round 2 vs Time 2) with live battery ring.
+    private var watchHardwareGlyph: some View {
+        let isRound = (watch.board?.kind ?? .round2) == .round2
+        let pct = Double(max(0, min(100, watch.battery ?? 0))) / 100.0
+        let ringColor: Color = {
+            if watch.telemetry.isCharging { return .green }
+            if let b = watch.battery {
+                if b <= 15 { return .red }
+                if b <= 30 { return YapTheme.warning }
+                return .green
+            }
+            return .secondary.opacity(0.4)
+        }()
+        return ZStack {
+            if isRound {
+                Circle()
+                    .fill(Color.primary.opacity(0.08))
+                    .frame(width: 62, height: 62)
+                Circle()
+                    .stroke(Color.secondary.opacity(0.22), lineWidth: 3.5)
+                    .frame(width: 56, height: 56)
+                if watch.battery != nil {
+                    Circle()
+                        .trim(from: 0, to: pct)
+                        .stroke(ringColor, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .frame(width: 56, height: 56)
+                }
+            } else {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color.primary.opacity(0.08))
+                    .frame(width: 58, height: 64)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(Color.secondary.opacity(0.22), lineWidth: 3.5)
+                    .frame(width: 52, height: 58)
+                if watch.battery != nil {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .trim(from: 0, to: pct)
+                        .stroke(ringColor, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+                        .frame(width: 52, height: 58)
+                }
+            }
+
+            VStack(spacing: 1) {
+                if let battery = watch.battery {
+                    HStack(spacing: 1) {
+                        if watch.telemetry.isCharging {
+                            Image(systemName: "bolt.fill")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .foregroundStyle(.green)
+                        }
+                        Text("\(battery)%")
+                            .font(.system(size: 13, weight: .bold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(YapTheme.textPrimary)
+                    }
+                } else {
+                    Image(systemName: "watch.analog")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+                Text(watch.isConnected ? "LIVE" : (watch.link == .connecting ? "SYNC" : "IDLE"))
+                    .font(.system(size: 8, weight: .bold, design: .monospaced))
+                    .foregroundStyle(watch.isConnected ? .green : .secondary)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    // MARK: Watch Resources & Telemetry
+
+    private var resourcesSection: some View {
+        let t = watch.telemetry
+        return Section {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                resourceTile(
+                    icon: t.isCharging ? "battery.100.bolt" : "battery.75",
+                    tint: batteryTint,
+                    title: "Battery & Power",
+                    value: watch.battery.map { "\($0)%" } ?? "—",
+                    subtitle: powerSubtitle(t)
+                )
+
+                resourceTile(
+                    icon: "antenna.radiowaves.left.and.right",
+                    tint: signalTint(t.rssi),
+                    title: "BLE Signal",
+                    value: t.rssi.map { "\($0) dBm" } ?? (watch.isConnected ? "Measuring…" : "Offline"),
+                    subtitle: bleSubtitle(t)
+                )
+
+                resourceTile(
+                    icon: "waveform",
+                    tint: YapTheme.accent,
+                    title: "Audio & Radio",
+                    value: t.audioFramesReceived > 0 ? "\(t.audioFramesReceived) frm" : "\(t.packetsSent + t.packetsReceived) pkt",
+                    subtitle: audioSubtitle(t)
+                )
+
+                resourceTile(
+                    icon: "internaldrive",
+                    tint: .secondary,
+                    title: "Flash & Storage",
+                    value: t.slotLabel ?? "Dual-slot",
+                    subtitle: storageSubtitle(t)
+                )
+            }
+            .padding(.vertical, 4)
+            .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+
+            DisclosureGroup("Detailed Hardware & Radio Diagnostics", isExpanded: $showDetailedTelemetry) {
+                diagnosticRow("Hardware Board", watch.board.map { "\($0.kind.name) · \($0.name)" } ?? "Unknown")
+                diagnosticRow("Firmware Build", t.firmwareTag ?? watch.version.map { "pebbalo os \($0.description)" } ?? "PebbleOS")
+                if let commit = t.firmwareCommit, !commit.isEmpty {
+                    diagnosticRow("Firmware Commit", commit)
+                }
+                diagnosticRow("Active Flash Slot", t.slotLabel ?? "Dual-slot A/B")
+                diagnosticRow("Link Encryption", watch.isConnected ? "AES-GCM E2EE (v\(t.protocolVersion ?? 1))" : "Sealed on reconnect")
+                diagnosticRow("BLE Write MTU", t.writeLimitBytes > 0 ? "\(t.writeLimitBytes) bytes" : "—")
+                diagnosticRow("BLE RSSI", t.rssi.map { "\($0) dBm · \(t.signalQualityLabel)" } ?? "—")
+                diagnosticRow("Wrist Posture", t.bodyLabel)
+                diagnosticRow("Session Uptime", uptimeText(t.connectedSince))
+                diagnosticRow("Control Packets", "TX \(t.packetsSent) · RX \(t.packetsReceived) · Err \(t.controlErrors)")
+                diagnosticRow("Audio Codec", "Speex 16 kHz · 20 ms frames")
+                diagnosticRow("Audio Stream", "\(t.audioFramesReceived) frm · \(t.audioFramesDropped) drops (\(String(format: "%.1f", t.audioDropRatePercent))%)")
+                diagnosticRow("Audio Payload", formatBytes(t.audioBytesReceived))
+                diagnosticRow("Installed Watchfaces", "\(watch.apps.count) · \(formatBytes(t.installedAppsBytes))")
+                diagnosticRow("On-Wrist Storage", "0 B (stateless client)")
+                diagnosticRow("Reconnects", "\(t.reconnectCount)")
+            }
+            .font(.yap(14, .medium, relativeTo: .subheadline, limit: 1.6))
+
+            Button {
+                showLogsSheet = true
+            } label: {
+                LabeledContent {
+                    HStack(spacing: 6) {
+                        Text("\(watch.recentLogs.count) events")
+                            .font(.yap(13, relativeTo: .footnote, limit: 1.5).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                } label: {
+                    Label("Watch Optimization Logs", systemImage: "doc.text.magnifyingglass")
+                        .foregroundStyle(YapTheme.textPrimary)
+                }
+            }
+            .frame(minHeight: 44)
+            .accessibilityIdentifier("watch_logs_button")
+        } header: {
+            Text("Watch Resources")
+        } footer: {
+            Text("Captures BLE signal, MTU, battery, packet, and Speex audio frame telemetry (never transcripts or keys) to optimize reliability over time. Logs also sync to your paired Mac.")
+        }
+        .accessibilityIdentifier("watch_resources")
+    }
+
+    private func resourceTile(icon: String, tint: Color, title: String, value: String, subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(tint)
+                Text(title)
+                    .font(.yap(11, .medium, relativeTo: .caption2, limit: 1.4))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Text(value)
+                .font(.yap(17, .bold, relativeTo: .headline, limit: 1.4).monospacedDigit())
+                .foregroundStyle(YapTheme.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Text(subtitle)
+                .font(.yap(11, relativeTo: .caption2, limit: 1.5).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(11)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func diagnosticRow(_ label: String, _ value: String) -> some View {
+        LabeledContent(label) {
+            Text(value)
+                .font(.yap(12, relativeTo: .caption1, limit: 1.5).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.trailing)
+        }
+    }
+
+    private var batteryTint: Color {
+        if watch.telemetry.isCharging { return .green }
+        guard let b = watch.battery else { return .secondary }
+        if b <= 15 { return .red }
+        if b <= 30 { return YapTheme.warning }
+        return .green
+    }
+
+    private func signalTint(_ rssi: Int?) -> Color {
+        guard let rssi else { return .secondary }
+        if rssi >= -72 { return .green }
+        if rssi >= -84 { return YapTheme.warning }
+        return .red
+    }
+
+    private func powerSubtitle(_ t: AloWatchTelemetry) -> String {
+        if t.isCharging { return "Charging" }
+        if watch.isRecordingVoiceNote { return "Mic active · Jot" }
+        if watch.isListening { return "Mic active · Ambient" }
+        return t.bodyLabel == "—" ? (watch.isConnected ? "Active" : "Standby") : t.bodyLabel
+    }
+
+    private func bleSubtitle(_ t: AloWatchTelemetry) -> String {
+        let mtu = t.writeLimitBytes > 0 ? "MTU \(t.writeLimitBytes) B" : "BLE"
+        return t.rssi != nil ? "\(t.signalQualityLabel) · \(mtu)" : mtu
+    }
+
+    private func audioSubtitle(_ t: AloWatchTelemetry) -> String {
+        if t.audioFramesReceived > 0 {
+            return "\(formatBytes(t.audioBytesReceived)) · \(String(format: "%.1f", t.audioDropRatePercent))% drop"
+        }
+        return "Speex 16 kHz · TX \(t.packetsSent)/RX \(t.packetsReceived)"
+    }
+
+    private func storageSubtitle(_ t: AloWatchTelemetry) -> String {
+        "\(watch.apps.count) apps · \(formatBytes(t.installedAppsBytes)) · 0 B data"
+    }
+
+    private func uptimeText(_ since: Date?) -> String {
+        guard let since, watch.isConnected else { return "—" }
+        let sec = max(0, Int(Date().timeIntervalSince(since)))
+        if sec < 60 { return "\(sec)s" }
+        if sec < 3600 { return "\(sec / 60)m \(sec % 60)s" }
+        return "\(sec / 3600)h \((sec % 3600) / 60)m"
+    }
+
+    private func formatBytes(_ bytes: Int) -> String {
+        if bytes <= 0 { return "0 B" }
+        if bytes < 1024 { return "\(bytes) B" }
+        let kb = Double(bytes) / 1024.0
+        if kb < 1024 { return String(format: "%.1f KB", kb) }
+        return String(format: "%.2f MB", kb / 1024.0)
+    }
+
+    // MARK: Watch Optimization Logs Sheet
+
+    private var watchLogsSheet: some View {
+        NavigationStack {
+            Group {
+                if watch.recentLogs.isEmpty {
+                    ContentUnavailableView {
+                        Label("No Watch Logs Yet", systemImage: "doc.text")
+                    } description: {
+                        Text("Connect your Pebble Watch or tap Refresh to begin recording BLE, battery, and audio optimization telemetry.")
+                    }
+                } else {
+                    List {
+                        Section {
+                            ForEach(watch.recentLogs.reversed()) { entry in
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack {
+                                        Text(entry.event)
+                                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                                            .foregroundStyle(YapTheme.textPrimary)
+                                        Spacer()
+                                        Text(entry.at.formatted(date: .omitted, time: .standard))
+                                            .font(.system(size: 11, design: .monospaced))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    if !entry.fields.isEmpty {
+                                        Text(entry.fields.keys.sorted().compactMap { k in entry.fields[k].map { "\(k)=\($0)" } }.joined(separator: "  "))
+                                            .font(.system(size: 11.5, design: .monospaced))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .padding(.vertical, 2)
+                            }
+                        } header: {
+                            Text("Latest \(watch.recentLogs.count) Events (No Transcripts)")
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Watch Telemetry Logs")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Done") { showLogsSheet = false }
+                }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if !watch.recentLogs.isEmpty {
+                        ShareLink(item: watch.exportLogsText()) {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                        .accessibilityLabel("Export watch logs")
+
+                        Button {
+                            UIPasteboard.general.string = watch.exportLogsText()
+                            copiedLogs = true
+                            YapHaptics.light()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                                copiedLogs = false
+                            }
+                        } label: {
+                            Image(systemName: copiedLogs ? "checkmark" : "doc.on.doc")
+                        }
+                        .accessibilityLabel("Copy watch logs")
+
+                        Button(role: .destructive) {
+                            watch.clearLogs()
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .accessibilityLabel("Clear watch logs")
+                    }
+                }
+            }
+        }
     }
 
     // MARK: Live Activity & Connection Test

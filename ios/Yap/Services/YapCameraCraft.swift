@@ -11,6 +11,9 @@ import YapCore
 /// Natural by itself is not drawn: what it leaves out is done to photos and never to the viewfinder.
 struct YapFilmStage: YapViewfinderStage, Equatable {
     let grade: YapFilmGrade
+    /// As the frames come, and at most thirty a second once the iPhone is warm: each is drawn as large as the screen.
+    var interval: TimeInterval = 0
+    static let warmInterval: TimeInterval = 1.0 / 30
     private let cube: Cube
 
     init(grade: YapFilmGrade) {
@@ -148,8 +151,8 @@ final class YapCameraCraft: ObservableObject {
     /// - Parameter showsName: the name is asked for, and with it the saved settings whether it may be shown.
     func state(showsName: Bool) -> YapCameraCraftState {
         let activeName: String? = {
-            guard showsName, !recipeID.isEmpty else { return nil }
-            return store.allShown.first { $0.id.uuidString == recipeID }?.name
+            guard showsName, !recipeID.isEmpty, store.isOpen() else { return nil }
+            return store.armed(recipeID)?.name
         }()
         return YapCameraCraftState(
             isNatural: isNatural, ratio: ratio, hasRecipe: recipe != nil,

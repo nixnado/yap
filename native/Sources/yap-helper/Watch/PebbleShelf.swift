@@ -25,6 +25,16 @@ public final class PebbleShelf: @unchecked Sendable {
 
     public var items: [PebbleShelfItem] { lock.withLock { read() } }
 
+    /// Total on-disk size in bytes of all installed `.pbw` packages held for this watch.
+    public var totalBytes: Int {
+        lock.withLock {
+            read().reduce(0) { sum, item in
+                let size = (try? file(item.id).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                return sum + max(0, size)
+            }
+        }
+    }
+
     private func read() -> [PebbleShelfItem] {
         (try? Data(contentsOf: list)).flatMap { try? JSONDecoder().decode([PebbleShelfItem].self, from: $0) } ?? []
     }

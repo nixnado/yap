@@ -14,7 +14,7 @@
     </dict>
     <dict>
       <key>UTTypeIdentifier</key><string>com.yap-dictate.yapper</string>
-      <key>UTTypeDescription</key><string>Yapper ID</string>
+      <key>UTTypeDescription</key><string>alo ID</string>
       <key>UTTypeConformsTo</key><array><string>public.data</string></array>
       <key>UTTypeTagSpecification</key>
       <dict><key>public.filename-extension</key><array><string>yapper</string></array></dict>
@@ -30,7 +30,7 @@
       <key>LSItemContentTypes</key><array><string>com.yap-dictate.meeting</string></array>
     </dict>
     <dict>
-      <key>CFBundleTypeName</key><string>Yapper ID</string>
+      <key>CFBundleTypeName</key><string>alo ID</string>
       <key>CFBundleTypeRole</key><string>Viewer</string>
       <key>LSHandlerRank</key><string>Owner</string>
       <key>LSItemContentTypes</key><array><string>com.yap-dictate.yapper</string></array>

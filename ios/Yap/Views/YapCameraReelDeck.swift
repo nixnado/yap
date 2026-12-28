@@ -13,6 +13,7 @@ struct YapCameraReelDeck: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
+    @Namespace private var lensSlide
 
     private enum Size {
         static let side: CGFloat = 16
@@ -106,7 +107,7 @@ struct YapCameraReelDeck: View {
                 }
             }
         }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: state.activeLensID)
+        .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.82), value: state.activeLensID)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("camera_lens_picker")
     }
@@ -119,13 +120,17 @@ struct YapCameraReelDeck: View {
             .minimumScaleFactor(0.65)
             .padding(.horizontal, 7)
             .frame(width: 62, height: 40)
-            .background(reduceTransparency ? Color(hex: 0x0A0A0B) : .black.opacity(0.55), in: Capsule())
-            .yapCameraGlass(in: Capsule(), isPlain: state.isOnStage || reduceTransparency)
-            .overlay(
-                Capsule().strokeBorder(
-                    LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0.1)], startPoint: .top, endPoint: .bottom), lineWidth: 1.25)
-            )
-            .shadow(color: .black.opacity(0.5), radius: 6, y: 3)
+            .background {
+                Capsule()
+                    .fill(reduceTransparency ? Color(hex: 0x0A0A0B) : .black.opacity(0.55))
+                    .yapCameraGlass(in: Capsule(), isPlain: state.isOnStage || reduceTransparency)
+                    .overlay(
+                        Capsule().strokeBorder(
+                            LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0.1)], startPoint: .top, endPoint: .bottom), lineWidth: 1.25)
+                    )
+                    .shadow(color: .black.opacity(0.5), radius: 6, y: 3)
+                    .matchedGeometryEffect(id: "activeLens", in: lensSlide)
+            }
             .frame(height: 44)
             .contentShape(Rectangle())
     }

@@ -2685,6 +2685,7 @@ public final class YapTypingSessionCoordinator {
     @discardableResult
     private func reconcile(now: TimeInterval, looksAtSelection: Bool = true) -> YapShadowReconcileOutcome {
         let before = hostBefore()
+        adoptHostGlideApostropheIfNeeded(before: before)
         let hasText = hostHasText(given: before)
         let written = typedRun.count > 0 ? shadowEngine.localContext : nil
         let outcome = shadowEngine.reconcile(
@@ -2918,6 +2919,26 @@ public final class YapTypingSessionCoordinator {
         pinnedBar() ?? state
     }
 
+    /// When the host app (Notes, Messages, Mail) auto-curls a straight apostrophe in a
+    /// freshly swiped contraction (`don't` → `don’t`), adopt the curly form in place so
+    /// reconciliation does not treat it as a cursor jump and Backspace still deletes the
+    /// entire swiped word.
+    private func adoptHostGlideApostropheIfNeeded(before: String?) {
+        guard var record = currentGlide(),
+              record.word.contains("'"),
+              let before, !before.isEmpty
+        else { return }
+        let curled = record.word.replacingOccurrences(of: "'", with: "’")
+        guard curled != record.word,
+              before.hasSuffix(curled),
+              !before.hasSuffix(record.word),
+              shadowEngine.adoptTailSubstitution(from: record.word, to: curled)
+        else { return }
+        record.word = curled
+        record.candidates = record.candidates.map { $0.replacingOccurrences(of: "'", with: "’") }
+        glide = record
+    }
+
     /// The swiped word, while it is still the last thing that happened here.
     private func currentGlide() -> GlideRecord? {
         guard let glide, glide.generation == editGeneration,
@@ -3121,7 +3142,7 @@ public final class YapTypingSessionCoordinator {
 
         var expectedTail: String {
             switch self {
-            case .glide(let record): return record.inserted
+            case .glide(let record): return record.word
             case .smartDash(let undo): return undo.expectedTail
             case .autoPeriod(let undo): return undo.expectedTail
             case .replacement(let undo): return undo.expectedTail
@@ -3247,13 +3268,32 @@ public final class YapTypingSessionCoordinator {
         shadowEngine.invalidateTransientRecords()
     }
 
+    /// In an unobservable host (Safari, web views, Notes after a newline) that exposes no
+    /// `documentContextBeforeInput` while `hasText` is true, a word we just swiped on the
+    /// same document and cursor token can still be undone whole once retries confirm the host
+    /// is genuinely unobservable rather than merely lagging or contradicting the shadow.
+    private func canUndoGlideInUnobservableHost(_ undo: PendingUndo) -> Bool {
+        guard case .glide(let record) = undo,
+              !record.word.isEmpty,
+              shadowEngine.shadow.tail.hasSuffix(record.word)
+        else { return false }
+        let before = hostBefore()
+        return shadowEngine.isHostUnobservable(
+            proxyBefore: before,
+            hasText: hostHasText(given: before),
+            documentID: hostDocumentID(),
+            cursorToken: shadowEngine.shadow.cursorToken
+        )
+    }
+
     /// A Backspace is still waiting and another action arrived: settle it now, as an undo if
     /// the host has caught up and as one plain delete if it has not. Nothing is deleted when
     /// the cursor is no longer where the key was pressed.
     private func flushDeferredBackspace(now: TimeInterval) {
         guard deferredBackspace != nil, !cancelDeferredBackspaceIfTheCursorChanged() else { return }
         deferredBackspace = nil
-        if let undo = pendingUndo(), verify(undo.expectedTail).allowsDestructiveEdit {
+        if let undo = pendingUndo(),
+           verify(undo.expectedTail).allowsDestructiveEdit || canUndoGlideInUnobservableHost(undo) {
             _ = perform(undo, now: now)
         } else {
             _ = plainDelete(now: now)
@@ -3278,6 +3318,10 @@ public final class YapTypingSessionCoordinator {
             if verification != .mismatch, deferred.attempts + 1 < YapTextShadowEngine.maxMismatchRetries {
                 deferredBackspace?.attempts += 1
                 return nil
+            }
+            if verification != .mismatch, canUndoGlideInUnobservableHost(undo) {
+                deferredBackspace = nil
+                return perform(undo, now: now)
             }
         }
         deferredBackspace = nil
