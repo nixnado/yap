@@ -210,6 +210,18 @@ public enum YapChangelog {
     public static let entries: [YapChangelogEntry] = [
         YapChangelogEntry(
             version: "0.1.88",
+            build: 41,
+            date: "2026-12-27",
+            headline: "alo Camera Pro Mode, 5 new alo Signature film looks, seamless optical lens transitions, CoreHaptics & 12-state Pure Porcelain shutter, 7 tactile viewfinder gestures, RAM-only Pre-Roll Moment Stack, Keyboard Command Bar, and expanded Pebble Watch controls.",
+            highlights: [
+                YapChangelogHighlight("alo Camera Pro Mode & Tactile Gestures", "Added Pro Mode (live histogram, AE·L, SS/ISO/WB/MF dock, 180° cinema shutter angle, stereo VU meters), dual-mode Horizon & Flat-Lay crosshairs, horizontal film-roll swipe, center knurled focus ring, left-edge film strength rail, and two-finger Physical Privacy Curtain.", category: .capture),
+                YapChangelogHighlight("Perceptual Film Engine & Seamless Lenses", "Upgraded all 9 classic stocks and added 5 alo Signatures (Daylight Paper, Kyoto Mist, Amber Hour, Silver Gelatin, Midnight 500T) with OKLab skin protection, Honest Sensor default ON, and logarithmic seamless optical lens transitions.", category: .capture),
+                YapChangelogHighlight("CoreHaptics, Multi-State Shutter & Moment Stack", "13 custom CoreHaptics cues, 12-state Pure Porcelain shutter with flick actions, cyclable Auto Scene Modes, and a fail-closed RAM-only Pre-Roll + Post-Roll Moment Stack that keeps both your click and every sharp take.", category: .design),
+                YapChangelogHighlight("Keyboard Command Bar & Pebble Watch Controls", "Customizable alo Keyboard Command Bar plus Pebble Watch renaming, Buzz Watch, Live Activity status, and voice-note/strike controls.", category: .keyboard)
+            ]
+        ),
+        YapChangelogEntry(
+            version: "0.1.88",
             build: 40,
             date: "2026-12-27",
             headline: "Cobalt-blue & pearl theme, sealed iPhone → Mac meeting sync with audio, native Assign Speaker sheet, rich Mesh Chat formatting, 12 MP / 4K Camera tuning, and instant UPI QR payments.",

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.106 · Dec 27, 2026
+
+- **alo Camera Pro Mode, Tactile Gestures & Multi-State Pure Porcelain Shutter (iOS):** Rebuilt alo Camera as a tactile precision instrument with a real **Pro Mode** (live 16-bin histogram, `AE·L`, `SS · ISO · WB · MF` dock, 180° cinema shutter angle, and stereo VU meters), **14 perceptual OKLab film stocks** including 5 new alo Signatures (*Daylight Paper*, *Kyoto Mist*, *Amber Hour*, *Silver Gelatin*, *Midnight 500T*), **logarithmic seamless optical lens transitions** with switchover hysteresis and preview-frame veil, **CoreHaptics** (13 mechanical/optical signatures), a **12-state Pure Porcelain shutter** with multi-axis flicks, **cyclable Auto Scene Modes** (`Auto → Photo → Portrait → Night → Macro → Page`), **Honest Sensor (`Natural`) default ON**, **dual-mode Horizon & Flat-Lay crosshairs** everywhere, **7 conflict-free viewfinder gestures** (horizontal film-roll swipe, center knurled optical rotation ring, two-finger Physical Privacy Curtain, left-edge film strength rail, hold-last-capture whisper memory), and a fail-closed RAM-only **Pre-Roll (`-0.45 s`) + Post-Roll (`+1.0 s`) Multi-Version Moment Stack**.
+- **3-Stage LLM Open-Loop Extraction & Gemma E4B / Qwen Action Models (macOS):** Replaced regex open-loop extraction with a 3-stage local LLM pipeline backed by Apple Intelligence (`FoundationModels`) and local MLX/GPU models (`Gemma 4 E4B` / `Qwen`) with deterministic quality gating.
+- **iOS Keyboard Command Bar Customization (iOS):** Added a customizable Command Bar, drawer layout upgrades, and live studio preview in alo Keyboard.
+- **Expanded Pebble Watch & `pebbalo os` Controls (macOS + iOS):** Added Pebble Watch renaming, Buzz Watch & Live Activity status, Voice Notes & Swipe-Down Strike toggles, and improved lock-sync reliability on both Mac and iPhone.
+- **alo for iOS `0.1.88` (Build 41):**
+  - Ships alo Camera Pro Mode, 5 new alo Signature perceptual film stocks, seamless optical lens transitions, CoreHaptics & 12-state Pure Porcelain shutter, 7 tactile viewfinder gestures, cyclable Auto Scene Modes, dual-mode Horizon & Flat-Lay crosshairs, RAM-only Pre-Roll Moment Stack, Keyboard Command Bar customization, and expanded Pebble Watch controls.
+
 ## 0.1.105 · Dec 27, 2026
 
 - **Cobalt-Blue / Pearl Theme & One-Click Chat Downloads (macOS + iOS):** Refreshed **alo** in its cobalt-blue and pearl palette across Mac and iPhone, and made file downloads in Chat one-click.
