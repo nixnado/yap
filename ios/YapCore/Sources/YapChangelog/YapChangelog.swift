@@ -210,6 +210,18 @@ public enum YapChangelog {
     public static let entries: [YapChangelogEntry] = [
         YapChangelogEntry(
             version: "0.1.88",
+            build: 42,
+            date: "2026-12-27",
+            headline: "alo for Apple Watch, 60fps low-power Camera with hardware 5× lens transitions and clean zoom pill insets, Makima local LLM agent, 10 alo keyboard logo themes, whole-word swipe backspace undo, Messages scroll overhaul, Pebble Hero UI, and alo ID.",
+            highlights: [
+                YapChangelogHighlight("alo for Apple Watch", "Native watchOS companion with voice notes (Parakeet on iPhone), offline Moment Marks, Strike Last 30s, Ask Makima by voice or dictation, 5m/15m Quick Catch-Up, Today's Moments, CoreMotion wrist context, Ghost Mode, and Panic Privacy Lock.", category: .app),
+                YapChangelogHighlight("60fps Low-Power Camera & Smooth 5× Ramp", "Replaced the 120 Hz zoom timer with hardware lens ramping, fixed the zoom pill border clearance, isolated high-frequency redraws for lag-free scrolling, and deferred pre-roll JPEG encoding to keep your iPhone cool.", category: .capture),
+                YapChangelogHighlight("Keyboard Swipe Undo & 10 alo Logo Themes", "Hitting Backspace after swiping a word now reliably deletes the entire swiped word across apps, plus 10 distinct alo logo themes defaulting to the cobalt-coral Signature gradient.", category: .keyboard),
+                YapChangelogHighlight("Makima Agent, Messages Scroll & alo ID", "Multi-step local LLM Makima agent with collapsed sources, rock-solid chat thread scrolling, Pebble Hero UI with telemetry, and user-facing copy updated to alo ID.", category: .design)
+            ]
+        ),
+        YapChangelogEntry(
+            version: "0.1.88",
             build: 41,
             date: "2026-12-27",
             headline: "alo Camera Pro Mode, 5 new alo Signature film looks, seamless optical lens transitions, CoreHaptics & 12-state Pure Porcelain shutter, 7 tactile viewfinder gestures, RAM-only Pre-Roll Moment Stack, Keyboard Command Bar, and expanded Pebble Watch controls.",
