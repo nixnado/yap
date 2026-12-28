@@ -210,6 +210,16 @@ public enum YapChangelog {
     public static let entries: [YapChangelogEntry] = [
         YapChangelogEntry(
             version: "0.1.88",
+            build: 43,
+            date: "2026-12-28",
+            headline: "Pixel-exact Focus Peaking, Zebras, Film preview, and Long Exposure alignment in alo Camera.",
+            highlights: [
+                YapChangelogHighlight("Focus Peaking & Zebras Alignment", "Fixed the viewfinder scale mismatch so orange Focus Peaking outlines, Zebras, Film looks, and Long Exposure line up pixel-for-pixel with the live preview across all lenses and orientations.", category: .capture),
+                YapChangelogHighlight("True Photo Framing & Cooler Viewfinder", "Video stabilization now engages only while recording clips instead of cropping the photo viewfinder while idle, matching still-photo framing and lowering idle camera heat.", category: .capture)
+            ]
+        ),
+        YapChangelogEntry(
+            version: "0.1.88",
             build: 42,
             date: "2026-12-27",
             headline: "alo for Apple Watch, 60fps low-power Camera with hardware 5× lens transitions and clean zoom pill insets, Makima local LLM agent, 10 alo keyboard logo themes, whole-word swipe backspace undo, Messages scroll overhaul, Pebble Hero UI, and alo ID.",

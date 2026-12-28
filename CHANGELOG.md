@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.108 · Dec 28, 2026
+
+- **Pixel-Exact Focus Peaking, Zebras & Viewfinder Overlay Alignment (iOS):** Disabled idle movie video stabilization overscan on `AVCaptureMovieFileOutput` while framing stills (re-enabling low-latency video stabilization only while recording clips) and mapped full-screen rendered overlays (`Focus Peaking`, `Zebras`, `Film` preview, and `Long Exposure`) directly to `AVCaptureVideoPreviewLayer`'s exact transformed frame rectangle. Eliminates the ~23% scale mismatch on iPhone 16 Pro, keeps still-photo framing true to the viewfinder, and reduces idle viewfinder heat.
+- **alo for iOS `0.1.88` (Build 43):**
+  - Pixel-accurate Focus Peaking, Zebras, Film Look, and Long Exposure viewfinder alignment with lower idle viewfinder power.
+
 ## 0.1.107 · Dec 27, 2026
 
 - **`alo` for Apple Watch (watchOS + iOS):** Built a native watchOS 10+ companion app (`alo` on Apple Watch) featuring voice notes (16 kHz AAC transfer → local iPhone Parakeet ASR with `WKExtendedRuntimeSession` keep-alive and watchOS 11 Double Tap support), offline-safe Moment Marks, Strike Last 30s, Ask Makima by voice or watchOS dictation, 5m/15m Quick Catch-Up, Today's Moments feed, CoreMotion wrist activity & battery context, instant Ghost Mode toggle, and Panic Privacy Lock — strictly fail-closed everywhere.
