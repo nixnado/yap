@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.110 · Dec 28, 2026
+
+- **AirPods & Bluetooth Dictation Speed and Accuracy Fix (macOS):**
+  - **Stops Ambient Mode from self-locking AirPods into HFP:** `AmbientAudioRouter` now checks whether an external app (Zoom, Meet, FaceTime, etc.) holds the microphone before joining a running Bluetooth input, and immediately re-evaluates after dictation ends — preventing `alo`'s own mic use from pinning AirPods in muddy 16 kHz HFP.
+  - **Instant, full-bandwidth dictation while wearing idle AirPods:** When AirPods are the default input and no external call is active, push-to-talk dictation now routes through the Mac's built-in mic (when the lid is open) or a wired external mic, avoiding 400–900 ms Bluetooth SCO spin-up zeros, narrowband voice degradation, and playback drops while keeping AirPods in crisp 48 kHz A2DP.
+  - **Clean Bluetooth capture in clamshell mode & active calls:** Skips pre-opening idle Bluetooth inputs between takes (eliminating `0 Hz, 0 channels` prepare errors), ignores dead-zero SCO spin-up frames during noise-floor calibration so trailing silence detection stays accurate, and widens the post-key-up drain budget (120–320 ms) when capturing over Bluetooth HFP so final words aren't clipped.
+  - **Key-down pre-warming for cached local MLX polish:** Wakes a cached local `yap-mlx` polish engine when you start dictating (never downloads) so cold-start latency finishes while you speak instead of stalling after key-up.
+
 ## 0.1.109 · Dec 28, 2026
 
 - **Full Pebble Companion App inside `alo` (iOS + macOS):** Turned the Pebble Watch section into a self-contained companion app on iPhone (with a floating glass tab bar for `Watch`, `Faces`, `Timeline`, `Buttons`, and `Settings`) and segmented tabs on Mac. Exposes official PebbleOS `BlobDB` watch customization — Display & Backlight (including Time 2 / Round 2 text size scaling), Quiet Time & weekday/weekend schedules, Vibration & Sound patterns, Notifications & Media controls, all 8 Quick Launch button slots, Clock & Units, Watchface/Watchapp launch & reorder (`0xABCD`), and Ping / Clock Sync.
