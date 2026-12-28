@@ -16,7 +16,12 @@ import com.yapdictate.android.people.rememberOutLoud
 import com.yapdictate.android.people.rememberSaidBetween
 import com.yapdictate.android.people.where
 import com.yapdictate.android.core.HeardVoice
+import com.yapdictate.android.core.isId
 import com.yapdictate.android.core.isVoice
+import com.yapdictate.android.yapper.YapperMe
+import com.yapdictate.android.yapper.link
+import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import com.yapdictate.android.core.AskKind
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -130,13 +135,15 @@ fun PeopleScreen(activity: MainActivity, snackbar: SnackbarHostState, open: Stri
     if (settings.privacyLockEnabled) return Quiet("Privacy Lock is on", "Your people and their messages are hidden until you turn it off in Settings.", lock = true)
     val person = all.firstOrNull { it.id == open }
     LaunchedEffect(open, person == null) { if (open != null && person == null) onOpen(null) }
-    BackHandler(enabled = person != null) { onOpen(null) }
+    val page = person?.id ?: if (activity.openCard) MY_CARD else null
+    BackHandler(enabled = page != null) { if (person != null) onOpen(null) else activity.openCard = false }
+    NewCards(activity, all, onOpen)
     val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<androidx.compose.ui.unit.IntOffset>()
     val effects = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
     val scope = rememberCoroutineScope()
 
     AnimatedContent(
-        person?.id,
+        page,
         transitionSpec = {
             val on = if (targetState != null) 1 else -1
             (fadeIn(effects) + slideInHorizontally(spatial) { on * it / 5 }).togetherWith(fadeOut(effects) + slideOutHorizontally(spatial) { -on * it / 8 })
@@ -144,15 +151,63 @@ fun PeopleScreen(activity: MainActivity, snackbar: SnackbarHostState, open: Stri
         label = "person"
     ) { id ->
         if (id == null) Everyone(activity, snackbar, resumeTick, onOpen)
+        else if (id == MY_CARD) IdPage(activity, resumeTick) { activity.openCard = false }
         else PersonPage(activity, id, resumeTick, onBack = { onOpen(null) }, onRemove = {
             val gone = people.find(id) ?: return@PersonPage
             onOpen(null)
             activity.yap.haptics.play(YapHaptic.UNDO)
             people.remove(id)
             activity.yap.chats.drop(gone.chats)
+            // You keep their card, and aren't asked at once whose it is.
+            gone.ids.forEach(activity.yap.chats::leave)
             activity.yap.notes.withoutPerson(id)
             scope.launch { snackbar.showSnackbar("${gone.name} and their messages are gone") }
         })
+    }
+}
+
+/** Where a person's id would be, for your own card. */
+private const val MY_CARD = "card"
+
+/** Somebody's card has just come: whether you want it, and who among your people they are. */
+@Composable
+private fun NewCards(activity: MainActivity, people: List<YapPerson>, onOpen: (String?) -> Unit) {
+    val app = activity.yap
+    val desk = app.yapper
+    val me by desk.me.collectAsState()
+    val asks by desk.asks.collectAsState()
+    val added by desk.added.collectAsState()
+    asks?.let { share -> CardQuestion(activity, share, namesake = me?.book?.contacts.orEmpty().any { it.name.equals(share.card.name, ignoreCase = true) }) }
+    val contact = added?.let { me?.book?.contact(it) } ?: return
+    var unsure by remember(contact.id) { mutableStateOf(false) }
+    fun done(who: YapPerson) { app.emit("${contact.name}'s alo ID is on their page now"); onOpen(who.id) }
+    LaunchedEffect(contact.id) { val who = app.place(contact); if (who == null) unsure = true else done(who) }
+    if (unsure) WhoseDialog(activity, contact.link, people, onDismiss = desk::placed) { who ->
+        app.haptics.play(YapHaptic.CLUNK)
+        done(app.place(contact, who ?: app.people.add(contact.name, themeForSomeoneNew(people, app.repository.settings.value.look.mode)))!!)
+    }
+}
+
+/** Your own card, for whoever is in front of you. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun MyCard(activity: MainActivity, me: YapperMe, modifier: Modifier) {
+    val app = activity.yap
+    val card = me.card ?: return Offer(Icons.Rounded.QrCode2, "Your alo ID", "A card people scan to add you. No account and no number.", modifier) { app.haptics.lightClick(); activity.openCard = true }
+    val colour = cardColour(card.color); val ink = inkOn(colour)
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Surface({ app.haptics.lightClick(); activity.openCard = true }, Modifier.weight(1f), shape = carved(22.dp), color = colour, contentColor = ink) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.QrCode2, null, Modifier.size(28.dp))
+                Text("Show my card", Modifier.padding(start = 12.dp), style = MaterialTheme.typography.titleMediumEmphasized, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Surface({ activity.scanId() }, shape = carved(22.dp), color = MaterialTheme.colorScheme.secondaryContainer, contentColor = MaterialTheme.colorScheme.onSecondaryContainer) {
+            Row(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.QrCodeScanner, null, Modifier.size(24.dp))
+                Text("Scan", Modifier.padding(start = 10.dp), style = MaterialTheme.typography.titleMediumEmphasized, maxLines = 1)
+            }
+        }
     }
 }
 
@@ -173,7 +228,13 @@ private fun Everyone(activity: MainActivity, snackbar: SnackbarHostState, resume
     val known by app.voicesHeard.collectAsState()
     val voices = remember(known) { known.associateBy { it.link.id } }
     // Somebody who hasn't been heard here is no puzzle yet.
-    val all = remember(seen, known, settings.peopleChats) { (if (settings.peopleChats) seen else emptyList()) + known.filter { it.times > 0 }.map { SeenChat(it.link, it.atMillis) } }
+    val me by app.yapper.me.collectAsState()
+    // Not the one you're being asked about in front of this.
+    val asking by app.yapper.added.collectAsState()
+    val cards = remember(me, asking) { me?.book?.contacts.orEmpty().filter { it.id != asking } }
+    val all = remember(seen, known, cards, settings.peopleChats) {
+        (if (settings.peopleChats) seen else emptyList()) + known.filter { it.times > 0 }.map { SeenChat(it.link, it.atMillis) } + cards.map { SeenChat(it.link, 0) }.filterNot { app.chats.isLeft(it.link) }
+    }
     val matches by rememberMatches(people, all, apart)
     val loose = remember(people, all) { all.filter { app.people.whose(it.link.app, it.link.key) == null }.sortedByDescending { it.atMillis } }
     // Not the ones you're being asked about already.
@@ -190,7 +251,7 @@ private fun Everyone(activity: MainActivity, snackbar: SnackbarHostState, resume
             whose = null
             app.haptics.play(YapHaptic.CLUNK)
             val they = app.samePerson(Match(person, person?.name ?: chat.title, listOf(chat), Likeness.NAME))
-            said(if (chat.isVoice) "What ${they.name} says out loud is on their page now" else "${chat.title} in ${appName(activity, chat.app)} is with ${they.name}")
+            said(if (chat.isVoice) "What ${they.name} says out loud is on their page now" else if (chat.isId) "That's ${they.name}'s alo ID" else "${chat.title} in ${appName(activity, chat.app)} is with ${they.name}")
         }
     }
 
@@ -204,6 +265,7 @@ private fun Everyone(activity: MainActivity, snackbar: SnackbarHostState, resume
                 contentPadding = PaddingValues(start = room.calculateStartPadding(way) + 12.dp, end = room.calculateEndPadding(way) + 12.dp, top = belowBar(6.dp), bottom = room.calculateBottomPadding() + 96.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                me?.takeIf { !it.isUnreadable }?.let { item(key = "card") { MyCard(activity, it, Modifier.animateItem()) } }
                 if (matches.isNotEmpty()) item(key = "match") { SamePerson(activity, matches, voices, Modifier.animateItem(), ::said) }
                 if (people.isEmpty() && matches.isEmpty()) item(key = "none") {
                     if (LocalFinish.current.isFlowing) Offer(Icons.Rounded.Group, "Add someone", "Your keyboard takes on their colours when you write to them, with their notes and quick replies.") { app.haptics.lightClick(); adding = true }

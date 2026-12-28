@@ -29,6 +29,8 @@ import com.yapdictate.android.core.Aloud
 import com.yapdictate.android.core.ChatLink
 import com.yapdictate.android.core.VOICE_ON_MAC
 import com.yapdictate.android.core.VOICE_ON_PHONE
+import com.yapdictate.android.core.YAPPER_ID
+import com.yapdictate.android.core.isId
 import com.yapdictate.android.core.isVoice
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -38,11 +40,11 @@ private val icons = ConcurrentHashMap<String, ImageBitmap>()
 private val names = ConcurrentHashMap<String, String>()
 
 /** What isn't an app: where a voice is known, and what was said and not written. */
-private fun placeName(app: String): String? = when (app) { VOICE_ON_MAC -> "your Mac"; VOICE_ON_PHONE -> "this phone"; Aloud.SAID -> "Out loud"; else -> null }
+private fun placeName(app: String): String? = when (app) { VOICE_ON_MAC -> "your Mac"; VOICE_ON_PHONE -> "this phone"; Aloud.SAID -> "Out loud"; YAPPER_ID -> "alo"; else -> null }
 private fun placeIcon(app: String): ImageVector? = when (app) { VOICE_ON_MAC -> Icons.Rounded.Laptop; VOICE_ON_PHONE -> Icons.Rounded.Smartphone; Aloud.SAID -> Icons.Rounded.Hearing; else -> null }
 
 /** "Ana in WhatsApp", or "Ana on your Mac" for a voice. */
-internal fun ChatLink.where(context: Context): String = if (isVoice) "On ${appName(context, app)}" else appName(context, app)
+internal fun ChatLink.where(context: Context): String = if (isVoice) "On ${appName(context, app)}" else if (isId) "Their alo ID" else appName(context, app)
 
 /** What the app calls itself, or its package if it's gone. */
 fun appName(context: Context, app: String): String = placeName(app) ?: names.getOrPut(app) {
@@ -59,7 +61,7 @@ fun AppIcon(app: String, size: Dp, modifier: Modifier = Modifier) {
     }
     val icon by produceState(icons[app], app) {
         if (value == null) value = withContext(Dispatchers.IO) {
-            runCatching { context.packageManager.getApplicationIcon(app).toBitmap(96, 96).asImageBitmap() }.getOrNull()?.also { icons[app] = it }
+            runCatching { context.packageManager.getApplicationIcon(if (app == YAPPER_ID) context.packageName else app).toBitmap(96, 96).asImageBitmap() }.getOrNull()?.also { icons[app] = it }
         }
     }
     val name = appName(context, app)

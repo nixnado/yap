@@ -42,10 +42,10 @@ object ChatMatch {
         val linked = people.flatMap { p -> p.links.map { it.id } }.toSet()
         val theirs = LinkedHashMap<YapPerson, MutableList<Pair<ChatLink, Likeness>>>()
         val nobodys = ArrayList<MutableList<Pair<ChatLink, Likeness>>>()
-        // Of two voices in one place that fit equally well, neither is offered.
-        val voices = seen.map { it.link }.filter { it.isVoice && it.id !in linked }
+        // Of two voices in one place, or two alo IDs, that fit equally well, neither is offered.
+        val voices = seen.map { it.link }.filter { !it.isChat && it.id !in linked }
         fun isOneOfMore(chat: ChatLink, name: String): Boolean {
-            if (!chat.isVoice) return false
+            if (chat.isChat) return false
             val fits = likeName(chat.title, name)
             return voices.any { v -> v.app == chat.app && v.id != chat.id && likeName(v.title, name)?.let { fits == null || it <= fits } == true }
         }
@@ -117,7 +117,7 @@ object ChatMatch {
         Normalizer.normalize(name, Normalizer.Form.NFKD).replace(Regex("\\p{M}+"), "").lowercase(Locale.ROOT).split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }
 
     /** The end of the phone number a chat goes by, however it's written. */
-    private fun number(chat: ChatLink): String? = if (chat.isVoice) null else listOf(chat.title, chat.key.substringBefore('@')).firstNotNullOfOrNull { text ->
+    private fun number(chat: ChatLink): String? = if (!chat.isChat) null else listOf(chat.title, chat.key.substringBefore('@')).firstNotNullOfOrNull { text ->
         if (!phone.matches(text.trim())) return@firstNotNullOfOrNull null
         text.filter(Char::isDigit).takeIf { it.length in 9..15 }?.takeLast(9)
     }
@@ -193,7 +193,7 @@ class ChatBook internal constructor(dir: File, private val vault: Vault, private
     fun forget(): Unit = synchronized(lock) {
         _seen.value = emptyList()
         // That two people or voices aren't one says nothing of any chat.
-        _apart.value = _apart.value.filterTo(HashSet()) { pair -> pair.split('|').none { id -> '/' in id && !id.startsWith("$VOICE_ON_MAC/") && !id.startsWith("$VOICE_ON_PHONE/") } }
+        _apart.value = _apart.value.filterTo(HashSet()) { pair -> pair.split('|').none { id -> '/' in id && !id.startsWith("$VOICE_ON_MAC/") && !id.startsWith("$VOICE_ON_PHONE/") && !id.startsWith("$YAPPER_ID/") } }
         left = emptySet()
         save()
     }

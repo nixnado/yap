@@ -56,6 +56,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -138,6 +139,7 @@ internal fun PersonPage(activity: MainActivity, id: String, resumeTick: Int, onB
     all.firstOrNull { it.id == id }?.let { shown = it }
     val person = shown ?: return
     var tab by rememberSaveable { mutableStateOf(PersonTab.Chat) }
+    LaunchedEffect(activity.showChat) { if (activity.showChat == id) { tab = PersonTab.Chat; activity.showChat = null } }
     var renaming by remember { mutableStateOf(false) }
     val voices by app.voicesHeard.collectAsState()
     // Where nobody's voice is known there's nothing to say about it.
@@ -461,6 +463,7 @@ private fun PersonKeyboard(activity: MainActivity, person: YapPerson, mine: YapL
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done), keyboardActions = KeyboardActions { addReply() }
             )
         }
+        TheirId(activity, person)
         val known by app.voicesHeard.collectAsState()
         if (person.voices.isNotEmpty() || known.isNotEmpty()) YapSegmentedSection("Voice", Modifier.padding(horizontal = 16.dp)) {
             person.voices.forEach { v ->
@@ -487,6 +490,37 @@ private fun PersonKeyboard(activity: MainActivity, person: YapPerson, mine: YapL
         Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (settings.peopleChats) OutlinedButton(onClick = { forgetting = true }, shapes = ButtonDefaults.shapes()) { Text("Delete messages") }
             OutlinedButton(onClick = { removing = true }, shapes = ButtonDefaults.shapes(), colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.error)) { Text("Remove") }
+        }
+    }
+}
+
+/** Their alo ID, or how to come by it. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun TheirId(activity: MainActivity, person: YapPerson) {
+    val app = activity.yap
+    val me by app.yapper.me.collectAsState()
+    val now = me?.takeIf { !it.isUnreadable } ?: return
+    val contact = person.ids.firstNotNullOfOrNull { now.book.contact(it.key) }
+    var open by remember { mutableStateOf(false) }
+    if (open && contact != null) ContactDialog(activity, contact) { open = false }
+    YapSegmentedSection("alo ID", Modifier.padding(horizontal = 16.dp)) {
+        if (contact != null) Surface(onClick = { app.haptics.keyTick(); open = true }, shape = carved(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                KeyPicture(contact.card.badge, 38.dp)
+                Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                    Text(contact.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(contact.trust.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilledTonalButton(onClick = { activity.scanId(person.id) }, shapes = ButtonDefaults.shapes()) { Text("Scan theirs") }
+            // It goes in the bar, for you to send.
+            val share = now.share
+            if (person.chats.isNotEmpty()) TextButton(onClick = {
+                app.haptics.lightClick()
+                if (share == null) activity.showCard() else { app.unsent[person.id] = "Add me on alo: ${share.webLink}"; activity.showChat = person.id }
+            }) { Text("Send them mine") }
         }
     }
 }

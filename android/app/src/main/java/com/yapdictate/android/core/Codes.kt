@@ -1,5 +1,6 @@
 package com.yapdictate.android.core
 
+import com.yapdictate.android.yapper.YapperShare
 import java.net.URI
 import java.net.URLDecoder
 
@@ -13,11 +14,14 @@ sealed interface Code {
     data class Web(override val raw: String, val host: String) : Code { override val label get() = "Open $host" }
     data class Pay(override val raw: String, val to: String?) : Code { override val label get() = if (to == null) "Pay" else "Pay $to" }
     data class Wifi(override val raw: String, val name: String, val password: String?) : Code { override val label get() = "Join $name" }
+    /** Somebody's alo ID, checked: whoever holds the key in it signed it. */
+    data class Id(override val raw: String, val share: YapperShare) : Code { override val label get() = "Add ${share.card.name}" }
     data class Words(override val raw: String) : Code { override val label get() = "Copy “${raw.replace(Regex("\\s+"), " ").trim().let { if (it.length > 24) it.take(23) + "…" else it }}”" }
 
     companion object {
         fun of(text: String?): Code? {
             val raw = text?.trim()?.takeIf { it.isNotEmpty() && it.length <= 4_000 } ?: return null
+            if (YapperShare.isLink(raw)) runCatching { YapperShare.of(raw) }.onSuccess { return Id(raw, it) }
             val scheme = raw.substringBefore(':', "").lowercase()
             return when (scheme) {
                 "http", "https" -> host(raw)?.let { Web(raw, it) } ?: Words(raw)

@@ -10,6 +10,7 @@ object WhatsNew {
     val editions = listOf(
         Edition(
             "This week", listOf(
+                News("Your alo ID", "A card people scan to add you, with no account and no number. Theirs goes on their page in People, and your Mac can have the same one.", link = "card"),
                 News("Lift, listen, answer", "In somebody's conversation, lift the phone to your ear: it reads you what they wrote, hears your answer, and sends it three seconds after you lower it.", link = "people"),
                 News("A camera", "Swipe the microphone to the right, on the keyboard or here, and it's a camera. It reads words and codes, and what you take goes to the chat you're in.", link = "camera"),
                 News("A buzz of their own", "Tap a rhythm on somebody's page, under Keyboard, and that's how your phone feels when they write.", link = "people"),

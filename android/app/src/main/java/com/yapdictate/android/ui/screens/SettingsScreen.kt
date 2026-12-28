@@ -68,6 +68,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -777,6 +778,8 @@ private fun MacSection(activity: MainActivity) {
     var match by remember { mutableStateOf<MatchQuestion?>(null) }
     var saidSame by remember { mutableStateOf(false) }
     var cantSeal by remember { mutableStateOf<String?>(null) }
+    /** Pairing with it once more. The pairing there is holds until the new one does. */
+    var again by rememberSaveable { mutableStateOf(false) }
 
     suspend fun allowed(): Boolean {
         val ok = activity.ensureLocalNetwork()
@@ -808,6 +811,7 @@ private fun MacSection(activity: MainActivity) {
                     try { question.answer.await().also { saidSame = it } } finally { match = null }
                 }.onSuccess {
                     pin = ""
+                    again = false
                     app.emit("Paired with ${it.macName}")
                     app.syncClient.syncNow(full = true)
                 }.onFailure {
@@ -825,7 +829,16 @@ private fun MacSection(activity: MainActivity) {
     }
 
     YapSegmentedSection("Mac connection") {
-        if (sync.isPaired) {
+        // Neither has the other's proven key, and an ID goes over no other pairing.
+        if (sync.isPaired && !again && sync.macPublicKey == null) Surface(shape = carved(22.dp), color = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+            Column(Modifier.padding(18.dp)) {
+                Text("Pair once more to share your alo ID", style = MaterialTheme.typography.titleMediumEmphasized)
+                Text("This pairing is from before alo could hand over an ID safely. Nothing you have is lost.", Modifier.padding(top = 2.dp, bottom = 12.dp), style = MaterialTheme.typography.bodyMedium)
+                Button(onClick = { app.haptics.lightClick(); error = null; host = sync.endpointDisplay; again = true }, shapes = ButtonDefaults.shapes()) { Text("Pair again") }
+            }
+        }
+        if (again) TextButton(onClick = { again = false; error = null }) { Text("Keep the pairing I have") }
+        if (sync.isPaired && !again) {
             SegmentedListItem(
                 shapes = ListItemDefaults.segmentedShapes(0, 6),
                 colors = yapSegmentedItemColors(),
@@ -919,7 +932,7 @@ private fun MacSection(activity: MainActivity) {
             ) {
                 Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "On your Mac, open alo → Settings → iPhone Sync, turn it ON, and click Pair iPhone to show a 6-digit PIN. Pairing is encrypted. If your Mac's alo is too old for that, you're asked first.",
+                        "On your Mac, open alo → Settings → iPhone & Nearby, turn on iPhone Sync, and click Pair iPhone to show a 6-digit PIN. Pairing is encrypted. If your Mac's alo is too old for that, you're asked first.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

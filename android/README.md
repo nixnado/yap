@@ -143,6 +143,18 @@ With somebody's conversation up, on their page or over the keyboard, lifting the
 
 A person can have a rhythm of their own (`core/Buzz.kt`), tapped on their page. It plays when they write, a second after their app's own, and counts as a notification: Do Not Disturb, silent mode and a chat you've silenced all keep it quiet.
 
+### alo ID
+
+Your card, and those people have handed you (`yapper/`, `ui/screens/IdPage.kt`). It was called Yapper ID, and still is in everything devices say to each other. There's no account and no server: whoever has the 32 bytes in `yap_store/id/yapper.sealed` is you.
+
+- `YapperKeys`, `YapperCard`, `YapperBook`, `YapperRecovery` and `YapperHandoff` are ports of the Swift files with those names, held to the same vectors (`scripts/yapper-id-vectors.mjs`, in `yapper_id_vectors.txt`). `yapper_mac_sealed.txt` was sealed by the Mac's own code. None of the formats can change here alone.
+- `YapperVault` keeps it, sealed. With Privacy Lock on nothing is read or changed, and a file that can't be opened is set aside only when you say so.
+- `YapperMac` makes this phone and a paired Mac the same person over `/v1/sync/yapper-id`. It only goes over a pairing that proved both keys (`macPublicKey`), which one from before this didn't: those have to be paired once more. If one of the two has no ID, tapping it here is enough. Two different IDs need a yes on the Mac too, with the same four digits on both.
+- Somebody's ID is a way to know them, like a voice (`YapPerson.ids`, `ChatLink.isId`). Scanned, it goes to the person whose page you came from, or to somebody new; if it could be somebody you've added, you're asked.
+- `yap://id/…`, `alo://id/…` and codes in the camera lead there. A card from a link is asked about first, since a link is only as sure as the chat it came through.
+
+There are no chats over it yet. Those need Android to be a kind of device in `YapperDeviceKind` first, on every iPhone and Mac: one that doesn't know it refuses a person's whole list of devices. This phone therefore makes no device certificate. It has no photos or teams either, and hands back what the Mac says of them unchanged.
+
 ### Voices
 
 A Mac knows people by voice, and so does this phone. `core/Voices.kt` treats a voice with a name like a chat: `ChatMatch` asks "Same person?" about it, and you can pick one on somebody's page or in Ambient. It's never linked by itself, since a Mac mostly knows people by one name. The link goes by the id the voice has on the Mac or here, not by the name. From then on what they say in Ambient is theirs (`WhoSaid`), and "Out loud" on their page has it, talk by talk.

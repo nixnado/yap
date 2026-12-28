@@ -35,7 +35,10 @@ import com.yapdictate.android.core.YapPerson
 import com.yapdictate.android.core.answerThrough
 import com.yapdictate.android.service.YapHaptic
 import com.yapdictate.android.ui.theme.YapTheme
+import com.yapdictate.android.MainActivity
 import com.yapdictate.android.yap
+import com.yapdictate.android.yapper.YapperDesk
+import com.yapdictate.android.yapper.YapperFailure
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -94,6 +97,8 @@ class CameraActivity : ComponentActivity() {
     internal val isFromKeyboard: Boolean get() = from != null
     /** The field you were in takes a picture from a keyboard. */
     internal val takesPicture: Boolean get() = from != null && intent.getBooleanExtra(EXTRA_TAKES, false)
+    /** It was opened to scan somebody's alo ID. */
+    internal val isForId: Boolean get() = intent.getBooleanExtra(EXTRA_FOR_ID, false)
     /** There's somewhere to put words. */
     internal val takesWords: Boolean get() = from != null || person != null
 
@@ -306,9 +311,28 @@ class CameraActivity : ComponentActivity() {
         val ok = when (code) {
             is Code.Web, is Code.Pay -> runCatching { startActivity(Intent(Intent.ACTION_VIEW, code.raw.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)) }.isSuccess
             is Code.Wifi -> join(code)
+            is Code.Id -> { add(code); true }
             is Code.Words -> { copy(code.raw); true }
         }
         if (!ok) copy(code.raw)
+    }
+
+    /** They're standing there, so you aren't asked again, but for who they are if they may be somebody you've added. */
+    private fun add(id: Code.Id) {
+        lifecycleScope.launch {
+            val taken = try { yap.yapper.scanned(id.share) } catch (e: YapperFailure) {
+                yap.haptics.play(YapHaptic.WOBBLE)
+                done = YapperDesk.words(e)
+                return@launch
+            }
+            yap.haptics.play(YapHaptic.SPARKLE)
+            val said = YapperDesk.words(taken)
+            val who = yap.place(taken.contact, person.takeIf { from == null })
+            if (who == null) startActivity(Intent(this@CameraActivity, MainActivity::class.java).putExtra(MainActivity.TabKey.name, MainActivity.PEOPLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            else if (!isForId && person == null) { done = said; return@launch }
+            else yap.emit(said)
+            finish()
+        }
     }
 
     /** Android asks you before it joins. */
@@ -329,6 +353,7 @@ class CameraActivity : ComponentActivity() {
         private const val EXTRA_APP = "yap.camera.app"
         private const val EXTRA_TAKES = "yap.camera.takes"
         private const val EXTRA_OVER = "yap.camera.over"
+        private const val EXTRA_FOR_ID = "yap.camera.id"
         private const val CODE_STAYS_MS = 1_600L
         /** The longest side of what's shown and read. */
         private const val SHOWN = 2_048
@@ -336,6 +361,8 @@ class CameraActivity : ComponentActivity() {
         private const val KEPT_MS = 60 * 60_000L
 
         fun intent(context: Context, person: String? = null): Intent = Intent(context, CameraActivity::class.java).putExtra(EXTRA_PERSON, person)
+        /** To scan an alo ID: [person]'s, or anybody's. */
+        fun forId(context: Context, person: String? = null): Intent = intent(context, person).putExtra(EXTRA_FOR_ID, true)
 
         /** From the keyboard, over [app]. [over]: you were in [person]'s conversation there. */
         fun fromKeyboard(context: Context, app: String, takes: Boolean, person: String?, over: Boolean): Intent = intent(context, person)

@@ -6,6 +6,9 @@ import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import com.yapdictate.android.BuildConfig
+import com.yapdictate.android.yapper.MacTrouble
+import com.yapdictate.android.yapper.YapperHandoff
+import com.yapdictate.android.yapper.YapperPairing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -16,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -26,6 +30,9 @@ import java.net.NetworkInterface
 import java.net.Proxy
 import java.net.Socket
 import java.util.concurrent.Executors
+import kotlin.concurrent.thread
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 // Wire-compatible with Yap macOS PhoneSyncServer.swift and iOS YapPeerSync.swift!
 // Endpoints:
@@ -461,7 +468,7 @@ class YapMacSyncClient(
             it.copy(
                 macName = paired.macName, host = host, port = port, token = paired.token,
                 // From the start: there's no way to use this token but sealed.
-                sealedKey = SealedSync.Keys(paired.token).name,
+                sealedKey = SealedSync.Keys(paired.token).name, macPublicKey = paired.macE2EEPubKey,
                 lastSyncedAtSeconds = null, lastErrorMessage = null,
             )
         }
@@ -484,6 +491,7 @@ class YapMacSyncClient(
                 port = port,
                 token = resp.token,
                 sealedKey = null,
+                macPublicKey = null,
                 lastSyncedAtSeconds = null,
                 lastErrorMessage = null
             )
@@ -504,6 +512,39 @@ class YapMacSyncClient(
             check(state.isSealed) { "Your Mac doesn't encrypt yet." }
             val request = MacRequest("POST", "/v1/sync/voiceprints", VOICES_PLEASE.toByteArray(), SYNC_VERSION_HEADERS, readTimeoutMs = 10_000)
             json.decodeFromString<MacVoicesAnswer>(textOf(transport.send(request, checkNotNull(state.token), checkNotNull(state.host), state.port))).records
+        }
+    }
+
+    /** The keys an alo ID is sealed with, where this pairing has proved them both. */
+    internal fun idPairing(): YapperPairing {
+        val state = repository.syncState.value
+        if (!state.isPaired) throw MacTrouble(MacTrouble.Kind.NOT_PAIRED)
+        val phone = state.identityKey?.let(SealedPairing.PrivateKey::decoded)
+        val mac = state.macPublicKey?.let { runCatching { java.util.Base64.getDecoder().decode(it) }.getOrNull() }?.takeIf { it.size == 32 }
+        if (!state.isSealed || phone == null || mac == null) throw MacTrouble(MacTrouble.Kind.PAIR_AGAIN)
+        return YapperPairing(phone, mac)
+    }
+
+    /** Asks the Mac about an alo ID. Never but sealed. Cancelling hangs up, so that the Mac takes its question back. */
+    internal suspend fun handOff(body: String, timeoutMs: Int): MacAnswer = suspendCancellableCoroutine { waiting ->
+        val call = MacCall()
+        waiting.invokeOnCancellation { thread(name = "yap-hang-up", isDaemon = true) { call.cancel() } }
+        thread(name = "yap-id", isDaemon = true) {
+            val answer = runCatching {
+                val state = repository.syncState.value
+                val token = checkNotNull(state.token)
+                if (!transport.mustSeal(token)) throw MacTrouble(MacTrouble.Kind.PAIR_AGAIN)
+                try {
+                    transport.send(MacRequest("POST", YapperHandoff.PATH, body.toByteArray(), SYNC_VERSION_HEADERS, readTimeoutMs = timeoutMs, call = call), token, checkNotNull(state.host), state.port)
+                } catch (e: MacSyncException) {
+                    throw MacTrouble(MacTrouble.Kind.FAILED, e.message.orEmpty())
+                } catch (e: java.io.IOException) {
+                    throw MacTrouble(MacTrouble.Kind.FAILED, "Your Mac didn't answer. Open alo on it, on the same Wi-Fi, and try again.")
+                } catch (e: IllegalStateException) {
+                    throw MacTrouble(MacTrouble.Kind.FAILED, e.message ?: MacTrouble.Kind.FAILED.words)
+                }
+            }
+            answer.fold({ waiting.resume(it) }, { waiting.resumeWithException(it) })
         }
     }
 
@@ -626,6 +667,7 @@ class YapMacSyncClient(
                 host = null,
                 token = null,
                 sealedKey = null,
+                macPublicKey = null,
                 lastSyncedAtSeconds = null,
                 lastErrorMessage = null
             )

@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.FlashAuto
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
@@ -99,6 +100,7 @@ import com.yapdictate.android.ai.YapNano
 import com.yapdictate.android.core.Code
 import com.yapdictate.android.people.PersonFace
 import com.yapdictate.android.service.YapHaptic
+import com.yapdictate.android.ui.components.RibbonButton
 import com.yapdictate.android.ui.components.YapMorphBadge
 import com.yapdictate.android.ui.theme.LocalFinish
 import com.yapdictate.android.ui.theme.carved
@@ -191,7 +193,12 @@ private fun Finder(activity: CameraActivity) {
         )
         touched?.let { at -> Box(Modifier.offset { at.round() - IntOffset(32.dp.roundToPx(), 32.dp.roundToPx()) }.size(64.dp).graphicsLayer { scaleX = ring.value; scaleY = ring.value }.border(2.dp, Color.White.copy(alpha = 0.9f), CircleShape)) }
         Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            activity.code?.let { CodePill(activity, it) }
+            val code = activity.code
+            if (code != null) CodePill(activity, code)
+            else if (activity.isForId) Text(
+                "Point it at the code on their screen", Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 16.dp, vertical = 10.dp),
+                style = MaterialTheme.typography.labelLarge, color = Color.White
+            )
             Nearer(activity)
         }
     }
@@ -223,11 +230,11 @@ private fun CodePill(activity: CameraActivity, code: Code) {
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Surface({ activity.open(code) }, shape = CircleShape, color = colors.inverseSurface, contentColor = colors.inverseOnSurface) {
             Row(Modifier.heightIn(min = 44.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(when (code) { is Code.Web -> Icons.Rounded.Public; is Code.Pay -> Icons.Rounded.Payments; is Code.Wifi -> Icons.Rounded.Wifi; is Code.Words -> Icons.Rounded.ContentCopy }, null, Modifier.size(18.dp))
+                Icon(when (code) { is Code.Web -> Icons.Rounded.Public; is Code.Pay -> Icons.Rounded.Payments; is Code.Wifi -> Icons.Rounded.Wifi; is Code.Id -> Icons.Rounded.PersonAdd; is Code.Words -> Icons.Rounded.ContentCopy }, null, Modifier.size(18.dp))
                 Text(code.label, Modifier.widthIn(max = 210.dp), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        if (activity.takesWords && code !is Code.Wifi && code !is Code.Pay) Surface({ activity.putInWords(code.raw) }, shape = CircleShape, color = colors.primary, contentColor = colors.onPrimary) {
+        if (activity.takesWords && (code is Code.Web || code is Code.Words)) Surface({ activity.putInWords(code.raw) }, shape = CircleShape, color = colors.primary, contentColor = colors.onPrimary) {
             Box(Modifier.heightIn(min = 44.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) { Text(if (code is Code.Web) "Put the link in" else "Put it in", style = MaterialTheme.typography.labelLarge, maxLines = 1) }
         }
     }
@@ -331,18 +338,8 @@ private fun Tool(icon: ImageVector, label: String, busy: Boolean = false, onClic
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun Main(label: String, icon: ImageVector?, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val ink = if (LocalFinish.current.isFlowing) LocalFinish.current.onRibbon else MaterialTheme.colorScheme.onPrimary
-    Row(
-        modifier.fillMaxWidth().height(58.dp).clip(CircleShape).ribbon(CircleShape, MaterialTheme.colorScheme.primary, forWords = true).clickable(role = Role.Button, onClick = onClick),
-        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (icon != null) Icon(icon, null, Modifier.padding(end = 10.dp).size(20.dp), tint = ink)
-        Text(label, style = MaterialTheme.typography.titleMediumEmphasized, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
+private fun Main(label: String, icon: ImageVector?, modifier: Modifier = Modifier, onClick: () -> Unit) = RibbonButton(label, icon, modifier.fillMaxWidth(), onClick = onClick)
 
 @Composable
 private fun Round(icon: ImageVector, label: String, size: Int = 48, onClick: () -> Unit) {

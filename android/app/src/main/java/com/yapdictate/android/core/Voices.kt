@@ -21,6 +21,12 @@ const val VOICE_ON_MAC = "voice.mac"
 const val VOICE_ON_PHONE = "voice.phone"
 val ChatLink.isVoice: Boolean get() = app == VOICE_ON_MAC || app == VOICE_ON_PHONE
 
+/** The same for somebody's alo ID: the key is made from theirs, and says for certain who it is. */
+const val YAPPER_ID = "id.yapper"
+val ChatLink.isId: Boolean get() = app == YAPPER_ID
+/** Something can be written there. */
+val ChatLink.isChat: Boolean get() = !isVoice && !isId
+
 /** What the paired Mac says when it's asked whose voices it knows. What they sound like comes along, and isn't read. */
 @Serializable
 data class MacVoiceRecord(val id: String = "", val displayName: String = "", val isDeleted: Boolean = false, val isSelfProfile: Boolean? = null)

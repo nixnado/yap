@@ -30,6 +30,8 @@ data class YapPerson(
     val chats: List<ChatLink> = emptyList(),
     /** Their voice, as your Mac and this phone know it. */
     val voices: List<ChatLink> = emptyList(),
+    /** Their alo ID, once you have their card and have said that it's them. */
+    val ids: List<ChatLink> = emptyList(),
     val createdAtMillis: Long = System.currentTimeMillis(),
     val usedAtMillis: Long = createdAtMillis,
     /** How much they've written, in each app, that you haven't seen or answered. */
@@ -43,7 +45,7 @@ data class YapPerson(
 ) {
     val waiting: Int get() = unseen.values.sum()
     /** Everything that's been said to be theirs. */
-    internal val links: List<ChatLink> get() = chats + voices
+    internal val links: List<ChatLink> get() = chats + voices + ids
     val initial: String get() = name.trim().let { if (it.isEmpty()) "?" else it.substring(0, it.offsetByCodePoints(0, 1)).uppercase() }
 }
 
@@ -119,7 +121,7 @@ class YapPeople internal constructor(
         threads.remove(other)
         set(_people.value.filterNot { it.id == other }.map { p ->
             if (p.id != id) p else p.copy(
-                chats = (p.chats + gone.chats).distinctBy { it.id }, voices = (p.voices + gone.voices).distinctBy { it.id }, replies = (p.replies + gone.replies).distinct(), usedAtMillis = maxOf(p.usedAtMillis, gone.usedAtMillis),
+                chats = (p.chats + gone.chats).distinctBy { it.id }, voices = (p.voices + gone.voices).distinctBy { it.id }, ids = (p.ids + gone.ids).distinctBy { it.id }, replies = (p.replies + gone.replies).distinct(), usedAtMillis = maxOf(p.usedAtMillis, gone.usedAtMillis),
                 settled = p.settled + gone.settled, unseen = (p.unseen.keys + gone.unseen.keys).associateWith { (p.unseen[it] ?: 0) + (gone.unseen[it] ?: 0) }, wroteAtMillis = maxOf(p.wroteAtMillis, gone.wroteAtMillis),
                 buzz = p.buzz ?: gone.buzz
             )
@@ -134,10 +136,10 @@ class YapPeople internal constructor(
         }
     }
 
-    /** [chat], or a voice, is theirs and nobody else's. */
+    /** [chat], or a voice or an alo ID, is theirs and nobody else's. */
     fun link(id: String, chat: ChatLink): Unit = synchronized(lock) {
         set(_people.value.map { p ->
-            if (p.id != id) p.without(chat) else if (chat.isVoice) p.copy(voices = p.without(chat).voices + chat) else p.copy(chats = p.without(chat).chats + chat)
+            if (p.id != id) p.without(chat) else if (chat.isVoice) p.copy(voices = p.without(chat).voices + chat) else if (chat.isId) p.copy(ids = listOf(chat)) else p.copy(chats = p.without(chat).chats + chat)
         })
     }
 
@@ -156,8 +158,15 @@ class YapPeople internal constructor(
         update(person.id) { p -> p.copy(chats = p.chats.map { if (it.id == from.id) to else it }) }
     }
 
+    /** Somebody's ID goes by another name or has moved to a new one, or [now] says that they're no contact any more. */
+    fun followIds(now: (String) -> ChatLink?): Unit = synchronized(lock) {
+        val next = _people.value.map { p -> if (p.ids.isEmpty()) p else p.ids.mapNotNull { now(it.key) }.distinctBy { it.id }.let { if (it == p.ids) p else p.copy(ids = it) } }
+        if (next != _people.value) set(next)
+    }
+
     private fun YapPerson.without(chat: ChatLink): YapPerson {
         if (chat.isVoice) return if (voices.none { it.id == chat.id }) this else copy(voices = voices.filterNot { it.id == chat.id })
+        if (chat.isId) return if (ids.none { it.id == chat.id }) this else copy(ids = ids.filterNot { it.id == chat.id })
         val left = chats.filterNot { it.app == chat.app && it.key == chat.key }
         // Nothing waits in an app you've no chat with them in.
         return if (left.size == chats.size) this else copy(chats = left, unseen = unseen.filterKeys { app -> left.any { it.app == app } })

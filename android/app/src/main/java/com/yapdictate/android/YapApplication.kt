@@ -78,6 +78,13 @@ import com.yapdictate.android.service.YapHaptics
 import com.yapdictate.android.service.YapSounds
 import com.yapdictate.android.service.YapTtsSpeaker
 import com.yapdictate.android.widget.YapWidgets
+import com.yapdictate.android.core.ChatLinking
+import com.yapdictate.android.core.YAPPER_ID
+import com.yapdictate.android.yapper.YapperContact
+import com.yapdictate.android.yapper.YapperDesk
+import com.yapdictate.android.yapper.YapperMac
+import com.yapdictate.android.yapper.YapperVault
+import com.yapdictate.android.yapper.link
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -120,6 +127,11 @@ class YapApplication : Application() {
     val faces by lazy { Faces(File(filesDir, "yap_store/people"), Vault(), scope) }
     /** Whose voices the Mac knows, by name. */
     val macVoices by lazy { MacVoices(File(filesDir, "yap_store/people"), Vault(), scope) }
+    /** Your alo ID, and the people whose card you have. */
+    val yapper by lazy {
+        val vault = YapperVault(File(filesDir, "yap_store/id/yapper.sealed"), Vault(), { repository.settings.value.privacyLockEnabled })
+        YapperDesk(vault, YapperMac(vault, syncClient::idPairing, syncClient::handOff), scope, say = ::emit)
+    }
     val chats by lazy { YapChats(this, repository, people, faces, scope, ChatSense(), ChatBook(File(filesDir, "yap_store/people"), Vault(), scope)) }
     internal val writing by lazy { WritingAids(File(filesDir, "yap_store/writing"), Vault(), { repository.settings.value.privacyLockEnabled }, scope) }
     /** What's new from whoever's conversation is up. */
@@ -148,7 +160,7 @@ class YapApplication : Application() {
             val before = repository.turns.value.size
             syncClient.syncQuietly().also {
                 if (it && repository.turns.value.size != before) YapWidgets.refresh(this@YapApplication)
-                if (it) learnVoices()
+                if (it) { learnVoices(); yapper.keepInStep() }
             }
         }
     }
@@ -256,9 +268,15 @@ class YapApplication : Application() {
                     withContext(Dispatchers.IO) { CameraActivity.sweep(this@YapApplication, all = true) }
                     YapAmbientService.hideWords(this@YapApplication)
                 }
+                yapper.lockChanged(locked)
                 ghost.refresh()
                 YapWidgets.refresh(this@YapApplication)
             }
+        }
+        // Your contacts, and what became of them where they're linked to somebody.
+        scope.launch {
+            val desk = withContext(Dispatchers.IO) { yapper.also { it.vault.open() } }
+            desk.me.collect { me -> if (me != null && !me.isUnreadable) people.followIds { id -> me.book.contact(id)?.link } }
         }
         val following = combine(repository.settings, repository.syncState) { s, sync -> mayFollowMac(s, sync) to sync.host }.distinctUntilChanged()
         scope.launch { follower.follow(inFront, reading, following.map { it.first }) }
@@ -395,6 +413,19 @@ class YapApplication : Application() {
         val person = this.chats.confirm(match, chats, theme)
         match.other?.let { notes.movePerson(it.id, person.id); repository.movePerson(it.id, person.id) }
         return person
+    }
+
+    /**
+     * Puts somebody's alo ID with the person it's of: [person], whoever has it already, or somebody new.
+     * Null if they may be one of those you've added: only you can say.
+     */
+    fun place(contact: YapperContact, person: YapPerson? = null): YapPerson? {
+        val who = person ?: people.whose(YAPPER_ID, contact.id)
+            ?: if (people.people.value.any { it.ids.isEmpty() && ChatLinking.likeness(contact.link, it) != null }) return null
+            else people.add(contact.name, themeForSomeoneNew(people.people.value, repository.settings.value.look.mode))
+        people.link(who.id, contact.link)
+        yapper.placed()
+        return people.find(who.id)
     }
 
     fun copyToClipboard(text: String, sensitive: Boolean = false) {

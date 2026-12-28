@@ -156,6 +156,8 @@ class MainActivity : ComponentActivity() {
         const val SETTINGS = "settings"
         const val NEW_NOTE = "newnote"
         const val CAMERA = "camera"
+        /** yap://card is your own, yap://id/... somebody's. */
+        const val CARD = "card"
         const val EXTRA_REQUEST_MIC = "yap.requestMic"
         const val EXTRA_NOTE = "yap.note"
         /** Someone's id, or empty for everybody. */
@@ -225,6 +227,7 @@ class MainActivity : ComponentActivity() {
         outState.putBoolean("searching", searching)
         outState.putString("note", openNote)
         outState.putString("person", openPerson)
+        outState.putBoolean("card", openCard)
     }
 
     override fun onRestoreInstanceState(savedInstanceState: Bundle) {
@@ -234,6 +237,7 @@ class MainActivity : ComponentActivity() {
         searching = savedInstanceState.getBoolean("searching")
         openNote = savedInstanceState.getString("note")
         openPerson = savedInstanceState.getString("person")
+        openCard = savedInstanceState.getBoolean("card")
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -284,6 +288,12 @@ class MainActivity : ComponentActivity() {
     fun openCamera(person: String? = null) {
         yap.haptics.play(YapHaptic.THOCK)
         startActivity(CameraActivity.intent(this, person))
+    }
+
+    /** To scan [person]'s alo ID, or anybody's. */
+    fun scanId(person: String? = null) {
+        yap.haptics.play(YapHaptic.THOCK)
+        startActivity(CameraActivity.forId(this, person))
     }
 
     private var pendingPermissions: CompletableDeferred<Boolean>? = null
@@ -378,6 +388,10 @@ class MainActivity : ComponentActivity() {
 
     /** The person whose page is open in the People tab, or none for everybody. */
     var openPerson by mutableStateOf<String?>(null)
+    /** Whose page should turn to its conversation. */
+    var showChat by mutableStateOf<String?>(null)
+    /** Your own card is up in the People tab. */
+    var openCard by mutableStateOf(false)
     /** Goes back there, not to all your notes, once a note about them is closed. */
     private var fromPerson = false
 
@@ -409,7 +423,8 @@ class MainActivity : ComponentActivity() {
         (lines.firstOrNull { it.person == person } ?: lines.firstOrNull())?.let { showLine(it.id) }
     }
     fun showPerson(id: String) { openPerson = id; tab = YapTab.People }
-    fun showPeople() { openPerson = null; tab = YapTab.People }
+    fun showPeople() { openPerson = null; openCard = false; tab = YapTab.People }
+    fun showCard() { openPerson = null; openCard = true; tab = YapTab.People }
     fun showAmbient() { tab = YapTab.Ambient }
     fun showTalk() { tab = YapTab.Dictate }
     fun showSettings(page: String) { openSettings = page; tab = YapTab.Settings }
@@ -439,6 +454,8 @@ class MainActivity : ComponentActivity() {
     var notice by mutableStateOf<String?>(null)
 
     private fun handleIntent(intent: Intent?) {
+        // Somebody's alo ID: it's for People, whatever else may be in it.
+        if (intent?.action == Intent.ACTION_VIEW && yap.yapper.opened(intent.dataString)) return showPeople()
         val page = intent?.getStringExtra(TabKey.name) ?: intent?.data?.host
         if (page == TAB_AMBIENT || page == TAB_CATCH_UP) tab = YapTab.Ambient
         if (page == TAB_CATCH_UP) openCatchUp = true
@@ -457,6 +474,7 @@ class MainActivity : ComponentActivity() {
             if (!yap.repository.settings.value.privacyLockEnabled) openNote = freshNote(yap.notes, titled = true)
         }
         if (page == CAMERA) openCamera()
+        if (page == CARD) showCard()
         if (page == PLAYGROUND) playFirst = intent?.data?.lastPathSegment?.let { name -> Trick.entries.firstOrNull { it.name.equals(name.replace('-', '_'), ignoreCase = true) } }
         intent?.getStringExtra(EXTRA_NOTE)?.let {
             tab = YapTab.Notes
@@ -531,7 +549,7 @@ private fun YapRoot(
     val inNote = tab == YapTab.Notes && activity.openNote != null && !locked
     val people by activity.yap.people.people.collectAsState()
     // Locked, there's no page to be on, and the way to Settings has to stay.
-    val inPerson = tab == YapTab.People && activity.openPerson != null && !locked
+    val inPerson = tab == YapTab.People && (activity.openPerson != null || activity.openCard) && !locked
     val docked = !inNote && !inPerson && !typing
     LaunchedEffect(tab) { dock.folded = false }
 

@@ -71,6 +71,8 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="yap" />
+                <!-- Links to an alo ID under the new name: alo://id/... -->
+                <data android:scheme="alo" />
             </intent-filter>
             <!-- Hold the icon. -->
             <meta-data

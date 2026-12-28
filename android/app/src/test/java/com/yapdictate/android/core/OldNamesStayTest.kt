@@ -23,6 +23,10 @@ class OldNamesStayTest {
         val pairing = source("core/SealedPairing.kt")
         for (word in listOf("\"yap.phone-sync.pair.v2\"", "\"yap-pair-v2-mac\"", "\"yap-pair-v2-client\"", "\"yap-pair-v2-sas\"")) assertTrue(word, word in pairing)
         assertTrue("\"yap.ghost.v1\"" in source("ghost/GhostFrame.kt"))
+        // An alo ID was a Yapper ID, and is one still to every iPhone and Mac.
+        assertTrue("\"yap.yapper-id.v1\"" in source("yapper/YapperKeys.kt"))
+        assertTrue("\"/v1/sync/yapper-id\"" in source("yapper/YapperHandoff.kt"))
+        assertTrue("\"yap-recovery-1:\"" in source("yapper/YapperRecovery.kt"))
     }
 
     @Test fun whatsOnThePhoneIsStillFound() {
@@ -34,7 +38,9 @@ class OldNamesStayTest {
     /** No name in the code is a mix of the two: that's a rename gone too far. */
     @Test fun nothingBetweenDevicesIsCalledAlo() {
         val wire = Regex("\"(?:x-)?alo[-._:/][^\" ]*\"", RegexOption.IGNORE_CASE)
-        val found = File("src/main/java").walk().filter { it.extension == "kt" }.flatMap { f -> wire.findAll(f.readText()).map { "${f.name}: ${it.value}" } }.toList()
+        // Raj's site has moved to the new name, and links to an alo ID lead there.
+        val site = "\"alo.raj.how\""
+        val found = File("src/main/java").walk().filter { it.extension == "kt" }.flatMap { f -> wire.findAll(f.readText()).filter { it.value != site }.map { "${f.name}: ${it.value}" } }.toList()
         assertEquals(emptyList<String>(), found)
     }
 }

@@ -375,6 +375,8 @@ data class YapSyncState(
     val sealedKey: String? = null,
     /** This phone's own key for pairing, the same for every Mac. */
     val identityKey: String? = null,
+    /** The Mac's, as pairing proved it. None from a pairing made before this was kept, and an ID can't go over one of those. */
+    val macPublicKey: String? = null,
     val lastSyncedAtSeconds: Double? = null,
     val lastErrorMessage: String? = null,
     val deletedDictationIds: List<String> = emptyList()

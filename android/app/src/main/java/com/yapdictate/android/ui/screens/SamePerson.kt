@@ -52,6 +52,8 @@ import com.yapdictate.android.MainActivity
 import com.yapdictate.android.core.ChatLink
 import com.yapdictate.android.core.ChatMatch
 import com.yapdictate.android.core.HeardVoice
+import com.yapdictate.android.core.isChat
+import com.yapdictate.android.core.isId
 import com.yapdictate.android.core.isVoice
 import com.yapdictate.android.people.where
 import com.yapdictate.android.core.Match
@@ -129,7 +131,7 @@ private fun MatchCard(activity: MainActivity, match: Match, voices: Map<String, 
                         app.haptics.play(YapHaptic.SPARKLE)
                         val person = app.samePerson(match, chosen)
                         val apps = person.chats.map { appName(activity, it.app) }.distinct()
-                        onSaid(if (chosen.all { it.isVoice }) "What ${person.name} says out loud is on their page now" else if (apps.size > 1) "${person.name} is one conversation now: ${apps.joinToString(", ")}" else "${person.name} is in People")
+                        onSaid(if (chosen.all { it.isId }) "${person.name}'s alo ID is on their page now" else if (chosen.all { !it.isChat }) "What ${person.name} says out loud is on their page now" else if (apps.size > 1) "${person.name} is one conversation now: ${apps.joinToString(", ")}" else "${person.name} is in People")
                     },
                     enabled = chosen.isNotEmpty(), shapes = ButtonDefaults.shapes(), colors = ButtonDefaults.buttonColors(containerColor = theirs.primary, contentColor = theirs.onPrimary)
                 ) { Text("Same person") }
@@ -165,7 +167,7 @@ internal val HeardVoice.often: String get() = if (times == 0) "not heard yet" el
 internal fun WhoseDialog(activity: MainActivity, chat: ChatLink, people: List<YapPerson>, onDismiss: () -> Unit, onOther: (() -> Unit)? = null, onPick: (YapPerson?) -> Unit) {
     val settings by activity.yap.repository.settings.collectAsState()
     val inOrder = remember(chat, people) { people.sortedBy { ChatMatch.likeName(chat.title, it.name)?.ordinal ?: Int.MAX_VALUE } }
-    PeoplePicker("Who is ${chat.title}?", if (chat.isVoice) "A voice on ${appName(activity, chat.app)}" else "In ${appName(activity, chat.app)}", onDismiss, onOther) {
+    PeoplePicker("Who is ${chat.title}?", if (chat.isVoice) "A voice on ${appName(activity, chat.app)}" else if (chat.isId) "Their alo ID goes on their page" else "In ${appName(activity, chat.app)}", onDismiss, onOther) {
         item(key = "new") {
             PickRow("Someone new", { onPick(null) }) {
                 ShapeBadge(11, MaterialTheme.colorScheme.secondaryContainer, 40.dp) { Icon(Icons.Rounded.Add, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer) }
