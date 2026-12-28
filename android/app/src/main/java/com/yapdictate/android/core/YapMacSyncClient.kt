@@ -6,6 +6,10 @@ import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import com.yapdictate.android.BuildConfig
+import com.yapdictate.android.yapper.MacTrouble
+import com.yapdictate.android.yapper.YapperHandoff
+import com.yapdictate.android.yapper.YapperPairing
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -15,6 +19,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -25,11 +30,16 @@ import java.net.NetworkInterface
 import java.net.Proxy
 import java.net.Socket
 import java.util.concurrent.Executors
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.concurrent.thread
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 // Wire-compatible with Yap macOS PhoneSyncServer.swift and iOS YapPeerSync.swift!
 // Endpoints:
 //   GET  /v1/ping
-//   POST /v1/pair
+//   POST /v1/pair/challenge, /v1/pair/finish   (SealedPairing: neither the PIN nor the token is sent)
+//   POST /v1/pair   (how a Mac from before that pairs: both cross the network in the clear)
 //   POST /v1/sync   (sealed with the pairing's key, or Authorization: Bearer <token>)
 //   POST /v1/paste  (the same)
 // SealedTransport decides which: a Mac that can encrypt never gets anything else.
@@ -72,8 +82,14 @@ data class YapSyncPairResponse(
     val token: String,
     val macName: String = "Mac",
     val host: String? = null,
-    val port: Int? = null
+    val port: Int? = null,
+    val macId: String? = null,
+    /** The Mac's lasting key. Only in an answer that came sealed. */
+    val macE2EEPubKey: String? = null,
 )
+
+/** One of the two can only pair with the PIN and the token in the clear. You decide whether to. */
+class PairingCantBeSealed(why: String) : Exception(why)
 
 @Serializable
 data class YapSyncDictationWire(
@@ -120,6 +136,7 @@ data class YapSyncPayload(
     val dictations: List<YapSyncDictationWire> = emptyList(),
     val vocabulary: List<YapSyncVocabularyWire> = emptyList(),
     val snippets: List<YapSyncSnippetWire> = emptyList(),
+    /** Always empty: a Mac makes no use of what a phone heard, so it stays on this one. */
     val ambientTurns: List<YapSyncAmbientTurnWire> = emptyList()
 )
 
@@ -173,6 +190,11 @@ fun isLocalNetworkHost(host: String): Boolean {
     if (o.size != 4) return false
     return o[0] == 10 || (o[0] == 172 && o[1] in 16..31) || (o[0] == 192 && o[1] == 168) || (o[0] == 169 && o[1] == 254)
 }
+
+@Serializable
+private data class MacVoicesAnswer(val records: List<MacVoiceRecord>)
+/** The Mac merges what it's sent with what it has, so an empty list changes nothing there. */
+private const val VOICES_PLEASE = """{"records":[],"selfProfiles":true}"""
 
 @Serializable
 private data class YapSyncErrorBody(val error: String = "")
@@ -409,42 +431,159 @@ class YapMacSyncClient(
             }
         }
 
-    suspend fun pair(host: String, port: Int, pin: String): Result<YapSyncPairResponse> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val state = repository.syncState.value
-                val req = YapSyncPairRequest(
-                    pin = pin.filter { it.isDigit() }.take(6),
-                    deviceName = deviceName,
-                    deviceId = state.deviceId
-                )
-                val answer = transport.sendOpen(MacRequest("POST", "/v1/pair", json.encodeToString(req).toByteArray()), host, port)
-                val resp = json.decodeFromString<YapSyncPairResponse>(textOf(answer, refused = "Wrong or expired PIN — click Pair iPhone on your Mac for a fresh code."))
-                repository.updateSyncState {
-                    it.copy(
-                        macName = resp.macName,
-                        // The address that just worked. The Mac may report a different one (e.g. Tailscale).
-                        host = host,
-                        port = port,
-                        token = resp.token,
-                        sealedKey = null,
-                        lastErrorMessage = null
-                    )
-                }
-                resp
-            }
+    /**
+     * Pairs with the Mac at [host] without sending it the PIN: the Mac shows that it knows it, then
+     * this phone does, and the token comes back sealed. When this returns, the pairing is already
+     * held to encryption.
+     *
+     * [confirm] is shown the four digits your Mac shows too, and says whether they're the same.
+     * Nothing the Mac sent is used before that. [inTheClear] pairs with an older Mac the way it
+     * knows, and is only for when you've said so: anyone on the network can say they're an old Mac.
+     */
+    suspend fun pair(
+        host: String,
+        port: Int,
+        pin: String,
+        inTheClear: Boolean = false,
+        confirm: suspend (matchCode: String) -> Boolean = { false },
+    ): Result<YapSyncPairResponse> {
+        val digits = pin.filter { it.isDigit() }.take(6)
+        return try {
+            Result.success(if (inTheClear) pairInTheClear(host, port, digits) else pairSealed(host, port, digits, confirm))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
         }
+    }
 
-    suspend fun syncNow(full: Boolean = false): Result<YapSyncResponse> =
-        withContext(Dispatchers.IO) {
+    private suspend fun pairSealed(host: String, port: Int, pin: String, confirm: suspend (String) -> Boolean): YapSyncPairResponse {
+        if (!SealedPairing.PrivateKey.isSupported) throw PairingCantBeSealed(SealedPairingClient.OLDER_PHONE)
+        val state = repository.syncState.value
+        val identity = state.identityKey?.let(SealedPairing.PrivateKey::decoded) ?: SealedPairing.PrivateKey().also { new ->
+            check(repository.savePairing { it.copy(identityKey = new.encoded()) }) { "Could not save the pairing key." }
+        }
+        val paired = SealedPairingClient { request -> transport.sendOpen(request, host, port) }
+            .pair(identity, pin, state.deviceId, deviceName, confirm)
+        val saved = repository.savePairing {
+            it.copy(
+                macName = paired.macName, host = host, port = port, token = paired.token,
+                // From the start: there's no way to use this token but sealed.
+                sealedKey = SealedSync.Keys(paired.token).name, macPublicKey = paired.macE2EEPubKey,
+                lastSyncedAtSeconds = null, lastErrorMessage = null,
+            )
+        }
+        if (!saved) throw MacSyncException("alo couldn't save the pairing. Check this phone's free storage, then pair again.")
+        return paired
+    }
+
+    /** As a Mac from before knows it: the PIN goes out and the token comes back for anyone to read. */
+    private suspend fun pairInTheClear(host: String, port: Int, pin: String): YapSyncPairResponse = withContext(Dispatchers.IO) {
+        // No network of yours, just whoever is close by.
+        if (lan.locate(host).isLinkLocalAddress) throw MacSyncException("alo only pairs without encryption on your own Wi-Fi or Tailscale. Update alo on your Mac to pair with it here.")
+        val req = YapSyncPairRequest(pin = pin, deviceName = deviceName, deviceId = repository.syncState.value.deviceId)
+        val answer = transport.sendOpen(MacRequest("POST", "/v1/pair", json.encodeToString(req).toByteArray()), host, port)
+        val resp = json.decodeFromString<YapSyncPairResponse>(textOf(answer, refused = SealedPairingClient.WRONG_PIN))
+        val saved = repository.savePairing {
+            it.copy(
+                macName = resp.macName,
+                // The address that just worked. The Mac may report a different one (e.g. Tailscale).
+                host = host,
+                port = port,
+                token = resp.token,
+                sealedKey = null,
+                macPublicKey = null,
+                lastSyncedAtSeconds = null,
+                lastErrorMessage = null
+            )
+        }
+        check(saved) { "Could not save the pairing." }
+        resp
+    }
+
+    /** Fetches what's new without a word of it on screen, whether it works or not. True if the Mac answered. */
+    suspend fun syncQuietly(): Boolean = if (_activity.value == SyncActivity.Syncing) false else sync(full = false, quiet = true).isSuccess
+
+    /**
+     * Whose voices the Mac knows, by name. Nothing about this phone's people or chats is said to it:
+     * the list it's sent is empty. Only asked when both of you encrypt.
+     */
+    internal suspend fun voices(): Result<List<MacVoiceRecord>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val state = repository.syncState.value
+            check(state.isSealed) { "Your Mac doesn't encrypt yet." }
+            val request = MacRequest("POST", "/v1/sync/voiceprints", VOICES_PLEASE.toByteArray(), SYNC_VERSION_HEADERS, readTimeoutMs = 10_000)
+            json.decodeFromString<MacVoicesAnswer>(textOf(transport.send(request, checkNotNull(state.token), checkNotNull(state.host), state.port))).records
+        }
+    }
+
+    /** The keys an alo ID is sealed with, where this pairing has proved them both. */
+    internal fun idPairing(): YapperPairing {
+        val state = repository.syncState.value
+        if (!state.isPaired) throw MacTrouble(MacTrouble.Kind.NOT_PAIRED)
+        val phone = state.identityKey?.let(SealedPairing.PrivateKey::decoded)
+        val mac = state.macPublicKey?.let { runCatching { java.util.Base64.getDecoder().decode(it) }.getOrNull() }?.takeIf { it.size == 32 }
+        if (!state.isSealed || phone == null || mac == null) throw MacTrouble(MacTrouble.Kind.PAIR_AGAIN)
+        return YapperPairing(phone, mac)
+    }
+
+    /** Asks the Mac about an alo ID. Never but sealed. Cancelling hangs up, so that the Mac takes its question back. */
+    internal suspend fun handOff(body: String, timeoutMs: Int): MacAnswer = suspendCancellableCoroutine { waiting ->
+        val call = MacCall()
+        waiting.invokeOnCancellation { thread(name = "yap-hang-up", isDaemon = true) { call.cancel() } }
+        thread(name = "yap-id", isDaemon = true) {
+            val answer = runCatching {
+                val state = repository.syncState.value
+                val token = checkNotNull(state.token)
+                if (!transport.mustSeal(token)) throw MacTrouble(MacTrouble.Kind.PAIR_AGAIN)
+                try {
+                    transport.send(MacRequest("POST", YapperHandoff.PATH, body.toByteArray(), SYNC_VERSION_HEADERS, readTimeoutMs = timeoutMs, call = call), token, checkNotNull(state.host), state.port)
+                } catch (e: MacSyncException) {
+                    throw MacTrouble(MacTrouble.Kind.FAILED, e.message.orEmpty())
+                } catch (e: java.io.IOException) {
+                    throw MacTrouble(MacTrouble.Kind.FAILED, "Your Mac didn't answer. Open alo on it, on the same Wi-Fi, and try again.")
+                } catch (e: IllegalStateException) {
+                    throw MacTrouble(MacTrouble.Kind.FAILED, e.message ?: MacTrouble.Kind.FAILED.words)
+                }
+            }
+            answer.fold({ waiting.resume(it) }, { waiting.resumeWithException(it) })
+        }
+    }
+
+    // Transport may negotiate or retry before sending the payload. Check the original
+    // permission at each HTTP attempt and let a lock interrupt an open socket.
+    private val pending = ConcurrentHashMap<MacCall, () -> Boolean>()
+
+    internal fun cancelPending() {
+        pending.keys.forEach { it.cancel() }
+    }
+
+    private fun sendChecked(path: String, bytes: ByteArray, token: String, host: String, port: Int, allowed: () -> Boolean): MacAnswer {
+        val call = MacCall()
+        pending[call] = allowed
+        try {
+            check(allowed()) { "Privacy Lock is on" }
+            val request = MacRequest("POST", path, bytes, SYNC_VERSION_HEADERS, call = call)
+            return transport.send(request, token, host, port).also { check(allowed()) { "Privacy Lock is on" } }
+        } finally {
+            pending.remove(call)
+        }
+    }
+
+    suspend fun syncNow(full: Boolean = false): Result<YapSyncResponse> = sync(full, quiet = false)
+
+    private suspend fun sync(full: Boolean, quiet: Boolean): Result<YapSyncResponse> {
+        val pass = repository.openCapture() ?: return Result.failure(IllegalStateException("Privacy Lock is on"))
+        return withContext(Dispatchers.IO) {
             val state = repository.syncState.value
             val host = state.host
             val token = state.token
             if (host.isNullOrBlank() || token.isNullOrBlank()) {
                 return@withContext Result.failure(IllegalStateException("Not paired with a Mac."))
             }
-            _activity.value = SyncActivity.Syncing
+            if (!quiet) _activity.value = SyncActivity.Syncing
             val result = runCatching {
+                check(pass.isOpen) { "Privacy Lock is on" }
                 val settings = repository.settings.value
                 val payload = YapSyncPayload(
                     deviceId = state.deviceId,
@@ -477,35 +616,40 @@ class YapMacSyncClient(
                             updatedAt = it.updatedAtSeconds,
                             deleted = it.isDeleted
                         )
-                    },
-                    ambientTurns = repository.turns.value.map {
-                        YapSyncAmbientTurnWire(
-                            id = it.id,
-                            speaker = it.speaker,
-                            text = it.text,
-                            timestamp = it.timestampMillis / 1000.0,
-                            source = it.source.wireValue
-                        )
                     }
                 )
-                val request = MacRequest("POST", "/v1/sync", json.encodeToString(payload).toByteArray(), SYNC_VERSION_HEADERS)
-                val resp = json.decodeFromString<YapSyncResponse>(textOf(transport.send(request, token, host, state.port)))
-                repository.mergeSyncResponse(resp)
-                resp
+                val answer = sendChecked("/v1/sync", json.encodeToString(payload).toByteArray(), token, host, state.port) { pass.isOpen }
+                val resp = json.decodeFromString<YapSyncResponse>(textOf(answer))
+                pass.keep {
+                    check(repository.syncState.value.token == token) { "Pairing changed" }
+                    repository.mergeSyncResponse(resp)
+                    resp
+                } ?: error("Privacy Lock is on")
             }
-            _activity.value = result.fold(
+            if (!pass.isOpen) {
+                if (!quiet) _activity.value = SyncActivity.Idle
+                return@withContext Result.failure(IllegalStateException("Privacy Lock is on"))
+            }
+            // It did work, so what went wrong before is over.
+            if (quiet) { if (result.isSuccess && _activity.value is SyncActivity.Failed) _activity.value = SyncActivity.Idle }
+            else _activity.value = result.fold(
                 onSuccess = { SyncActivity.Idle },
                 onFailure = { err ->
                     val msg = err.message ?: "Couldn't reach Mac"
-                    repository.updateSyncState { it.copy(lastErrorMessage = msg) }
+                    pass.keep { repository.updateSyncState { it.copy(lastErrorMessage = msg) } }
                     SyncActivity.Failed(msg)
                 }
             )
             result
         }
+    }
 
-    suspend fun pasteToMac(item: YapDictationItem): Result<YapMacPasteResponse> =
-        withContext(Dispatchers.IO) {
+    suspend fun pasteToMac(item: YapDictationItem): Result<YapMacPasteResponse> {
+        val generation = repository.timesLocked
+        fun allowed() = generation == repository.timesLocked && (!repository.isPrivacyLocked() || repository.settings.value.macWhileLocked)
+        if (!allowed()) return Result.failure(IllegalStateException("Privacy Lock is on"))
+        return withContext(Dispatchers.IO) {
+            if (!allowed()) return@withContext Result.failure(IllegalStateException("Privacy Lock is on"))
             val state = repository.syncState.value
             val host = state.host
             val token = state.token
@@ -520,10 +664,11 @@ class YapMacSyncClient(
                     source = item.source.wireValue,
                     deviceName = deviceName
                 )
-                val request = MacRequest("POST", "/v1/paste", json.encodeToString(req).toByteArray(), SYNC_VERSION_HEADERS)
-                json.decodeFromString<YapMacPasteResponse>(textOf(transport.send(request, token, host, state.port)))
+                val answer = sendChecked("/v1/paste", json.encodeToString(req).toByteArray(), token, host, state.port, ::allowed)
+                json.decodeFromString<YapMacPasteResponse>(textOf(answer))
             }
         }
+    }
 
     /** Whether the paired Mac would read a dictation for this phone right now. Blocking. */
     internal fun canDictate(): Boolean {
@@ -559,6 +704,7 @@ class YapMacSyncClient(
                 host = null,
                 token = null,
                 sealedKey = null,
+                macPublicKey = null,
                 lastSyncedAtSeconds = null,
                 lastErrorMessage = null
             )
@@ -591,6 +737,7 @@ class YapMacSyncClient(
     private fun http(request: MacRequest, host: String, port: Int): MacAnswer {
         // Without it, looking up a .local name fails before the address is known.
         check(hasLocalNetworkAccess || !isLocalNetworkHost(host)) { LOCAL_NETWORK_BLOCKED }
+        request.call?.let { check(pending[it]?.invoke() != false) { "Privacy Lock is on" } }
         return lan.send(request, host, port)
     }
 

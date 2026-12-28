@@ -1,16 +1,16 @@
 package com.yapdictate.android.ime
 
+import com.yapdictate.android.ui.theme.springy
+import com.yapdictate.android.ui.theme.LocalFinish
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -23,17 +23,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.StickyNote2
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Mood
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -56,13 +60,22 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.yapdictate.android.core.YapPerson
+import com.yapdictate.android.people.PersonBadge
+import com.yapdictate.android.people.ShapeBadge
 import com.yapdictate.android.service.YapHaptic
+import com.yapdictate.android.speech.DictationState
+import com.yapdictate.android.ui.components.YapMorphBadge
 import com.yapdictate.android.yap
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -75,7 +88,7 @@ internal enum class DockTool(val label: String, val icon: ImageVector) {
     Emoji("Emoji", Icons.Rounded.Mood),
     Clipboard("Clipboard", Icons.Rounded.ContentPaste),
     Notes("Notes", Icons.AutoMirrored.Rounded.StickyNote2),
-    Snippets("Snippets", Icons.Rounded.Bolt),
+    People("People", Icons.Rounded.Group),
     CatchUp("Catch-Up", Icons.Rounded.AutoAwesome),
     Settings("Settings", Icons.Rounded.Tune),
     /** In place of Settings while there are suggestions to go back to. */
@@ -85,7 +98,9 @@ internal enum class DockTool(val label: String, val icon: ImageVector) {
 private const val SLOTS = 7
 private const val MIC = SLOTS / 2
 private val OffBar = 40.dp
-/** How long to hold the emoji button for your favourites. */
+/** From the microphone to the camera, for a finger. */
+private val SWIPE = 40.dp
+/** How long to hold the emoji button for your favourites, or People for everyone. */
 internal const val HOLD_FOR_RIBBON_MS = 260L
 
 /** The tool's name, over the bar at [x] in root coordinates. */
@@ -111,13 +126,14 @@ internal fun Dock(
     onWords: () -> Unit,
     onLabel: (DockLabel?) -> Unit,
     ribbon: EmojiRibbon,
+    people: PeopleRibbon,
 ) {
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     val tools = remember(hasWords) {
         listOf(
             DockTool.Emoji, DockTool.Clipboard, DockTool.Notes, null,
-            DockTool.Snippets, DockTool.CatchUp, if (hasWords) DockTool.Words else DockTool.Settings
+            DockTool.People, DockTool.CatchUp, if (hasWords) DockTool.Words else DockTool.Settings
         )
     }
     // They come out from behind the microphone each time the bar does.
@@ -131,13 +147,18 @@ internal fun Dock(
     var width by remember { mutableIntStateOf(1) }
     val shown by rememberUpdatedState(tools)
     val back by rememberUpdatedState(onWords)
+    fun rowOf(slot: Int): HeldRow? = when (shown.getOrNull(slot)) {
+        DockTool.Emoji -> ribbon
+        DockTool.People -> people.takeIf { ime.everyone.isNotEmpty() }
+        else -> null
+    }
 
     fun use(slot: Int) {
         when (shown.getOrNull(slot)) {
             DockTool.Emoji -> ime.toggleDrawer(KeyboardDrawer.Emoji)
             DockTool.Clipboard -> ime.toggleDrawer(KeyboardDrawer.Clipboard)
             DockTool.Notes -> ime.toggleNote()
-            DockTool.Snippets -> ime.toggleDrawer(KeyboardDrawer.Snippets)
+            DockTool.People -> ime.tapPeople()
             DockTool.CatchUp -> ime.toggleDrawer(KeyboardDrawer.CatchUp)
             DockTool.Settings -> { ime.yap.haptics.lightClick(); ime.openApp() }
             DockTool.Words -> { ime.yap.haptics.lightClick(); back() }
@@ -154,31 +175,37 @@ internal fun Dock(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     fun slotAt(x: Float) = (x / size.width * SLOTS).toInt().coerceIn(0, SLOTS - 1)
+                    var held: HeldRow? = null
                     fun name(slot: Int) = onLabel(
-                        DockLabel(shown[slot]?.label ?: "Talk", origin.x + size.width / SLOTS.toFloat() * (slot + 0.5f))
+                        DockLabel(ime.wrote(shown[slot])?.let { "Answer ${it.name}" } ?: ime.unknown(shown[slot])?.let { "Who is $it?" } ?: shown[slot]?.label ?: "Talk", origin.x + size.width / SLOTS.toFloat() * (slot + 0.5f))
                     )
                     touch.x = down.position.x
                     touch.slot = slotAt(down.position.x)
                     ime.haptic()
-                    val rise = scope.launch { lift.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 1_100f)) }
-                    // Held still, it tells you its name. The emoji button has something better.
+                    val rise = scope.launch { lift.animateTo(1f, springy(dampingRatio = 0.6f, stiffness = 1_100f)) }
+                    // Held still, it tells you its name. Emoji and People have something better.
                     val telling = scope.launch {
-                        if (shown.getOrNull(touch.slot) != DockTool.Emoji) {
+                        val row = rowOf(touch.slot)
+                        if (row == null) {
                             delay(350)
                             name(touch.slot)
                             return@launch
                         }
                         delay(HOLD_FOR_RIBBON_MS)
                         val bar = Rect(origin, Size(size.width.toFloat(), size.height.toFloat()))
-                        if (ribbon.open(bar, origin.x + size.width / SLOTS.toFloat() * (touch.slot + 0.5f))) touch.slot = -1
+                        if (row.rollOut(bar, origin.x + size.width / SLOTS.toFloat() * (touch.slot + 0.5f))) {
+                            held = row
+                            touch.slot = -1
+                        }
                     }
                     var sliding = false
                     var chosen = false
                     try {
                         while (true) {
                             val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                            if (ribbon.isHeld) {
-                                if (change.pressed) ribbon.move(origin + change.position) else ribbon.lift(cancelled = change.isConsumed)
+                            val row = held?.takeIf { it.isHeld }
+                            if (row != null) {
+                                if (change.pressed) row.move(origin + change.position) else row.lift(cancelled = change.isConsumed)
                                 change.consume()
                                 if (change.pressed) continue else break
                             }
@@ -188,7 +215,7 @@ internal fun Dock(
                             if (!sliding && abs(moved.x) > viewConfiguration.touchSlop) {
                                 sliding = true
                                 // Already on its way somewhere: this isn't a hold.
-                                if (shown.getOrNull(touch.slot) == DockTool.Emoji) telling.cancel()
+                                if (rowOf(touch.slot) != null) telling.cancel()
                             }
                             if (!sliding) continue
                             change.consume()
@@ -208,7 +235,7 @@ internal fun Dock(
                     } finally {
                         // However it ended, even with the bar gone from under the finger.
                         telling.cancel()
-                        ribbon.lift(cancelled = true)
+                        held?.lift(cancelled = true)
                     }
                     rise.cancel()
                     onLabel(null)
@@ -230,7 +257,7 @@ internal fun Dock(
                     .then(
                         if (tool == null) Modifier.clearAndSetSemantics { }
                         else Modifier.clearAndSetSemantics {
-                            contentDescription = tool.label
+                            contentDescription = ime.wrote(tool)?.let { "${tool.label}, ${it.name} has written" } ?: ime.unknown(tool)?.let { "Who is $it?" } ?: tool.label
                             onClick { use(slot); true }
                         }
                     ),
@@ -240,27 +267,99 @@ internal fun Dock(
                 // The one you'd get lights up; nothing's drawn round it for it to outgrow.
                 val on = touch.slot == slot || tool == DockTool.Notes && ime.noteOpen
                 val ink by animateColorAsState(if (on) colors.primary else colors.onSurfaceVariant, tween(90), label = "tool")
-                Icon(
-                    tool.icon, null,
-                    Modifier
-                        .size(22.dp)
-                        .graphicsLayer {
-                            val slotWidth = width / SLOTS.toFloat()
-                            // The nearest go first, and each overshoots a touch.
-                            val p = ((land.value - (abs(slot - MIC) - 1) * 0.13f) / 0.62f).coerceIn(0f, 1f)
-                            val out = overshoot(p)
-                            val near = lift.value * nearness(touch.x, slotWidth * (slot + 0.5f), slotWidth)
-                            translationX = (MIC - slot) * slotWidth * (1f - out)
-                            translationY = -7.dp.toPx() * near
-                            alpha = (p * 2.4f).coerceAtMost(1f)
-                            val s = (0.5f + 0.5f * out) * (1f + 0.55f * near)
-                            scaleX = s
-                            scaleY = s
-                        },
-                    tint = ink
-                )
+                val moves = Modifier.graphicsLayer {
+                    val slotWidth = width / SLOTS.toFloat()
+                    // The nearest go first, and each overshoots a touch.
+                    val p = ((land.value - (abs(slot - MIC) - 1) * 0.13f) / 0.62f).coerceIn(0f, 1f)
+                    val out = overshoot(p)
+                    val near = lift.value * nearness(touch.x, slotWidth * (slot + 0.5f), slotWidth)
+                    translationX = (MIC - slot) * slotWidth * (1f - out)
+                    translationY = -7.dp.toPx() * near
+                    // While everyone's out, their button is what they came from.
+                    alpha = (p * 2.4f).coerceAtMost(1f) * if (tool == DockTool.People && people.row != null) people.leave.value else 1f
+                    val s = (0.5f + 0.5f * out) * (1f + 0.55f * near)
+                    scaleX = s
+                    scaleY = s
+                }
+                val who = if (tool == DockTool.People) ime.person ?: ime.asking else null
+                // Bigger than what's in it, so that nothing's cut off while it fades.
+                Box(Modifier.size(44.dp).then(moves), contentAlignment = Alignment.Center) {
+                    val stranger = ime.stranger.takeIf { tool == DockTool.People }
+                    if (who == null && stranger != null) Box(Modifier.nods(stranger.key, true, faint = false)) { StrangerBadge(stranger, 28.dp) }
+                    else if (who == null) Icon(tool.icon, null, Modifier.size(22.dp), tint = ink)
+                    else WhoBadge(ime, who, asking = ime.person == null, Modifier)
+                    if (tool == DockTool.People) WroteBadge(ime, 17.dp, Modifier.align(Alignment.TopEnd).offset(x = (-1).dp, y = 1.dp))
+                }
             }
         }
+    }
+}
+
+/** Whose keyboard it is, in place of the People button. While it's only a guess it nods at you: tap it if it's right. */
+@Composable
+private fun WhoBadge(ime: YapInputMethodService, who: YapPerson, asking: Boolean, modifier: Modifier) {
+    val settings by ime.yap.repository.settings.collectAsState()
+    PersonBadge(who, settings.look, 28.dp, modifier.nods(who.id, asking))
+}
+
+/** Moves a little, three times, to be noticed. */
+@Composable
+private fun Modifier.nods(who: String, asking: Boolean, faint: Boolean = asking): Modifier {
+    val nod = remember { Animatable(0f) }
+    LaunchedEffect(who, asking) {
+        if (!asking) return@LaunchedEffect
+        repeat(3) {
+            nod.animateTo(1f, tween(260))
+            nod.animateTo(0f, springy(dampingRatio = 0.35f, stiffness = 500f))
+            delay(500)
+        }
+    }
+    return graphicsLayer {
+        scaleX = 1f + 0.16f * nod.value
+        scaleY = scaleX
+        rotationZ = -14f * nod.value
+        alpha = if (faint) 0.72f + 0.28f * nod.value else 1f
+    }
+}
+
+/** Who the chat is with that's nobody's yet. */
+private fun YapInputMethodService.unknown(tool: DockTool?): String? = if (tool == DockTool.People && person == null && asking == null) stranger?.title else null
+
+private fun YapInputMethodService.wrote(tool: DockTool?): YapPerson? = if (tool == DockTool.People) waiting.firstOrNull() else null
+
+/**
+ * Whoever has written since you last looked, small, on the corner of the button that takes you to
+ * them. It knocks again each time they write. On their own badge it says how much there is instead.
+ */
+@Composable
+internal fun WroteBadge(ime: YapInputMethodService, size: Dp, modifier: Modifier = Modifier) {
+    val settings by ime.yap.repository.settings.collectAsState()
+    val now = ime.waiting.firstOrNull()
+    // Held on to while it goes.
+    var shown by remember { mutableStateOf(now) }
+    val pop = remember { Animatable(0f) }
+    LaunchedEffect(now?.id, now?.wroteAtMillis) {
+        if (now == null) {
+            pop.animateTo(0f, tween(130))
+            shown = null
+            return@LaunchedEffect
+        }
+        if (shown?.id != now.id) pop.snapTo(0f)
+        shown = now
+        if (pop.value > 0.5f) pop.animateTo(1.45f, tween(110))
+        pop.animateTo(1f, springy(dampingRatio = 0.42f, stiffness = 480f))
+    }
+    val who = (now ?: shown) ?: return
+    Box(
+        modifier.graphicsLayer {
+            scaleX = pop.value
+            scaleY = pop.value
+            rotationZ = (1f - pop.value) * 40f
+        },
+        contentAlignment = Alignment.Center
+    ) {
+        ShapeBadge(who.shape, MaterialTheme.colorScheme.surfaceContainer, size + 4.dp)
+        PersonBadge(who, settings.look, size, text = who.waiting.takeIf { who.id == (ime.person ?: ime.asking)?.id && it > 0 }?.let { if (it > 9) "9+" else "$it" })
     }
 }
 
@@ -277,44 +376,115 @@ internal fun overshoot(p: Float): Float {
 
 /**
  * Tap to talk hands-free, or hold and let go to insert. In the middle of the bar when nothing is
- * typed, and out of the words' way at its right when something is.
+ * typed, and out of the words' way at its right when something is. Swiped to the right it's the
+ * camera's button, and to the left the microphone's again.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun MicButton(ime: YapInputMethodService, centred: Boolean, touch: DockTouch, modifier: Modifier = Modifier) {
+internal fun MicButton(ime: YapInputMethodService, centred: Boolean, touch: DockTouch, onLabel: (DockLabel?) -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
+    val speechState by ime.speech.state.collectAsState()
+    val activeVoice = speechState is DictationState.Listening || speechState is DictationState.Finishing
     var pressed by remember { mutableStateOf(false) }
-    val lit = pressed || centred && touch.slot == MIC
-    val scale by animateFloatAsState(if (lit) 1.16f else 1f, spring(dampingRatio = 0.5f, stiffness = 1_600f), label = "mic")
-    val size by animateDpAsState(if (centred) 42.dp else 38.dp, spring(dampingRatio = 0.6f, stiffness = 600f), label = "micSize")
-    val back by animateColorAsState(if (lit) colors.primary else if (centred) colors.primaryContainer else colors.secondaryContainer, tween(140), label = "micBack")
-    val ink by animateColorAsState(if (lit) colors.onPrimary else if (centred) colors.onPrimaryContainer else colors.onSecondaryContainer, tween(140), label = "micInk")
+    val lit = pressed || activeVoice || (centred && touch.slot == MIC)
+    // In alo Originals one key has the ribbon: Enter where it does something, and otherwise this one.
+    val finish = LocalFinish.current
+    val leads = finish.isFlowing && ime.field.actionLabel == EnterAction.Newline
+    val scale by animateFloatAsState(if (lit) 1.16f else 1f, MaterialTheme.motionScheme.fastSpatialSpec(), label = "mic")
+    val size by animateDpAsState(if (centred) 44.dp else 40.dp, MaterialTheme.motionScheme.fastSpatialSpec(), label = "micSize")
+    val back by animateColorAsState(
+        if (lit) colors.primary else if (centred) colors.primaryContainer else colors.secondaryContainer,
+        MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "micBack",
+    )
+    val ink by animateColorAsState(
+        if (lit) (if (finish.isFlowing) finish.onRibbon else colors.onPrimary) else if (leads) finish.onRibbon else if (finish.isFlowing) colors.primary else if (centred) colors.onPrimaryContainer else colors.onSecondaryContainer,
+        MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "micInk",
+    )
+    val locked = ime.yap.repository.settings.collectAsState().value.privacyLockEnabled
+    val lockedNow by rememberUpdatedState(locked)
+    /** 0 is the microphone, 1 the camera, and in between it's on its way. */
+    val turn = remember { Animatable(if (!locked && ime.micIsCamera) 1f else 0f) }
+    LaunchedEffect(locked) { if (locked && ime.micIsCamera) ime.micIsCamera = false }
+    LaunchedEffect(ime.micIsCamera, locked) { turn.animateTo(if (!locked && ime.micIsCamera) 1f else 0f, springy(dampingRatio = 0.7f, stiffness = 620f)) }
+    var origin by remember { mutableStateOf(Offset.Zero) }
     Box(
         modifier
             .size(48.dp)
+            .onGloballyPositioned { origin = it.positionInRoot() }
+            .semantics {
+                if (!locked) {
+                    customActions = listOf(CustomAccessibilityAction(if (ime.micIsCamera) "Make it the microphone" else "Make it the camera") { ime.micIsCamera = !ime.micIsCamera; true })
+                }
+            }
             .pointerInput(ime) {
                 awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false).consume()
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
                     pressed = true
+                    val was = !lockedNow && ime.micIsCamera
                     var holding = false
                     val hold = scope.launch {
                         delay(320)
+                        if (was) return@launch
                         holding = true
                         ime.startVoice()
                     }
-                    val up = waitForUpOrCancellation()
+                    var swiping = false
+                    var willBe = was
+                    var lifted = false
+                    while (true) {
+                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        // Pulled down, it was the keyboard you meant.
+                        if (change.isConsumed) break
+                        if (!change.pressed) { lifted = true; break }
+                        val moved = change.position - down.position
+                        if (holding || lockedNow) continue
+                        if (!swiping) {
+                            if (abs(moved.y) > viewConfiguration.touchSlop && abs(moved.y) > abs(moved.x)) break
+                            if (abs(moved.x) < viewConfiguration.touchSlop) continue
+                            swiping = true
+                            hold.cancel()
+                        }
+                        change.consume()
+                        val far = ((if (was) 1f else 0f) + moved.x / SWIPE.toPx()).coerceIn(0f, 1f)
+                        scope.launch { turn.snapTo(far) }
+                        if (far > 0.5f != willBe) {
+                            willBe = far > 0.5f
+                            ime.yap.haptics.play(YapHaptic.DETENT_MAJOR)
+                        }
+                        onLabel(DockLabel(if (willBe) "Camera" else "Talk", origin.x + 24.dp.toPx()))
+                    }
                     pressed = false
                     hold.cancel()
-                    if (holding) ime.stopVoice() else if (up != null) ime.startVoice()
+                    if (swiping && !lockedNow) {
+                        onLabel(null)
+                        ime.micIsCamera = willBe
+                        // Back where it started, there's no change to bring it there.
+                        if (willBe == was) scope.launch { turn.animateTo(if (was) 1f else 0f, springy(dampingRatio = 0.7f, stiffness = 620f)) }
+                    } else if (holding) ime.stopVoice() else if (lifted) if (was && !lockedNow) ime.openCamera() else ime.startVoice()
                 }
             },
         contentAlignment = Alignment.Center
     ) {
-        Box(
-            Modifier.graphicsLayer { scaleX = scale; scaleY = scale }.size(size).clip(CircleShape).background(back),
-            contentAlignment = Alignment.Center
+        YapMorphBadge(
+            from = MaterialShapes.Circle,
+            to = if (LocalFinish.current.isFlowing) MaterialShapes.Cookie9Sided else MaterialShapes.SoftBurst,
+            morphed = lit,
+            ribbon = lit || leads,
+            containerColor = back,
+            size = size,
+            rotateDegrees = 32f,
+            modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale },
         ) {
-            Icon(Icons.Rounded.Mic, "Dictate (tap or hold)", Modifier.size(if (centred) 22.dp else 20.dp), tint = ink)
+            val step = size
+            Box(Modifier.size(size).clip(CircleShape), contentAlignment = Alignment.Center) {
+                val drawn = Modifier.size(if (centred) 22.dp else 20.dp)
+                Icon(Icons.Rounded.Mic, if (ime.micIsCamera) null else "Dictate (tap or hold), swipe right for the camera", drawn.graphicsLayer { translationX = turn.value * step.toPx() * 0.8f; alpha = 1f - turn.value }, tint = ink)
+                Icon(Icons.Rounded.PhotoCamera, if (ime.micIsCamera) "Open the camera" else null, drawn.graphicsLayer { translationX = (turn.value - 1f) * step.toPx() * 0.8f; alpha = turn.value }, tint = ink)
+            }
         }
     }
 }

@@ -10,6 +10,8 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import com.yapdictate.android.core.YapLook
+import com.yapdictate.android.core.YapStyle
+import com.yapdictate.android.core.YapThemeGroup
 import com.yapdictate.android.core.YapThemeMode
 import kotlin.math.PI
 import kotlin.math.cos
@@ -22,6 +24,7 @@ import kotlin.math.sin
  */
 fun yapColorScheme(context: Context, look: YapLook, dark: Boolean): ColorScheme {
     val scheme = when {
+        look.style == YapStyle.ORIGINALS -> originalScheme(context, look.mode, dark)
         look.mode == YapThemeMode.DYNAMIC && Build.VERSION.SDK_INT >= 31 ->
             if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         else -> fixedScheme(look.mode, dark)
@@ -31,11 +34,20 @@ fun yapColorScheme(context: Context, look: YapLook, dark: Boolean): ColorScheme 
 
 /** Every theme that doesn't depend on the wallpaper. */
 internal fun fixedScheme(mode: YapThemeMode, dark: Boolean): ColorScheme {
+    // Somebody in People may have been given one of alo Originals' own.
+    if (mode.group == YapThemeGroup.RIBBON) return originalScheme(mode, dark)
     val hues = palettes[mode] ?: return if (dark) SignatureDark else SignatureLight
-    return schemes.getOrPut(mode to dark) { if (dark) hues.dark() else hues.light() }
+    return schemes.computeIfAbsent(mode to dark) { if (dark) hues.dark() else hues.light() }
 }
 
-private val schemes = HashMap<Pair<YapThemeMode, Boolean>, ColorScheme>()
+private val schemes = java.util.concurrent.ConcurrentHashMap<Pair<YapThemeMode, Boolean>, ColorScheme>()
+
+/** The hue and strength [mode] is known by. */
+internal fun mainTint(mode: YapThemeMode): Pair<Double, Double> = when (val p = palettes[mode]) {
+    is Paints -> (if (p.soak >= 1.0) p.ground.hue else p.main.hue) to p.main.chroma
+    is Hues -> p.main to p.chroma
+    else -> 42.0 to 0.19
+}
 
 /**
  * Pure black behind everything, so those AMOLED pixels switch off. Cards and keys keep a trace of

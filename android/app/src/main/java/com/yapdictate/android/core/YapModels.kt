@@ -49,11 +49,20 @@ enum class YapCatchUpWindow(val minutes: Int, val shortLabel: String, val displa
     val millis: Long get() = minutes * 60_000L
 }
 
+/** What the whole app is cut from: its shapes, its paper and how it moves. Each has colours of its own. */
+@Serializable
+enum class YapStyle(val label: String, val about: String) {
+    ORIGINALS("alo Originals", "One ribbon, quiet paper"),
+    TRIBUTE("Yap Tribute", "Loud, chunky, every colour at once"),
+}
+
 enum class YapThemeGroup(val label: String, val about: String) {
     ELECTRIC("Electric", "Colours that clash on purpose"),
     SOAKED("Soaked", "One colour floods the whole screen"),
     SOFTER("Softer", "Just as many colours, turned down a little"),
-    ORIGINAL("Originals", "One colour each, and your wallpaper's"),
+    ORIGINAL("Classics", "One colour each, and your wallpaper's"),
+    /** Those of alo Originals. */
+    RIBBON("Ribbons", "One runs into the next, with a flick at the end"),
 }
 
 @Serializable
@@ -88,6 +97,17 @@ enum class YapThemeMode(val label: String, val group: YapThemeGroup = YapThemeGr
     SHERBET("Sherbet", YapThemeGroup.SOFTER),
     PEACOCK("Peacock", YapThemeGroup.SOFTER),
     MATCHA("Matcha", YapThemeGroup.SOFTER),
+
+    PEARL("Pearl", YapThemeGroup.RIBBON),
+    DUSK("Dusk", YapThemeGroup.RIBBON),
+    MOSS("Moss", YapThemeGroup.RIBBON),
+    CLAY("Clay", YapThemeGroup.RIBBON),
+    INK("Ink", YapThemeGroup.RIBBON);
+
+    companion object {
+        /** The ones there are to pick from in [style]. The wallpaper goes with both. */
+        fun of(style: YapStyle): List<YapThemeMode> = if (style == YapStyle.ORIGINALS) entries.filter { it.group == YapThemeGroup.RIBBON } + DYNAMIC else entries.filter { it.group != YapThemeGroup.RIBBON }
+    }
 }
 
 @Serializable
@@ -98,7 +118,11 @@ data class YapLook(
     val mode: YapThemeMode = YapThemeMode.DYNAMIC,
     val brightness: YapBrightness = YapBrightness.SYSTEM,
     val trueBlack: Boolean = false,
-)
+    val style: YapStyle = YapStyle.TRIBUTE,
+) {
+    /** What it's called where there's room for a few words. */
+    val label: String get() = if (style == YapStyle.ORIGINALS) "${style.label} · ${mode.label}" else mode.label
+}
 
 /** Which way the keyboard's top corners go. */
 @Serializable
@@ -158,7 +182,24 @@ data class YapTranscriptTurn(
     val soundTags: List<YapSoundTag> = emptyList(),
     /** Stable id of the voice cluster this turn was attributed to (null = not diarized). */
     val speakerKey: String? = null,
-)
+    /** Your Mac heard it, and not this phone. */
+    val mac: Boolean = false,
+    /** The one in People who said it, where you've said so of this very line. */
+    val person: String? = null,
+) {
+    /** Lines from before that was written down. A Mac makes its ids from what they stand for, and a phone at random. */
+    internal fun withOrigin(): YapTranscriptTurn = if (!mac && id.length == 36 && id[14] == '5') copy(mac = true, speaker = macVoice(speaker)) else this
+
+    companion object {
+        internal const val ON_MAC = " · Mac"
+        /** Its "Speaker 2" is somebody else than this phone's. */
+        internal fun macVoice(label: String): String = if (Regex("Speaker \\w{1,3}").matches(label)) label + ON_MAC else label
+    }
+}
+
+/** A stretch of time you had Yap forget. */
+@Serializable
+data class ForgottenSpan(val from: Long, val to: Long)
 
 @Serializable
 data class YapMomentBookmark(
@@ -207,8 +248,12 @@ data class YapSettings(
     val formatting: YapFormattingConfig = YapFormattingConfig(),
     val defaultCatchUpWindow: YapCatchUpWindow = YapCatchUpWindow.TEN,
     val privacyLockEnabled: Boolean = false,
+    /** Your Mac may write down what you dictate while Privacy Lock is on. */
+    val macWhileLocked: Boolean = false,
     val autoCopyDictations: Boolean = true,
     val autoSyncEnabled: Boolean = true,
+    /** Fetches what the paired Mac hears by itself, and not only along with a dictation. */
+    val followMac: Boolean = true,
     val autoPasteToMacEnabled: Boolean = true,
     /** Let the paired Mac's speech model read dictations when it's there and free. */
     val macDictation: Boolean = true,
@@ -233,17 +278,41 @@ data class YapSettings(
     val clipboardKeep: ClipboardKeep = ClipboardKeep.DAY,
     /** Pinned clips go when their time is up, like the rest. */
     val clipboardPinsExpire: Boolean = false,
+    /** Read chat notifications, for the people you've added. Android asks you as well. */
+    val peopleChats: Boolean = false,
+    val peopleKeep: MessageKeep = MessageKeep.MONTH,
+    /** When Privacy Lock last came off: what was said before that and isn't kept yet never will be. */
+    val peopleSinceMillis: Long = 0,
+    val tricks: KeyboardTricks = KeyboardTricks(),
     val aiPolishDictations: Boolean = true,
     val aiCatchUp: Boolean = true,
     /** Lift the phone to your ear to dictate; lower it to finish. */
     val raiseToTalk: Boolean = true,
+    /** What you answer somebody with the phone at your ear goes out by itself, a moment after. */
+    val earSends: Boolean = true,
     /** Turn the phone face down to pause listening; turn it back up to resume. */
     val flipToPause: Boolean = true,
+    /** You've been asked whether Yap may look for others nearby in Ghost Mode. */
+    val askedToNotice: Boolean = false,
+    /** Knock twice on the back of the phone to mark the moment, while it's listening. */
+    val knockToMark: Boolean = false,
+    /** Ambient starts by itself when Yap is opened. */
+    val ambientOnOpen: Boolean = false,
+    /** A notification when one of [watchWords] is said while Ambient listens. */
+    val mentionAlerts: Boolean = false,
+    /** Words and short phrases, with commas between them. */
+    val watchWords: String = "",
+    /** Yap makes a sound as it starts and stops listening. */
+    val sounds: Boolean = false,
+    val soundPack: String = "classic",
     /** Use both microphones to tell speakers apart by direction. */
     val speakerDirection: Boolean = true,
     /** How you appear on another phone in a shared meeting. */
     val ownerName: String = "",
+    val style: YapStyle = YapStyle.TRIBUTE,
+    /** The colours of Yap Tribute, and those of alo Originals: going back finds them as they were. */
     val themeMode: YapThemeMode = YapThemeMode.DYNAMIC,
+    val ribbon: YapThemeMode = YapThemeMode.PEARL,
     val brightness: YapBrightness = YapBrightness.SYSTEM,
     /** Pure black backgrounds in dark themes, for AMOLED screens. */
     val trueBlack: Boolean = false,
@@ -252,7 +321,7 @@ data class YapSettings(
     val vocabulary: List<YapVocabularyEntry> = defaultVocabulary(),
     val snippets: List<YapSnippet> = defaultSnippets()
 ) {
-    val look: YapLook get() = YapLook(themeMode, brightness, trueBlack)
+    val look: YapLook get() = YapLook(if (style == YapStyle.ORIGINALS) ribbon else themeMode, brightness, trueBlack, style)
     val activeVocabulary: List<YapVocabularyEntry> get() = vocabulary.filter { !it.isDeleted }
     val activeSnippets: List<YapSnippet> get() = snippets.filter { !it.isDeleted }
 
@@ -260,8 +329,8 @@ data class YapSettings(
         fun defaultVocabulary(): List<YapVocabularyEntry> = listOf(
             YapVocabularyEntry(
                 id = "DEFAULT-VOCAB-1",
-                spokenForm = "yap",
-                replacement = "Yap",
+                spokenForm = "alo",
+                replacement = "alo",
                 updatedAtSeconds = 1_700_000_000.0
             ),
             YapVocabularyEntry(
@@ -304,6 +373,10 @@ data class YapSyncState(
     val token: String? = null,
     /** Names the pairing's key once the Mac has proved it encrypts: from then on, nothing else will do. */
     val sealedKey: String? = null,
+    /** This phone's own key for pairing, the same for every Mac. */
+    val identityKey: String? = null,
+    /** The Mac's, as pairing proved it. None from a pairing made before this was kept, and an ID can't go over one of those. */
+    val macPublicKey: String? = null,
     val lastSyncedAtSeconds: Double? = null,
     val lastErrorMessage: String? = null,
     val deletedDictationIds: List<String> = emptyList()

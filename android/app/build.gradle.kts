@@ -34,7 +34,10 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // Without this Android runs most of it unoptimised, and it shows in every animation.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
 
@@ -158,7 +161,19 @@ dependencies {
     implementation("com.google.mlkit:genai-proofreading:1.0.0-beta1")
     implementation("com.google.mlkit:genai-rewriting:1.0.0-beta1")
     implementation("com.google.mlkit:genai-summarization:1.0.0-beta1")
+    // Cuts stickers out of pictures, on the phone. The model comes with Play services
+    implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
+    // The camera, and what it reads: words and codes, on the phone. These models come with Play services too
+    implementation("androidx.camera:camera-camera2:1.7.0")
+    implementation("androidx.camera:camera-lifecycle:1.7.0")
+    implementation("androidx.camera:camera-compose:1.7.0")
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.2")
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition-devanagari:16.0.2")
+    implementation("com.google.android.gms:play-services-mlkit-barcode-scanning:18.3.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
+    // alo ID: signatures that work on every Android this runs on, and drawing a card's code
+    implementation("com.google.crypto.tink:tink-android:1.24.0")
+    implementation("com.google.zxing:core:3.6.0")
 
     testImplementation("junit:junit:4.13.2")
 }

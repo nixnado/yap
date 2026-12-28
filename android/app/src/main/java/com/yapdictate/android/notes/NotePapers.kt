@@ -1,7 +1,8 @@
 package com.yapdictate.android.notes
 
+import com.yapdictate.android.ui.theme.LocalFinish
+import com.yapdictate.android.ui.theme.springy
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -63,7 +64,8 @@ fun notePaper(index: Int): NotePaper {
     fun paper(sheet: Color, text: Color, accent: Color, swatch: Color = if (dark) accent else sheet) =
         NotePaper(sheet, NoteInk(text, accent, accent.copy(alpha = 0.34f)), swatch)
     return when (val i = index.mod(YapNote.PAPERS)) {
-        0 -> paper(c.surfaceContainerHighest, c.onSurface, c.primary)
+        // Paper is white in alo Originals, by day.
+        0 -> paper(if (LocalFinish.current.isFlowing && !dark) c.surfaceContainerLowest else c.surfaceContainerHighest, c.onSurface, c.primary)
         1 -> paper(c.primaryContainer, c.onPrimaryContainer, c.primary)
         2 -> paper(c.tertiaryContainer, c.onTertiaryContainer, c.tertiary)
         3 -> paper(c.secondaryContainer, c.onSecondaryContainer, c.secondary)
@@ -92,7 +94,7 @@ class PaperPicker internal constructor(internal val editing: NoteEditing, intern
         if (shown) return
         shown = true
         haptics.play(YapHaptic.SPARKLE)
-        scope.launch { unroll.animateTo(1f, spring(dampingRatio = 0.74f, stiffness = 420f)) }
+        scope.launch { unroll.animateTo(1f, springy(dampingRatio = 0.74f, stiffness = 420f)) }
     }
 
     internal fun close() {
@@ -104,7 +106,7 @@ class PaperPicker internal constructor(internal val editing: NoteEditing, intern
     /** The finger is on the row, at [x] in root coordinates: the note takes that colour at once. */
     internal fun slide(x: Float) {
         finger = x
-        if (wave.targetValue != 1f) scope.launch { wave.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 900f)) }
+        if (wave.targetValue != 1f) scope.launch { wave.animateTo(1f, springy(dampingRatio = 0.6f, stiffness = 900f)) }
         if (row.width <= 0f) return
         val now = ((x - row.left) / (row.width / YapNote.PAPERS)).toInt().coerceIn(0, YapNote.PAPERS - 1)
         if (now == editing.paper) return

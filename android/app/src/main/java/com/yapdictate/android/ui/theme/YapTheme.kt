@@ -7,7 +7,13 @@ import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.Shapes
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.spring
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -95,11 +101,62 @@ val YapFontFamily = FontFamily(
 
 /** Wide, chunky, fully-rounded cut used for hero numbers and headlines. */
 val YapDisplayFamily = FontFamily(
-    flex(500, width = 112f), flex(700, width = 118f), flex(800, width = 120f), flex(900, width = 125f)
+    flex(500, width = 112f), flex(600, width = 115f), flex(700, width = 118f), flex(800, width = 122f), flex(900, width = 125f)
 )
+
+/** For alo Originals: round like the others, but as wide as it was drawn. */
+val AloFamily = FontFamily(flex(400), flex(500), flex(600), flex(650), flex(700))
+
+/**
+ * Pre-allocated variable-font steps for smooth 120Hz voice-reactive typography (Google Sans Flex
+ * expanding width & weight with voice level without allocating FontFamily per frame).
+ */
+val YapLiveFlexRamp: List<FontFamily> = List(9) { step ->
+    val t = step / 8f
+    val w = (740 + (160 * t)).toInt()
+    val wdth = 104f + 30f * t
+    FontFamily(flex(w, width = wdth, roundness = 100f))
+}
 
 private fun TextStyle.yap(family: FontFamily = YapFontFamily) = copy(fontFamily = family)
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+private val OriginalTypography by lazy {
+    // The same sizes, said more quietly: nothing stretched, and no heavier than it has to be.
+    fun TextStyle.to(weight: Int, spacing: Float = 0f) = copy(fontFamily = AloFamily, fontWeight = FontWeight(weight), letterSpacing = spacing.sp)
+    YapTypography.run {
+        copy(
+            displayLarge = displayLarge.to(600, -1.4f), displayMedium = displayMedium.to(600, -1f), displaySmall = displaySmall.to(600, -0.7f),
+            headlineLarge = headlineLarge.to(600, -0.5f), headlineMedium = headlineMedium.to(600, -0.4f), headlineSmall = headlineSmall.to(600, -0.3f),
+            titleLarge = titleLarge.to(600, -0.2f), titleMedium = titleMedium.to(600), titleSmall = titleSmall.to(600),
+            labelLarge = labelLarge.to(600), labelMedium = labelMedium.to(500, 0.1f), labelSmall = labelSmall.to(500, 0.1f),
+            displayLargeEmphasized = displayLargeEmphasized.to(700, -1.6f), displayMediumEmphasized = displayMediumEmphasized.to(700, -1.2f), displaySmallEmphasized = displaySmallEmphasized.to(700, -0.9f),
+            headlineLargeEmphasized = headlineLargeEmphasized.to(700, -0.6f), headlineMediumEmphasized = headlineMediumEmphasized.to(700, -0.5f), headlineSmallEmphasized = headlineSmallEmphasized.to(650, -0.4f),
+            titleLargeEmphasized = titleLargeEmphasized.to(650, -0.3f), titleMediumEmphasized = titleMediumEmphasized.to(650, -0.1f), titleSmallEmphasized = titleSmallEmphasized.to(650),
+            labelLargeEmphasized = labelLargeEmphasized.to(650), labelMediumEmphasized = labelMediumEmphasized.to(650, 0.1f), labelSmallEmphasized = labelSmallEmphasized.to(650, 0.1f),
+        )
+    }
+}
+
+/** Every step M3's own parts take, carved. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+private val OriginalShapes = Shapes(
+    extraSmall = Carved(7.dp), small = Carved(13.dp), medium = Carved(17.dp), large = Carved(22.dp), extraLarge = Carved(29.dp),
+    largeIncreased = Carved(24.dp), extraLargeIncreased = Carved(33.dp), extraExtraLarge = Carved(44.dp),
+)
+
+/** Sets off at once and settles without wobbling: it flows to where it's going. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+private object Flow : MotionScheme {
+    override fun <T> defaultSpatialSpec(): FiniteAnimationSpec<T> = spring(0.86f, 340f)
+    override fun <T> fastSpatialSpec(): FiniteAnimationSpec<T> = spring(0.84f, 760f)
+    override fun <T> slowSpatialSpec(): FiniteAnimationSpec<T> = spring(0.88f, 190f)
+    override fun <T> defaultEffectsSpec(): FiniteAnimationSpec<T> = spring(1f, 1_400f)
+    override fun <T> fastEffectsSpec(): FiniteAnimationSpec<T> = spring(1f, 3_200f)
+    override fun <T> slowEffectsSpec(): FiniteAnimationSpec<T> = spring(1f, 700f)
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 private val YapTypography = Typography().let { t ->
     Typography(
         displayLarge = t.displayLarge.yap(YapDisplayFamily).copy(fontWeight = FontWeight.W800, letterSpacing = (-1).sp),
@@ -117,6 +174,22 @@ private val YapTypography = Typography().let { t ->
         labelLarge = t.labelLarge.yap().copy(fontWeight = FontWeight.W600),
         labelMedium = t.labelMedium.yap().copy(fontWeight = FontWeight.W600),
         labelSmall = t.labelSmall.yap().copy(fontWeight = FontWeight.W600),
+        // M3 Expressive emphasized scale — wide Google Sans Flex cuts so expressive components never fall back to Roboto.
+        displayLargeEmphasized = t.displayLargeEmphasized.yap(YapDisplayFamily).copy(fontWeight = FontWeight.W900, letterSpacing = (-1.2).sp),
+        displayMediumEmphasized = t.displayMediumEmphasized.yap(YapDisplayFamily).copy(fontWeight = FontWeight.W900, letterSpacing = (-0.6).sp),
+        displaySmallEmphasized = t.displaySmallEmphasized.yap(YapDisplayFamily).copy(fontWeight = FontWeight.W800),
+        headlineLargeEmphasized = t.headlineLargeEmphasized.yap(YapDisplayFamily).copy(fontWeight = FontWeight.W800),
+        headlineMediumEmphasized = t.headlineMediumEmphasized.yap(YapDisplayFamily).copy(fontWeight = FontWeight.W800),
+        headlineSmallEmphasized = t.headlineSmallEmphasized.yap(YapDisplayFamily).copy(fontWeight = FontWeight.W800),
+        titleLargeEmphasized = t.titleLargeEmphasized.yap(YapDisplayFamily).copy(fontWeight = FontWeight.W700),
+        titleMediumEmphasized = t.titleMediumEmphasized.yap(YapDisplayFamily).copy(fontWeight = FontWeight.W700),
+        titleSmallEmphasized = t.titleSmallEmphasized.yap(YapDisplayFamily).copy(fontWeight = FontWeight.W700),
+        bodyLargeEmphasized = t.bodyLargeEmphasized.yap().copy(fontWeight = FontWeight.W500),
+        bodyMediumEmphasized = t.bodyMediumEmphasized.yap().copy(fontWeight = FontWeight.W500),
+        bodySmallEmphasized = t.bodySmallEmphasized.yap().copy(fontWeight = FontWeight.W500),
+        labelLargeEmphasized = t.labelLargeEmphasized.yap(YapDisplayFamily).copy(fontWeight = FontWeight.W700),
+        labelMediumEmphasized = t.labelMediumEmphasized.yap(YapDisplayFamily).copy(fontWeight = FontWeight.W700),
+        labelSmallEmphasized = t.labelSmallEmphasized.yap(YapDisplayFamily).copy(fontWeight = FontWeight.W700),
     )
 }
 
@@ -129,12 +202,17 @@ fun YapLook.isDark(): Boolean = when (brightness) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun YapTheme(look: YapLook, content: @Composable () -> Unit) {
+fun YapTheme(look: YapLook, keyboard: Boolean = false, content: @Composable () -> Unit) {
     val context = LocalContext.current
-    MaterialExpressiveTheme(
-        colorScheme = yapColorScheme(context, look, look.isDark()),
-        motionScheme = MotionScheme.expressive(),
-        typography = YapTypography,
-        content = content
-    )
+    val dark = look.isDark()
+    val finish = remember(look, dark) { finishOf(context, look, dark) }
+    CompositionLocalProvider(LocalFinish provides finish) {
+        if (finish.isFlowing) MaterialExpressiveTheme(yapColorScheme(context, look, dark).let { if (keyboard) finish.keyboard(it) else it }, Flow, OriginalShapes, OriginalTypography, content)
+        else MaterialExpressiveTheme(
+            colorScheme = yapColorScheme(context, look, dark),
+            motionScheme = MotionScheme.expressive(),
+            typography = YapTypography,
+            content = content
+        )
+    }
 }

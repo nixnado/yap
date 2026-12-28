@@ -1,0 +1,9 @@
+pin 731904
+clientEphemeralPubKey ZLEBsdC+WocEvQePmJUAH8A+jp+VIvGI3RKNmEbUhGY=
+clientNonce gYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6A=
+clientCommitment Mr1fliXAS7Vai1skLEf3vBX+R2JI6ifoF0qkihmXrco=
+challenge {"macEphemeralPubKey":"jZGkR9+af7Faub98DMynhHPIlXz35ZslY295NLFDi0Q=","macE2EEPubKey":"dXgClktiYiMSUP2D7sVcCdTIZZUqulaAlUz7sMs45BY=","macId":"test-mac-id","macProof":"sQnRDijdyafvMI4QisO3epP6RhKgsixktEvlEbIiZF8=","macNonce":"znEtbHM4fx3U0p7kcsghe3cBULGfwpLOZnePv4P6NKU="}
+matchCode 9468
+phonePubKey B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9/AsrhtHHw=
+finish {"sealed":"sHom34ZbL5Eb5cSxXRytBiHX17DU+YrIIvXIQhY8kkM\/DVUlNfI6mG9jEBVw8iOPbgpJIZomiQA\/PIeKSiImnuGB4t+3247\/sO2jvPcQ0LG\/bbs8fF8y0H3iOfSMg9VnuCALoXB2GMDGc6PMxyulhgL\/j7WFIKXNCr3\/cesaBpKmA9\/ZERUCLD4i7fYsNKiO1z309VQ729sQ4l\/E0pPOlf8fB+uRDKp28tQIsl0ulh9xymkKAttLVehXJ9QwRYdlXjWvfBPbZzWnSZoC+uxnmCvXXGJBfqZ+8itX5d3MHaJJvj8gCq8p56Q="}
+token 83fb631ba3d937cf2679cf835fb499d435337222c8ed70a18507a8eef77c1804

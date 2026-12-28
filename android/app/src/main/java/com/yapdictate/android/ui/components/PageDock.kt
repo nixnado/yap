@@ -1,5 +1,10 @@
 package com.yapdictate.android.ui.components
 
+import com.yapdictate.android.ui.theme.springy
+import com.yapdictate.android.ui.theme.lift
+import com.yapdictate.android.ui.theme.LocalFinish
+import androidx.compose.ui.graphics.luminance
+import com.yapdictate.android.ui.theme.carved
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -29,7 +34,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -83,6 +87,7 @@ import com.yapdictate.android.YapTab
 import com.yapdictate.android.ime.DockLabel
 import com.yapdictate.android.ime.DockLabelBubble
 import com.yapdictate.android.ime.nearness
+import com.yapdictate.android.people.CountBadge
 import com.yapdictate.android.service.YapHaptic
 import com.yapdictate.android.service.YapHaptics
 import kotlinx.coroutines.delay
@@ -92,9 +97,11 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
-private val Slot = 50.dp
+private val Tall = 50.dp
+/** Room for the names' longest, and the screen's edges. */
+private val Around = 118.dp
 private val Rim = 4.dp
-private val DockHeight = Slot + Rim * 2
+private val DockHeight = Tall + Rim * 2
 private val BubbleRoom = 30.dp
 
 /** What the dock takes up over the system's strip, for pages to end above. */
@@ -159,17 +166,21 @@ fun PageDock(
     state: PageDockState,
     visible: Boolean,
     haptics: YapHaptics,
-    onNewNote: () -> Unit,
+    waiting: Int = 0,
+    onNewNote: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val away by animateFloatAsState(if (visible) 0f else 1f, spring(dampingRatio = 0.82f, stiffness = 480f), label = "away")
+    val away by animateFloatAsState(if (visible) 0f else 1f, springy(dampingRatio = 0.82f, stiffness = 480f), label = "away")
     if (!visible && away >= 0.999f) return
 
     val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val tabs = YapTab.entries
-    val slot = with(density) { Slot.toPx() }
+    val screen = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
+    val slotWidth = minOf(Tall, (screen - Around) / tabs.size)
+    val slot = with(density) { slotWidth.toPx() }
+    val tall = with(density) { Tall.toPx() }
     val rim = with(density) { Rim.toPx() }
     val style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
     val measurer = rememberTextMeasurer()
@@ -183,12 +194,12 @@ fun PageDock(
     var pillAt by remember { mutableStateOf(Offset.Zero) }
     var label by remember { mutableStateOf<DockLabel?>(null) }
 
-    val fold = animateFloatAsState(if (state.folded) 1f else 0f, spring(dampingRatio = 0.76f, stiffness = 420f), label = "fold")
-    val shares = tabs.map { animateFloatAsState(if (it == tab) 1f else 0f, spring(dampingRatio = 0.82f, stiffness = 620f), label = "share") }
+    val fold = animateFloatAsState(if (state.folded) 1f else 0f, springy(dampingRatio = 0.76f, stiffness = 420f), label = "fold")
+    val shares = tabs.map { animateFloatAsState(if (it == tab) 1f else 0f, springy(dampingRatio = 0.82f, stiffness = 620f), label = "share") }
     // The spot stretches on its way: one end sets off quicker than the other.
     val at = tab.ordinal.toFloat()
-    val lead = animateFloatAsState(at, spring(dampingRatio = 0.8f, stiffness = 1_100f), label = "lead")
-    val trail = animateFloatAsState(at, spring(dampingRatio = 0.86f, stiffness = 380f), label = "trail")
+    val lead = animateFloatAsState(at, springy(dampingRatio = 0.8f, stiffness = 1_100f), label = "lead")
+    val trail = animateFloatAsState(at, springy(dampingRatio = 0.86f, stiffness = 380f), label = "trail")
 
     fun widthOf(i: Int): Float {
         val share = shares[i].value
@@ -224,8 +235,8 @@ fun PageDock(
             Row(
                 Modifier
                     .onGloballyPositioned { pillAt = it.positionInRoot() }
-                    .shadow(12.dp, CircleShape)
-                    .background(colors.surfaceContainerHigh, CircleShape)
+                    .lift(12.dp, CircleShape)
+                    .background(if (LocalFinish.current.isFlowing && colors.surface.luminance() > 0.5f) colors.surfaceContainerLowest else colors.surfaceContainerHigh, CircleShape)
                     .border(1.dp, colors.outlineVariant.copy(alpha = 0.35f), CircleShape)
                     .drawBehind {
                         fun edge(i: Float, end: Boolean): Float {
@@ -236,7 +247,7 @@ fun PageDock(
                         }
                         val left = rim + minOf(edge(lead.value, false), edge(trail.value, false))
                         val right = rim + maxOf(edge(lead.value, true), edge(trail.value, true))
-                        drawRoundRect(colors.primaryContainer, Offset(left, rim), Size(right - left, slot), CornerRadius(slot / 2))
+                        drawRoundRect(colors.primaryContainer, Offset(left, rim), Size(right - left, tall), CornerRadius(tall / 2))
                     }
                     .pointerInput(state) {
                         awaitEachGesture {
@@ -249,7 +260,7 @@ fun PageDock(
                             finger = down.position.x
                             if (!wasFolded) over = slotAt(finger)
                             haptics.keyTick()
-                            val rise = scope.launch { lift.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 1_100f)) }
+                            val rise = scope.launch { lift.animateTo(1f, springy(dampingRatio = 0.6f, stiffness = 1_100f)) }
                             // Held still, it tells you its name.
                             val telling = scope.launch {
                                 delay(350)
@@ -299,19 +310,19 @@ fun PageDock(
                     Box(
                         Modifier
                             .clearAndSetSemantics {
-                                contentDescription = t.label
+                                contentDescription = if (t == YapTab.People && waiting > 0) "${t.label}, $waiting new" else t.label
                                 role = Role.Tab
                                 selected = t == tab
                                 onClick { if (state.folded) state.folded = false else choose(t); true }
                             }
                             .layout { inside, _ ->
                                 val full = (slot + names[i]).roundToInt()
-                                val placed = inside.measure(Constraints.fixed(full, slot.roundToInt()))
-                                layout(widthOf(i).roundToInt(), slot.roundToInt()) { placed.place(0, 0) }
+                                val placed = inside.measure(Constraints.fixed(full, tall.roundToInt()))
+                                layout(widthOf(i).roundToInt(), tall.roundToInt()) { placed.place(0, 0) }
                             }
                     ) {
                         Box(
-                            Modifier.size(Slot).graphicsLayer {
+                            Modifier.size(slotWidth, Tall).graphicsLayer {
                                 val share = shares[i].value
                                 val near = lift.value * nearness(finger, rim + startOf(i) + slot / 2, slot)
                                 val here = 1f - fold.value.coerceIn(0f, 1f) * (1f - share)
@@ -321,26 +332,29 @@ fun PageDock(
                                 alpha = here
                             },
                             contentAlignment = Alignment.Center
-                        ) { Icon(if (t == tab) t.selectedIcon else t.icon, null, Modifier.size(23.dp), tint = ink) }
+                        ) {
+                            Icon(if (t == tab) t.selectedIcon else t.icon, null, Modifier.size(23.dp), tint = ink)
+                            if (t == YapTab.People) CountBadge(waiting, Modifier.align(Alignment.TopEnd).offset(x = (-4).dp, y = 6.dp))
+                        }
                         Text(
                             t.label, style = style, color = ink, maxLines = 1, softWrap = false,
                             modifier = Modifier
                                 .align(Alignment.CenterStart)
-                                .offset(x = Slot - 5.dp)
+                                .offset(x = slotWidth - 5.dp)
                                 .graphicsLayer { alpha = ((shares[i].value - 0.45f) / 0.55f).coerceIn(0f, 1f) * (1f - fold.value * 1.6f).coerceIn(0f, 1f) }
                         )
                     }
                 }
             }
             AnimatedVisibility(
-                tab == YapTab.Notes,
-                enter = expandHorizontally(spring(dampingRatio = 0.8f, stiffness = 500f), clip = false) + scaleIn(spring(dampingRatio = 0.55f, stiffness = 500f)) + fadeIn(),
+                tab == YapTab.Notes && onNewNote != null,
+                enter = expandHorizontally(springy(dampingRatio = 0.8f, stiffness = 500f), clip = false) + scaleIn(springy(dampingRatio = 0.55f, stiffness = 500f)) + fadeIn(),
                 exit = shrinkHorizontally(spring(stiffness = 700f), clip = false) + scaleOut() + fadeOut(tween(90))
             ) {
                 FilledIconButton(
-                    onClick = onNewNote,
-                    shapes = IconButtonDefaults.shapes(shape = RoundedCornerShape(20.dp), pressedShape = RoundedCornerShape(12.dp)),
-                    modifier = Modifier.padding(start = 8.dp).size(DockHeight).shadow(12.dp, RoundedCornerShape(20.dp))
+                    onClick = { onNewNote?.invoke() },
+                    shapes = IconButtonDefaults.shapes(shape = carved(20.dp), pressedShape = carved(12.dp)),
+                    modifier = Modifier.padding(start = 8.dp).size(DockHeight).lift(12.dp, carved(20.dp))
                 ) { Icon(Icons.Rounded.Add, "New note", Modifier.size(26.dp)) }
             }
         }

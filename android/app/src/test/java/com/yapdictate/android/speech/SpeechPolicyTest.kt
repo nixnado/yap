@@ -17,6 +17,11 @@ class SpeechPolicyTest {
         assertFalse(SpeechPolicy.of(YapSettings()).allowCloud)
     }
 
+    @Test fun privacyLockKeepsSpeechHereWhateverYouSaidBefore() {
+        assertTrue(SpeechPolicy.of(YapSettings(allowCloudRecognition = true)).allowCloud)
+        assertFalse(SpeechPolicy.of(YapSettings(allowCloudRecognition = true, privacyLockEnabled = true)).allowCloud)
+    }
+
     /** Every road there is: unavailable, busy, given up on, and whatever the older setting says. */
     @Test fun withoutConsentNothingLeadsToTheCloud() {
         for (prefer in both) for (usable in both) for (gaveUp in both) {
@@ -64,7 +69,7 @@ class SpeechPolicyTest {
         assertFalse("pair" in SpeechPolicy().explain(LocalSpeechProblem.Unavailable, macCanHelp = false))
         // Allowing it wouldn't change anything here, so it isn't offered.
         val private = SpeechPolicy(privateField = true).explain(LocalSpeechProblem.Busy, macCanHelp = false)
-        assertEquals("Offline speech is busy. alo never uses the cloud in a private field. Try again in a moment.", private)
+        assertEquals("Offline speech is busy. alo never uses the cloud in a private field. Try again in a moment, or restart your phone if it keeps happening.", private)
     }
 
     /** The engine can't run without a phone, so this holds it to the policy by its source. */

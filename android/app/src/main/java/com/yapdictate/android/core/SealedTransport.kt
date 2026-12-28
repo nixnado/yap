@@ -17,7 +17,30 @@ internal class MacRequest(
     val headers: Map<String, String> = emptyMap(),
     val connectTimeoutMs: Int = 4_500,
     val readTimeoutMs: Int = 8_000,
+    /** Lets whoever asked hang up before there's an answer. */
+    val call: MacCall? = null,
 )
+
+/** One request that's on its way, for as long as it is. Any thread. */
+internal class MacCall {
+    private var hangUp: (() -> Unit)? = null
+    var isCancelled = false
+        private set
+
+    /** Hangs up now, or as soon as there's a connection. */
+    fun cancel() {
+        val end = synchronized(this) { isCancelled = true; hangUp.also { hangUp = null } }
+        end?.invoke()
+    }
+
+    /** False when nobody wants the answer any more. */
+    fun connected(hangUp: () -> Unit): Boolean = synchronized(this) {
+        if (!isCancelled) this.hangUp = hangUp
+        !isCancelled
+    }
+
+    fun over() = synchronized(this) { hangUp = null }
+}
 
 /** Header names are lowercase. */
 internal class MacAnswer(val status: Int, val headers: Map<String, String> = emptyMap(), val body: ByteArray = ByteArray(0))
@@ -156,7 +179,7 @@ internal class SealedTransport(
     }
 
     private fun MacRequest.with(body: ByteArray, headers: Map<String, String>) =
-        MacRequest(method, path, body, headers, connectTimeoutMs, readTimeoutMs)
+        MacRequest(method, path, body, headers, connectTimeoutMs, readTimeoutMs, call)
 
     private fun session(keys: Keys) = synchronized(lock) { sessions[keys.name] }
 

@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- The camera: only while it's open in front of you. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
@@ -23,11 +26,20 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- Ghost Mode goes on telling others while Yap is off the screen. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Shows that Yap is listening, and for how long, in the status bar. -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
 
     <queries>
         <intent>
             <action android:name="android.speech.RecognitionService" />
+        </intent>
+        <!-- The names and icons of the apps you chat in, and opening them. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
         </intent>
     </queries>
 
@@ -59,6 +71,53 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="yap" />
+                <!-- Links to an alo ID under the new name: alo://id/... -->
+                <data android:scheme="alo" />
+            </intent-filter>
+            <!-- Hold the icon. -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+        </activity>
+
+        <!-- Starts listening from a tile, a widget or the icon, and is gone again. Never from another app. -->
+        <activity
+            android:name=".service.ListenActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Yap.Passing" />
+
+        <!-- The camera, from the keyboard, the icon or alo itself. What it takes goes back to where you were. -->
+        <activity
+            android:name=".camera.CameraActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Yap" />
+
+        <!-- What other apps share with Yap. Nothing is kept until you say so there. -->
+        <activity
+            android:name=".ShareActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/share_label"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Yap.QuickDictate">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <intent-filter android:label="@string/keep_label">
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
 
@@ -86,11 +145,49 @@
                 android:resource="@xml/yap_method" />
         </service>
 
+        <!-- Hands a sticker to the app it's put in, and nothing else to anyone. -->
+        <service
+            android:name=".service.MacFollowJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.stickers"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/sticker_paths" />
+        </provider>
+
+        <!-- Reads chat notifications for the people you've added. Android only runs it once you allow it. -->
+        <service
+            android:name=".service.YapChatListener"
+            android:exported="true"
+            android:label="@string/chats_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.notification.default_filter_types"
+                android:value="conversations|alerting|silent" />
+            <meta-data
+                android:name="android.service.notification.disabled_filter_types"
+                android:value="ongoing" />
+        </service>
+
         <!-- Foreground Microphone Service for Ambient & Meeting Capture -->
         <service
             android:name=".service.YapAmbientService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+
+        <service
+            android:name=".service.YapGhostService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
 
         <!-- Quick Settings Tile -->
         <service
@@ -99,6 +196,40 @@
             android:icon="@drawable/ic_yap_mic"
             android:label="@string/tile_dictate_label"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".service.YapAmbientTile"
+            android:exported="true"
+            android:icon="@drawable/ic_yap_wave"
+            android:label="@string/tile_ambient_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".service.YapGhostTile"
+            android:exported="true"
+            android:icon="@drawable/ic_yap_ghost"
+            android:label="@string/tile_ghost_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".service.YapMeetingTile"
+            android:exported="true"
+            android:icon="@drawable/ic_yap_people"
+            android:label="@string/tile_meeting_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
@@ -128,6 +259,40 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/yap_widget_dashboard_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.YapLaunchpadWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_launchpad_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/yap_widget_launchpad_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.YapCatchUpWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_catchup_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/yap_widget_catchup_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.YapRhythmWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_rhythm_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/yap_widget_rhythm_info" />
         </receiver>
     </application>
 </manifest>

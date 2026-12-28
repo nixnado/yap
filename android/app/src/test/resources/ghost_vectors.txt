@@ -1,0 +1,4 @@
+tokens      ghost-token-a ghost-token-b
+tokenHashes abc484881ffa8f11edfe8e7b4487af64a4f5d2d29747f11baff87f1534ca62b3 d06146d8b72b608e9b18225d053cb9f487e3563b3764f0eed4937940961dc114
+active      0101000102030405060708090a0b0c0d0e0fafc9f5c139e15dc3cc646df5339eb964eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+ending      0100000102030405060708090a0b0c0d0e0fafc9f5c139e15dc3cc646df5339eb964eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee

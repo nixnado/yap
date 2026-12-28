@@ -1,5 +1,6 @@
 package com.yapdictate.android.ime
 
+import com.yapdictate.android.ui.theme.carved
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,7 +22,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Lock
@@ -50,6 +50,7 @@ internal fun ClipboardDrawer(ime: YapInputMethodService) {
     val colors = MaterialTheme.colorScheme
     val repo = ime.yap.repository
     val clips by repo.clipboardHistory.collectAsState()
+    if (repo.settings.collectAsState().value.privacyLockEnabled) return EmptyDrawerState(Icons.Rounded.Lock, "Privacy Lock is on", "Turn it off in alo's Settings to see what you've copied.")
 
     if (clips.isEmpty()) {
         EmptyDrawerState(
@@ -70,7 +71,7 @@ internal fun ClipboardDrawer(ime: YapInputMethodService) {
         items(clips, key = { it.id }) { clip ->
             Surface(
                 onClick = { ime.pasteClip(clip.text) },
-                shape = RoundedCornerShape(18.dp),
+                shape = carved(18.dp),
                 color = if (clip.pinned) colors.secondaryContainer else colors.surfaceContainerHigh,
             ) {
                 Column(Modifier.padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 6.dp)) {
@@ -124,60 +125,11 @@ internal fun ClipboardDrawer(ime: YapInputMethodService) {
 }
 
 @Composable
-internal fun SnippetsDrawer(ime: YapInputMethodService) {
-    val colors = MaterialTheme.colorScheme
-    val settings by ime.yap.repository.settings.collectAsState()
-    val snippets = settings.activeSnippets
-
-    if (snippets.isEmpty()) {
-        EmptyDrawerState(
-            icon = Icons.Rounded.Bolt,
-            title = "No snippets yet",
-            subtitle = "Add triggers in alo Settings to drop full replies in one tap."
-        )
-        return
-    }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        items(snippets, key = { it.id }) { s ->
-            Surface(
-                onClick = { ime.pasteClip(s.expansion, consumeFresh = false) },
-                shape = RoundedCornerShape(18.dp),
-                color = colors.surfaceContainerHigh,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                    Text(
-                        s.trigger,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        s.expansion,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 internal fun CatchUpDrawer(ime: YapInputMethodService) {
     val colors = MaterialTheme.colorScheme
     val repo = ime.yap.repository
     val settings by repo.settings.collectAsState()
-    val turns by repo.turns.collectAsState()
+    val turns = repo.heard.collectAsState().value.shown
     val summary = remember(turns, settings.defaultCatchUpWindow, settings.privacyLockEnabled) {
         YapQuickRecapEngine.summarize(
             turns = turns,
@@ -241,7 +193,7 @@ internal fun CatchUpDrawer(ime: YapInputMethodService) {
         items(summary.bullets) { bullet ->
             Surface(
                 onClick = { ime.pasteClip(bullet, consumeFresh = false) },
-                shape = RoundedCornerShape(16.dp),
+                shape = carved(16.dp),
                 color = colors.surfaceContainerHigh,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -259,7 +211,7 @@ internal fun CatchUpDrawer(ime: YapInputMethodService) {
 }
 
 @Composable
-private fun EmptyDrawerState(
+internal fun EmptyDrawerState(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
     subtitle: String,

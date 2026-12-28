@@ -59,6 +59,19 @@ class EditorSessionTest {
         "the connection changes before anyone says so" to { connection = Any() },
     )
 
+    @Test fun lockChangesApplyToTheCurrentEditor() {
+        var locked = false
+        val sessions = EditorSessions(CoroutineScope(Dispatchers.Unconfined + Job()), { locked }) { this }
+        val editor = sessions.enter(ordinary)
+        assertTrue(editor.mayKeep && editor.mayLearn)
+        locked = true
+        assertTrue(editor.isCurrent)
+        assertFalse(editor.mayLearn || editor.mayKeep || editor.mayUseCloud)
+        locked = false
+        assertTrue(editor.mayKeep && editor.mayLearn)
+        sessions.leave()
+    }
+
     @Test fun suggestionsAndSwipesDontFollowYouToAnotherField() {
         for ((way, leave) in waysOut) for (stubborn in listOf(false, true)) {
             val keyboard = Keyboard().apply { go(ordinary) }
@@ -183,10 +196,21 @@ class EditorSessionTest {
         for (ends in listOf("editors.leave()", "speech.cancel()", "dictation = null", "strip = null", "lastSuggest = null", "pendingPolish = null")) {
             assertTrue(ends, ends in body("leaveField"))
         }
-        assertEquals(2, Regex("""yap\.commitDictation\([^\n]*keep = editor\.mayKeep\)""").findAll(source).count())
+        assertEquals(2, Regex("""yap\.commitDictation\([^\n]*keep = editor\.mayKeep[,)]""").findAll(source).count())
         assertEquals(2, Regex("""yap\.commitDictation\(""").findAll(source).count())
         assertFalse("field.allowLearning" in source || "field.keepsNothing" in source || "field.forbidsCloudSpeech" in source)
         assertTrue("dictation?.takeIf { it.isGood } ?: return" in body("onSpeechState"))
+        assertTrue("another field: nothing begun beyond typing is for it", "tricks.leave()" in body("leaveField"))
+        for (learns in listOf("learnMessage", "watchSending")) assertTrue(learns, "!editor.mayLearn" in body(learns))
         assertTrue("editor.still {" in body("refreshSuggestions") && "editor.still {" in body("commitGlide") && "editor.still {" in body("offerPolish"))
+    }
+
+    /** The same for what it does beyond typing: whatever takes a while asks the field before it writes. */
+    @Test fun theTricksGoThroughTheSession() {
+        val source = File("src/main/java/com/yapdictate/android/ime/Tricks.kt").readText()
+        fun body(of: String) = source.substringAfter("fun $of(").substringBefore("\n    }\n")
+        for (waits in listOf("writeOut", "readBlind", "polishInPlace", "polishProof", "settle")) assertTrue(waits, "editor.still {" in body(waits))
+        for (offers in listOf("offerBack", "selection", "offerNext", "writeOut", "toggleBlind")) assertTrue(offers, "!editor.maySuggest" in body(offers) || "|| !editor.maySuggest" in body(offers))
+        assertTrue("a dictation nobody put in is only kept where one may be", "if (it.keep) app.repository.addDictation" in body("leave") && "keep = editor.mayKeep" in body("hold"))
     }
 }

@@ -1,7 +1,7 @@
 package com.yapdictate.android.core
 
 import android.content.Context
-import android.util.Log
+import com.yapdictate.android.yap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -26,6 +26,8 @@ data class YapNote(
     /** Its first line is the title, even while there's nothing on it. Older notes get theirs when they're next opened. */
     val titled: Boolean = false,
     val pinned: Boolean = false,
+    /** The id of the person it's about, if it's about one. */
+    val person: String? = null,
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = createdAtMillis,
 ) {
@@ -56,35 +58,70 @@ data class YapNote(
 }
 
 /** Your notes, on this phone. The keyboard and the app write the same ones. */
-class YapNotes(context: Context, private val scope: CoroutineScope) {
-    private val file = File(context.filesDir, "yap_store/notes.json")
+class YapNotes internal constructor(
+    private val dir: File,
+    private val scope: CoroutineScope,
+    private val vault: Vault,
+    private val isLocked: () -> Boolean,
+) {
+    constructor(context: Context, scope: CoroutineScope) :
+        this(File(context.filesDir, "yap_store"), scope, Vault(), context.yap.repository::isPrivacyLocked)
+
+    private val file = File(dir, "notes.json")
+    private val sealed = File(dir, "notes.sealed")
+    private var unreadable = false
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val list = ListSerializer(YapNote.serializer())
     private var saving: Job? = null
 
-    private val _notes = MutableStateFlow(read())
+    private val _notes = MutableStateFlow(if (isLocked()) emptyList() else read())
     /** Pinned first, then the one you touched last. */
     val notes: StateFlow<List<YapNote>> = _notes.asStateFlow()
 
-    fun find(id: String): YapNote? = _notes.value.firstOrNull { it.id == id }
+    @Synchronized
+    internal fun lockChanged() {
+        saving?.cancel()
+        saving = null
+        _notes.value = if (isLocked()) emptyList() else read()
+    }
+
+    fun find(id: String): YapNote? = if (isLocked()) null else _notes.value.firstOrNull { it.id == id }
 
     /** Keeps [note] as it is now. An empty one that was never kept isn't worth it. */
+    @Synchronized
     fun put(note: YapNote) {
+        if (isLocked()) return
         val old = find(note.id)
         if (old == note || old == null && note.isBlank) return
         set(_notes.value.filterNot { it.id == note.id } + note)
     }
 
+    @Synchronized
     fun remove(id: String): YapNote? {
+        if (isLocked()) return null
         val note = find(id) ?: return null
         set(_notes.value - note)
         return note
     }
 
+    /** Notes about [from] are about [to] now. */
+    @Synchronized
+    fun movePerson(from: String, to: String) {
+        if (isLocked()) return
+        if (_notes.value.any { it.person == from }) set(_notes.value.map { if (it.person == from) it.copy(person = to) else it })
+    }
+
+    @Synchronized
+    fun withoutPerson(id: String) {
+        if (isLocked()) return
+        if (_notes.value.any { it.person == id }) set(_notes.value.map { if (it.person == id) it.copy(person = null) else it })
+    }
+
     /** The paper for the next note: one of the theme's, and not the same as the last one's. */
-    fun nextPaper(): Int = ((_notes.value.maxByOrNull { it.createdAtMillis }?.paper ?: -1) + 1) % YapNote.THEME_PAPERS
+    fun nextPaper(): Int = if (isLocked()) 0 else ((_notes.value.maxByOrNull { it.createdAtMillis }?.paper ?: -1) + 1) % YapNote.THEME_PAPERS
 
     private fun set(notes: List<YapNote>) {
+        if (isLocked() || unreadable) return
         _notes.value = notes.sortedWith(ORDER)
         saving?.cancel()
         saving = scope.launch(Dispatchers.IO) {
@@ -95,30 +132,40 @@ class YapNotes(context: Context, private val scope: CoroutineScope) {
     }
 
     /** Writes what's waiting now, for when the keyboard or the app goes away. */
+    @Synchronized
     fun flush() {
-        if (saving?.isActive != true) return
+        if (isLocked() || saving?.isActive != true) return
         saving?.cancel()
         saving = scope.launch(Dispatchers.IO) { write() }
     }
 
     @Synchronized
     private fun write() {
-        runCatching {
-            file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, "${file.name}.tmp")
-            tmp.writeText(json.encodeToString(list, _notes.value))
-            check(tmp.renameTo(file)) { "couldn't replace ${file.name}" }
-        }.onFailure { Log.e("YapNotes", "notes not saved", it) }
+        if (isLocked() || unreadable) return
+        runCatching { seal(_notes.value) }
+    }
+
+    private fun seal(notes: List<YapNote>) {
+        val bytes = json.encodeToString(list, notes).encodeToByteArray()
+        if (isLocked()) return
+        vault.write(sealed, bytes)
+        file.delete()
     }
 
     private fun read(): List<YapNote> {
-        if (!file.exists()) return emptyList()
-        return runCatching { json.decodeFromString(list, file.readText()).sortedWith(ORDER) }.getOrElse {
-            // Never write over notes that couldn't be read.
-            Log.e("YapNotes", "notes unreadable, set aside", it)
-            file.renameTo(File(file.parentFile, "notes-unreadable-${System.currentTimeMillis()}.json"))
-            emptyList()
+        if (isLocked()) return emptyList()
+        unreadable = false
+        // Once sealed, never fall back to an older plaintext copy or overwrite unreadable notes.
+        val existing = runCatching {
+            val bytes = vault.read(sealed) ?: if (file.exists()) file.readBytes() else return emptyList()
+            json.decodeFromString(list, bytes.decodeToString()).sortedWith(ORDER)
+        }.getOrElse {
+            unreadable = true
+            return emptyList()
         }
+        if (isLocked()) return emptyList()
+        if (!sealed.exists()) runCatching { seal(existing) } else file.delete()
+        return existing
     }
 
     private companion object {

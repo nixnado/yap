@@ -22,16 +22,17 @@ class EditorSession internal constructor(
     private val info: FieldInfo,
     private val connection: Any?,
     internal val scope: CoroutineScope,
+    private val isLocked: () -> Boolean,
     private val isInFront: (EditorSession, connection: Any?) -> Boolean,
 ) {
     val isCurrent: Boolean get() = isInFront(this, connection)
 
     val mayDictate: Boolean get() = isCurrent && !info.isPassword
     val maySuggest: Boolean get() = isCurrent && info.allowSuggestions
-    val mayLearn: Boolean get() = isCurrent && info.allowLearning
+    val mayLearn: Boolean get() = isCurrent && info.allowLearning && !isLocked()
     /** History, and with it the clipboard, widgets, the Mac's copy and anything else that lasts. */
-    val mayKeep: Boolean get() = isCurrent && !info.keepsNothing
-    val mayUseCloud: Boolean get() = isCurrent && !info.forbidsCloudSpeech
+    val mayKeep: Boolean get() = isCurrent && !info.keepsNothing && !isLocked()
+    val mayUseCloud: Boolean get() = isCurrent && !info.forbidsCloudSpeech && !isLocked()
 
     /** Does [work], and goes no further if the field has changed in the meantime. */
     suspend fun <T> still(work: suspend () -> T): T {
@@ -52,7 +53,13 @@ class EditorSession internal constructor(
  * @param connection the connection to the app as it is right now. A session is only current while
  *   that is the very one it began with.
  */
-class EditorSessions(private val parent: CoroutineScope, private val connection: () -> Any?) {
+class EditorSessions(
+    private val parent: CoroutineScope,
+    private val isLocked: () -> Boolean,
+    private val connection: () -> Any?,
+) {
+    constructor(parent: CoroutineScope, connection: () -> Any?) : this(parent, { false }, connection)
+
     private var last = 0L
 
     /** Never null: between two fields it's one that allows nothing. */
@@ -76,6 +83,7 @@ class EditorSessions(private val parent: CoroutineScope, private val connection:
     private fun open(field: FieldInfo, connection: Any?) = EditorSession(
         ++last, field, connection,
         scope = parent + SupervisorJob(parent.coroutineContext.job),
+        isLocked = isLocked,
         isInFront = { session, its -> inField && session === current && this.connection() === its },
     )
 

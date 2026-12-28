@@ -1,5 +1,8 @@
 package com.yapdictate.android.core
 
+/** What keeps the microphone off for now. The first that applies is the one you're told about. */
+enum class Hold { GHOST, YOU, FACE_DOWN }
+
 /**
  * One run of ambient or meeting capture, and its right to write down what it hears. It ends when
  * capture does or when Privacy Lock comes on, and never starts again: words still on their way by

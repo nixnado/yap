@@ -72,11 +72,11 @@ internal object SealedSync {
         override fun toString() = "Keys(redacted)"
     }
 
-    private fun hmac(key: ByteArray, data: ByteArray): ByteArray =
+    internal fun hmac(key: ByteArray, data: ByteArray): ByteArray =
         Mac.getInstance("HmacSHA256").run { init(SecretKeySpec(key, "HmacSHA256")); doFinal(data) }
 
     /** RFC 5869, for up to one block of output: nothing here needs more. */
-    private fun hkdf(key: ByteArray, salt: ByteArray, info: ByteArray, bytes: Int): ByteArray =
+    internal fun hkdf(key: ByteArray, salt: ByteArray, info: ByteArray, bytes: Int): ByteArray =
         hmac(hmac(salt, key), info + 1).copyOf(bytes)
 
     fun randomBytes(count: Int) = ByteArray(count).also(SecureRandom()::nextBytes)

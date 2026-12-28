@@ -20,6 +20,7 @@ import com.google.android.gms.nearby.connection.PayloadTransferUpdate
 import com.google.android.gms.nearby.connection.Strategy
 import com.yapdictate.android.core.YapRepository
 import com.yapdictate.android.speech.YapSpeakers
+import com.yapdictate.android.yap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -116,6 +117,7 @@ class YapMeetingLink(
     private var timeline = newTimeline()
 
     val isConnected: Boolean get() = _state.value is LinkState.Connected
+    private val ghost get() = context.yap.ghost
     private val isLocked: Boolean get() = repository.settings.value.privacyLockEnabled
     /** Connected, in a meeting, and not locked: what's heard goes to both phones. */
     val isSharing: Boolean get() = isConnected && repository.isMeetingOpen
@@ -285,7 +287,8 @@ class YapMeetingLink(
                     // Only while you're in the meeting too: nobody else can start notes on your phone.
                     if (!isSharing) return
                     val h = Heard(m.id, m.text, clock.toLocal(m.startMs), clock.toLocal(m.endMs), m.loudness, m.speaker, m.owner)
-                    apply(timeline.remote(h), h.endMs, null)
+                    // Said near you as well, or near them: a ghost beside either phone is in neither's notes.
+                    scope.launch { if (ghost.mayKeep(h.startMs, h.endMs) && isSharing) apply(timeline.remote(h), h.endMs, null) }
                 }
             }
         }
@@ -301,7 +304,7 @@ class YapMeetingLink(
     private fun apply(action: MeetingTimeline.Action, at: Long, speakerKey: String?) {
         when (action) {
             is MeetingTimeline.Action.Add ->
-                timeline.added(repository.addTurn(action.text, action.speaker, timestampMillis = at, speakerKey = speakerKey).id)
+                timeline.added(repository.addTurn(action.text, action.speaker, timestampMillis = at, speakerKey = speakerKey).id.also { ghost.wrote(it, at) })
             is MeetingTimeline.Action.Revise -> repository.updateTurn(action.turnId) {
                 it.copy(text = action.text, speaker = action.speaker, speakerKey = it.speakerKey ?: speakerKey)
             }

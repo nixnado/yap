@@ -1,8 +1,9 @@
 package com.yapdictate.android.ui.screens
 
+import com.yapdictate.android.ui.theme.springy
+import com.yapdictate.android.ui.theme.carved
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -18,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
@@ -28,11 +28,16 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import com.yapdictate.android.ui.components.YapSegmentedSection
+import com.yapdictate.android.ui.components.YapSegmentedSwitchRow
+import com.yapdictate.android.ui.components.yapSegmentedItemColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -70,73 +75,79 @@ fun HapticsLab(activity: MainActivity) {
     var lastPlayed by remember { mutableStateOf<YapHaptic?>(null) }
     var strength by remember(settings.hapticStrength) { mutableFloatStateOf(settings.hapticStrength) }
 
-    Surface(shape = RoundedCornerShape(32.dp), color = colors.surfaceContainerLow) {
-        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Haptics", style = MaterialTheme.typography.titleMedium, color = colors.primary)
-                    Text("Every moment in alo has its own feel.", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-                }
-                Switch(settings.hapticFeedbackEnabled, { v -> repo.updateSettings { it.copy(hapticFeedbackEnabled = v) } })
-            }
-
-            if (settings.hapticFeedbackEnabled) {
-                // Strength
-                Row(Modifier.padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Strength", style = MaterialTheme.typography.labelLarge, modifier = Modifier.size(width = 72.dp, height = 20.dp))
-                    Slider(
-                        value = strength,
-                        onValueChange = { strength = it },
-                        onValueChangeFinished = {
-                            repo.updateSettings { it.copy(hapticStrength = strength) }
-                            app.haptics.play(YapHaptic.LANDED)
-                        },
-                        valueRange = 0.3f..1f,
-                        steps = 6,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text("${(strength * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 8.dp))
-                }
-
-                // Pattern buttons
-                Text(
-                    "Tap to feel",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = colors.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 20.dp, top = 8.dp, bottom = 6.dp)
-                )
-                FlowRow(
-                    Modifier.padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    YapHaptic.showcase.forEach { h ->
-                        val selected = lastPlayed == h
-                        FilledTonalButton(
-                            onClick = {
-                                lastPlayed = h
-                                app.haptics.play(h)
+    val totalItems = if (settings.hapticFeedbackEnabled) 3 else 1
+    YapSegmentedSection("Haptics") {
+        YapSegmentedSwitchRow(
+            index = 0,
+            count = totalItems,
+            title = "Haptic feedback",
+            subtitle = "Every moment in alo has its own Pixel motor feel",
+            checked = settings.hapticFeedbackEnabled,
+            onCheckedChange = { v -> repo.updateSettings { it.copy(hapticFeedbackEnabled = v) } },
+        )
+        if (settings.hapticFeedbackEnabled) {
+            SegmentedListItem(
+                shapes = ListItemDefaults.segmentedShapes(1, totalItems),
+                colors = yapSegmentedItemColors(),
+            ) {
+                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Strength", style = MaterialTheme.typography.titleSmallEmphasized, modifier = Modifier.size(width = 76.dp, height = 22.dp))
+                        Slider(
+                            value = strength,
+                            onValueChange = { strength = it },
+                            onValueChangeFinished = {
+                                repo.updateSettings { it.copy(hapticStrength = strength) }
+                                app.haptics.play(YapHaptic.LANDED)
                             },
-                            shapes = ButtonDefaults.shapes(),
-                            colors = if (selected) ButtonDefaults.filledTonalButtonColors(
-                                containerColor = colors.tertiaryContainer,
-                                contentColor = colors.onTertiaryContainer
-                            ) else ButtonDefaults.filledTonalButtonColors()
-                        ) { Text(h.label) }
+                            valueRange = 0.3f..1f,
+                            steps = 6,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text("${(strength * 100).roundToInt()}%", style = MaterialTheme.typography.labelLargeEmphasized, modifier = Modifier.padding(start = 8.dp))
                     }
+                    Text(
+                        "Tap to feel",
+                        style = MaterialTheme.typography.labelLargeEmphasized,
+                        color = colors.onSurfaceVariant,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        YapHaptic.showcase.forEach { h ->
+                            val selected = lastPlayed == h
+                            FilledTonalButton(
+                                onClick = {
+                                    lastPlayed = h
+                                    app.haptics.play(h)
+                                },
+                                shapes = ButtonDefaults.shapes(),
+                                colors = if (selected) ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = colors.tertiaryContainer,
+                                    contentColor = colors.onTertiaryContainer,
+                                ) else ButtonDefaults.filledTonalButtonColors(),
+                            ) { Text(h.label) }
+                        }
+                    }
+                    Text(
+                        lastPlayed?.feel ?: "Each one is composed from the Pixel's motor primitives.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurfaceVariant,
+                    )
                 }
-                Text(
-                    lastPlayed?.feel ?: "Each one is composed from the Pixel's motor primitives.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-                )
-
-                GlidePad(onCross = { app.haptics.play(YapHaptic.GLIDE_KEY) })
-                Spacer(Modifier.height(12.dp))
-                RatchetStrip(onDetent = { app.haptics.cursorDetent(it) })
-                Spacer(Modifier.height(12.dp))
-                VoicePad(activity)
+            }
+            SegmentedListItem(
+                shapes = ListItemDefaults.segmentedShapes(2, totalItems),
+                colors = yapSegmentedItemColors(),
+            ) {
+                Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                    GlidePad(onCross = { app.haptics.play(YapHaptic.GLIDE_KEY) })
+                    Spacer(Modifier.height(12.dp))
+                    RatchetStrip(onDetent = { app.haptics.cursorDetent(it) })
+                    Spacer(Modifier.height(12.dp))
+                    VoicePad(activity)
+                }
             }
         }
     }
@@ -177,14 +188,14 @@ private fun GlidePad(onCross: () -> Unit) {
         ) {
             letters.forEachIndexed { i, c ->
                 val on = i == active
-                val scale by animateFloatAsState(if (on) 1.15f else 1f, spring(dampingRatio = 0.5f, stiffness = 2_000f), label = "padKey")
+                val scale by animateFloatAsState(if (on) 1.15f else 1f, springy(dampingRatio = 0.5f, stiffness = 2_000f), label = "padKey")
                 val bg by animateColorAsState(if (on) colors.primary else colors.surfaceBright, label = "padBg")
                 Box(
                     Modifier
                         .weight(1f)
                         .fillMaxHeight()
                         .graphicsLayer { scaleX = scale; scaleY = scale }
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(carved(12.dp))
                         .background(bg),
                     contentAlignment = Alignment.Center
                 ) {
@@ -208,7 +219,7 @@ private fun RatchetStrip(onDetent: (Int) -> Unit) {
             Modifier
                 .fillMaxWidth()
                 .height(52.dp)
-                .clip(RoundedCornerShape(26.dp))
+                .clip(carved(26.dp))
                 .background(if (dragging) colors.primaryContainer else colors.surfaceBright)
                 .pointerInput(Unit) {
                     val step = 12.dp.toPx()
@@ -256,7 +267,7 @@ private fun VoicePad(activity: MainActivity) {
             Text("Feel your voice", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant, modifier = Modifier.weight(1f))
             Switch(settings.voiceHaptics, { v -> app.repository.updateSettings { it.copy(voiceHaptics = v) } })
         }
-        Surface(shape = RoundedCornerShape(24.dp), color = if (listening) colors.primaryContainer else colors.surfaceBright) {
+        Surface(shape = carved(24.dp), color = if (listening) colors.primaryContainer else colors.surfaceBright) {
             Column(Modifier.fillMaxWidth().padding(14.dp)) {
                 YapWaveform(
                     level = level,

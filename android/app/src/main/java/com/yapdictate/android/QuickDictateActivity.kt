@@ -1,12 +1,13 @@
 package com.yapdictate.android
 
+import com.yapdictate.android.ui.theme.carved
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -14,8 +15,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -39,7 +38,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -49,11 +47,11 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Laptop
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -78,6 +76,7 @@ import com.yapdictate.android.speech.DictationState
 import com.yapdictate.android.speech.SpeechPolicy
 import com.yapdictate.android.speech.YapSpeechEngine
 import com.yapdictate.android.ui.components.OrbMode
+import com.yapdictate.android.ui.components.YapActionPair
 import com.yapdictate.android.ui.components.YapOrb
 import com.yapdictate.android.ui.components.YapWaveform
 import com.yapdictate.android.ui.components.orbMode
@@ -100,7 +99,7 @@ class QuickDictateActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        engine = YapSpeechEngine(this, policy = { SpeechPolicy.of(yap.repository.settings.value) }, tag = "quick", mac = yap.macCompute)
+        engine = YapSpeechEngine(this, policy = { SpeechPolicy.of(yap.repository.settings.value) }, tag = "quick", mac = yap.macCompute, sounds = yap.sounds)
 
         setContent {
             val settings by yap.repository.settings.collectAsState()
@@ -108,7 +107,6 @@ class QuickDictateActivity : ComponentActivity() {
             val result = resultId?.let { id -> history.firstOrNull { it.id == id } }
             YapTheme(settings.look) {
                 val dark = settings.look.isDark()
-                // Status and navigation icons follow Yap's brightness, not just the system's.
                 LaunchedEffect(dark) {
                     val style = if (dark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
                     else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
@@ -131,13 +129,13 @@ class QuickDictateActivity : ComponentActivity() {
                         startActivity(
                             Intent.createChooser(
                                 Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text),
-                                null
+                                null,
                             )
                         )
                     },
                     onDone = { raw ->
                         resultId = yap.commitDictation(raw, YapDictationSource.WIDGET, copyToClipboard = true)?.id
-                    }
+                    },
                 )
             }
         }
@@ -190,7 +188,7 @@ private fun QuickSheet(
         if (s is DictationState.Done) onDone(s.text)
     }
 
-    // Smooth draining progress bar during auto-dismiss; pauses cleanly if the user interacts.
+    // Wavy auto-dismiss countdown that calmly flattens into a static handle when touched.
     LaunchedEffect(result?.id, touched) {
         if (result != null && !touched) {
             dismissProgress.snapTo(1f)
@@ -200,6 +198,11 @@ private fun QuickSheet(
             dismissProgress.snapTo(1f)
         }
     }
+    val waveAmplitude by animateFloatAsState(
+        targetValue = if (result != null && !touched) 1f else 0f,
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "quickWave",
+    )
 
     Box(
         Modifier
@@ -207,12 +210,14 @@ private fun QuickSheet(
             .clickable(remember { MutableInteractionSource() }, indication = null) {
                 if (engine.isActive) engine.stop() else onDismiss()
             },
-        contentAlignment = Alignment.BottomCenter
+        contentAlignment = Alignment.BottomCenter,
     ) {
         AnimatedVisibility(
             visibleState = visible,
-            enter = slideInVertically(spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow)) { it } + fadeIn(),
-            exit = slideOutVertically { it } + fadeOut()
+            enter = slideInVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) { it } +
+                fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+            exit = slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it } +
+                fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
         ) {
             Surface(
                 modifier = Modifier
@@ -220,32 +225,24 @@ private fun QuickSheet(
                     .padding(12.dp)
                     .navigationBarsPadding()
                     .clickable(remember { MutableInteractionSource() }, indication = null) { touched = true },
-                shape = RoundedCornerShape(36.dp),
+                shape = carved(36.dp),
                 color = colors.surfaceContainerHigh,
                 tonalElevation = 6.dp,
             ) {
                 Column(
                     Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    // Subtle top handle / auto-dismiss progress bar
-                    Box(
-                        Modifier
-                            .width(48.dp)
-                            .height(4.dp)
-                            .clip(CircleShape)
-                            .background(colors.outlineVariant.copy(alpha = 0.5f))
-                    ) {
-                        if (result != null && !touched) {
-                            Box(
-                                Modifier
-                                    .fillMaxHeight()
-                                    .fillMaxWidth(dismissProgress.value)
-                                    .clip(CircleShape)
-                                    .background(colors.primary)
-                            )
-                        }
-                    }
+                    // Expressive wavy auto-dismiss indicator — flattens smoothly to a calm pill when paused.
+                    LinearWavyProgressIndicator(
+                        progress = { if (result != null && !touched) dismissProgress.value else 1f },
+                        color = if (result != null && !touched) colors.primary else colors.outlineVariant.copy(alpha = 0.55f),
+                        trackColor = colors.outlineVariant.copy(alpha = 0.28f),
+                        amplitude = { waveAmplitude },
+                        wavelength = 18.dp,
+                        stopSize = 0.dp,
+                        modifier = Modifier.width(if (result != null && !touched) 116.dp else 48.dp).height(8.dp),
+                    )
 
                     Spacer(Modifier.height(10.dp))
 
@@ -260,26 +257,27 @@ private fun QuickSheet(
                                 engine.isActive -> engine.stop()
                                 else -> onAgain()
                             }
-                        }
+                        },
                     )
                     YapWaveform(
                         level = level,
-                        active = state is DictationState.Listening,
+                        active = (state as? DictationState.Listening)?.ready == true,
                         color = colors.primary,
-                        modifier = Modifier.fillMaxWidth(0.68f).height(24.dp)
+                        modifier = Modifier.fillMaxWidth(0.68f).height(24.dp),
                     )
                     Spacer(Modifier.height(10.dp))
+                    val quickFade = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
                     AnimatedContent(
                         targetState = result?.formattedText ?: liveText(state),
-                        transitionSpec = { fadeIn() togetherWith fadeOut() },
-                        label = "quickText"
+                        transitionSpec = { fadeIn(quickFade) togetherWith fadeOut(quickFade) },
+                        label = "quickText",
                     ) { text ->
                         Text(
                             text,
                             style = when {
-                                result != null -> MaterialTheme.typography.titleLarge
+                                result != null -> MaterialTheme.typography.titleLargeEmphasized
                                 (state as? DictationState.Error)?.local != null -> MaterialTheme.typography.bodyLarge
-                                else -> MaterialTheme.typography.headlineSmall
+                                else -> MaterialTheme.typography.headlineSmallEmphasized
                             },
                             color = when {
                                 state is DictationState.Error && result == null -> colors.error
@@ -287,7 +285,7 @@ private fun QuickSheet(
                                 else -> colors.onSurfaceVariant
                             },
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                         )
                     }
                     Spacer(Modifier.height(12.dp))
@@ -303,33 +301,35 @@ private fun QuickSheet(
                                 Icons.Rounded.Laptop, "Sent to Mac", colors.primaryContainer, colors.onPrimaryContainer
                             )
                         }
-                        Spacer(Modifier.height(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilledTonalButton(onClick = { touched = true; onShare(result.formattedText) }, shapes = ButtonDefaults.shapes()) {
-                                Icon(Icons.Rounded.Share, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Share")
-                            }
-                            Button(onClick = { touched = true; onAgain() }, shapes = ButtonDefaults.shapes()) {
-                                Icon(Icons.Rounded.Mic, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Talk again")
-                            }
-                        }
+                        Spacer(Modifier.height(14.dp))
+                        YapActionPair(
+                            leadingLabel = "Share",
+                            leadingIcon = Icons.Rounded.Share,
+                            onLeading = { touched = true; onShare(result.formattedText) },
+                            trailingLabel = "Talk again",
+                            trailingIcon = Icons.Rounded.Mic,
+                            onTrailing = { touched = true; onAgain() },
+                            trailingPrimary = true,
+                            leadingWeight = 1f,
+                            trailingWeight = 1.25f,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else if (state is DictationState.Listening) {
+                        YapActionPair(
+                            leadingLabel = "Cancel",
+                            leadingIcon = Icons.Rounded.Close,
+                            onLeading = onCancel,
+                            trailingLabel = "Done",
+                            trailingIcon = Icons.Rounded.Check,
+                            onTrailing = { engine.stop() },
+                            trailingPrimary = true,
+                            modifier = Modifier.fillMaxWidth(0.84f),
+                        )
                     } else {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilledTonalButton(onClick = onCancel, shapes = ButtonDefaults.shapes()) {
-                                Icon(Icons.Rounded.Close, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Cancel")
-                            }
-                            if (state is DictationState.Listening) {
-                                Button(onClick = { engine.stop() }, shapes = ButtonDefaults.shapes()) {
-                                    Icon(Icons.Rounded.Check, null, Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Done")
-                                }
-                            }
+                        FilledTonalButton(onClick = onCancel, shapes = ButtonDefaults.shapes()) {
+                            Icon(Icons.Rounded.Close, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Cancel")
                         }
                     }
                     Spacer(Modifier.height(4.dp))
@@ -346,7 +346,7 @@ private fun QuickBadge(icon: ImageVector, label: String, bg: Color, fg: Color) {
             .clip(RoundedCornerShape(50))
             .background(bg)
             .padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, Modifier.size(14.dp), tint = fg)
         Spacer(Modifier.width(4.dp))

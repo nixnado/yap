@@ -1,12 +1,13 @@
 package com.yapdictate.android.notes
 
+import com.yapdictate.android.ui.theme.springy
+import com.yapdictate.android.ui.theme.carvedAt
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
@@ -22,7 +23,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -307,7 +307,7 @@ fun NoteTools(editing: NoteEditing, paper: NotePaper, modifier: Modifier = Modif
             feel(line != 1)
             editing.setLine(when (line) { 0 -> NoteStyle.Title; 2 -> NoteStyle.Heading; else -> null })
         }) { colour ->
-            val size by animateFloatAsState(if (line == 2) 19f else if (line == 1) 16f else 13.5f, spring(dampingRatio = 0.45f, stiffness = 700f), label = "Aa")
+            val size by animateFloatAsState(if (line == 2) 19f else if (line == 1) 16f else 13.5f, springy(dampingRatio = 0.45f, stiffness = 700f), label = "Aa")
             Text("Aa", fontSize = size.sp, fontWeight = if (line == 2) FontWeight.Black else if (line == 1) FontWeight.Bold else FontWeight.Medium, color = colour, maxLines = 1)
         }
         IconTool(paper, NoteStyle.Bold in styles, "Bold", Icons.Rounded.FormatBold) { toggle(NoteStyle.Bold) }
@@ -341,8 +341,8 @@ private fun RowScope.Tool(
     var pressed by remember { mutableStateOf(false) }
     val click by rememberUpdatedState(onClick)
     val hold by rememberUpdatedState(onHold)
-    val scale by animateFloatAsState(if (pressed) 0.82f else 1f, spring(dampingRatio = 0.42f, stiffness = 1_400f), label = "tool")
-    val corner by animateDpAsState(if (on) 10.dp else 17.dp, spring(dampingRatio = 0.5f, stiffness = 900f), label = "corner")
+    val scale by animateFloatAsState(if (pressed) 0.82f else 1f, springy(dampingRatio = 0.42f, stiffness = 1_400f), label = "tool")
+    val corner by animateDpAsState(if (on) 10.dp else 17.dp, springy(dampingRatio = 0.5f, stiffness = 900f), label = "corner")
     val back by animateColorAsState(if (on) paper.ink.accent else paper.ink.accent.copy(alpha = 0f), tween(140), label = "back")
     val colour by animateColorAsState(if (on) inkOn(paper.ink.accent) else paper.ink.text.copy(alpha = 0.82f), tween(140), label = "ink")
     Box(
@@ -367,7 +367,7 @@ private fun RowScope.Tool(
             Modifier
                 .size(34.dp)
                 .graphicsLayer { scaleX = scale; scaleY = scale }
-                .clip(RoundedCornerShape(corner))
+                .clip(carvedAt(corner))
                 .background(back),
             contentAlignment = Alignment.Center
         ) { content(colour) }

@@ -1,5 +1,11 @@
 package com.yapdictate.android.ui.components
 
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.withFrameNanos
+import com.yapdictate.android.ui.theme.LocalFinish
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,6 +36,7 @@ fun YapWaveform(
     modifier: Modifier = Modifier,
     bars: Int = 36,
 ) {
+    if (LocalFinish.current.isFlowing) return VoiceBars(level, active, color, modifier)
     val currentLevel by rememberUpdatedState(level)
     val currentActive by rememberUpdatedState(active)
     val samples = remember(bars) { FloatArray(bars) }
@@ -69,3 +76,53 @@ fun YapWaveform(
         }
     }
 }
+
+/**
+ * Your voice as it comes in, from the right. It glides instead of stepping from one bar to the next,
+ * fades at both ends, and there's nothing there at all while nobody's listening.
+ */
+@Composable
+internal fun VoiceBars(level: Float, active: Boolean, colour: Color, modifier: Modifier = Modifier) {
+    val loud by rememberUpdatedState(level)
+    val shown by animateFloatAsState(if (active) 1f else 0f, spring(1f, 300f), label = "shown")
+    if (!active && shown < 0.01f) return Spacer(modifier)
+    val bars = remember { FloatArray(BARS) }
+    val at = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(active) {
+        if (!active) return@LaunchedEffect
+        var last = 0L
+        var heard = 0f
+        while (true) withFrameNanos { now ->
+            if (last != 0L) {
+                heard += (loud - heard) * 0.35f
+                var next = at.floatValue + ((now - last) / 1e6f / BAR_MS).coerceAtMost(3f)
+                while (next >= 1f) {
+                    System.arraycopy(bars, 1, bars, 0, BARS - 1)
+                    bars[BARS - 1] = heard.coerceIn(0f, 1f)
+                    next -= 1f
+                }
+                at.floatValue = next
+            }
+            last = now
+        }
+    }
+    Canvas(modifier) {
+        val step = 6.dp.toPx()
+        val wide = 3.dp.toPx()
+        val slide = at.floatValue
+        val fit = (size.width / step).toInt() + 2
+        for (i in 0 until minOf(fit, BARS)) {
+            val x = size.width - (i + slide) * step
+            if (x < -wide) break
+            val along = (x / size.width).coerceIn(0f, 1f)
+            val edge = minOf(along, 1f - along, 0.16f) / 0.16f
+            // The newest grows in as it arrives.
+            val high = wide + (size.height - wide) * bars[BARS - 1 - i] * if (i == 0) slide else 1f
+            drawRoundRect(colour, Offset(x - wide / 2, (size.height - high) / 2), Size(wide, high), CornerRadius(wide / 2), alpha = colour.alpha * edge * shown)
+        }
+    }
+}
+
+private const val BARS = 72
+/** One bar for so long. */
+private const val BAR_MS = 62f

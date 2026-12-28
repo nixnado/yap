@@ -14,6 +14,7 @@ import android.os.VibrationEffect.Composition.PRIMITIVE_SPIN
 import android.os.VibrationEffect.Composition.PRIMITIVE_TICK
 import android.os.Vibrator
 import android.os.VibratorManager
+import com.yapdictate.android.core.Buzz
 import com.yapdictate.android.core.YapRepository
 
 /** One step of a haptic pattern: a motor primitive, its strength, and the gap before it. */
@@ -104,7 +105,11 @@ class YapHaptics(
         return cache.getOrPut(h) { h.compose(strength) }
     }
 
+    /** Told of every buzz: from inside the phone it can feel like a knock. */
+    var onBuzz: (() -> Unit)? = null
+
     private fun vibrate(effect: VibrationEffect?) {
+        onBuzz?.invoke()
         val v = vibrator ?: return
         val e = effect ?: VibrationEffect.createOneShot(12, 120)
         val attrs = touchAttributes
@@ -115,6 +120,27 @@ class YapHaptics(
     fun play(h: YapHaptic) {
         if (enabled()) vibrate(effect(h))
     }
+
+    /**
+     * Somebody's own rhythm, and how long it goes on for. [arriving], it's told apart from a touch, so
+     * that the phone's silent mode and Do Not Disturb count, and it may play with alo out of sight.
+     */
+    fun play(buzz: Buzz, arriving: Boolean = false): Long {
+        if (!enabled()) return 0
+        onBuzz?.invoke()
+        val (times, strong) = buzz.wave(settings.hapticStrength)
+        val v = vibrator ?: return 0
+        val e = VibrationEffect.createWaveform(times, strong, -1)
+        if (Build.VERSION.SDK_INT >= 33) v.vibrate(e, if (arriving) VibrationAttributes.createForUsage(VibrationAttributes.USAGE_NOTIFICATION) else touchAttributes!!)
+        else @Suppress("DEPRECATION") v.vibrate(e, android.media.AudioAttributes.Builder().setUsage(if (arriving) android.media.AudioAttributes.USAGE_NOTIFICATION else android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).build())
+        return buzz.length.toLong()
+    }
+
+    /** Goes on for as long as a finger is down, to make a rhythm by. */
+    fun hold() {
+        if (enabled()) vibrate(VibrationEffect.createOneShot(Buzz.LONGEST.toLong(), (200 * settings.hapticStrength).toInt().coerceIn(1, 255)))
+    }
+    fun letGo() { vibrator?.cancel() }
 
     // ---- named moments used around the app ----
 
