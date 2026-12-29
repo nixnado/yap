@@ -430,8 +430,12 @@ class MainActivity : ComponentActivity() {
     fun showLine(line: String) { openLine = line; tab = YapTab.Ambient }
     /** What was said at [atMillis], with [person] there. */
     fun showSaid(atMillis: Long, person: String) {
-        val lines = yap.repository.heard.value.shown.filter { it.timestampMillis == atMillis }
-        (lines.firstOrNull { it.person == person } ?: lines.firstOrNull())?.let { showLine(it.id) }
+        lifecycleScope.launch {
+            // Nobody may have looked at Ambient yet, and then it still has to be worked out.
+            val heard = yap.repository.heardUnlessLocked() ?: return@launch
+            val lines = heard.shown.filter { it.timestampMillis == atMillis }
+            (lines.firstOrNull { it.person == person } ?: lines.firstOrNull())?.let { showLine(it.id) }
+        }
     }
     fun showPerson(id: String) { openPerson = id; tab = YapTab.People }
     fun showPeople() { openPerson = null; openCard = false; tab = YapTab.People }

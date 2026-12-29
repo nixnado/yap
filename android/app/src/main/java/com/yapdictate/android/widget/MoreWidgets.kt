@@ -120,6 +120,7 @@ class YapCatchUpWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val repo = context.yap.repository
+        repo.heardUnlessLocked()
         provideContent {
             val settings by repo.settings.collectAsState()
             val turns = repo.heard.collectAsState().value.shown

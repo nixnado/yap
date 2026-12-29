@@ -209,6 +209,7 @@ class YapDashboardWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val repo = context.yap.repository
+        repo.heardUnlessLocked()
         provideContent {
             val history by repo.history.collectAsState()
             val settings by repo.settings.collectAsState()
