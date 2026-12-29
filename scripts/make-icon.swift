@@ -24,6 +24,26 @@ struct Letters {
         (blue.map { outline($0, blueWidth) } + coral.map { outline($0, coralWidth) })
             .reduce(CGRect.null) { $0.union($1.boundingBoxOfPath) }
     }
+
+    /// The blue `alo` wordmark bounds (excluding the coral accent tail).
+    var wordBounds: CGRect {
+        blue.map { outline($0, blueWidth).boundingBoxOfPath }
+            .reduce(CGRect.null) { $0.union($1) }
+    }
+
+    /// The `a` and `o` bowls (x-height bounds, excluding the `l` ascender).
+    var xHeightBounds: CGRect {
+        [blue.first!, blue.last!].map { outline($0, blueWidth).boundingBoxOfPath }
+            .reduce(CGRect.null) { $0.union($1) }
+    }
+
+    /// Optical center: blends the blue `alo` wordmark with the coral tail horizontally (55% tail weight)
+    /// and the `a`/`o` x-height with the full wordmark vertically (45% ascender weight) for balanced visual weight.
+    var opticalCenter: CGPoint {
+        CGPoint(
+            x: wordBounds.midX * 0.45 + bounds.midX * 0.55,
+            y: xHeightBounds.midY * 0.55 + wordBounds.midY * 0.45)
+    }
 }
 
 func outline(_ path: CGPath, _ width: CGFloat) -> CGPath {
@@ -229,9 +249,11 @@ func image(pixels: Int, opaque: Bool, _ body: (CGContext, CGFloat) -> Void) -> C
 
 /// Edge to edge and opaque: iOS cuts the corners itself, and rejects an icon with an alpha channel.
 func iOSIcon(_ look: Look) -> CGImage {
-    image(pixels: 1024, opaque: true) { context, scale in
+    let center = letters.opticalCenter
+    let place = CGAffineTransform(translationX: 512 - center.x, y: 512 - center.y)
+    return image(pixels: 1024, opaque: true) { context, scale in
         look.ground.fill(context)
-        drawLetters(look, scale: scale, in: context)
+        drawLetters(look, place: place, scale: scale, in: context)
     }
 }
 
@@ -261,17 +283,17 @@ struct Fit {
     /// From the canvas of the SVGs to the pixels of the icon.
     func place(pixels: Int) -> CGAffineTransform {
         let side = CGFloat(pixels) - 2 * inset
-        let ink = letters.bounds, o = outline(letters.blue.last!, letters.blueWidth).boundingBoxOfPath
+        let word = letters.wordBounds, bowls = letters.xHeightBounds, center = letters.opticalCenter
         guard let bowl else {
             // A little larger than on iOS: a Dock is seen from further away.
             let zoom: CGFloat = 1.04 * side / 1024
             return CGAffineTransform(translationX: inset + side / 2, y: inset + side / 2).scaledBy(x: zoom, y: zoom)
-                .translatedBy(x: -512, y: -512)
+                .translatedBy(x: -center.x, y: -center.y)
         }
-        let zoom = bowl / o.height
-        let left = (inset + (side - ink.width * zoom) / 2).rounded()
-        let baseline = (inset + side * o.maxY / 1024).rounded()
-        return CGAffineTransform(a: zoom, b: 0, c: 0, d: zoom, tx: left - ink.minX * zoom, ty: baseline - o.maxY * zoom)
+        let zoom = bowl / bowls.height
+        let left = (inset + side / 2 - (center.x - word.minX) * zoom).rounded()
+        let baseline = (inset + side / 2 + (bowls.maxY - center.y) * zoom).rounded()
+        return CGAffineTransform(a: zoom, b: 0, c: 0, d: zoom, tx: left - word.minX * zoom, ty: baseline - bowls.maxY * zoom)
     }
 }
 
@@ -414,9 +436,12 @@ if let output = file(after: "--sheet") {
 }
 
 let catalog = "ios/Yap/Assets.xcassets/AppIcon.appiconset"
-for (name, look) in [("AppIcon-1024", Look.light), ("AppIcon-Dark-1024", .dark), ("AppIcon-Tinted-1024", .tinted)] {
-    write(iOSIcon(look), to: "\(catalog)/\(name).png")
-}
+let lightIcon = iOSIcon(.light)
+write(lightIcon, to: "\(catalog)/AppIcon-1024.png")
+write(iOSIcon(.dark), to: "\(catalog)/AppIcon-Dark-1024.png")
+write(iOSIcon(.tinted), to: "\(catalog)/AppIcon-Tinted-1024.png")
+let watchCatalog = "ios/YapAppleWatch/Assets.xcassets/AppIcon.appiconset"
+write(lightIcon, to: "\(watchCatalog)/AppIcon-1024.png")
 
 let iconset = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("alo-\(getpid()).iconset")
 for points in [16, 32, 128, 256, 512] {

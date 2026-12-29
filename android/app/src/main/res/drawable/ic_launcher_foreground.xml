@@ -5,7 +5,11 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- From brand/svg: the coral tail first, so that the o covers where it starts. -->
+    <!-- From brand/svg: optically centered on `alo` horizontally (ignoring coral tail)
+         and on `a`/`o` x-height vertically (ignoring `l` ascender). Coral tail first, so the o covers where it starts. -->
+    <group
+        android:translateX="1.18"
+        android:translateY="-2.22">
     <path
         android:pathData="M 71.60,60.79 C 78.44,59.20 79.85,54.88 80.48,53.18"
         android:strokeLineCap="round"
@@ -78,4 +82,5 @@
             </gradient>
         </aapt:attr>
     </path>
+    </group>
 </vector>
