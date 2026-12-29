@@ -1,5 +1,7 @@
 package com.yapdictate.android.ime
 
+import com.yapdictate.android.people.inAList
+import com.yapdictate.android.people.rememberTalk
 import com.yapdictate.android.ui.theme.carved
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -148,7 +150,7 @@ internal fun PeopleDrawer(ime: YapInputMethodService) {
             )
         }
         if (who != null) {
-            if (settings.peopleChats && !settings.privacyLockEnabled) item(key = "said") { LastSaid(ime, who) }
+            if (settings.hasChats && !settings.privacyLockEnabled) item(key = "said") { LastSaid(ime, who) }
             item(key = "replies") {
                 FlowRow(Modifier.padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     who.replies.forEach { reply -> Chip(reply) { ime.insertReply(reply) } }
@@ -236,7 +238,7 @@ private fun TheirNotes(ime: YapInputMethodService, who: YapPerson) {
 /** The last few things said, whichever app it was in. */
 @Composable
 private fun LastSaid(ime: YapInputMethodService, who: YapPerson) {
-    val messages by remember(who.id) { ime.yap.people.messages(who.id) }.collectAsState()
+    val messages = rememberTalk(ime.yap, who.id)
     if (messages.isEmpty()) return
     val look = ime.yap.repository.settings.collectAsState().value.look
     val colors = MaterialTheme.colorScheme
@@ -249,7 +251,7 @@ private fun LastSaid(ime: YapInputMethodService, who: YapPerson) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.width(20.dp)) { if (!m.mine) PersonFace(who, look, m.app, 20.dp) }
                 Text(
-                    if (m.mine) "You: ${m.text}" else m.text, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodySmall,
+                    m.inAList(ime.yap, who.ids.firstOrNull()?.key), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodySmall,
                     color = if (m.mine) colors.onSurfaceVariant else colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }

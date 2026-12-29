@@ -1,5 +1,7 @@
 package com.yapdictate.android.ui.screens
 
+import com.yapdictate.android.ui.components.YapSegmentedSwitchRow
+import com.yapdictate.android.mesh.MeshStatus
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -307,8 +309,8 @@ private fun Mine(activity: MainActivity, me: YapperMe, mac: Looked, onAgain: () 
     if (kit) KitDialog(activity) { kit = false }
     if (erasing) AlertDialog(
         onDismissRequest = { erasing = false }, title = { Text("Delete your alo ID?") },
-        text = { Text("It's deleted from this phone only, with the cards you've been given. Without your Mac or a recovery kit nobody can bring it back, and people have to add you again.") },
-        confirmButton = { TextButton(onClick = { erasing = false; scope.launch { desk.attempt { desk.vault.erase() }; app.haptics.play(YapHaptic.UNDO) } }) { Text("Delete", color = colors.error) } },
+        text = { Text("It's deleted from this phone only, with the cards you've been given and what you wrote from alo to alo. Without your Mac or a recovery kit nobody can bring it back, and people have to add you again.") },
+        confirmButton = { TextButton(onClick = { erasing = false; scope.launch { desk.attempt { desk.vault.erase(); app.near.erase() }; app.haptics.play(YapHaptic.UNDO) } }) { Text("Delete", color = colors.error) } },
         dismissButton = { TextButton(onClick = { erasing = false }) { Text("Cancel") } }
     )
     opened?.let { id -> me.book.contact(id)?.let { ContactDialog(activity, it) { opened = null } } }
@@ -335,11 +337,37 @@ private fun Mine(activity: MainActivity, me: YapperMe, mac: Looked, onAgain: () 
     if (me.book.contacts.isNotEmpty()) YapSegmentedSection("Cards you have", Modifier.padding(top = 6.dp)) {
         me.book.sorted.forEach { c -> ContactRow(c, people.firstOrNull { p -> p.ids.any { it.key in c.allIds } }) { app.haptics.keyTick(); opened = c.id } }
     }
+    NearSwitch(activity)
     YapSegmentedSection("So you don't lose it", Modifier.padding(top = 6.dp)) {
         OnYourMac(activity, mac, onAgain)
         Fact(Icons.Rounded.Key, "Recovery kit", "Nobody can reset this for you. If every device is gone, the kit is the only way back.", "Make one") { app.haptics.lightClick(); kit = true }
     }
     OutlinedButton(onClick = { erasing = true }, shapes = ButtonDefaults.shapes(), colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.error)) { Text("Delete my alo ID") }
+}
+
+/** Chats from alo to alo, and how that's going. */
+@Composable
+private fun NearSwitch(activity: MainActivity) {
+    val app = activity.yap
+    val settings by app.repository.settings.collectAsState()
+    val status by app.near.status.collectAsState()
+    val ghost by app.ghost.status.collectAsState()
+    val mayUse by app.mayUseNetwork.collectAsState()
+    YapSegmentedSection("Chats", Modifier.padding(top = 6.dp)) {
+        YapSegmentedSwitchRow(0, 1, "Write from alo to alo", "To people whose card you have, with no account and no server. It goes straight to them when you're both on the same Wi-Fi, and waits until then.", settings.nearChats) { on ->
+            app.haptics.lightClick()
+            if (on) activity.turnOnNearChats() else app.repository.updateSettings { it.copy(nearChats = false) }
+        }
+        val now = if (!settings.nearChats) null else when (status.trouble) {
+            MeshStatus.Trouble.REMOVED -> "This phone was taken off the list of your devices, so nothing more goes to it."
+            MeshStatus.Trouble.UNREADABLE, MeshStatus.Trouble.NOT_YOURS -> "The chats on this phone can't be opened."
+            null -> if (!mayUse) "Android doesn't let alo find devices on your Wi-Fi. Turn that on in its settings." else if (ghost.isOn) "Ghost Mode is on, so nobody finds you and nothing goes out."
+                else if (status.isNetworkMissing) "This phone isn't on a Wi-Fi network it can use." else listOfNotNull(
+                    status.near.size.takeIf { it > 0 }?.let { if (it == 1) "One person is nearby" else "$it people are nearby" }, "Your other device is nearby".takeIf { status.ownIsNear },
+                ).joinToString(". ").ifEmpty { "Nobody is nearby right now." }
+        }
+        if (now != null) Text(now, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 private fun send(activity: MainActivity, share: YapperShare) {

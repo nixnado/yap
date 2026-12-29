@@ -314,7 +314,7 @@ class YapInputMethodService : InputMethodService(), LifecycleOwner, SavedStateRe
     private val drafts = HashMap<String, TextFieldState>()
     val chatSpace: Dp get() = spaceOver(ChatSpace)
 
-    fun canChat(who: YapPerson?): Boolean = who != null && who.chats.isNotEmpty() && settings.peopleChats && !settings.privacyLockEnabled
+    fun canChat(who: YapPerson?): Boolean = who != null && !settings.privacyLockEnabled && (settings.peopleChats && who.chats.isNotEmpty() || settings.nearChats && who.ids.isNotEmpty())
 
     fun draftFor(id: String): TextFieldState = drafts.getOrPut(id) { TextFieldState() }
 

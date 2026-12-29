@@ -153,7 +153,20 @@ Your card, and those people have handed you (`yapper/`, `ui/screens/IdPage.kt`).
 - Somebody's ID is a way to know them, like a voice (`YapPerson.ids`, `ChatLink.isId`). Scanned, it goes to the person whose page you came from, or to somebody new; if it could be somebody you've added, you're asked.
 - `yap://id/…`, `alo://id/…` and codes in the camera lead there. A card from a link is asked about first, since a link is only as sure as the chat it came through.
 
-There are no chats over it yet. Those need Android to be a kind of device in `YapperDeviceKind` first, on every iPhone and Mac: one that doesn't know it refuses a person's whole list of devices. This phone therefore makes no device certificate. It has no photos or teams either, and hands back what the Mac says of them unchanged.
+It has no photos or teams, and hands back what the Mac says of them unchanged.
+
+### Chats from alo to alo
+
+With somebody whose card you have, on Android, iPhone or Mac (`mesh/`). There's no server: it goes straight from one device to the other, sealed, when both are on the same Wi-Fi, and waits until then. Another device of yours takes it along, and may meet them first. It's off until you turn it on, on your alo ID's page or somebody's.
+
+- `MeshWire`, `MeshNoise`, `MeshRatchet`, `MeshRoster`, `MeshOp` and `MeshLink` are the format, a port of `YapMesh`. `MeshVectorTest` holds them to `scripts/yap-mesh-vectors.mjs`, as the iPhone and the Mac are. It can't change here alone.
+- `MeshMailroom` seals, opens, puts in order and carries. `MeshEffects` is what edits, reactions, deleting and read marks do. Every device works both out for itself from what it has, so all of them end up with the same chat: `MeshRoomTest` has four devices write, part and meet at random. `MESH_SEEDS=2500` makes that a long run.
+- `MeshStore` is SQLite in `yap_store/mesh`, one file for each alo ID this phone has been. Words, names and keys in it are sealed once more, with a key that `Vault` keeps. Its SQL runs without a phone in the tests, on a newer SQLite than Android 10 has, so nothing newer than 3.22 may be used.
+- `MeshEngine` finds devices and links with them; `MeshNearby` is Bonjour. Both are only on while the phone is in use and for two minutes after, and never under Privacy Lock or in Ghost Mode. Nearby, this phone shows a token and tags that only your contacts can read, and never a name. A stranger who connects isn't answered.
+- `people/NearChats.kt` is all the rest of the app sees. Their alo is one more way to reach them, in the same conversation as their other chats (`people/Talk.kt`). It's never picked by itself: what's sent there may have to wait.
+- Screenshots are off in a chat until both of you allow them, the same rule as on iPhone and Mac. While one is on screen Android takes no picture, and lists and notifications only say that there's a message.
+
+Not here yet: groups, and sending photos, voice notes and files. Of those that come you see the small picture, the words and the caption; the file stays on your iPhone or Mac. Two phones without a common Wi-Fi don't find each other: Apple's own way of doing that is closed to Android.
 
 ### Voices
 

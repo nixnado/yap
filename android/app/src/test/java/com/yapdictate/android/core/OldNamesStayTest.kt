@@ -27,6 +27,8 @@ class OldNamesStayTest {
         assertTrue("\"yap.yapper-id.v1\"" in source("yapper/YapperKeys.kt"))
         assertTrue("\"/v1/sync/yapper-id\"" in source("yapper/YapperHandoff.kt"))
         assertTrue("\"yap-recovery-1:\"" in source("yapper/YapperRecovery.kt"))
+        assertTrue("\"yap.mesh.v1\"" in source("mesh/MeshWire.kt"))
+        assertTrue("\"_yap-mesh._tcp\"" in source("mesh/MeshNearby.kt"))
     }
 
     @Test fun whatsOnThePhoneIsStillFound() {

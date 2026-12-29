@@ -19,6 +19,9 @@ import com.yapdictate.android.core.ChatBook
 import com.yapdictate.android.core.ChatLink
 import com.yapdictate.android.core.ChatMatch
 import com.yapdictate.android.core.id
+import com.yapdictate.android.core.isId
+import com.yapdictate.android.core.YAPPER_ID
+import com.yapdictate.android.people.NearChats
 import com.yapdictate.android.core.chatId
 import com.yapdictate.android.core.Match
 import com.yapdictate.android.core.YapThemeMode
@@ -126,7 +129,7 @@ class YapChats(private val context: Context, private val repository: YapReposito
         now.sortedBy { it.postTime }.forEach { arrived(it) }
         // What was cleared while Yap wasn't running isn't waiting for you either.
         val on = now.mapNotNull { showing[it.key] }
-        for (p in people.people.value) p.unseen.keys.filter { app -> on.none { it.app == app && people.whose(it.app, it.key)?.id == p.id } }.forEach { people.seen(p.id, it) }
+        for (p in people.people.value) p.unseen.keys.filter { app -> app != YAPPER_ID && on.none { it.app == app && people.whose(it.app, it.key)?.id == p.id } }.forEach { people.seen(p.id, it) }
     }
 
     /** [loud] is whether it has just come in, and isn't one you've silenced. */
@@ -185,13 +188,18 @@ class YapChats(private val context: Context, private val repository: YapReposito
     fun notWith(person: YapPerson, chats: List<ChatLink>) = book.notWith(person, chats)
 
     /** Whether [chat] can be answered from here, rather than by opening its app. */
-    fun canReply(chat: ChatLink) = ways.reply(chat) != null
+    fun canReply(chat: ChatLink) = if (chat.isId) near?.mayWrite(chat.key) == true else ways.reply(chat) != null
+
+    /** Chats from alo to alo, once they've been asked for. */
+    internal var near: NearChats? = null
+    internal fun nearChanged() { _news.value++ }
 
     /** It has written, but its app puts no reply button on that: there's nothing to wait for. */
     fun neverReplies(chat: ChatLink) = ways.neverReplies(chat)
 
     /** Sends [text] the way the notification's own reply button would. False if the app didn't take it. */
     fun reply(person: YapPerson, chat: ChatLink, text: String): Boolean {
+        if (chat.isId) return near?.send(chat.key, text) == true
         if (send(person, chat, text)) return true
         // What's on screen now may have another way.
         catchUp()
@@ -218,6 +226,8 @@ class YapChats(private val context: Context, private val repository: YapReposito
 
     /** Opens the chat itself if there's a way to, or else its app. */
     fun open(chat: ChatLink, from: Context): Boolean {
+        // It's in alo already.
+        if (chat.isId) return false
         val chatItself = ways.open(chat)
         if (chatItself != null) {
             val sent = runCatching {

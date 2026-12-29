@@ -1,5 +1,16 @@
 package com.yapdictate.android.ime
 
+import com.yapdictate.android.core.key
+import com.yapdictate.android.people.UnderIt
+import com.yapdictate.android.people.slant
+import com.yapdictate.android.people.Preview
+import com.yapdictate.android.people.Answered
+import com.yapdictate.android.people.isAnEvent
+import com.yapdictate.android.people.rememberDoing
+import com.yapdictate.android.people.Unpictured
+import com.yapdictate.android.people.rememberTalk
+import com.yapdictate.android.service.NearNotice
+import com.yapdictate.android.core.isId
 import com.yapdictate.android.ui.theme.springy
 import androidx.compose.ui.graphics.luminance
 import com.yapdictate.android.ui.theme.LocalFinish
@@ -199,7 +210,10 @@ internal fun ChatOver(ime: YapInputMethodService, bottom: Dp, curve: Float, side
 @Composable
 private fun Bubbles(ime: YapInputMethodService, who: YapPerson, word: String?, onTall: (Int) -> Unit, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
-    val messages by remember(who.id) { ime.yap.people.messages(who.id) }.collectAsState()
+    val messages = rememberTalk(ime.yap, who.id)
+    val nearby by ime.yap.near.chats.collectAsState()
+    Unpictured(ime.window?.window, messages.any { it.near != null } && nearby[who.ids.firstOrNull()?.key?.let(ime.yap.near::idOf)]?.allowsScreenshots != true)
+    val doing = rememberDoing(ime.yap, who)
     val list = remember(who.id) { LazyListState() }
     val since = remember(who.id) { System.currentTimeMillis() }
     val apps = remember(messages) { messages.distinctBy { it.app }.size > 1 }
@@ -217,9 +231,12 @@ private fun Bubbles(ime: YapInputMethodService, who: YapPerson, word: String?, o
     var fresh by remember(who.id) { mutableStateOf<List<YapMessage>>(emptyList()) }
     LaunchedEffect(messages, who.id == ime.person?.id, ime.ear.phase) {
         if (who.id != ime.person?.id || ime.chatLeaving) return@LaunchedEffect
-        ime.yap.fresh.opened(who, messages)
+        // What went from alo to alo isn't read out: that would leave it on the phone as sound.
+        val others = messages.filter { it.near == null }
+        ime.yap.fresh.opened(who, others)
         ime.yap.people.seen(who.id)
-        fresh = ime.yap.fresh.of(who.id, messages)
+        who.ids.firstOrNull()?.let { ime.yap.near.read(it.key); NearNotice.clear(ime, ime.yap.near.idOf(it.key)) }
+        fresh = ime.yap.fresh.of(who.id, others)
         // Ready by the time it's at your ear.
         if (fresh.isNotEmpty() && canLift) ime.yap.earVoice.prepare(fresh.map { it.text })
     }
@@ -243,7 +260,7 @@ private fun Bubbles(ime: YapInputMethodService, who: YapPerson, word: String?, o
     ) {
         if (who.id == ime.person?.id) item(key = "saying") { Saying(ime.ear) }
         item(key = "word") {
-            val say = word ?: if (messages.isEmpty()) "What ${who.name} writes from now on shows up here" else null
+            val say = word ?: doing ?: if (messages.isEmpty()) "What ${who.name} writes from now on shows up here" else null
             if (say != null) Pill(say, Modifier.fillMaxWidth().padding(top = 8.dp))
             else if (canLift && fresh.isNotEmpty() && ime.ear.phase == Ear.Quiet) LiftToHear(fresh.size, Modifier.padding(top = 8.dp))
             else open.firstOrNull()?.let { ask ->
@@ -271,10 +288,11 @@ private fun Bubbles(ime: YapInputMethodService, who: YapPerson, word: String?, o
                 if (paused || moved) Pill(
                     listOfNotNull(whenSaid(m.atMillis).takeIf { paused }, appName(ime, m.app).takeIf { moved }).joinToString(" · "), Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp)
                 )
-                Bubble(
-                    m, first = paused || before!!.mine != m.mine || before.app != m.app,
+                if (m.isAnEvent) Pill(m.text, Modifier.fillMaxWidth().padding(vertical = 6.dp))
+                else Bubble(
+                    ime, m, isNewest = i == 0 || messages.drop(messages.size - i).none { it.mine && it.near != null }, first = paused || before!!.mine != m.mine || before.app != m.app,
                     last = next == null || next.mine != m.mine || next.app != m.app || next.atMillis - m.atMillis > PAUSE_MS, who, look,
-                    Modifier.litUp(lit === m).graphicsLayer {
+                    Modifier.litUp(lit != null && lit?.key == m.key && lit?.near?.id == m.near?.id).graphicsLayer {
                         val p = pop.value
                         transformOrigin = TransformOrigin(if (m.mine) 1f else 0f, 1f)
                         scaleX = 0.5f + 0.5f * p
@@ -309,7 +327,7 @@ private fun Pill(text: String, modifier: Modifier, onClick: (() -> Unit)? = null
 }
 
 @Composable
-private fun Bubble(m: YapMessage, first: Boolean, last: Boolean, who: YapPerson, look: YapLook, modifier: Modifier) {
+private fun Bubble(ime: YapInputMethodService, m: YapMessage, isNewest: Boolean, first: Boolean, last: Boolean, who: YapPerson, look: YapLook, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     val shape = if (m.mine) carved(22.dp, if (first) 22.dp else 7.dp, 7.dp, 22.dp) else carved(if (first) 22.dp else 7.dp, 22.dp, 22.dp, 7.dp)
     Row(
@@ -318,9 +336,13 @@ private fun Bubble(m: YapMessage, first: Boolean, last: Boolean, who: YapPerson,
     ) {
         // Beside the last of what they wrote, like somebody saying it.
         if (!m.mine) Box(Modifier.width(30.dp)) { if (last) PersonFace(who, look, m.app, 30.dp) }
-        Surface(
+        Column(horizontalAlignment = if (m.mine) Alignment.End else Alignment.Start) { Surface(
             Modifier.widthIn(max = 280.dp), shape, if (m.mine) colors.primary else if (LocalFinish.current.isFlowing && colors.surface.luminance() > 0.5f) colors.surfaceContainer else colors.surfaceContainerHighest, if (m.mine) colors.onPrimary else colors.onSurface, shadowElevation = 6.dp
-        ) { Text(m.text, Modifier.padding(horizontal = 15.dp, vertical = 9.dp), style = MaterialTheme.typography.bodyLarge) }
+        ) {
+            Column(Modifier.padding(horizontal = 15.dp, vertical = 9.dp)) { Answered(m, who.name); Preview(m); Text(m.text, style = MaterialTheme.typography.bodyLarge, fontStyle = m.slant) }
+        }
+            UnderIt(ime.yap, m, who, isNewest)
+        }
     }
 }
 
@@ -332,9 +354,11 @@ private fun MessageBar(ime: YapInputMethodService, who: YapPerson, curve: Float,
     val app = ime.yap
     val colors = MaterialTheme.colorScheme
     val news by app.chats.news.collectAsState()
-    val messages by remember(who.id) { app.people.messages(who.id) }.collectAsState()
+    val messages = rememberTalk(app, who.id)
+    val here by app.repository.settings.collectAsState()
+    val ways = who.ways(here.nearChats)
     var picked by remember(who.id) { mutableStateOf<ChatLink?>(null) }
-    val chat = remember(news, messages.lastOrNull()?.app, picked, who.chats) { answerThrough(who.chats, messages, picked, app.chats::canReply) } ?: return
+    val chat = remember(news, messages.lastOrNull()?.app, picked, ways) { answerThrough(ways, messages, picked, app.chats::canReply) } ?: return
     val direct = remember(news, chat) { app.chats.canReply(chat) }
     LaunchedEffect(picked) { ime.earHost.picked = picked }
     val name = appName(ime, chat.app)
@@ -346,7 +370,8 @@ private fun MessageBar(ime: YapInputMethodService, who: YapPerson, curve: Float,
         snapshotFlow { draft.selection to draft.text.length }.collect { (at, _) -> ime.onNoteCursor(at.min, at.max) }
     }
     LaunchedEffect(chat, direct) {
-        if (!direct && messages.isNotEmpty()) onWord(
+        if (chat.isId) { if (picked != null && !app.near.isNear(chat.key)) onWord("It waits until ${who.name} is on the same Wi-Fi") }
+        else if (!direct && messages.isNotEmpty()) onWord(
             if (app.chats.neverReplies(chat)) "$name has no reply button on ${who.name}'s messages, so Send opens it"
             else "Send opens $name. Once ${who.name} writes there, you can answer from here."
         )
@@ -396,9 +421,9 @@ private fun MessageBar(ime: YapInputMethodService, who: YapPerson, curve: Float,
         verticalAlignment = Alignment.Bottom
     ) {
         Box(
-            Modifier.size(44.dp).clip(CircleShape).clickable(enabled = who.chats.size > 1, onClickLabel = "Send through another app") {
+            Modifier.size(44.dp).clip(CircleShape).clickable(enabled = ways.size > 1, onClickLabel = "Send through another app") {
                 app.haptics.play(YapHaptic.DETENT)
-                picked = who.chats[(who.chats.indexOf(chat) + 1) % who.chats.size]
+                picked = ways[(ways.indexOf(chat) + 1) % ways.size]
             },
             contentAlignment = Alignment.Center
         ) {
@@ -413,11 +438,12 @@ private fun MessageBar(ime: YapInputMethodService, who: YapPerson, curve: Float,
             lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 4),
             decorator = { field ->
                 Box(Modifier.background(colors.surfaceContainerHighest, carved(22.dp)), contentAlignment = Alignment.CenterStart) {
-                    Box(Modifier.padding(start = 16.dp, end = if (draft.text.isEmpty()) 44.dp else 16.dp, top = 10.dp, bottom = 10.dp), contentAlignment = Alignment.CenterStart) {
+                    Box(Modifier.padding(start = 16.dp, end = if (draft.text.isEmpty() && !chat.isId) 44.dp else 16.dp, top = 10.dp, bottom = 10.dp), contentAlignment = Alignment.CenterStart) {
                         if (draft.text.isEmpty()) Text("Message ${who.name}", style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         field()
                     }
-                    if (draft.text.isEmpty()) Box(Modifier.align(Alignment.CenterEnd).size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = ime::openCamera), contentAlignment = Alignment.Center) {
+                    // Pictures don't go from alo to alo yet.
+                    if (draft.text.isEmpty() && !chat.isId) Box(Modifier.align(Alignment.CenterEnd).size(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = ime::openCamera), contentAlignment = Alignment.Center) {
                         Icon(Icons.Rounded.PhotoCamera, "Camera", Modifier.size(22.dp), tint = colors.onSurfaceVariant)
                     }
                 }
