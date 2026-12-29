@@ -210,6 +210,15 @@ public enum YapChangelog {
     public static let entries: [YapChangelogEntry] = [
         YapChangelogEntry(
             version: "0.1.88",
+            build: 47,
+            date: "2026-12-29",
+            headline: "Balanced vertical optical alignment for the alo app icon across iPhone and Apple Watch.",
+            highlights: [
+                YapChangelogHighlight("Balanced alo App Icon", "Refined vertical alignment of the alo wordmark on iPhone, dark and tinted Home Screen modes, and Apple Watch so it sits evenly from afar.", category: .design)
+            ]
+        ),
+        YapChangelogEntry(
+            version: "0.1.88",
             build: 46,
             date: "2026-12-28",
             headline: "Leaner Pebble Watch Bluetooth polling and optically centered alo app icons.",

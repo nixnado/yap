@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.113 · Dec 29, 2026
+
+- **Multi-Model On-Device MLX Image Picker (macOS):**
+  - **Pick between 4 pure-Swift MLX image models in Settings → Models:** Choose **FLUX.2-Klein-4B** (`4.6 GB`, Apache 2.0, default), **Z-Image-Turbo** (`5.9 GB`, 8 steps, Apache 2.0), **FLUX.3-Image-Klein** (`5.3 GB`, 4 steps, BFL License), or **SenseNova U1.6 8B** (`11.8 GB`, 4 steps, pixel-space rectified flow with no VAE, Apache 2.0, gated behind a disk/RAM size warning and explicit Download button).
+  - **Fixed solid-black Speak-an-Image renders & lower warm peak RAM:** Removed the triple-duplicated `"dark composition"` prompt suffix across `SpeakImageController`, `LocalImageGenerator`, and `yap-mlx`, bumped `FLUX.2-Klein` spoken renders to 4 steps with a `CoverImageQA` near-black collapse retry, freed VAE decoder layers incrementally (`~1.1 GB` lower warm peak RAM), and ensured switching models cleanly stops the previous warm worker before starting the next.
+- **Balanced Vertical `alo` App Icon Alignment (macOS, iOS, watchOS, Android):** Refined vertical optical alignment across all platform app icons while keeping horizontal alignment unchanged so the icon sits balanced at Spotlight and Home Screen sizes.
+- **alo for Android (PR #8 & PR #9):** Landed local Ambient history retention until Privacy Lock turns on (with fail-closed `SharingStarted`, widget/Catch-Up drawer guards) and end-to-end encrypted alo-to-alo Chats over local links (with atomic lock-generation notification & decryption guards, bounded NSD discovery queues, and a 64 MiB global outbound queue budget).
+- **alo for iOS `0.1.88` (Build 47):**
+  - Refined vertical optical alignment for the `alo` app icon across iPhone, dark/tinted Home Screen modes, and Apple Watch.
+
 ## 0.1.112 · Dec 28, 2026
 
 - **macOS Desktop Resource Usage Optimization (Idle RAM, Peak Memory & Active Compute):**
