@@ -1,6 +1,7 @@
 import CoreML
 import FluidAudio
 import Foundation
+import os
 
 /// Which speaker embedder stitches speakers across bounded slices (`config.meetingSpeakerEmbedder`).
 enum MeetingSpeakerEmbedderChoice: String, CaseIterable, Sendable {
@@ -65,7 +66,7 @@ actor MeetingSpeakerEmbedder {
     /// `.cpuAndGPU` compile & leak a fresh ~13 MB `MPSGraph` `IOAccelerator (graphics)` heap for
     /// every distinct clip length.
     static let computeUnits: MLComputeUnits = .cpuOnly
-    /// Idle eviction timeout (seconds) so CAM++ returns 100% of its CPU memory between slices.
+    /// Idle eviction timeout (seconds) so CAM++ returns 100% of its CPU memory when nobody talks.
     static let idleEvictSeconds: UInt64 = 60
     /// Quantize clip lengths to 0.5 s (8,000 samples @ 16 kHz) increments so BNNS/CoreML graph
     /// caches stay bounded to at most 37 shapes across 2.0 s ... 20.0 s.
@@ -74,6 +75,21 @@ actor MeetingSpeakerEmbedder {
     private var embedder: CampPlusEmbedder?
     private var evictTask: Task<Void, Never>?
     private let idleEvictNanoseconds: UInt64
+
+    /// A conversation is going on, and its next slice needs the model again in a minute or two.
+    private let held = OSAllocatedUnfairLock(initialState: false)
+
+    /// Keeps the model through a conversation instead of loading it for every slice. Takes effect at once,
+    /// in the order it is called.
+    nonisolated func setHeld(_ isHeld: Bool) {
+        let ended = held.withLock { current -> Bool in
+            defer { current = isHeld }
+            return current && !isHeld
+        }
+        if ended { Task { await touchIdleEviction() } }
+    }
+
+    nonisolated var isHeld: Bool { held.withLock { $0 } }
 
     init(idleEvictSeconds: UInt64 = MeetingSpeakerEmbedder.idleEvictSeconds) {
         self.idleEvictNanoseconds = idleEvictSeconds * 1_000_000_000
@@ -94,14 +110,20 @@ actor MeetingSpeakerEmbedder {
         }
     }
 
+    /// Held, it stays: `setHeld(false)` starts the clock again.
+    private func evictIfIdle() {
+        guard !isHeld else { return }
+        evictNow()
+    }
+
     private func touchIdleEviction() {
         evictTask?.cancel()
         let delay = idleEvictNanoseconds
-        guard delay > 0 else { return }
+        guard delay > 0, embedder != nil else { return }
         evictTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: delay)
             guard !Task.isCancelled else { return }
-            await self?.evictNow()
+            await self?.evictIfIdle()
         }
     }
 

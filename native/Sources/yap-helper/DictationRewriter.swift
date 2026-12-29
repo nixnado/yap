@@ -183,6 +183,20 @@ enum DictationRewriter {
         return messages
     }
 
+    /// What the first polish needs, short of an engine in memory: the guard's patterns, and the weights
+    /// on disk, since a key-down never downloads any.
+    static func prepare() async {
+        _ = protectedTokenRejection(input: "Not v1.2 at 9 am.", output: "Not v1.2, at 9 am.")
+        guard let backend = SpeechRewriter.currentBackend, !SpeechRewriter.isCached(backend) else { return }
+        switch backend {
+        case .mlx(let model, _): _ = await MLXModelDownloads.shared.download(model)
+        case .llamaServer:
+            do { try await SpeechRewriter.ensureGGUFDownloaded() } catch {
+                Log.info("speech rewriter: model download failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
     /// Pre-warms the shared local engine (and pins the dictation KV prefix) in the background.
     @discardableResult
     static func warmUp(statusUpdate: (@Sendable (String) -> Void)? = nil) async -> Bool {

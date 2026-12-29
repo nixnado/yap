@@ -2229,6 +2229,35 @@ final class AmbientRecordingController: @unchecked Sendable {
         }
     }
 
+    /// Quiet this long after a slice, the conversation is over or taking a break.
+    static let workerQuietSeconds: Double = 30
+
+    static func shouldReleaseWorker(
+        slicesInFlight: Int, globalPasses: Int, isCapturing: Bool, isSpeechActive: Bool, quietSeconds: Double
+    ) -> Bool {
+        guard slicesInFlight == 0, globalPasses == 0 else { return false }
+        // Muted, asleep or in a meeting: nothing more is coming.
+        guard isCapturing else { return true }
+        return !isSpeechActive && quietSeconds >= workerQuietSeconds
+    }
+
+    /// workQueue: the worker stays warm between the slices of a conversation, and gives its gigabyte back
+    /// as soon as there is none.
+    private func releaseWorkerIfQuietLocked() {
+        guard workerProcess != nil, !isWithoutMicrophoneLocked else { return }
+        guard Self.shouldReleaseWorker(
+            slicesInFlight: inFlightSlicesCount, globalPasses: globalPassesInFlight,
+            isCapturing: halCapture != nil || micCapture != nil, isSpeechActive: stateMachine.state == .active,
+            quietSeconds: quietSecondsLocked ?? .infinity) else { return }
+        terminateWorkerLocked(reason: "quiet")
+    }
+
+    /// workQueue: how long nobody has spoken since the last slice. Nil before there was one.
+    private var quietSecondsLocked: Double? {
+        guard let quiet = stateMachine.secondsSinceLastSeal else { return nil }
+        return quiet + (drainTimer == nil ? (halCapture?.quietSecondsSinceLastDrain ?? 0) : 0)
+    }
+
     private func loadSileroIfNeededLocked() {
         guard sileroManager == nil, !sileroLoading else { return }
         sileroLoading = true
@@ -2342,13 +2371,13 @@ final class AmbientRecordingController: @unchecked Sendable {
         scratchMic16.removeAll()
         scratchSys16.removeAll()
         (watchRest, watchHeardUntil) = ([], nil)
+        releaseWorkerIfQuietLocked()
     }
 
     /// Single low-frequency (10 s, 3 s leeway) coalesced housekeeping timer for deep-quiet mode:
     /// checks demand-gated system audio tap, resource tier, episode idle close, CED idle unload,
     /// recent.md expiry, and HAL callback health with minimal energy impact (~0.1 wakeups/s).
     private func startHousekeepingTimerLocked() {
-        warmLiveReaderLocked()
         guard housekeepingTimer == nil else { return }
         let timer = DispatchSource.makeTimerSource(queue: workQueue)
         timer.schedule(deadline: .now() + .seconds(10), repeating: .seconds(10), leeway: .seconds(3))
@@ -2365,27 +2394,24 @@ final class AmbientRecordingController: @unchecked Sendable {
         evaluateResourceTierLocked()
         notePresenceLocked()
         roomAwareness.unloadModelIfIdle()
-        liveReader.endIfIdle(onACPower: currentOnACPower)
+        liveReader.endIfIdle()
         if liveScan.isReading, !isDictationOrTTSActive,
            ProcessInfo.processInfo.systemUptime - liveReadStartedAt > Self.liveReadLimitSeconds
         {
             Log.info("ambient: the live reader did not answer; starting another")
             liveReader.end()
         }
-        // The model may have come since, and power as well.
+        // The model may have come since.
         if liveNameCalls == nil { updateLiveNameCallsLocked() }
-        if currentOnACPower { warmLiveReaderLocked() }
 
-        if stateMachine.state == .idle, activeEpisode != nil,
-           let quiet = stateMachine.secondsSinceLastSeal
+        if stateMachine.state == .idle, activeEpisode != nil, let quiet = quietSecondsLocked,
+           quiet >= stateMachine.config.episodeGapSeconds
         {
-            let deepQuietExtra = drainTimer == nil ? (halCapture?.quietSecondsSinceLastDrain ?? 0) : 0
-            if quiet + deepQuietExtra >= stateMachine.config.episodeGapSeconds {
-                stateMachine.breakEpisode()
-                closeActiveEpisodeLocked()
-                publishSnapshotLocked()
-            }
+            stateMachine.breakEpisode()
+            closeActiveEpisodeLocked()
+            publishSnapshotLocked()
         }
+        releaseWorkerIfQuietLocked()
         if config.ambientAgentContext {
             ioQueue.async { [url = storage.agentContextURL] in AmbientAgentContextBridge.expireIfStale(at: url) }
         }
@@ -2837,6 +2863,7 @@ final class AmbientRecordingController: @unchecked Sendable {
             token: UUID(), createdAt: createdAt, startSample: stateMachine.currentEpisodeStartSample)
         episodes[ep.token] = ep
         activeEpisode = ep
+        if hardwareEnabled { MeetingSpeakerEmbedder.shared.setHeld(true) }
         carryExclusionsLocked(to: ep)
         return ep
     }
@@ -2864,7 +2891,7 @@ final class AmbientRecordingController: @unchecked Sendable {
         liveScan.setPauses(livePausesLocked(isDictating: false))
     }
 
-    /// One chunk of the microphone through the live window: read about twice a second while somebody
+    /// One chunk of the microphone through the live window: read about once a second while somebody
     /// talks, and once more when they pause. A slice is only read when it is sealed, 40 seconds to 12
     /// minutes later, and never if there was less than 1.2 seconds of speech in it.
     private func scanLiveLocked(_ chunk: [Float], isSpeech: Bool, isDictating: Bool) {
@@ -2898,16 +2925,9 @@ final class AmbientRecordingController: @unchecked Sendable {
     private func finishLiveLocked(_ probe: LiveSpeechProbe, text: String?, took seconds: TimeInterval) {
         // Looked at again: any of them may have come up while it was being read.
         updateLivePausesLocked()
-        if let event = liveScan.finish(probe, text: text, took: seconds) { livePerception.publish(event) }
+        if let event = liveScan.finish(probe, text: text, took: AmbientLiveReader.pace(probe, took: seconds)) { livePerception.publish(event) }
         // Something may have been said and over meanwhile.
         readLiveLocked()
-    }
-
-    /// The worker is only there for whoever listens, and only with a model that is on this Mac already.
-    private func warmLiveReaderLocked() {
-        guard hardwareEnabled, livePerception.hasSubscribers, AmbientLiveReader.isAvailable,
-              currentTier != .deferred, halCapture != nil || micCapture != nil else { return }
-        liveReader.prewarm()
     }
 
     private func updateLiveNameCallsLocked() {
@@ -2915,7 +2935,6 @@ final class AmbientRecordingController: @unchecked Sendable {
             && (!hardwareEnabled || AmbientLiveReader.isAvailable)
         if isWanted, liveNameCalls == nil {
             liveNameCalls = livePerception.subscribe { [weak self] event in self?.alertToLiveNameCallLocked(in: event) }
-            warmLiveReaderLocked()
         } else if !isWanted, let subscription = liveNameCalls {
             livePerception.unsubscribe(subscription)
             liveNameCalls = nil
@@ -3203,11 +3222,12 @@ final class AmbientRecordingController: @unchecked Sendable {
             ?? DispatchQueue.global(qos: AmbientCadence.forTier(currentTier).qos)
         queue.async { [weak self] in
             guard let self else { return }
-            let started = Date()
-            Self.markSliceFinalizing(1)
-            let outcome = self.processSliceJob(job)
-            Self.markSliceFinalizing(-1)
-            let elapsed = Date().timeIntervalSince(started)
+            let (outcome, started, elapsed) = self.finalizing { () -> (SliceOutcome, Date, TimeInterval) in
+                // Not from before the wait: how long the work takes decides the tier.
+                let started = Date()
+                let outcome = self.processSliceJob(job)
+                return (outcome, started, Date().timeIntervalSince(started))
+            }
             self.workQueue.async {
                 self.isDrainingFinalizeQueue = false
                 self.inFlightFinalizeJob = nil
@@ -3222,6 +3242,7 @@ final class AmbientRecordingController: @unchecked Sendable {
                 }
                 self.scheduleNextDrainLocked()
                 self.finishDrainIfStoppedLocked()
+                self.releaseWorkerIfQuietLocked()
                 self.publishSnapshotLocked()
             }
         }
@@ -4268,6 +4289,21 @@ final class AmbientRecordingController: @unchecked Sendable {
         finalizingLock.unlock()
     }
 
+    /// Longest a slice waits for a title or a summary that is being written: both at once take 7 GB.
+    private static let modelWaitSeconds: TimeInterval = 20
+
+    /// finalize queue: `work` with no background model in memory beside it, as far as that can be had.
+    private func finalizing<Value>(_ work: () -> Value) -> Value {
+        Self.markSliceFinalizing(1)
+        defer { Self.markSliceFinalizing(-1) }
+        guard hardwareEnabled else { return work() }
+        Task.detached { await MeetingTitleServerLease.shared.endLinger() }
+        LocalImageGenerator.shared.releaseIdleWorker()
+        HeavyWorkGate.shared.beginFinalizing(waitingForModels: Self.modelWaitSeconds)
+        defer { HeavyWorkGate.shared.endFinalizing() }
+        return work()
+    }
+
     /// True when a slice came back from the worker mood-tagged (stamped by the worker, or
     /// carrying SenseVoice tags while mood tagging was on).
     static func sliceWasMoodTagged(_ sliceDoc: MeetingTranscriptDocument, emotionTagging: Bool) -> Bool {
@@ -4605,6 +4641,7 @@ final class AmbientRecordingController: @unchecked Sendable {
 
     /// Marks the open episode closed; it finalizes once its last slice has committed.
     private func closeActiveEpisodeLocked() {
+        if hardwareEnabled { MeetingSpeakerEmbedder.shared.setHeld(false) }
         guard let ep = activeEpisode else {
             activeEpisodeIndex = nil
             return
@@ -4712,17 +4749,13 @@ final class AmbientRecordingController: @unchecked Sendable {
         queue.async { [self] in
             // The last chunk has its length written when it is closed. Nothing more is coming.
             ioQueue.sync { ep.io.spool?.close() }
-            Self.markSliceFinalizing(1)
-            let result: AmbientEpisodeDiarization?
-            if let episodeDiarizerOverride {
-                result = episodeDiarizerOverride(dir)
-            } else {
-                result = sendToAmbientWorker(AmbientFinalizeWorker.Request(
+            let result: AmbientEpisodeDiarization? = finalizing {
+                if let episodeDiarizerOverride { return episodeDiarizerOverride(dir) }
+                return sendToAmbientWorker(AmbientFinalizeWorker.Request(
                     sessionDir: dir.path, sliceIndex: -1, startSeconds: 0, endSeconds: ep.durationSeconds,
                     overlapPrefixSeconds: 0, micPath: "", sysPath: nil, isDualChannel: false, wholeEpisode: true
                 ))?.episode
             }
-            Self.markSliceFinalizing(-1)
             workQueue.async { [self] in
                 globalPassesInFlight -= 1
                 ep.globalPass = .done
@@ -4730,6 +4763,7 @@ final class AmbientRecordingController: @unchecked Sendable {
                 if let result, episodes[ep.token] != nil { applyGlobalPassLocked(ep, result) }
                 finalizeEpisodeIfDrained(ep.token)
                 finishDrainIfStoppedLocked()
+                releaseWorkerIfQuietLocked()
                 publishSnapshotLocked()
             }
         }
@@ -5016,6 +5050,19 @@ final class AmbientRecordingController: @unchecked Sendable {
         return workerSuspended
     }
 
+    /// workQueue: a conversation is being taken down, for the resource timeline.
+    private var liveCaptureActivity: UUID?
+
+    private func noteLiveCaptureLocked(_ isCapturing: Bool) {
+        guard hardwareEnabled, isCapturing != (liveCaptureActivity != nil) else { return }
+        if let token = liveCaptureActivity {
+            ResourceUsageMonitor.shared.endActivity(token)
+            liveCaptureActivity = nil
+        } else {
+            liveCaptureActivity = ResourceUsageMonitor.shared.beginActivity(.ambient, capturePeak: false)
+        }
+    }
+
     private func publishSnapshotLocked() {
         let phase: Phase
         let reason: String
@@ -5051,6 +5098,7 @@ final class AmbientRecordingController: @unchecked Sendable {
             if case .capture(_, let r) = currentRoute { reason = r } else { reason = "Listening quietly" }
         }
 
+        if case .capturingEpisode = phase { noteLiveCaptureLocked(true) } else { noteLiveCaptureLocked(false) }
         let snap = Snapshot(
             isEnabled: isEnabled,
             phase: phase,

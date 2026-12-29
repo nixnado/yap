@@ -2931,10 +2931,12 @@ enum MeetingFinalizer {
         progress?("Cleaning room audio (LocalVQE)…")
         do {
             let isolator = MeetingVoiceIsolator.shared
-            let cleanMic = mic.isEmpty
-                ? mic
-                : try await isolator.enhanceSamples(mic, reference: dualChannel && !sys.isEmpty ? sys : nil)
-            let cleanSys = sys.isEmpty ? sys : try await isolator.enhanceSamples(sys)
+            let cleanMic = try await cleaningAudible(mic, reference: dualChannel && !sys.isEmpty ? sys : nil) {
+                try await isolator.enhanceSamples($0, reference: $1)
+            }
+            let cleanSys = try await cleaningAudible(sys, reference: nil) {
+                try await isolator.enhanceSamples($0, reference: $1)
+            }
             let audioSec = Double(max(mic.count, sys.count)) / 16_000.0
             let took = Date().timeIntervalSince(started)
             Log.info(String(
@@ -2945,6 +2947,80 @@ enum MeetingFinalizer {
             Log.info("meeting-denoise: LocalVQE failed (\(error.localizedDescription)); transcribing raw audio")
             return nil
         }
+    }
+
+    /// Where there is anything to clean up, with room before and after for a word that begins or ends
+    /// softly. Everything, unless long stretches are quieter than the softest speech there.
+    ///
+    /// A noise cleanup costs the same for silence as for speech, and is more than half of what finishing a
+    /// slice costs. Room noise that is itself above the limit counts as sound: it is what cleanup is for.
+    static func audibleRanges(
+        in samples: [Float], padSeconds: Double = 1.5, minimumQuietSeconds: Double = 5
+    ) -> [Range<Int>] {
+        let frame = 320
+        guard samples.count >= frame else { return samples.isEmpty ? [] : [0..<samples.count] }
+        let count = samples.count / frame
+        var levels = [Float](repeating: 0, count: count)
+        samples.withUnsafeBufferPointer { buf in
+            for i in 0..<count { vDSP_rmsqv(buf.baseAddress! + i * frame, 1, &levels[i], vDSP_Length(frame)) }
+        }
+        let floor = levels.sorted()[count / 10]
+        // 0.003 is well below what the diarizer takes for speech. A quiet microphone's own noise is lower still.
+        let limit = max(0.0008, min(0.003, floor * 2.5))
+        let pad = Int(padSeconds * 16_000), gap = Int(minimumQuietSeconds * 16_000)
+        var ranges: [Range<Int>] = []
+        // Written so that a level that is not a number counts as sound.
+        for i in 0..<count where !(levels[i] < limit) {
+            let start = max(0, i * frame - pad), end = min(samples.count, (i + 1) * frame + pad)
+            if let last = ranges.last, start - last.upperBound < gap {
+                ranges[ranges.count - 1] = last.lowerBound..<max(last.upperBound, end)
+            } else {
+                ranges.append(start..<end)
+            }
+        }
+        if let first = ranges.first, first.lowerBound < gap { ranges[0] = 0..<first.upperBound }
+        if let last = ranges.last, samples.count - last.upperBound < gap {
+            ranges[ranges.count - 1] = last.lowerBound..<samples.count
+        }
+        return ranges
+    }
+
+    /// `samples` with `clean` applied to the audible stretches, run together, and the silence between them
+    /// left as it is. Sample-aligned with the input.
+    static func cleaningAudible(
+        _ samples: [Float], reference: [Float]?,
+        with clean: ([Float], [Float]?) async throws -> [Float]
+    ) async throws -> [Float] {
+        guard !samples.isEmpty else { return samples }
+        let ranges = audibleRanges(in: samples)
+        guard !ranges.isEmpty else { return samples }
+        if ranges == [0..<samples.count] { return try await clean(samples, reference) }
+        var input: [Float] = []
+        var far: [Float]? = reference == nil ? nil : []
+        for r in ranges {
+            input += samples[r]
+            if let reference {
+                let known = r.clamped(to: 0..<reference.count)
+                far! += reference[known]
+                far! += [Float](repeating: 0, count: r.count - known.count)
+            }
+        }
+        let cleaned = try await clean(input, far)
+        guard cleaned.count == input.count else { return try await clean(samples, reference) }
+        var out = samples
+        var offset = 0
+        for r in ranges {
+            // Not a step in the background where one becomes the other.
+            let fade = min(320, r.count / 2)
+            for i in 0..<r.count {
+                let fromStart = r.lowerBound == 0 ? fade : i + 1
+                let fromEnd = r.upperBound == samples.count ? fade : r.count - i
+                let share = fade == 0 ? 1 : min(1, Float(min(fromStart, fromEnd)) / Float(fade))
+                out[r.lowerBound + i] = cleaned[offset + i] * share + samples[r.lowerBound + i] * (1 - share)
+            }
+            offset += r.count
+        }
+        return out
     }
 
     static func processSingleChannel(

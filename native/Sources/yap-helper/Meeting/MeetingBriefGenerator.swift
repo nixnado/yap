@@ -423,13 +423,20 @@ enum MeetingBriefGenerator {
         if SpeechRewriter.isEngineAvailable {
             let usesMLX = Config.load().localLLMModel.resolved().engine == .mlx
             if let localExcerpt = MeetingTitleGenerator.buildContextExcerpt(
-                doc: namedDoc, notes: notes, maxChars: usesMLX ? mlxExcerptChars : maxExcerptChars),
-               await MeetingTitleServerLease.shared.acquire(keepServerWarm: keepServerWarm)
-            {
-                let raw = await SpeechRewriter.shared.complete(
-                    messages: messages(excerpt: localExcerpt), maxTokens: 480, temperature: 0.1,
-                    timeoutSeconds: timeoutSeconds, priority: "background", requestGroup: "meeting-brief")
-                await MeetingTitleServerLease.shared.release()
+                doc: namedDoc, notes: notes, maxChars: usesMLX ? mlxExcerptChars : maxExcerptChars) {
+                let write: @Sendable () async -> String? = {
+                    await SpeechRewriter.shared.complete(
+                        messages: messages(excerpt: localExcerpt), maxTokens: 480, temperature: 0.1,
+                        timeoutSeconds: timeoutSeconds, priority: "background", requestGroup: "meeting-brief")
+                }
+                var raw: String?
+                if !keepServerWarm {
+                    raw = await MeetingTitleServerLease.shared.unattended(
+                        patience: 90, isOptional: false, mayProceed: mayProceed, write)
+                } else if await MeetingTitleServerLease.shared.acquire(keepServerWarm: true) {
+                    raw = await write()
+                    await MeetingTitleServerLease.shared.release()
+                }
                 if mayProceed(), let brief = raw.flatMap(parse) { return brief }
             }
         }

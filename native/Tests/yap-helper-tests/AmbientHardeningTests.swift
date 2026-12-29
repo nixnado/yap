@@ -130,7 +130,7 @@ final class AmbientHardeningTests: XCTestCase {
         XCTAssertEqual(balanced.silenceSliceSeconds, 20)
         XCTAssertEqual(balanced.qos, .background)
         XCTAssertEqual(balanced.workerIdleTTLSeconds, 30, "battery: shorter worker TTL")
-        XCTAssertEqual(AmbientCadence.forTier(.fast, onACPower: true).workerIdleTTLSeconds, 60)
+        XCTAssertEqual(AmbientCadence.forTier(.fast, onACPower: true).workerIdleTTLSeconds, 150)
         let saver = AmbientCadence.forTier(.saver)
         XCTAssertEqual(saver.firstSliceSoftMaxSeconds, 120)
         XCTAssertEqual(saver.softMaxSliceSeconds, 600)

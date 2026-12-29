@@ -203,9 +203,9 @@ final class UltraLowResourceTests: XCTestCase {
     // MARK: - Bug 3: Tighter worker TTLs, bounded image caches & gated telemetry UI updates
 
     func testWorkerIdleTTLsAndImageCacheLimitsAreBounded() {
-        XCTAssertEqual(SpeechRewriter.mlxIdleTimeoutSeconds, 180)
+        XCTAssertLessThanOrEqual(LocalLLMModelChoice.models.map(SpeechRewriter.mlxIdleTimeoutSeconds(for:)).max() ?? .max, 180)
         XCTAssertEqual(AmbientFinalizeWorker.defaultIdleTTLSeconds, 60.0)
-        XCTAssertEqual(AmbientCadence.forTier(.fast, onACPower: true).workerIdleTTLSeconds, 60)
+        XCTAssertEqual(AmbientCadence.forTier(.fast, onACPower: true).workerIdleTTLSeconds, 150)
         XCTAssertEqual(AmbientCadence.forTier(.balanced, onACPower: false).workerIdleTTLSeconds, 30)
 
         let decodedLimits = LocalImageGenerator.decodedImageCacheLimits

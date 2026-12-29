@@ -94,9 +94,16 @@ actor SpeechRewriter {
         self.setup = setup
     }
 
-    /// `yap-mlx` exits after this long without requests, returning its ~1.2 GB memory to macOS.
-    /// Warm reload takes ~1.4 s off the key-up critical path while active dictation sessions stay warm.
-    static let mlxIdleTimeoutSeconds = 180
+    /// `yap-mlx` exits after this long without requests. The more memory a model takes, the sooner it is
+    /// given back: 0.7 GB may wait three minutes for the next dictation, 5 GB may not. Work nobody waits
+    /// for does not wait at all (`releaseUnlessClaimed`), and a key-down starts the engine again.
+    static func mlxIdleTimeoutSeconds(for model: LocalLLMModelChoice) -> Int {
+        switch model.approxRAMGB {
+        case ..<1.5: return 180
+        case ..<3.5: return 90
+        default: return 60
+        }
+    }
 
     private var serverProcess: Process?
     private var serverPort: UInt16 = 0
@@ -105,6 +112,14 @@ actor SpeechRewriter {
     private var startupTask: Task<Bool, Never>?
     /// The startup under way is a pre-warm nobody has come to need yet, so it can be called off.
     private var startupIsPrewarm = false
+    /// That pre-warm is for a dictation on this Mac, not for a paired iPhone's.
+    private var prewarmIsForDictation = false
+    /// Somebody dictated, asked or listened with this engine, so it waits for them to do it again.
+    /// One that only ever made titles and the like goes as soon as they are made.
+    private(set) var isClaimed = false
+    private var requestsInFlight = 0
+    /// The dictation prompt has been read ahead. Not done for an engine that is only making a title.
+    private var isDictationPrefixWarm = false
     /// The startup under way may download missing weights. Both are read as it goes along, since
     /// whoever joins it can need more of it than whoever began it.
     private var startupMayDownload = true
@@ -138,7 +153,7 @@ actor SpeechRewriter {
         let desired = Self.currentBackend
         let active = isRunning || startupTask != nil
         // A pre-warm alone is no reason to start the newly picked engine, or to download it.
-        let needed = isRunning || !startupIsPrewarm
+        let needed = isClaimed && (isRunning || !startupIsPrewarm)
         guard active, desired != runningBackend || startupTask != nil else {
             nextRetryAfter = nil
             return
@@ -274,10 +289,17 @@ actor SpeechRewriter {
 
     /// Kicks off background engine warm-up without blocking the caller (respects failure cooldown).
     func warmUpInBackground(statusUpdate: (@Sendable (String) -> Void)? = nil) {
-        if isRunning { return }
-        if startupTask != nil { return joinStartup(allowDownload: true) }
+        if isRunning {
+            isClaimed = true
+            return
+        }
+        if startupTask != nil {
+            isClaimed = true
+            return joinStartup(allowDownload: true)
+        }
         if let retryAfter = nextRetryAfter, Date() < retryAfter { return }
         startupTask = makeStartupTask(statusUpdate: statusUpdate)
+        isClaimed = true
     }
 
     /// Starts the engine ahead of work that may come, and returns at once with the startup, or nil
@@ -286,19 +308,45 @@ actor SpeechRewriter {
     /// and `cancelPrewarm` calls it off after that, until somebody needs the engine.
     @discardableResult
     func prewarm(while wanted: @escaping @MainActor @Sendable () -> Bool) -> Task<Bool, Never>? {
-        guard !isRunning, startupTask == nil else { return nil }
+        guard !isRunning, startupTask == nil else {
+            isClaimed = true
+            return nil
+        }
         if let retryAfter = nextRetryAfter, Date() < retryAfter { return nil }
         guard let backend = setup.backend(), setup.isCached(backend) else { return nil }
         let task = makeStartupTask(
             statusUpdate: nil, allowDownload: false, prewarm: Prewarm(backend: backend, wanted: wanted))
         startupTask = task
+        isClaimed = true
+        return task
+    }
+
+    /// `prewarm` for a dictation that has just begun on this Mac. The start of that same dictation calls
+    /// off what is being started for others, and must leave this alone.
+    @discardableResult
+    func prewarmForDictation(while wanted: @escaping @MainActor @Sendable () -> Bool) -> Task<Bool, Never>? {
+        if !isRunning, startupTask != nil {
+            isClaimed = true
+            joinStartup(allowDownload: false)
+            return nil
+        }
+        let task = prewarm(while: wanted)
+        if task != nil {
+            prewarmIsForDictation = true
+        } else if isRunning, !isDictationPrefixWarm, case .mlx = runningBackend {
+            isDictationPrefixWarm = true
+            Task { await warmPrefix(messages: DictationRewriter.warmPrefixMessages) }
+        }
         return task
     }
 
     /// Calls off a pre-warm that is still under way and that nobody has come to need. An engine
     /// that is ready stays.
-    func cancelPrewarm() {
+    ///
+    /// - Parameter exceptForDictation: leaves one alone that this Mac's own dictation began.
+    func cancelPrewarm(exceptForDictation: Bool = false) {
         guard startupTask != nil, startupIsPrewarm, !isRunning else { return }
+        if exceptForDictation, prewarmIsForDictation { return }
         Log.info("local llm: pre-warm called off")
         shutdown()
     }
@@ -317,6 +365,7 @@ actor SpeechRewriter {
         Log.info("local llm: not started (\(why))")
         epoch += 1
         startupTask = nil
+        isClaimed = false
     }
 
     private func makeStartupTask(
@@ -324,6 +373,7 @@ actor SpeechRewriter {
     ) -> Task<Bool, Never> {
         let startEpoch = epoch
         startupIsPrewarm = prewarm != nil
+        prewarmIsForDictation = false
         startupMayDownload = allowDownload
         return Task<Bool, Never>(priority: .userInitiated) { [weak self] in
             guard let self else { return false }
@@ -336,6 +386,7 @@ actor SpeechRewriter {
     private func finishStartup(ok: Bool, epoch startEpoch: Int) {
         guard startEpoch == epoch else { return }
         startupTask = nil
+        if !ok { isClaimed = false }
         nextRetryAfter = ok ? nil : Date().addingTimeInterval(Self.failureCooldownSeconds)
     }
 
@@ -405,6 +456,8 @@ actor SpeechRewriter {
             requestSeq: requestSeq, draftHint: draftHint, promptLookup: promptLookup)
         guard let httpBody = try? JSONSerialization.data(withJSONObject: body) else { return .failure(.badJSON) }
         request.httpBody = httpBody
+        requestsInFlight += 1
+        defer { requestsInFlight -= 1 }
 
         let activityToken = ResourceUsageMonitor.shared.beginActivity(.mlxLLM)
         defer { ResourceUsageMonitor.shared.endActivity(activityToken) }
@@ -476,6 +529,8 @@ actor SpeechRewriter {
         request.timeoutInterval = seconds
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = data
+        requestsInFlight += 1
+        defer { requestsInFlight -= 1 }
         guard let (answer, response) = try? await Self.cancellableData(for: request, session: Self.loopbackSession),
               let status = (response as? HTTPURLResponse)?.statusCode else { return nil }
         return (status, answer)
@@ -494,6 +549,8 @@ actor SpeechRewriter {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try? JSONSerialization.data(withJSONObject: Self.requestBody(
             messages: messages, maxTokens: maxTokens, temperature: temperature, stream: true, backend: runningBackend, priority: priority))
+        requestsInFlight += 1
+        defer { requestsInFlight -= 1 }
         let activityToken = ResourceUsageMonitor.shared.beginActivity(.mlxLLM)
         defer { ResourceUsageMonitor.shared.endActivity(activityToken) }
         do {
@@ -610,12 +667,17 @@ actor SpeechRewriter {
     /// When `maxWaitSeconds` is set, bounds how long this caller waits without cancelling the shared
     /// background startup (so a cold Metal shader compile or download can finish in the background).
     /// Without `allowDownload` an engine whose weights are not on disk is not started.
+    /// Without `claims` it is for work nobody waits for, and `releaseUnlessClaimed` may end it.
     func ensureReady(
         maxWaitSeconds: Double? = nil,
         allowDownload: Bool = true,
+        claims: Bool = true,
         statusUpdate: (@Sendable (String) -> Void)? = nil
     ) async -> Bool {
-        if isRunning { return true }
+        if isRunning {
+            if claims { isClaimed = true }
+            return true
+        }
         // Not even waited for when somebody else's download is what it would be waiting for.
         if !allowDownload {
             guard let backend = setup.backend(), setup.isCached(backend) else { return false }
@@ -628,6 +690,7 @@ actor SpeechRewriter {
             }
             startupTask = makeStartupTask(statusUpdate: statusUpdate, allowDownload: allowDownload)
         }
+        if claims { isClaimed = true }
         guard let task = startupTask else { return isRunning }
         guard let maxWaitSeconds else {
             return await task.value && isRunning
@@ -1056,8 +1119,20 @@ actor SpeechRewriter {
         }
     }
 
+    /// Ends an engine that only did work nobody waits for, instead of letting it hold its gigabytes until
+    /// it notices that it is idle. One that somebody uses, or that is answering, stays.
+    @discardableResult
+    func releaseUnlessClaimed() -> Bool {
+        guard !isClaimed, requestsInFlight == 0, isRunning || startupTask != nil else { return false }
+        Log.info("local llm: background work done; engine released")
+        shutdown()
+        return true
+    }
+
     func shutdown() {
         epoch += 1
+        isClaimed = false
+        isDictationPrefixWarm = false
         startupTask?.cancel()
         startupTask = nil
         let pid = trackedPID.withLock { current -> pid_t in
@@ -1159,6 +1234,8 @@ actor SpeechRewriter {
         serverReady = false
         serverPort = 0
         runningBackend = nil
+        isClaimed = false
+        isDictationPrefixWarm = false
     }
 
     private func startMLX(
@@ -1190,7 +1267,7 @@ actor SpeechRewriter {
             "--model", repo,
             "--port", "0",
             "--cache-dir", LocalLLMPaths.mlxCacheDirectory.path,
-            "--idle-timeout", "\(Self.mlxIdleTimeoutSeconds)",
+            "--idle-timeout", "\(Self.mlxIdleTimeoutSeconds(for: model))",
             "--parent-pid", "\(getpid())",
         ]
         let stdoutPipe = Pipe()
@@ -1375,6 +1452,8 @@ actor SpeechRewriter {
     private func warmPrefixCache() async {
         guard serverPort != 0 else { return }
         if case .mlx = runningBackend {
+            guard isClaimed else { return }
+            isDictationPrefixWarm = true
             // Pin DictationRewriter's exact 7-shot prefix KV cache AND run a tiny 1-token pass
             // so Metal shaders and the dictation prefix cache are both hot before the first take.
             await warmPrefix(messages: DictationRewriter.warmPrefixMessages)

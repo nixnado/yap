@@ -57,13 +57,18 @@ actor OpenLoopCompletionDetector {
     }
 
     @Sendable static func confirmWithModel(_ candidate: Candidate) async -> SpeechRewriter.OpenLoopCompletionVerdict? {
-        await SpeechRewriter.shared.confirmOpenLoopCompletion(
-            loopText: candidate.loop.text,
-            withSpeaker: candidate.loop.withSpeaker,
-            sessionTitle: candidate.sessionTitle,
-            excerptTurns: candidate.excerptTurns,
-            allowStartingEngine: true
-        )
+        // Without an answer the same words are asked about again later.
+        await MeetingTitleServerLease.shared.unattended(
+            patience: 30, isOptional: true, mayProceed: MeetingTitleServerLease.stillOpen()
+        ) {
+            await SpeechRewriter.shared.confirmOpenLoopCompletion(
+                loopText: candidate.loop.text,
+                withSpeaker: candidate.loop.withSpeaker,
+                sessionTitle: candidate.sessionTitle,
+                excerptTurns: candidate.excerptTurns,
+                allowStartingEngine: false
+            )
+        }
     }
 
     // MARK: - Public Async Entry Points
@@ -73,6 +78,7 @@ actor OpenLoopCompletionDetector {
     nonisolated func enqueue(
         document: MeetingTranscriptDocument,
         openLoops: [AmbientOpenLoop],
+        mayStartEngine: Bool = true,
         onUpdate: @escaping @MainActor @Sendable (_ allLoops: [AmbientOpenLoop], _ newlySuggested: [AmbientOpenLoop]) -> Void
     ) {
         let eligible = openLoops.filter { !$0.completed && !($0.rejectedDoneSessionIds ?? []).contains(document.id) }
@@ -80,6 +86,8 @@ actor OpenLoopCompletionDetector {
         // Fast Stage 1 pre-filter runs synchronously or in a lightweight detached task; keep
         // main thread completely untouched by doing even Stage 1 off-main.
         Task.detached(priority: .utility) { [self] in
+            // Asked again when the conversation is over, and then it may.
+            if !mayStartEngine, await !SpeechRewriter.shared.isRunning { return }
             if let result = await self.detect(document: document, openLoops: eligible) {
                 await MainActor.run {
                     onUpdate(result.allLoops, result.newlySuggested)

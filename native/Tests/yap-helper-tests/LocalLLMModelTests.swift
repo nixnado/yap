@@ -362,4 +362,62 @@ final class EnginePrewarmTests: XCTestCase {
         await engine.shutdown()
         _ = await needed?.value
     }
+
+    /// A take begins with its pre-warm, and only then is the app recording, which calls off what was being
+    /// started for a paired iPhone.
+    func testTheDictationThatBeganItLeavesItsPrewarmAlone() async throws {
+        let world = try makeWorld()
+        let engine = world.engine()
+        let own = await engine.prewarmForDictation(while: { true })
+        XCTAssertNotNil(own)
+        await engine.cancelPrewarm(exceptForDictation: true)
+        var starting = await engine.isStarting
+        XCTAssertTrue(starting)
+        // Local AI Polish switched off still ends it.
+        await engine.cancelPrewarm()
+        starting = await engine.isStarting
+        XCTAssertFalse(starting)
+        _ = await own?.value
+
+        let phone = await engine.prewarm(while: { true })
+        await engine.cancelPrewarm(exceptForDictation: true)
+        starting = await engine.isStarting
+        XCTAssertFalse(starting, "one for an iPhone goes")
+        _ = await phone?.value
+
+        // One for an iPhone that a take here has come to need is its own from then on.
+        let borrowed = await engine.prewarm(while: { true })
+        let none = await engine.prewarmForDictation(while: { true })
+        XCTAssertNil(none)
+        await engine.cancelPrewarm(exceptForDictation: true)
+        starting = await engine.isStarting
+        XCTAssertTrue(starting)
+        await engine.shutdown()
+        _ = await borrowed?.value
+    }
+
+    func testOnlyAnEngineNobodyUsesIsReleased() async throws {
+        let world = try makeWorld()
+        let engine = world.engine()
+        _ = await engine.ensureReady(maxWaitSeconds: 0.05, allowDownload: false, claims: false)
+        var claimed = await engine.isClaimed
+        XCTAssertFalse(claimed)
+        let released = await engine.releaseUnlessClaimed()
+        XCTAssertTrue(released)
+        var starting = await engine.isStarting
+        XCTAssertFalse(starting)
+
+        // A key-down while the engine starts for a title.
+        _ = await engine.ensureReady(maxWaitSeconds: 0.05, allowDownload: false, claims: false)
+        await engine.prewarmForDictation(while: { true })
+        claimed = await engine.isClaimed
+        XCTAssertTrue(claimed)
+        let kept = await engine.releaseUnlessClaimed()
+        XCTAssertFalse(kept)
+        starting = await engine.isStarting
+        XCTAssertTrue(starting)
+        await engine.shutdown()
+        claimed = await engine.isClaimed
+        XCTAssertFalse(claimed, "the next one is nobody's again")
+    }
 }

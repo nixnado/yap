@@ -280,7 +280,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 dictationActivityToken = ResourceUsageMonitor.shared.beginActivity(.dictation)
                 // A paired iPhone borrowing the recognizer or the LLM gives them back at once.
                 phoneSync?.engine.interactiveDictationBegan()
-                Task(priority: .userInitiated) { await SpeechRewriter.shared.cancelPrewarm() }
+                // What was being started for them, that is: the engine this very take began stays.
+                Task(priority: .userInitiated) { await SpeechRewriter.shared.cancelPrewarm(exceptForDictation: true) }
             }
             if case .recording = phase, oldValue.isIdle {
                 dictationSpanStartUptime = ProcessInfo.processInfo.systemUptime
@@ -2134,7 +2135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                     self.loadVocabularySupport()
                 }
                 if self.config.localPolish {
-                    self.warmLocalPolish()
+                    self.prepareLocalPolish()
                 }
                 self.prefetchMeetingEnhancementModels()
             } catch is CancellationError {
@@ -2150,8 +2151,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
     }
 
-    /// Pre-warms the shared local LLM server in the background when Local AI Polish is enabled,
-    /// so the very first dictation does not wait on server startup or model download.
+    /// At launch: everything the first polish needs except the engine itself, which would hold up to
+    /// 4.6 GB for a dictation that may be hours away. The key-down of that dictation starts it
+    /// (`beginRecording`), and macOS's own model stands in until it is up.
+    private func prepareLocalPolish() {
+        guard config.localPolish else { return }
+        Task.detached(priority: .utility) { await DictationRewriter.prepare() }
+    }
+
+    /// Starts the shared local LLM server in the background when Local AI Polish is switched on.
     private func warmLocalPolish() {
         guard config.localPolish else { return }
         // Not .utility: macOS throttles the engine's Metal shader compiler at .utility priority.
@@ -2884,9 +2892,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             meetingTitle: { [weak self] job in
                 guard let self else { throw PhoneSyncComputeFailure.unavailable }
                 // As for this Mac's own meetings, a title does not need Local AI Polish to be on.
-                // Without it the LLM is let go of again once the title is made.
-                let keepWarm = await MainActor.run { self.config.localPolish || self.speaker.isSpeaking }
-                return try await PhoneSyncComputePipeline.meetingTitle(job, keepServerWarm: keepWarm)
+                // Either way the LLM is let go of again once the title is made.
+                return try await PhoneSyncComputePipeline.meetingTitle(job, keepServerWarm: false)
             },
             chat: { [weak self] job, onText in
                 guard let self else { throw PhoneSyncComputeFailure.unavailable }
@@ -3506,7 +3513,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         // while the user is speaking instead of cold-starting after key-up and missing the 30 ms deadline.
         if config.localPolish {
             Task(priority: .utility) { [weak self] in
-                guard let task = await SpeechRewriter.shared.prewarm(while: { [weak self] in
+                guard let task = await SpeechRewriter.shared.prewarmForDictation(while: { [weak self] in
                     guard let self else { return false }
                     return self.config.localPolish && !self.config.paused
                 }) else { return }
@@ -6409,7 +6416,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
         ambientController.onOpenLoopsDocumentIngested = { [weak self] doc in
             DispatchQueue.main.async {
-                self?.checkOpenLoopCompletions(in: doc)
+                self?.checkOpenLoopCompletions(in: doc, mayStartEngine: false)
             }
         }
         ambientController.onForgotten = { [weak self] receipt in
@@ -6469,7 +6476,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         source: MeetingTitleSource,
         completion: ((MeetingTranscriptDocument) -> Void)?
     ) {
-        let keepWarm = config.localPolish || speaker.isSpeaking
         let dir = MeetingStore.sessionDirectory(id: doc.id)
         let words = AmbientTitlePolicy.wordCount(of: doc)
         let once = OnceGate()
@@ -6481,7 +6487,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.hookTitleWaitSeconds) { finish(nil) }
         }
         Task { @MainActor [weak self] in
-            let generated = await MeetingTitleGenerator.generate(for: doc, notes: notes, keepServerWarm: keepWarm)
+            let generated = await MeetingTitleGenerator.generate(
+                for: doc, notes: notes, keepServerWarm: false, unattended: true, isOptional: source == .early,
+                // Forgotten or sealed while it waited. An early title is for one that is still being recorded.
+                mayProceed: { !AmbientVault.isSessionEncrypted(in: dir) && MeetingStore.loadTranscript(in: dir) != nil })
             guard let self, let title = generated, MeetingStore.loadTitleOverride(in: dir) == nil else {
                 finish(nil)
                 return
@@ -7371,7 +7380,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         notifyOnFailure: Bool,
         completion: ((MeetingTranscriptDocument) -> Void)? = nil
     ) {
-        let keepWarm = config.localPolish || speaker.isSpeaking
         let dir = MeetingStore.sessionDirectory(id: doc.id)
         // `completion` runs exactly once: when the title settles, or after 15 s with whatever is on
         // disk, so a slow local LLM never holds back `meeting.finalized` hooks.
@@ -7387,8 +7395,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             let generated = await MeetingTitleGenerator.generate(
                 for: doc,
                 notes: notes,
-                keepServerWarm: keepWarm,
-                mayAskServer: true
+                keepServerWarm: false,
+                mayAskServer: true,
+                // Asked for by hand, it is somebody waiting for the better model.
+                unattended: !notifyOnFailure
             )
             guard let self else { return }
             defer { finish(nil) }
@@ -7433,7 +7443,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private func writeMeetingBrief(for doc: MeetingTranscriptDocument, reason: MeetingFinalizedReason) {
         guard config.meetingBrief, MeetingBriefGenerator.isAvailable else { return }
         let dir = MeetingStore.sessionDirectory(id: doc.id)
-        let keepWarm = config.localPolish || speaker.isSpeaking
         let selectedNotes = store?.selectedMeetingId == doc.id ? store?.selectedMeetingNotes : nil
         let automatic = reason == .initial && config.meetingAutoReminders
         Task.detached(priority: .utility) { [weak self] in
@@ -7442,7 +7451,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 MeetingBriefGenerator.shouldGenerate(
                     enabled: true, doc: doc, notes: notes, existing: MeetingAgentPanelStore.loadSurface(in: dir)),
                 let brief = await MeetingBriefGenerator.generate(
-                    for: doc, notes: notes, keepServerWarm: keepWarm, mayAskServer: true),
+                    for: doc, notes: notes, keepServerWarm: false, mayAskServer: true),
                 Config.load().meetingBrief, let current = MeetingStore.loadTranscript(in: dir),
                 current.id == doc.id, !current.isAmbient, current.status == .completed,
                 current.segments == doc.segments, current.speakers == doc.speakers,
@@ -7622,11 +7631,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     /// Runs the two-stage local auto-completion detector against open loops whenever a new
     /// ambient slice or meeting finishes ingesting. Stage 1 is pure Swift (< 1 ms, 0 LLM calls
     /// on unrelated chatter); Stage 2 only runs on matches and fails closed without a local LLM.
-    private func checkOpenLoopCompletions(in doc: MeetingTranscriptDocument) {
+    private func checkOpenLoopCompletions(in doc: MeetingTranscriptDocument, mayStartEngine: Bool = true) {
         guard config.ambientExtractOpenLoops else { return }
         let openLoops = (store?.openLoops ?? AmbientOpenLoopStore.load()).filter { !$0.completed }
         guard !openLoops.isEmpty else { return }
-        OpenLoopCompletionDetector.shared.enqueue(document: doc.excludingOverlappedSpans(), openLoops: openLoops) { [weak self] updated, newlySuggested in
+        OpenLoopCompletionDetector.shared.enqueue(document: doc.excludingOverlappedSpans(), openLoops: openLoops, mayStartEngine: mayStartEngine) { [weak self] updated, newlySuggested in
             guard let self else { return }
             self.store?.openLoops = updated
             self.knownOpenLoopIds = Set(updated.map(\.id))
@@ -7903,16 +7912,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             completion()
             return
         }
-        let keepWarm = config.localPolish || speaker.isSpeaking
+        let isStillOpen = MeetingTitleServerLease.stillOpen()
         Task { @MainActor [weak self] in
-            let wasRunning = await SpeechRewriter.shared.isRunning
             let upgraded = await MeetingMomentSummarizer.upgradeFromFinalTranscript(original, doc: doc) { quote in
-                await MeetingMomentSummarizer.summarize(quote: quote, startServerIfNeeded: true, timeoutSeconds: 6.0)
-            }
-            // The title generator runs next and reuses a warm server; it shuts it down itself.
-            let titleNext = MeetingTitleGenerator.isDefaultTitle(doc.title) && MeetingTitleGenerator.isAvailable
-            if !wasRunning && !keepWarm && !titleNext {
-                await SpeechRewriter.shared.shutdown()
+                // The title comes next, and finds the server still up.
+                await MeetingTitleServerLease.shared.unattended(
+                    patience: 15, isOptional: false, mayProceed: isStillOpen
+                ) {
+                    await MeetingMomentSummarizer.summarize(quote: quote, startServerIfNeeded: false, timeoutSeconds: 6.0)
+                }
             }
             guard let self else { return }
             self.flushPendingNotesSave()

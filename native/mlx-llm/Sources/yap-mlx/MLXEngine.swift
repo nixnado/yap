@@ -33,9 +33,7 @@ actor MLXEngine: ChatEngine {
         // Cap MLX's reusable Metal buffer pool to avoid pinning 500–1000 MB of temporary
         // activation/logit buffers between dictations while still avoiding allocator thrash.
         let memGB = ProcessInfo.processInfo.physicalMemory / (1024 * 1024 * 1024)
-        Memory.cacheLimit = memGB >= 24
-            ? 512 * 1024 * 1024
-            : (memGB >= 16 ? 384 * 1024 * 1024 : 192 * 1024 * 1024)
+        Memory.cacheLimit = memGB >= 16 ? 192 * 1024 * 1024 : 128 * 1024 * 1024
     }
 
     private func cancelIdleTrim() {
@@ -47,7 +45,7 @@ actor MLXEngine: ChatEngine {
     /// the language model's weights or warm KV prefixes. Also drops the image and audio encoders, so
     /// dictation goes back to its text-only footprint. Acquires the GPU scheduler so it never races a
     /// forward pass.
-    private func scheduleIdleTrim(delaySeconds: UInt64 = 15) {
+    private func scheduleIdleTrim(delaySeconds: UInt64 = 5) {
         trimTask?.cancel()
         trimTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: delaySeconds * 1_000_000_000)
@@ -83,6 +81,8 @@ actor MLXEngine: ChatEngine {
             let configuration = LLMModelFactory.shared.configuration(id: modelID)
             let container = try await LLMModelFactory.shared.loadContainer(
                 from: downloader, using: TransformersTokenizerLoader(), configuration: configuration)
+            // What reading and converting the weights left behind.
+            Memory.clearCache()
             let ms = Int(Date().timeIntervalSince(started) * 1000)
             FileHandle.standardError.write(Data("yap-mlx: loaded \(modelID) in \(ms) ms\n".utf8))
             return container

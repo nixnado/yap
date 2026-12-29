@@ -1118,6 +1118,12 @@ actor LocalImageGenerator {
         return didCancel
     }
 
+    /// A worker that only waits for another cover (15 s, 4.6 GB) goes at once: something else needs the memory.
+    nonisolated func releaseIdleWorker() {
+        guard !Self.isGeneratingNow else { return }
+        warmWorker.terminateImmediatelyNow()
+    }
+
     func isDownloading() -> Bool {
         downloadTask != nil
     }
@@ -1301,7 +1307,13 @@ actor LocalImageGenerator {
             if let reason = pressure.reason {
                 throw LocalImageGenerationError.resourceConstrained(reason)
             }
+            // Nor beside a transcript that is being finished, or a language model nobody uses any more.
+            guard await HeavyWorkGate.shared.beginModel(waitingAtMost: 90) else {
+                throw LocalImageGenerationError.busyRecording
+            }
+            await MeetingTitleServerLease.shared.endLinger()
         }
+        defer { if backgroundCover { HeavyWorkGate.shared.endModel() } }
 
         guard let modelDir = Self.resolvedModelDirectory() else {
             throw LocalImageGenerationError.modelNotDownloaded

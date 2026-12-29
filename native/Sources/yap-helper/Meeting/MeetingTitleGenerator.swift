@@ -67,29 +67,54 @@ enum AmbientTitlePolicy {
     }
 }
 
-/// Reference-counts title generations sharing the local LLM server so one request finishing
-/// never shuts the server down underneath another still in flight.
+/// Reference-counts titles, summaries and action items sharing the local LLM server so one request
+/// finishing never shuts the server down underneath another still in flight, and lets go of a server
+/// that nobody but them wanted.
 actor MeetingTitleServerLease {
     static let shared = MeetingTitleServerLease()
 
+    /// What the lease asks of the engine. Tests hand in their own.
+    struct Engine: Sendable {
+        var isRunning: @Sendable () async -> Bool = { await SpeechRewriter.shared.isRunning }
+        var ensureReady: @Sendable (_ maxWait: Double?, _ allowDownload: Bool, _ claims: Bool) async -> Bool = {
+            await SpeechRewriter.shared.ensureReady(maxWaitSeconds: $0, allowDownload: $1, claims: $2)
+        }
+        /// Ends it, unless a dictation or anything else the user does has come to need it.
+        var release: @Sendable () async -> Void = { await SpeechRewriter.shared.releaseUnlessClaimed() }
+    }
+
+    /// Title, action items and what they answer follow each other within moments: one start does for all.
+    static let lingerSeconds: Double = 6
+
+    private let engine: Engine
+    private let gate: HeavyWorkGate
+    private let linger: Double
     private var active = 0
     /// The server was not running when the first concurrent lease started it.
     private var startedByLease = false
-    /// Any lease in the current group asked to keep the server warm.
-    private var keepWarm = false
+    private var lingering: Task<Void, Never>?
+
+    init(engine: Engine = Engine(), gate: HeavyWorkGate = .shared, linger: Double = lingerSeconds) {
+        self.engine = engine
+        self.gate = gate
+        self.linger = linger
+    }
 
     /// Returns false when the server can't be made ready (the lease is not held then).
+    ///
+    /// - Parameter keepServerWarm: somebody is there who will ask again, so the server stays until it is idle.
     func acquire(
         keepServerWarm: Bool, maxWaitSeconds: Double? = nil, allowDownload: Bool = true
     ) async -> Bool {
         // Count the lease before any `await` so a concurrent acquire can't also see `active == 0`.
         active += 1
-        keepWarm = keepWarm || keepServerWarm
+        lingering?.cancel()
+        lingering = nil
         if active == 1 {
-            let running = await SpeechRewriter.shared.isRunning
+            let running = await engine.isRunning()
             startedByLease = startedByLease || !running
         }
-        guard await SpeechRewriter.shared.ensureReady(maxWaitSeconds: maxWaitSeconds, allowDownload: allowDownload) else {
+        guard await engine.ensureReady(maxWaitSeconds, allowDownload, keepServerWarm) else {
             await release()
             return false
         }
@@ -98,11 +123,58 @@ actor MeetingTitleServerLease {
 
     func release() async {
         active = max(0, active - 1)
-        guard active == 0 else { return }
-        let shouldShutdown = startedByLease && !keepWarm
+        guard active == 0, startedByLease else { return }
+        guard linger > 0, !gate.isFinalizing else { return await letGo() }
+        let seconds = linger
+        lingering?.cancel()
+        lingering = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            await self?.letGo()
+        }
+    }
+
+    /// A transcript is about to be finished: a server that is only waiting for more goes now.
+    func endLinger() async { await letGo() }
+
+    private func letGo() async {
+        guard active == 0, startedByLease else { return }
+        lingering?.cancel()
+        lingering = nil
         startedByLease = false
-        keepWarm = false
-        if shouldShutdown { await SpeechRewriter.shared.shutdown() }
+        await engine.release()
+    }
+
+    /// `work` with the server up, for something nobody waits for. It lets a transcript that is being
+    /// finished go first, never downloads a model, and has the server gone soon after.
+    ///
+    /// - Parameters:
+    ///   - patience: how long to wait for transcripts. After that `isOptional` work is left out (whoever
+    ///     asked tries again, or does without), and any other goes ahead.
+    ///   - mayProceed: Privacy Lock and the like, asked again after every wait.
+    nonisolated func unattended<Value: Sendable>(
+        patience: Double, isOptional: Bool, mayProceed: @Sendable () -> Bool,
+        _ work: @Sendable () async -> Value?
+    ) async -> Value? {
+        guard mayProceed() else { return nil }
+        if !(await gate.beginModel(waitingAtMost: patience)) {
+            guard !isOptional, !Task.isCancelled else { return nil }
+            gate.beginModelRegardless()
+        }
+        defer { gate.endModel() }
+        guard mayProceed(), await acquire(keepServerWarm: false, maxWaitSeconds: 60, allowDownload: false) else { return nil }
+        let value = mayProceed() ? await work() : nil
+        await release()
+        return mayProceed() ? value : nil
+    }
+
+    /// False once Privacy Lock has come on since this was asked for. Work begun under a lock is for whoever
+    /// began it to refuse, as before.
+    static func stillOpen(
+        isLocked: @escaping @Sendable () -> Bool = { JournalCLI.isPrivacyLocked() }
+    ) -> @Sendable () -> Bool {
+        let wasLocked = isLocked()
+        return { wasLocked || !isLocked() }
     }
 
     var activeCount: Int { active }
@@ -421,14 +493,23 @@ enum MeetingTitleGenerator {
     /// If `keepServerWarm` is `false` and the server was started just for this call, shuts it
     /// down afterward so idle RAM stays low for users who have `localPolish` disabled.
     ///
-    /// - Parameter mayAskServer: a paired Linux server may be asked first. Only for a meeting of this
-    ///   Mac's own: what an iPhone sent here to be named is not passed on.
+    /// - Parameters:
+    ///   - mayAskServer: a paired Linux server may be asked first. Only for a meeting of this
+    ///     Mac's own: what an iPhone sent here to be named is not passed on.
+    ///   - unattended: nobody is waiting for it. Then no model of several gigabytes is started for a
+    ///     few words when macOS's own can write them.
+    ///   - isOptional: for `unattended`: left out rather than made beside a transcript being finished.
+    ///   - mayProceed: for `unattended`: asked before and after every wait. A Privacy Lock that comes on
+    ///     meanwhile ends it as well.
     static func generate(
         for doc: MeetingTranscriptDocument,
         notes: String = "",
         keepServerWarm: Bool = true,
         timeoutSeconds: Double = 8.0,
-        mayAskServer: Bool = false
+        mayAskServer: Bool = false,
+        unattended: Bool = false,
+        isOptional: Bool = false,
+        mayProceed: @escaping @Sendable () -> Bool = { true }
     ) async -> String? {
         guard isAvailable else { return nil }
         guard let excerpt = buildContextExcerpt(doc: doc, notes: notes) else { return nil }
@@ -437,8 +518,59 @@ enum MeetingTitleGenerator {
            let raw = await ComputeServers.shared.complete(
                messages: messages(for: excerpt), maxTokens: 24, temperature: 0.1, timeout: timeoutSeconds),
            let title = sanitizeTitle(raw) { return title }
+        if unattended {
+            return await generateUnattended(
+                excerpt: excerpt, isOptional: isOptional, timeoutSeconds: timeoutSeconds, mayProceed: mayProceed)
+        }
         guard SpeechRewriter.isEngineAvailable else { return nil }
         return await generate(excerpt: excerpt, keepServerWarm: keepServerWarm, timeoutSeconds: timeoutSeconds)
+    }
+
+    enum UnattendedRoute: Equatable, Sendable {
+        /// The local model is in memory anyway.
+        case runningEngine
+        /// The model that is part of macOS: nothing to load, nothing to keep.
+        case apple
+        case coldEngine
+    }
+
+    static func unattendedRoute(isEngineRunning: Bool, isAppleAvailable: Bool) -> UnattendedRoute {
+        if isEngineRunning { return .runningEngine }
+        return isAppleAvailable ? .apple : .coldEngine
+    }
+
+    private static func generateUnattended(
+        excerpt: String, isOptional: Bool, timeoutSeconds: Double, mayProceed: @escaping @Sendable () -> Bool
+    ) async -> String? {
+        let asked = mayProceed, isStillOpen = MeetingTitleServerLease.stillOpen()
+        let mayProceed: @Sendable () -> Bool = { asked() && isStillOpen() }
+        let route = unattendedRoute(
+            isEngineRunning: await SpeechRewriter.shared.isRunning,
+            isAppleAvailable: !JournalCLI.isPrivacyLocked() && AppleIntelligenceActionEngine.isAvailable(.device))
+        if route == .apple,
+           let raw = await AppleIntelligenceActionEngine.completeBrief(
+               tier: .device, instructions: appleInstructions, prompt: excerpt, sample: excerpt, maxTokens: 24,
+               timeoutSeconds: 20, mayProceed: mayProceed),
+           let title = sanitizeTitle(raw) { return title }
+        // A language it does not know, or an answer that is no title.
+        guard SpeechRewriter.isModelCachedOnDisk else { return nil }
+        let raw = await MeetingTitleServerLease.shared.unattended(
+            patience: 90, isOptional: isOptional, mayProceed: mayProceed
+        ) {
+            await SpeechRewriter.shared.complete(
+                messages: messages(for: excerpt), maxTokens: 24, temperature: 0.1, timeoutSeconds: timeoutSeconds,
+                priority: "background")
+        }
+        return raw.flatMap(sanitizeTitle)
+    }
+
+    /// The same rules and examples, for a model that is given one prompt.
+    static var appleInstructions: String {
+        var text = systemPrompt + "\n\nExamples:"
+        for message in fewShotMessages {
+            text += (message["role"] == "assistant" ? "\nTitle: " : "\n\n") + (message["content"] ?? "")
+        }
+        return text
     }
 
     private static func messages(for excerpt: String) -> [[String: String]] {

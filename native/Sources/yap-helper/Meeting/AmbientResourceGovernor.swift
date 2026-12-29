@@ -48,11 +48,14 @@ struct AmbientCadence: Equatable, Sendable {
     /// Silence that always seals a slice, whatever its speech content.
     var longSilenceSealSeconds: Double
     var qos: DispatchQoS.QoSClass
-    /// Warm worker idle TTL (shorter on battery so ML RAM is returned sooner).
+    /// Warm worker idle TTL. On AC power it outlasts the longest slice, so a conversation loads the models
+    /// once and not for every slice (about 12 s and 9 s of processor time each). It does not wait that
+    /// long when the room goes quiet: `AmbientRecordingController.releaseWorkerIfQuietLocked`. On battery
+    /// ML RAM is returned sooner.
     var workerIdleTTLSeconds: Double
 
     static func forTier(_ tier: AmbientResourceTier, onACPower: Bool = true) -> AmbientCadence {
-        let ttl: Double = onACPower ? 60 : 30
+        func ttl(_ hardMax: Double) -> Double { onACPower ? hardMax + 30 : 30 }
         switch tier {
         case .fast:
             return AmbientCadence(
@@ -60,14 +63,17 @@ struct AmbientCadence: Equatable, Sendable {
                 softMaxSliceSeconds: 90, hardMaxSliceSeconds: 120,
                 overlapSeconds: 10, silenceSliceSeconds: 12,
                 minSpeechForShortSilenceSealSeconds: 8, longSilenceSealSeconds: 35,
-                qos: .utility, workerIdleTTLSeconds: ttl)
+                qos: .utility, workerIdleTTLSeconds: ttl(120))
         case .balanced:
             return AmbientCadence(
                 firstSliceSoftMaxSeconds: 60, firstSliceHardMaxSeconds: 90,
                 softMaxSliceSeconds: 180, hardMaxSliceSeconds: 240,
                 overlapSeconds: 12, silenceSliceSeconds: 20,
                 minSpeechForShortSilenceSealSeconds: 8, longSilenceSealSeconds: 35,
-                qos: .background, workerIdleTTLSeconds: ttl)
+                // `.background` keeps a process on the efficiency cores at their lowest speed: the same
+                // slice took 220 s instead of 16 s and three times the processor time. Slow jobs then
+                // held the tier here (`jobRTF`), which is what made them slow.
+                qos: onACPower ? .utility : .background, workerIdleTTLSeconds: ttl(240))
         case .saver, .deferred:
             // Deferred keeps capturing on the Saver cadence; it just doesn't finalize.
             return AmbientCadence(
@@ -75,7 +81,7 @@ struct AmbientCadence: Equatable, Sendable {
                 softMaxSliceSeconds: 600, hardMaxSliceSeconds: 720,
                 overlapSeconds: 20, silenceSliceSeconds: 35,
                 minSpeechForShortSilenceSealSeconds: 8, longSilenceSealSeconds: 35,
-                qos: .background, workerIdleTTLSeconds: ttl)
+                qos: .background, workerIdleTTLSeconds: onACPower ? 60 : 30)
         }
     }
 }

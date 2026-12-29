@@ -4,12 +4,18 @@ import Foundation
 protocol OpenLoopExtractionBackend: Sendable {
     var name: String { get }
     func isAvailable() async -> Bool
+    /// Answers without gigabytes being read from the disk first.
+    func isReady() async -> Bool
     func extract(
         instructions: String,
         prompt: String,
         sample: String,
         mayProceed: @escaping @Sendable () -> Bool
     ) async -> String?
+}
+
+extension OpenLoopExtractionBackend {
+    func isReady() async -> Bool { true }
 }
 
 /// Three-stage LLM-first action-item ("Open Loops") extractor for ambient episodes and meetings.
@@ -129,12 +135,14 @@ actor OpenLoopExtractor {
             if await SpeechRewriter.shared.isRunning { return true }
             return SpeechRewriter.isModelCachedOnDisk
         }
+        func isReady() async -> Bool { await SpeechRewriter.shared.isRunning }
         func extract(instructions: String, prompt: String, sample: String, mayProceed: @escaping @Sendable () -> Bool) async -> String? {
-            guard mayProceed() else { return nil }
-            let raw = await SpeechRewriter.shared.extractOpenLoops(
-                instructions: instructions, windowPrompt: prompt, allowStartingEngine: true, timeoutSeconds: 30)
-            guard mayProceed() else { return nil }
-            return raw
+            // Left out while a transcript is being finished: the words are looked at again with the next
+            // slice, and once more when the conversation ends.
+            await MeetingTitleServerLease.shared.unattended(patience: 300, isOptional: true, mayProceed: mayProceed) {
+                await SpeechRewriter.shared.extractOpenLoops(
+                    instructions: instructions, windowPrompt: prompt, allowStartingEngine: false, timeoutSeconds: 30)
+            }
         }
     }
 
@@ -279,7 +287,14 @@ actor OpenLoopExtractor {
         for backend in backends where await backend.isAvailable() {
             activeBackends.append(backend)
         }
-        guard !activeBackends.isEmpty else { return nil }
+        guard let first = activeBackends.first else { return nil }
+        // While people still talk, a model that is not in memory is not read in for every slice. What was
+        // said stays unread until there is more of it, or the conversation ends.
+        if !isFinal, await !first.isReady(),
+           !Self.isWorthAColdStart(talkedUntil: document.segments.map(\.end).max() ?? 0, readUntil: watermark ?? 0)
+        {
+            return nil
+        }
 
         let allContextTurns = AmbientOpenLoopStore.contextTurns(in: document)
         var verified: [AmbientOpenLoop] = []
@@ -319,6 +334,13 @@ actor OpenLoopExtractor {
 
         guard mayProceed(), !verified.isEmpty else { return nil }
         return AmbientOpenLoopStore.ingestVerified(verified, in: overrideURL ?? url)
+    }
+
+    /// How much conversation has to be waiting before a model is started in the middle of one.
+    static let coldStartSeconds: Double = 900
+
+    static func isWorthAColdStart(talkedUntil: Double, readUntil: Double) -> Bool {
+        talkedUntil - readUntil >= coldStartSeconds
     }
 
     private func recordWatermark(_ end: Double, for sessionId: String) {

@@ -388,15 +388,6 @@ final class MeetingPreviewWorkerClient: @unchecked Sendable {
     private var signalled: Process?
     private var isInterrupted = false
 
-    /// Starts the worker ahead of the first request: loading its model takes seconds. Waits for a
-    /// request that is under way.
-    func prewarm() {
-        lock.lock()
-        defer { lock.unlock() }
-        guard !isClosed, process?.isRunning != true else { return }
-        _ = launchLocked()
-    }
-
     /// Stops the worker there and then, also in the middle of an answer, which `setSuspended` waits
     /// for. Never waits itself. Whoever asked is answered once it is let go on.
     func setInterrupted(_ interrupted: Bool) {
@@ -1832,6 +1823,11 @@ final class MeetingController: @unchecked Sendable {
         let waitQoS: DispatchQoS.QoSClass = isInteractive ? .userInitiated : .utility
         DispatchQueue.global(qos: waitQoS).async { [weak self] in
             guard let self else { return }
+            // A model that only waits for more background work goes, and one that is at it may finish first,
+            // unless somebody is looking at this meeting.
+            Task.detached { await MeetingTitleServerLease.shared.endLinger() }
+            HeavyWorkGate.shared.beginFinalizing(waitingForModels: isInteractive ? 0 : 20)
+            defer { HeavyWorkGate.shared.endFinalizing() }
             let activityToken = ResourceUsageMonitor.shared.beginActivity(.meeting)
             let peakProbe = DispatchWorkItem {
                 guard proc.isRunning else { return }

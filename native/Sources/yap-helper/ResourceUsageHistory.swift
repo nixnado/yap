@@ -94,9 +94,10 @@ struct ResourceSample: Codable, Equatable, Sendable, Identifiable {
 
     var id: TimeInterval { timestamp.timeIntervalSince1970 }
 
-    /// Whether this sample represents active compute (either an explicit non-idle tag or elevated CPU).
+    /// Whether this sample represents active compute (a tag that means work, or elevated CPU). Ambient
+    /// listening to a conversation is tagged too, and is only compute while it computes.
     var isActiveCompute: Bool {
-        activity != .idle || cpuPercent >= ResourceUsageSummary.activeCPUThresholdPercent
+        (activity != .idle && activity != .ambient) || cpuPercent >= ResourceUsageSummary.activeCPUThresholdPercent
     }
 
     private enum CodingKeys: String, CodingKey {
