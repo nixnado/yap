@@ -80,7 +80,7 @@ struct PhoneSyncParityCapabilities: Codable, Equatable, Sendable {
         }
         fluxImageGen = feature(
             .ownContent, missing: installed(inventory.fluxInstalled), endpoint: PhoneSyncParityRoute.image,
-            model: PhoneSyncComputeImageHandler.model, modelName: "FLUX.2 Klein 4B")
+            model: inventory.imageModel.rawValue, modelName: inventory.imageModel.displayName)
         mlxEnrich = llmFeature(.ownContent, PhoneSyncParityRoute.enrich)
         memoryAsk = llmFeature(.macMemory, PhoneSyncParityRoute.ask)
         openLoopClosure = llmFeature(.macMemory, PhoneSyncParityRoute.resolveOpenLoops)
@@ -99,7 +99,9 @@ struct PhoneSyncParityCapabilities: Codable, Equatable, Sendable {
 struct PhoneSyncParityInventory: Equatable, Sendable {
     /// The engines that can speak without downloading anything first.
     var engines: Set<TTSEngineID> = []
+    /// The selected image model is ready.
     var fluxInstalled = false
+    var imageModel = LocalImageModelChoice.flux2Klein4B
     /// As chosen in Settings: `auto` is resolved where it is used.
     var llm = LocalLLMModelChoice.auto
     var llmInstalled = false
@@ -116,6 +118,7 @@ struct PhoneSyncParityInventory: Equatable, Sendable {
         PhoneSyncParityInventory(
             engines: Set(installedEngines()),
             fluxInstalled: LocalImageGenerator.isCached && LocalLLMPaths.mlxBinary() != nil,
+            imageModel: LocalImageGenerator.selectedModel,
             llm: SpeechRewriter.selectedModel, llmInstalled: SpeechRewriter.isModelCachedOnDisk,
             llmEnabled: config.localPolish, voiceIsolationInstalled: MeetingVoiceIsolator.isModelCached,
             emotionInstalled: MeetingEmotionAnalyzer.isModelCached,

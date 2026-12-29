@@ -232,7 +232,7 @@ enum LocalImageGenerationError: LocalizedError, Sendable {
         case .binaryUnavailable:
             return "The MLX helper (`yap-mlx`) is not available in this build."
         case .modelNotDownloaded:
-            return "FLUX.2-Klein-4B-4bit is not downloaded yet. Download it in Settings → Models."
+            return "\(LocalImageGenerator.selectedModel.displayName) is not downloaded yet. Download it in Settings → Models."
         case .busyRecording:
             return "Paused while recording or dictating."
         case .resourceConstrained(let reason):
@@ -344,6 +344,12 @@ protocol WarmImageWorkerSessionProtocol: AnyObject, Sendable {
     func render(_ request: WarmImageWorkerProtocol.RenderRequest) async throws -> WarmImageWorkerProtocol.RenderResponse
     func shutdownGracefully()
     func terminateImmediately()
+    /// Returns once the worker is gone and its memory with it.
+    func waitUntilStopped() async
+}
+
+extension WarmImageWorkerSessionProtocol {
+    func waitUntilStopped() async {}
 }
 
 /// Non-blocking newline reader for child process stdout pipes (avoids pinning cooperative pool threads).
@@ -463,7 +469,7 @@ private final class LockedStderrTail: @unchecked Sendable {
     }
 }
 
-/// Real `yap-mlx --serve-image` subprocess keeping `FLUX.2-Klein-4B-4bit` hot across sequential renders.
+/// Real `yap-mlx --serve-image` subprocess keeping one image model hot across sequential renders.
 final class ProcessWarmImageWorkerSession: WarmImageWorkerSessionProtocol, @unchecked Sendable {
     let modelPath: String
     private let process: Process
@@ -495,11 +501,14 @@ final class ProcessWarmImageWorkerSession: WarmImageWorkerSessionProtocol, @unch
         self.stderrPipe = stderrPipe
     }
 
-    static func launch(binary: URL, modelDir: URL) async throws -> ProcessWarmImageWorkerSession {
+    static func launch(
+        binary: URL, model: LocalImageModelChoice, modelDir: URL
+    ) async throws -> ProcessWarmImageWorkerSession {
         let proc = Process()
         proc.executableURL = binary
         proc.arguments = [
             "--serve-image",
+            "--image-model", model.rawValue,
             "--model-dir", modelDir.path,
             "--parent-pid", "\(ProcessInfo.processInfo.processIdentifier)",
         ]
@@ -554,7 +563,7 @@ final class ProcessWarmImageWorkerSession: WarmImageWorkerSessionProtocol, @unch
             throw WarmImageWorkerError.processExited(status, errText.isEmpty ? "worker failed before ready" : errText)
         }
 
-        Log.info(String(format: "flux2-klein: warm worker ready in %.2fs", ready.loadSeconds))
+        Log.info(String(format: "%@: warm worker ready in %.2fs", model.rawValue, ready.loadSeconds))
         return session
     }
 
@@ -633,12 +642,23 @@ final class ProcessWarmImageWorkerSession: WarmImageWorkerSessionProtocol, @unch
         stdoutReader.close()
         stderrPipe.fileHandleForReading.readabilityHandler = nil
     }
+
+    func waitUntilStopped() async {
+        // Unstructured, so a cancelled render still waits: `shutdownGracefully` stops the process within 0.5 s.
+        await Task.detached { [process] in
+            for _ in 0..<60 where process.isRunning {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+        }.value
+    }
 }
 
 /// Manages a single short-lived warm `yap-mlx --serve-image` worker with automatic idle shutdown (15 s -> 0 MB RAM)
 /// and synchronous zero-latency termination on dictation hotkey / recording start.
 actor WarmImageWorkerManager {
-    typealias SessionFactory = @Sendable (_ binary: URL, _ modelDir: URL) async throws -> WarmImageWorkerSessionProtocol
+    typealias SessionFactory = @Sendable (
+        _ binary: URL, _ model: LocalImageModelChoice, _ modelDir: URL
+    ) async throws -> WarmImageWorkerSessionProtocol
 
     static let defaultIdleTimeoutSeconds: TimeInterval = 15.0
 
@@ -652,8 +672,8 @@ actor WarmImageWorkerManager {
 
     init(
         idleTimeoutSeconds: TimeInterval = WarmImageWorkerManager.defaultIdleTimeoutSeconds,
-        sessionFactory: @escaping SessionFactory = { binary, modelDir in
-            try await ProcessWarmImageWorkerSession.launch(binary: binary, modelDir: modelDir)
+        sessionFactory: @escaping SessionFactory = { binary, model, modelDir in
+            try await ProcessWarmImageWorkerSession.launch(binary: binary, model: model, modelDir: modelDir)
         }
     ) {
         self.idleTimeoutSeconds = max(0.05, idleTimeoutSeconds)
@@ -673,9 +693,13 @@ actor WarmImageWorkerManager {
 
     /// Synchronously terminates the warm worker and cancels any idle timer with 0 ms actor-hop delay.
     @discardableResult
-    nonisolated func terminateImmediatelyNow() -> Bool {
+    nonisolated func terminateImmediatelyNow(ifServing modelDir: URL? = nil) -> Bool {
         stateLock.lock()
         let session = lockedSession
+        if let modelDir, session?.modelPath != modelDir.standardizedFileURL.path {
+            stateLock.unlock()
+            return false
+        }
         lockedSession = nil
         let timer = lockedIdleTask
         lockedIdleTask = nil
@@ -692,6 +716,7 @@ actor WarmImageWorkerManager {
     /// and resetting the 15-second idle shutdown timer when done.
     func render(
         binary: URL,
+        model: LocalImageModelChoice,
         modelDir: URL,
         request: WarmImageWorkerProtocol.RenderRequest
     ) async throws -> WarmImageWorkerProtocol.RenderResponse {
@@ -709,7 +734,8 @@ actor WarmImageWorkerManager {
             }
             let session: WarmImageWorkerSessionProtocol
             do {
-                session = try await ensureSession(binary: binary, modelDir: modelDir, normalizedModelPath: normalizedModelPath)
+                session = try await ensureSession(
+                    binary: binary, model: model, modelDir: modelDir, normalizedModelPath: normalizedModelPath)
             } catch let err as WarmImageWorkerError {
                 if case .unsupportedFlag = err {
                     warmUnsupported = true
@@ -740,7 +766,7 @@ actor WarmImageWorkerManager {
                     lastError = err
                     _ = terminateImmediatelyNow()
                     if attempt == 0 && !Task.isCancelled {
-                        Log.info("flux2-klein: warm worker exited mid-render; restarting once")
+                        Log.info("image worker: exited mid-render; restarting once")
                         continue
                     }
                     throw err
@@ -759,6 +785,7 @@ actor WarmImageWorkerManager {
 
     private func ensureSession(
         binary: URL,
+        model: LocalImageModelChoice,
         modelDir: URL,
         normalizedModelPath: String
     ) async throws -> WarmImageWorkerSessionProtocol {
@@ -774,10 +801,12 @@ actor WarmImageWorkerManager {
                     lockedSession = nil
                 }
             }
+            // Another model's worker goes first: two models at once would not fit a 16 GB Mac.
             existing.shutdownGracefully()
+            await existing.waitUntilStopped()
         }
 
-        let launched = try await sessionFactory(binary, modelDir)
+        let launched = try await sessionFactory(binary, model, modelDir)
         if Task.isCancelled {
             launched.terminateImmediately()
             throw WarmImageWorkerError.cancelled
@@ -825,35 +854,45 @@ actor WarmImageWorkerManager {
         lockedIdleTask = nil
         stateLock.unlock()
         if let session {
-            Log.info("flux2-klein: warm worker idle for \(Int(idleTimeoutSeconds.rounded()))s -> shutting down (0 MB RAM)")
+            Log.info("image worker: idle for \(Int(idleTimeoutSeconds.rounded()))s -> shutting down (0 MB RAM)")
             session.shutdownGracefully()
         }
     }
 }
 
-// MARK: - LocalImageGenerator (Pure-Swift MLX FLUX.2-Klein-4B-4bit via yap-mlx)
+// MARK: - LocalImageGenerator (Pure-Swift MLX image models via yap-mlx)
 
-/// On-device `FLUX.2-Klein-4B-4bit` (`512×512`, 2-step, Apache 2.0, strictly non-human) image generator
+/// On-device image generator (strictly non-human) for the `LocalImageModelChoice` picked in Settings,
 /// backed natively by `yap-mlx` (0 idle RAM: loads on demand and exits cleanly after writing the PNG).
 actor LocalImageGenerator {
     static let shared = LocalImageGenerator()
 
-    static let repoID = "mlx-community/FLUX.2-Klein-4B-4bit"
-    static let license = "Apache-2.0"
-    static let modelDisplayName = "FLUX.2-Klein-4B (512×512 Album Art)"
-    static let approximateDownloadSizeLabel = "4.6 GB"
+    private static let selectionLock = NSLock()
+    private nonisolated(unsafe) static var lockedSelection = LocalImageModelChoice.flux2Klein4B
+
+    /// The model every render uses unless it names one. Follows `Config.localImageModel`.
+    nonisolated static var selectedModel: LocalImageModelChoice {
+        selectionLock.withLock { lockedSelection }
+    }
+
+    /// Called at launch and whenever Settings changes. An idle worker of the previous model stops now;
+    /// one that is drawing finishes its picture and is replaced before the next.
+    nonisolated static func setSelectedModel(_ model: LocalImageModelChoice) {
+        let changed = selectionLock.withLock {
+            defer { lockedSelection = model }
+            return lockedSelection != model
+        }
+        guard changed else { return }
+        shared.releaseIdleWorker()
+        postModelStatusChanged()
+    }
+
     static let defaultWidth = 512
     static let defaultHeight = 512
     /// `2:1` landscape dimensions for crown/hero backdrop covers (Home, Ambient, Voice Vibes).
     static let landscapeCoverWidth = 768
     static let landscapeCoverHeight = 384
-    static let defaultSteps = 2
-
-    /// Primary Yap-managed model cache directory.
-    static var modelCacheDirectory: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/yap/models/flux2-klein-4b-4bit", isDirectory: true)
-    }
+    static var defaultSteps: Int { selectedModel.defaultCoverSteps }
 
     /// Ambient day cover PNG cache (`~/Library/Application Support/yap/ambient/covers/`).
     static var ambientCoversDirectory: URL {
@@ -872,17 +911,6 @@ actor LocalImageGenerator {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/yap/home/covers", isDirectory: true)
     }
-
-    /// Required relative paths inside a valid `FLUX.2-Klein-4B-4bit` directory.
-    static let requiredRelativeFiles: [String] = [
-        "tokenizer/tokenizer.json",
-        "tokenizer/tokenizer_config.json",
-        "text_encoder/0.safetensors",
-        "text_encoder/1.safetensors",
-        "transformer/0.safetensors",
-        "transformer/1.safetensors",
-        "vae/0.safetensors",
-    ]
 
     /// Notification posted whenever the model cache state changes (downloaded / deleted / cancelled).
     static let modelStatusDidChangeNotification = Notification.Name("YapFlux2ModelStatusDidChange")
@@ -942,79 +970,65 @@ actor LocalImageGenerator {
 
     // MARK: - Static Model Cache Discovery (Safe from Any Thread)
 
-    nonisolated static func isDirectoryComplete(_ directory: URL, fileManager: FileManager = .default) -> Bool {
-        for rel in requiredRelativeFiles {
-            let resolved = directory.appendingPathComponent(rel).resolvingSymlinksInPath()
-            guard let attrs = try? fileManager.attributesOfItem(atPath: resolved.path),
-                  let size = attrs[.size] as? NSNumber,
-                  size.int64Value > 0
-            else { return false }
-            if rel.hasSuffix(".safetensors") && size.int64Value < 1_000_000 {
-                return false
-            }
+    nonisolated static func isDirectoryComplete(
+        _ directory: URL, model: LocalImageModelChoice = .flux2Klein4B, fileManager: FileManager = .default
+    ) -> Bool {
+        model.requiredRelativeFiles.allSatisfy { rel in
+            guard let size = fileSize(directory.appendingPathComponent(rel), fileManager), size > 0 else { return false }
+            return !(rel.hasSuffix(".safetensors") && size < 1_000_000)
         }
-        return true
     }
 
-    /// Checks whether the user already has a complete HuggingFace Hub snapshot of `FLUX.2-Klein-4B-4bit`.
-    nonisolated static func existingHuggingFaceSnapshot(fileManager: FileManager = .default) -> URL? {
+    private nonisolated static func fileSize(_ url: URL, _ fileManager: FileManager) -> Int64? {
+        let attributes = try? fileManager.attributesOfItem(atPath: url.resolvingSymlinksInPath().path)
+        return (attributes?[.size] as? NSNumber)?.int64Value
+    }
+
+    /// A complete Hugging Face Hub snapshot of `model`, when the user already has one.
+    nonisolated static func existingHuggingFaceSnapshot(
+        _ model: LocalImageModelChoice = selectedModel, fileManager: FileManager = .default
+    ) -> URL? {
+        let folder = "models--" + model.repoID.replacingOccurrences(of: "/", with: "--")
         let snapshotsRoot = fileManager.homeDirectoryForCurrentUser
-            .appendingPathComponent(".cache/huggingface/hub/models--mlx-community--FLUX.2-Klein-4B-4bit/snapshots", isDirectory: true)
+            .appendingPathComponent(".cache/huggingface/hub/\(folder)/snapshots", isDirectory: true)
         guard let entries = try? fileManager.contentsOfDirectory(
             at: snapshotsRoot,
             includingPropertiesForKeys: nil,
             options: [.skipsHiddenFiles]
         ) else { return nil }
-        return entries.first { isDirectoryComplete($0, fileManager: fileManager) }
+        return entries.first { isDirectoryComplete($0, model: model, fileManager: fileManager) }
     }
 
-    /// Resolves the active model directory (Yap's model folder first, then seamless HF Hub cache fallback).
+    /// The folder to run `model` from: alo's own first, then a Hugging Face Hub snapshot.
     nonisolated static func resolvedModelDirectory(
-        cacheDir: URL = modelCacheDirectory,
-        allowHuggingFaceFallback: Bool = true,
+        _ model: LocalImageModelChoice = selectedModel,
+        cacheDir: URL? = nil,
         fileManager: FileManager = .default
     ) -> URL? {
-        if isDirectoryComplete(cacheDir, fileManager: fileManager) {
-            return cacheDir
-        }
-        if allowHuggingFaceFallback, let hf = existingHuggingFaceSnapshot(fileManager: fileManager) {
-            return hf
-        }
-        return nil
+        let own = cacheDir ?? model.cacheDirectory
+        return isDirectoryComplete(own, model: model, fileManager: fileManager)
+            ? own : existingHuggingFaceSnapshot(model, fileManager: fileManager)
     }
 
-    nonisolated static var isCached: Bool {
-        resolvedModelDirectory() != nil
+    /// Whether the selected model is ready. Another downloaded model doesn't count: a picture never comes
+    /// from a model the user didn't pick.
+    nonisolated static var isCached: Bool { isCached(selectedModel) }
+
+    nonisolated static func isCached(_ model: LocalImageModelChoice) -> Bool {
+        resolvedModelDirectory(model) != nil
     }
 
-    nonisolated static var isCachedInYapDirectory: Bool {
-        isDirectoryComplete(modelCacheDirectory)
-    }
-
-    nonisolated static var isUsingHuggingFaceCache: Bool {
-        !isCachedInYapDirectory && existingHuggingFaceSnapshot() != nil
+    nonisolated static func isCachedInYapDirectory(_ model: LocalImageModelChoice) -> Bool {
+        isDirectoryComplete(model.cacheDirectory, model: model)
     }
 
     nonisolated static func cachedSizeBytes(
-        cacheDir: URL = modelCacheDirectory,
-        allowHuggingFaceFallback: Bool = true,
-        fileManager: FileManager = .default
+        _ model: LocalImageModelChoice = selectedModel, fileManager: FileManager = .default
     ) -> Int64? {
-        guard let dir = resolvedModelDirectory(
-            cacheDir: cacheDir,
-            allowHuggingFaceFallback: allowHuggingFaceFallback,
-            fileManager: fileManager
-        ) else { return nil }
-        var total: Int64 = 0
-        for rel in requiredRelativeFiles {
-            let resolved = dir.appendingPathComponent(rel).resolvingSymlinksInPath()
-            if let attrs = try? fileManager.attributesOfItem(atPath: resolved.path),
-               let size = attrs[.size] as? NSNumber
-            {
-                total += size.int64Value
-            }
+        guard let directory = resolvedModelDirectory(model, fileManager: fileManager) else { return nil }
+        return model.requiredRelativeFiles.reduce(0) {
+            $0 + (fileSize(directory.appendingPathComponent($1), fileManager) ?? 0)
         }
-        return total > 0 ? total : nil
     }
 
     // MARK: - Cover Cache Path Helpers (v2)
@@ -1099,10 +1113,7 @@ actor LocalImageGenerator {
     private var activeProcess: Process?
     private var activeProcessIsBackground = false
     private var backgroundTasks: [String: Task<GeneratedImageResult, Error>] = [:]
-    private var downloadProcess: Process?
-    private var downloadTask: Task<Void, Error>?
-    private var downloadObservers: [UUID: @Sendable (Double) -> Void] = [:]
-    private var lastDownloadFraction: Double = 0
+    private var downloads: [LocalImageModelChoice: ModelDownload] = [:]
     private var inFlightByDestination: [String: Task<GeneratedImageResult, Error>] = [:]
     private var gpuBusy = false
     private var gpuWaiters: [CheckedContinuation<Void, Error>] = []
@@ -1134,110 +1145,109 @@ actor LocalImageGenerator {
         warmWorker.terminateImmediatelyNow()
     }
 
-    func isDownloading() -> Bool {
-        downloadTask != nil
-    }
-
-    func currentDownloadProgress() -> Double? {
-        downloadTask != nil ? lastDownloadFraction : nil
-    }
-
     // MARK: - Model Download / Cancel / Delete
 
+    /// One running download. Callers that ask for the same model share it.
+    private final class ModelDownload {
+        let id = UUID()
+        var task: Task<Void, Error>?
+        var observers: [UUID: @Sendable (Double) -> Void] = [:]
+        var fraction = 0.01
+    }
+
+    /// Models downloading now, with how far each one is.
+    func downloadProgress() -> [LocalImageModelChoice: Double] {
+        downloads.mapValues(\.fraction)
+    }
+
     func downloadModel(
-        cacheDir: URL = LocalImageGenerator.modelCacheDirectory,
-        progressHandler: (@Sendable (Double) -> Void)? = nil
+        _ model: LocalImageModelChoice = LocalImageGenerator.selectedModel,
+        progress: (@Sendable (Double) -> Void)? = nil
     ) async throws {
-        if Self.resolvedModelDirectory(cacheDir: cacheDir) != nil {
-            progressHandler?(1.0)
+        if Self.isCached(model) {
+            progress?(1.0)
             return
+        }
+
+        let download: ModelDownload
+        if let running = downloads[model] {
+            download = running
+        } else {
+            guard let binary = LocalLLMPaths.mlxBinary() else {
+                throw LocalImageGenerationError.binaryUnavailable
+            }
+            download = ModelDownload()
+            downloads[model] = download
+            download.task = Task { [id = download.id] in
+                defer { self.finishDownload(id, of: model) }
+                try await self.runDownloadProcess(binary: binary, model: model)
+            }
         }
 
         let observerID = UUID()
-        if let progressHandler {
-            downloadObservers[observerID] = progressHandler
-            if downloadTask != nil {
-                progressHandler(lastDownloadFraction)
-            }
+        if let progress {
+            download.observers[observerID] = progress
+            progress(download.fraction)
         }
-        defer { downloadObservers.removeValue(forKey: observerID) }
+        defer { download.observers.removeValue(forKey: observerID) }
+        try await download.task?.value
+        progress?(1.0)
+    }
 
-        if let existing = downloadTask {
-            try await existing.value
-            return
+    private func finishDownload(_ id: UUID, of model: LocalImageModelChoice) {
+        // A cancelled download ends late: by then another one for the same model may be running.
+        if downloads[model]?.id == id { downloads[model] = nil }
+        Self.postModelStatusChanged()
+    }
+
+    /// Stops the download of `model`, or every download when none is given.
+    func cancelDownload(_ model: LocalImageModelChoice? = nil) {
+        for (running, download) in downloads where model == nil || model == running {
+            download.task?.cancel()
+            downloads[running] = nil
         }
+        Self.postModelStatusChanged()
+    }
 
-        guard let binary = LocalLLMPaths.mlxBinary() else {
-            throw LocalImageGenerationError.binaryUnavailable
+    /// Removes alo's own copy of `model`. A Hugging Face Hub snapshot is left alone.
+    func deleteModel(_ model: LocalImageModelChoice) throws {
+        cancelDownload(model)
+        // A worker must not keep deleted weights open. One that runs another model is left to its work.
+        warmWorker.terminateImmediatelyNow(ifServing: model.cacheDirectory)
+        if FileManager.default.fileExists(atPath: model.cacheDirectory.path) {
+            try FileManager.default.removeItem(at: model.cacheDirectory)
         }
+        Self.postModelStatusChanged()
+    }
 
-        lastDownloadFraction = 0.01
-        broadcastDownloadProgress(0.01)
-
-        let task = Task<Void, Error> {
-            try await self.runDownloadProcess(binary: binary, cacheDir: cacheDir)
-        }
-        downloadTask = task
-        do {
-            try await task.value
-            downloadTask = nil
-            downloadProcess = nil
-            lastDownloadFraction = 1.0
-            broadcastDownloadProgress(1.0)
-            postModelStatusChanged()
-        } catch {
-            downloadTask = nil
-            downloadProcess = nil
-            lastDownloadFraction = 0
-            postModelStatusChanged()
-            throw error
+    private func broadcastDownloadProgress(_ fraction: Double, of model: LocalImageModelChoice) {
+        guard let download = downloads[model] else { return }
+        download.fraction = max(download.fraction, min(1, fraction))
+        for handler in download.observers.values {
+            handler(download.fraction)
         }
     }
 
-    func cancelDownload() {
-        downloadProcess?.terminate()
-        downloadProcess = nil
-        downloadTask?.cancel()
-        downloadTask = nil
-        lastDownloadFraction = 0
-        postModelStatusChanged()
-    }
-
-    func deleteModel(cacheDir: URL = LocalImageGenerator.modelCacheDirectory) throws {
-        cancelDownload()
-        if FileManager.default.fileExists(atPath: cacheDir.path) {
-            try FileManager.default.removeItem(at: cacheDir)
-        }
-        postModelStatusChanged()
-    }
-
-    private func broadcastDownloadProgress(_ fraction: Double) {
-        let clamped = max(0, min(1, fraction))
-        lastDownloadFraction = clamped
-        for handler in downloadObservers.values {
-            handler(clamped)
-        }
-    }
-
-    private func postModelStatusChanged() {
+    private nonisolated static func postModelStatusChanged() {
         DispatchQueue.main.async {
-            NotificationCenter.default.post(name: Self.modelStatusDidChangeNotification, object: nil)
+            NotificationCenter.default.post(name: modelStatusDidChangeNotification, object: nil)
         }
     }
 
-    private func runDownloadProcess(binary: URL, cacheDir: URL) async throws {
+    private func runDownloadProcess(binary: URL, model: LocalImageModelChoice) async throws {
+        try Task.checkCancellation()
         let proc = Process()
         proc.executableURL = binary
         proc.arguments = [
             "--download-image",
-            "--image-cache-dir", cacheDir.path,
+            "--image-model", model.rawValue,
+            "--image-cache-dir", model.cacheDirectory.path,
             "--parent-pid", "\(ProcessInfo.processInfo.processIdentifier)",
         ]
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()
         proc.standardOutput = stdoutPipe
         proc.standardError = stderrPipe
-        downloadProcess = proc
 
         try proc.run()
 
@@ -1262,7 +1272,7 @@ actor LocalImageGenerator {
                        total > 0
                     {
                         let frac = min(0.99, max(0.01, done / total))
-                        await self.broadcastDownloadProgress(frac)
+                        await self.broadcastDownloadProgress(frac, of: model)
                     } else if event == "failed", let msg = obj["message"] as? String {
                         errMsg = msg
                     }
@@ -1292,17 +1302,20 @@ actor LocalImageGenerator {
 
     // MARK: - Single-Flight GPU Generation (0 Idle RAM via yap-mlx CLI)
 
-    /// Generates a crisp `512×512` 2-step strictly non-human PNG via `yap-mlx`.
+    /// Generates a crisp strictly non-human PNG via `yap-mlx`, with the selected model and its cover steps
+    /// unless the caller names others.
     /// When `backgroundCover` is true, defers cleanly if the user is recording/dictating or the Mac is constrained.
     func generate(
         prompt: String,
         outputURL: URL? = nil,
         width: Int = LocalImageGenerator.defaultWidth,
         height: Int = LocalImageGenerator.defaultHeight,
-        steps: Int = LocalImageGenerator.defaultSteps,
+        model: LocalImageModelChoice = LocalImageGenerator.selectedModel,
+        steps: Int? = nil,
         seed: UInt64? = nil,
         backgroundCover: Bool = false
     ) async throws -> GeneratedImageResult {
+        let steps = steps ?? model.defaultCoverSteps
         if backgroundCover {
             if Self.isRecordingOrDictating() {
                 throw LocalImageGenerationError.busyRecording
@@ -1325,7 +1338,7 @@ actor LocalImageGenerator {
         }
         defer { if backgroundCover { HeavyWorkGate.shared.endModel() } }
 
-        guard let modelDir = Self.resolvedModelDirectory() else {
+        guard let modelDir = Self.resolvedModelDirectory(model) else {
             throw LocalImageGenerationError.modelNotDownloaded
         }
         guard let binary = LocalLLMPaths.mlxBinary() else {
@@ -1362,6 +1375,7 @@ actor LocalImageGenerator {
 
             return try await self.runGenerateProcess(
                 binary: binary,
+                model: model,
                 modelDir: modelDir,
                 prompt: sanitized,
                 outputURL: destination,
@@ -1425,13 +1439,12 @@ actor LocalImageGenerator {
             outputURL: destinationURL,
             width: Self.defaultWidth,
             height: Self.defaultHeight,
-            steps: Self.defaultSteps,
             seed: seed,
             backgroundCover: backgroundCover)
     }
 
     /// Optional render override used by tests to exercise QA retries and fallback selection without
-    /// spawning the FLUX.2-Klein worker.
+    /// spawning the image worker.
     typealias CoverRenderAttempt = @Sendable (
         _ prompt: String,
         _ outputURL: URL,
@@ -1482,6 +1495,8 @@ actor LocalImageGenerator {
         renderAttempt: CoverRenderAttempt? = nil
     ) async throws -> GeneratedImageResult {
         let isLandscape = width > height
+        // One model for every attempt, even when the user picks another one meanwhile.
+        let model = Self.selectedModel
         if !forceRegenerate,
            FileManager.default.fileExists(atPath: destinationURL.path),
            let data = try? Data(contentsOf: destinationURL),
@@ -1492,7 +1507,7 @@ actor LocalImageGenerator {
                 outputURL: destinationURL,
                 width: width,
                 height: height,
-                steps: Self.defaultSteps,
+                steps: model.defaultCoverSteps,
                 seed: seed,
                 sanitizedPrompt: promptBuilder?(nil) ?? brief.buildFluxPrompt(isLandscape: isLandscape),
                 generationSeconds: 0,
@@ -1552,7 +1567,7 @@ actor LocalImageGenerator {
                     outputURL: stagingURL,
                     width: width,
                     height: height,
-                    steps: Self.defaultSteps,
+                    model: model,
                     seed: attemptSeed,
                     backgroundCover: backgroundCover
                 )
@@ -1564,7 +1579,7 @@ actor LocalImageGenerator {
                 let next = attempt + 1 < maxAttempts
                     ? "retrying"
                     : (bestUsableCandidate != nil ? "soft-accepting best" : "falling back")
-                Log.info("flux2-klein QA rejected attempt \(attempt + 1)/\(maxAttempts) [unreadable] -> \(next)")
+                Log.info("cover QA rejected attempt \(attempt + 1)/\(maxAttempts) [unreadable] -> \(next)")
                 continue
             }
 
@@ -1592,7 +1607,7 @@ actor LocalImageGenerator {
                 ? "retrying"
                 : (bestUsableCandidate != nil ? "soft-accepting best" : "falling back")
             Log.info(String(
-                format: "flux2-klein QA rejected attempt %d/%d [%@] (meanL=%.3f p95L=%.3f) -> %@",
+                format: "cover QA rejected attempt %d/%d [%@] (meanL=%.3f p95L=%.3f) -> %@",
                 attempt + 1, maxAttempts, reasons, qa.meanLightness, qa.p95Lightness, next
             ))
             corrective = CoverImageQA.correctiveClause(for: qa.failures)
@@ -1607,14 +1622,14 @@ actor LocalImageGenerator {
         } else if let best = bestUsableCandidate {
             let reasons = best.qa.failures.map(\.rawValue).joined(separator: ",")
             Log.info(String(
-                format: "flux2-klein QA soft-accept: committing best real FLUX render for %@ [%@] (meanL=%.3f p95L=%.3f)",
+                format: "cover QA soft-accept: committing best real FLUX render for %@ [%@] (meanL=%.3f p95L=%.3f)",
                 destinationURL.lastPathComponent, reasons, best.qa.meanLightness, best.qa.p95Lightness
             ))
             finalData = best.pngData
             acceptedPrompt = best.prompt
             acceptedSeed = best.seed
         } else if let gradientPNG = CoverImageQA.renderFallbackGradientPNG(paletteNames: brief.palette, width: width, height: height) {
-            Log.info("flux2-klein QA fallback: committing rich gradient tile for \(destinationURL.lastPathComponent) (all attempts fatally unusable)")
+            Log.info("cover QA fallback: committing rich gradient tile for \(destinationURL.lastPathComponent) (all attempts fatally unusable)")
             finalData = gradientPNG
         } else {
             throw LocalImageGenerationError.generationFailed("All QA attempts failed and fallback gradient could not render.")
@@ -1653,7 +1668,7 @@ actor LocalImageGenerator {
             outputURL: destinationURL,
             width: width,
             height: height,
-            steps: Self.defaultSteps,
+            steps: model.defaultCoverSteps,
             seed: acceptedSeed,
             sanitizedPrompt: acceptedPrompt,
             generationSeconds: totalGenSeconds,
@@ -1682,6 +1697,7 @@ actor LocalImageGenerator {
 
     private func runGenerateProcess(
         binary: URL,
+        model: LocalImageModelChoice,
         modelDir: URL,
         prompt: String,
         outputURL: URL,
@@ -1719,7 +1735,8 @@ actor LocalImageGenerator {
                 seed: seed
             )
             do {
-                let response = try await warmWorker.render(binary: binary, modelDir: modelDir, request: req)
+                let response = try await warmWorker.render(
+                    binary: binary, model: model, modelDir: modelDir, request: req)
                 if Task.isCancelled {
                     throw LocalImageGenerationError.cancelled
                 }
@@ -1737,8 +1754,8 @@ actor LocalImageGenerator {
                 }
 
                 Log.info(String(
-                    format: "flux2-klein (warm): rendered %dx%d (%d-step) PNG in %.2fs (peak %.2f GB) -> %@",
-                    width, height, steps, genSeconds, peakMemGB, outputURL.lastPathComponent
+                    format: "%@ (warm): rendered %dx%d (%d-step) PNG in %.2fs (peak %.2f GB) -> %@",
+                    model.rawValue, width, height, steps, genSeconds, peakMemGB, outputURL.lastPathComponent
                 ))
 
                 return GeneratedImageResult(
@@ -1755,7 +1772,7 @@ actor LocalImageGenerator {
             } catch WarmImageWorkerError.cancelled {
                 throw LocalImageGenerationError.cancelled
             } catch WarmImageWorkerError.unsupportedFlag {
-                Log.info("flux2-klein: warm worker unsupported by binary; falling back to single-shot CLI")
+                Log.info("\(model.rawValue): warm worker unsupported by binary; falling back to single-shot CLI")
             } catch {
                 if Task.isCancelled {
                     throw LocalImageGenerationError.cancelled
@@ -1763,12 +1780,13 @@ actor LocalImageGenerator {
                 if isBackground && Self.isRecordingOrDictating() {
                     throw LocalImageGenerationError.busyRecording
                 }
-                Log.info("flux2-klein: warm worker fallback to single-shot CLI (\(error))")
+                Log.info("\(model.rawValue): warm worker fallback to single-shot CLI (\(error))")
             }
         }
 
         return try await runSingleShotGenerateProcess(
             binary: binary,
+            model: model,
             modelDir: modelDir,
             prompt: prompt,
             outputURL: outputURL,
@@ -1782,6 +1800,7 @@ actor LocalImageGenerator {
 
     private func runSingleShotGenerateProcess(
         binary: URL,
+        model: LocalImageModelChoice,
         modelDir: URL,
         prompt: String,
         outputURL: URL,
@@ -1799,6 +1818,7 @@ actor LocalImageGenerator {
         proc.executableURL = binary
         proc.arguments = [
             "--generate-image",
+            "--image-model", model.rawValue,
             "--model", modelDir.path,
             "--prompt", prompt,
             "--output", outputURL.path,
@@ -1879,8 +1899,8 @@ actor LocalImageGenerator {
         }
 
         Log.info(String(
-            format: "flux2-klein: rendered %dx%d (%d-step) PNG in %.2fs (peak %.2f GB) -> %@",
-            width, height, steps, genSeconds, peakMemGB, outputURL.lastPathComponent
+            format: "%@: rendered %dx%d (%d-step) PNG in %.2fs (peak %.2f GB) -> %@",
+            model.rawValue, width, height, steps, genSeconds, peakMemGB, outputURL.lastPathComponent
         ))
 
         return GeneratedImageResult(

@@ -80,13 +80,13 @@ if options.deleteMusic {
 }
 
 if options.imageStatus {
-    let status = Flux2Downloader(cacheDir: options.imageCacheDir).status
+    let status = ImageModelDownloader(model: options.imageModel, cacheDir: options.imageCacheDir).status
     emit(String(decoding: status.jsonData, as: UTF8.self))
     exit(0)
 }
 
 if options.deleteImage {
-    let downloader = Flux2Downloader(cacheDir: options.imageCacheDir)
+    let downloader = ImageModelDownloader(model: options.imageModel, cacheDir: options.imageCacheDir)
     do {
         try downloader.deleteCache()
         emit(String(decoding: downloader.status.jsonData, as: UTF8.self))
@@ -97,11 +97,10 @@ if options.deleteImage {
 }
 
 if options.downloadImage {
-    let cacheDir = options.imageCacheDir
+    let downloader = ImageModelDownloader(model: options.imageModel, cacheDir: options.imageCacheDir)
     Task {
-        let downloader = Flux2Downloader(cacheDir: cacheDir)
         let throttle = Throttle(interval: 0.25)
-        let modelID = Flux2BundlePaths.defaultRepoID
+        let modelID = downloader.paths.model.repoID
         do {
             let root = try await downloader.ensureDownloaded { done, total in
                 if throttle.shouldEmit(final: done >= total) {
@@ -219,22 +218,24 @@ if options.serveImage {
         ServeImageSignals.all.append(source)
     }
 
-    let downloader = Flux2Downloader(cacheDir: options.imageCacheDir)
+    let imageModel = options.imageModel
+    let downloader = ImageModelDownloader(model: imageModel, cacheDir: options.imageCacheDir)
     guard let resolvedModelDir = downloader.resolveExistingModelDir(overridePath: options.imageModelPath?.path) else {
-        fail("FLUX.2-Klein-4B-4bit model directory not found", code: 1)
+        fail("\(imageModel.displayName) model directory not found", code: 1)
     }
 
     Task {
-        let pipeline: Flux2WarmPipeline
+        let pipeline: any WarmImagePipeline
         do {
-            pipeline = try await Flux2WarmPipeline.load(modelDir: resolvedModelDir)
+            pipeline = try await ImagePipelines.warm(for: imageModel, modelDir: resolvedModelDir)
         } catch {
-            fail("failed to load FLUX.2-Klein-4B-4bit: \(error.localizedDescription)", code: 1)
+            fail("failed to load \(imageModel.displayName): \(error.localizedDescription)", code: 1)
         }
 
         let loadRounded = (pipeline.loadSeconds * 1000.0).rounded() / 1000.0
         emit(String(decoding: ChatAPI.json([
             "ready": true,
+            "model": imageModel.rawValue,
             "load_seconds": loadRounded,
         ]), as: UTF8.self))
 
@@ -243,7 +244,7 @@ if options.serveImage {
                 let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
                 if line.isEmpty { continue }
                 do {
-                    let req = try ImageServeRequest.decodeLine(line)
+                    let req = try ImageServeRequest.decodeLine(line, model: imageModel)
                     if req.quit {
                         exit(0)
                     }
@@ -276,8 +277,9 @@ enum ServeImageSignals {
 }
 
 if options.generateImage, let prompt = options.imagePrompt {
-    let outputURL = options.outputPath ?? URL(fileURLWithPath: "/tmp/flux2-output.png")
+    let outputURL = options.outputPath ?? URL(fileURLWithPath: "/tmp/\(options.imageModel == .flux2Klein4B ? "flux2" : options.imageModel.rawValue)-output.png")
     let request = ImageGenerationRequest(
+        modelID: options.imageModel,
         prompt: prompt,
         width: options.imageWidth,
         height: options.imageHeight,
@@ -286,9 +288,8 @@ if options.generateImage, let prompt = options.imagePrompt {
         modelPath: options.imageModelPath?.path,
         outputPath: outputURL.path,
         responseFormat: "path")
-    let imageCacheDir = options.imageCacheDir
+    let engine = ImagePipelines.engine(for: options.imageModel, cacheDir: options.imageCacheDir)
     Task {
-        let engine = Flux2ImageEngine(cacheDir: imageCacheDir)
         do {
             let result = try await engine.generate(request)
             let payload: [String: Any] = [
@@ -315,7 +316,7 @@ if options.generateImage, let prompt = options.imagePrompt {
 let activity = ActivityTracker()
 let engine = MLXEngine(modelID: options.model, cacheDir: options.cacheDir)
 let musicEngine = SA3MusicEngine(cacheDir: options.musicCacheDir)
-let imageEngine = Flux2ImageEngine(cacheDir: options.imageCacheDir)
+let imageEngine = ImagePipelines.engine(for: options.imageModel, cacheDir: options.imageCacheDir)
 let server = LoopbackServer(
     engine: engine, musicEngine: musicEngine, imageEngine: imageEngine, activity: activity,
     media: .standard(extraRoots: options.mediaRoots))

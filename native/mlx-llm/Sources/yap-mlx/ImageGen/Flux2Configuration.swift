@@ -3,8 +3,9 @@ import MLX
 import MLXNN
 import YapMLXCore
 
-/// Errors thrown during FLUX.2-Klein-4B-4bit loading, downloading, or generation.
-enum Flux2Error: Error, LocalizedError {
+/// Errors thrown while downloading, loading or running any local image model.
+enum ImageModelError: Error, LocalizedError {
+    case notDownloaded(LocalImageModelID)
     case missingFile(String)
     case missingTensor(String)
     case weightLoadFailed(String)
@@ -16,28 +17,30 @@ enum Flux2Error: Error, LocalizedError {
 
     var errorDescription: String? {
         switch self {
+        case .notDownloaded(let model):
+            return "\(model.displayName) is not downloaded yet. Download it in Settings → Models or run `yap-mlx --download-image --image-model \(model.rawValue)`."
         case .missingFile(let path):
-            return "FLUX.2-Klein: missing model file \(path)"
+            return "Image model: missing model file \(path)"
         case .missingTensor(let key):
-            return "FLUX.2-Klein: missing tensor \(key)"
+            return "Image model: missing tensor \(key)"
         case .weightLoadFailed(let detail):
-            return "FLUX.2-Klein: failed to load weights: \(detail)"
+            return "Image model: failed to load weights: \(detail)"
         case .tokenizerLoadFailed(let detail):
-            return "FLUX.2-Klein: failed to load Qwen3 tokenizer: \(detail)"
+            return "Image model: failed to load Qwen3 tokenizer: \(detail)"
         case .downloadFailed(let detail):
-            return "FLUX.2-Klein: download failed: \(detail)"
+            return "Image model: download failed: \(detail)"
         case .pngEncodeFailed(let detail):
-            return "FLUX.2-Klein: failed to encode PNG: \(detail)"
+            return "Image model: failed to encode PNG: \(detail)"
         case .nonFiniteLatents(let detail):
-            return "FLUX.2-Klein: non-finite values detected: \(detail)"
+            return "Image model: non-finite values detected: \(detail)"
         case .invalidRequest(let detail):
-            return "FLUX.2-Klein: invalid request: \(detail)"
+            return "Image model: invalid request: \(detail)"
         }
     }
 }
 
 /// Constructs an empty pre-quantized `QuantizedLinear` whose packed uint32 weight / BF16 scales / BF16 biases
-/// match `mlx-community/FLUX.2-Klein-4B-4bit` (`groupSize: 64, bits: 4, mode: .affine`) without allocating
+/// match every 4-bit image model alo runs (`groupSize: 64, bits: 4, mode: .affine`) without allocating
 /// throwaway float weights.
 func flux2PreQuantizedLinear(
     _ inputDim: Int,
@@ -104,21 +107,21 @@ final class Flux2QuantizedEmbedding: Module {
     }
 }
 
-/// Loads all `*.safetensors` shard files in `directory` (sorted by filename), optionally filtering keys
-/// so unused layers (e.g. text encoder layers 27..35 or VAE encoder) are immediately discarded.
+/// Loads all `*.safetensors` shard files in `directory` (sorted by filename). `rename` gives each tensor the
+/// name this package's modules use, or nil to discard it at once (unused text encoder layers, VAE encoders).
 func flux2LoadSafetensorsDirectory(
     at directory: URL,
-    keepKey: ((String) -> Bool)? = nil
+    rename: (String) -> String? = { $0 }
 ) throws -> [String: MLXArray] {
     let fm = FileManager.default
     guard fm.fileExists(atPath: directory.path) else {
-        throw Flux2Error.missingFile(directory.path)
+        throw ImageModelError.missingFile(directory.path)
     }
     let entries = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         .filter { $0.pathExtension == "safetensors" }
         .sorted { $0.lastPathComponent < $1.lastPathComponent }
     guard !entries.isEmpty else {
-        throw Flux2Error.missingFile("\(directory.path)/*.safetensors")
+        throw ImageModelError.missingFile("\(directory.path)/*.safetensors")
     }
 
     var merged: [String: MLXArray] = [:]
@@ -127,11 +130,11 @@ func flux2LoadSafetensorsDirectory(
         do {
             shard = try MLX.loadArrays(url: url)
         } catch {
-            throw Flux2Error.weightLoadFailed("\(url.path): \(error)")
+            throw ImageModelError.weightLoadFailed("\(url.path): \(error)")
         }
         for (key, value) in shard {
-            if let keepKey, !keepKey(key) { continue }
-            merged[key] = value
+            guard let name = rename(key) else { continue }
+            merged[name] = value
         }
     }
     return merged
@@ -143,6 +146,6 @@ func flux2ApplyFlatWeights(into module: Module, mapping: [String: MLXArray], com
     do {
         try module.update(parameters: parameters, verify: .all)
     } catch {
-        throw Flux2Error.weightLoadFailed("\(component): \(error)")
+        throw ImageModelError.weightLoadFailed("\(component): \(error)")
     }
 }

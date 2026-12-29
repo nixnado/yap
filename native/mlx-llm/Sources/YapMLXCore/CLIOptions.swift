@@ -42,19 +42,21 @@ public struct CLIOptions: Equatable, Sendable {
     /// Output WAV or PNG file path for `--generate-music` / `--generate-image`.
     public var outputPath: URL?
 
-    // MARK: - FLUX.2-Klein-4B-4bit Image Generation CLI flags
+    // MARK: - Image Generation CLI flags
 
-    /// Root of the FLUX.2-Klein-4B-4bit weight cache (`~/Library/Application Support/yap/models/flux2-klein-4b-4bit/`).
-    public var imageCacheDir: URL = Flux2BundlePaths.defaultCacheDir
-    /// Download FLUX.2-Klein-4B-4bit weights (~4.6 GB, Apache 2.0) with JSON progress on stdout, then exit.
+    /// The image model every image flag and `/v1/images` route is about.
+    public var imageModel: LocalImageModelID = .flux2Klein4B
+    /// Root of the image model's weight cache (its `defaultCacheDir` unless `--image-cache-dir` is given).
+    public var imageCacheDir: URL = LocalImageModelID.flux2Klein4B.defaultCacheDir
+    /// Download the image model's weights with JSON progress on stdout, then exit.
     public var downloadImage = false
-    /// Print JSON cache status for FLUX.2-Klein-4B-4bit, then exit.
+    /// Print JSON cache status for the image model, then exit.
     public var imageStatus = false
-    /// Delete the cached FLUX.2-Klein-4B-4bit weights, then exit.
+    /// Delete the image model's cached weights, then exit.
     public var deleteImage = false
-    /// Run standalone FLUX.2-Klein-4B-4bit image generation and exit.
+    /// Run standalone image generation and exit.
     public var generateImage = false
-    /// Keep FLUX.2-Klein-4B-4bit hot in memory and serve JSON-line render requests over stdin/stdout.
+    /// Keep the image model hot in memory and serve JSON-line render requests over stdin/stdout.
     public var serveImage = false
     /// Prompt text for `--generate-image` (supplied via `--prompt <text>` or `--generate-image <text>`).
     public var imagePrompt: String?
@@ -64,7 +66,7 @@ public struct CLIOptions: Equatable, Sendable {
     public var imageWidth: Int = Flux2ImageDefaults.defaultWidth
     /// Output height for `--generate-image` (default 512, rounded to multiple of 16).
     public var imageHeight: Int = Flux2ImageDefaults.defaultHeight
-    /// Denoising steps for `--generate-image` (default 2, range 1..8).
+    /// Denoising steps for `--generate-image` (range 1..8, default the model's `defaultCoverSteps`).
     public var imageSteps: Int = Flux2ImageDefaults.defaultSteps
     /// Optional deterministic seed for `--generate-image`.
     public var imageSeed: UInt64?
@@ -90,12 +92,12 @@ public struct CLIOptions: Equatable, Sendable {
         usage: yap-mlx --model <hf-repo-id> [options]
                yap-mlx --download-music | --music-status | --delete-music [--music-cache-dir <dir>]
                yap-mlx --generate-music "<prompt>" [--seconds 15] [--steps 8] [--seed N] --output /path/out.wav
-               yap-mlx --download-image | --image-status | --delete-image [--image-cache-dir <dir>]
-               yap-mlx --generate-image [--model <dir>] --prompt "<text>" [--steps 2] [--width 512] [--height 512] [--seed N] --output /path/out.png
-               yap-mlx --serve-image [--model-dir <dir>] [--parent-pid <pid>]
+               yap-mlx --download-image | --image-status | --delete-image [--image-model <id>] [--image-cache-dir <dir>]
+               yap-mlx --generate-image [--image-model <id>] [--model <dir>] --prompt "<text>" [--steps N] [--width 512] [--height 512] [--seed N] --output /path/out.png
+               yap-mlx --serve-image [--image-model <id>] [--model-dir <dir>] [--parent-pid <pid>]
 
         Serves an on-device MLX language model (with optional Stable Audio 3 Small-Music and
-        FLUX.2-Klein-4B-4bit image generation) on a loopback HTTP endpoint, or runs standalone
+        local image generation) on a loopback HTTP endpoint, or runs standalone
         music / image generation and weight management.
 
         options:
@@ -103,7 +105,10 @@ public struct CLIOptions: Equatable, Sendable {
           --port <port>             Port on 127.0.0.1 (default 0: ephemeral, printed as READY 127.0.0.1:<port>)
           --cache-dir <dir>         LLM weight cache (default ~/Library/Application Support/yap/models/mlx)
           --music-cache-dir <dir>   SA3 music cache (default ~/Library/Application Support/yap/models/sa3-small-music)
-          --image-cache-dir <dir>   FLUX.2 image cache (default ~/Library/Application Support/yap/models/flux2-klein-4b-4bit)
+          --image-model <id>        flux2-klein-4b (default, ~4.6 GB, Apache 2.0), z-image-turbo (~5.9 GB,
+                                    Apache 2.0) or flux3-klein (~5.3 GB, BFL License)
+          --image-cache-dir <dir>   Image model cache (default: the model's folder in
+                                    ~/Library/Application Support/yap/models)
           --idle-timeout <secs>     Exit after this long without requests (default 180, 0 = never)
           --media-root <dir>        Folder that `file://` images and clips may come from, besides
                                     ~/Library/Application Support/yap (repeatable)
@@ -112,17 +117,18 @@ public struct CLIOptions: Equatable, Sendable {
           --music-status            Print SA3 Small-Music cache status as JSON, then exit
           --delete-music            Delete cached SA3 Small-Music weights, then exit
           --generate-music <prompt> Generate stereo 44.1 kHz WAV music directly and exit
-          --download-image          Download FLUX.2-Klein-4B-4bit weights (~4.6 GB, Apache 2.0), then exit
-          --image-status            Print FLUX.2-Klein-4B-4bit cache status as JSON, then exit
-          --delete-image            Delete cached FLUX.2-Klein-4B-4bit weights, then exit
-          --generate-image [prompt] Generate a 512x512 PNG directly with FLUX.2-Klein-4B-4bit and exit
-          --serve-image             Keep FLUX.2-Klein-4B-4bit warm and serve JSON-line requests on stdin/stdout
+          --download-image          Download the image model's weights, then exit
+          --image-status            Print the image model's cache status as JSON, then exit
+          --delete-image            Delete the image model's cached weights, then exit
+          --generate-image [prompt] Generate a 512x512 PNG directly and exit
+          --serve-image             Keep the image model warm and serve JSON-line requests on stdin/stdout
           --model-dir <dir>         Explicit local model directory for --serve-image / --generate-image
           --prompt <text>           Prompt text for --generate-image
           --width <px>              Image width for --generate-image (128..1024, default 512)
           --height <px>             Image height for --generate-image (128..1024, default 512)
           --seconds <secs>          Duration for --generate-music (1..384, default 30)
-          --steps <n>               Sampling steps (default 8 for music, 2 for image)
+          --steps <n>               Sampling steps (default 8 for music; for images 2 with flux2-klein-4b,
+                                    8 with z-image-turbo, 4 with flux3-klein)
           --seed <uint64>           Deterministic seed for --generate-music / --generate-image
           --cfg <scale>             Classifier-free guidance scale (default 1.0)
           --output <path>           Output WAV or PNG path
@@ -137,8 +143,8 @@ public struct CLIOptions: Equatable, Sendable {
           POST /v1/unload              Drop the LLM and clear the GPU cache
           GET  /v1/audio/music         SA3 Small-Music cache status JSON
           POST /v1/audio/music         Generate stereo 44.1 kHz WAV music (or status JSON)
-          GET  /v1/images/status       FLUX.2-Klein-4B-4bit cache status JSON
-          POST /v1/images/generations  Generate a 512x512 PNG with FLUX.2-Klein-4B-4bit
+          GET  /v1/images/status       Cache status JSON of the --image-model
+          POST /v1/images/generations  Generate a 512x512 PNG with the --image-model
         """
 
     public enum ParseError: Error, Equatable, CustomStringConvertible {
@@ -164,6 +170,7 @@ public struct CLIOptions: Equatable, Sendable {
         var rawModelArg: String?
         var explicitSteps: Int?
         var explicitSeed: UInt64?
+        var explicitImageCacheDir: URL?
         func value(for flag: String, inline: String?) throws -> String {
             if let inline { return inline }
             index += 1
@@ -228,7 +235,11 @@ public struct CLIOptions: Equatable, Sendable {
             case "--image-cache-dir":
                 let v = try value(for: flag, inline: inline)
                 guard !v.isEmpty else { throw ParseError.invalidValue(flag, v) }
-                options.imageCacheDir = URL(fileURLWithPath: (v as NSString).expandingTildeInPath, isDirectory: true)
+                explicitImageCacheDir = URL(fileURLWithPath: (v as NSString).expandingTildeInPath, isDirectory: true)
+            case "--image-model":
+                let v = try value(for: flag, inline: inline)
+                guard let model = LocalImageModelID(rawValue: v) else { throw ParseError.invalidValue(flag, v) }
+                options.imageModel = model
             case "--download-image":
                 options.downloadImage = true
             case "--image-status":
@@ -300,6 +311,8 @@ public struct CLIOptions: Equatable, Sendable {
             index += 1
         }
 
+        options.imageCacheDir = explicitImageCacheDir ?? options.imageModel.defaultCacheDir
+        options.imageSteps = options.imageModel.defaultCoverSteps
         if let steps = explicitSteps {
             options.musicSteps = steps
             if options.isImageCLIMode {

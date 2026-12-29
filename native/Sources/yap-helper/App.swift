@@ -401,6 +401,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             postDefaultUpgradeNotification(polishUpgradeNotice)
         }
         SpeechRewriter.setPreferredModel(config.localLLMModel)
+        LocalImageGenerator.setSelectedModel(config.localImageModel)
         VoiceLearningPolicy.shared.whenLocked(self) { [weak self] in self?.purgePauseRead() }
 
         // A key set as the main one can still be listed in extraHotkeys; show it once.
@@ -2046,6 +2047,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         if previous.localLLMModel != normalized.localLLMModel {
             SpeechRewriter.setPreferredModel(normalized.localLLMModel)
         }
+        LocalImageGenerator.setSelectedModel(normalized.localImageModel)
         if !previous.localPolish && normalized.localPolish {
             warmLocalPolish()
         } else if previous.localPolish && !normalized.localPolish {

@@ -7273,7 +7273,7 @@ private struct SettingsView: View {
                 )
             } label: {
                 Text("Speak an image")
-                Text("Speak a visual idea and render a 512×512 local FLUX.2-Klein image")
+                Text("Speak a visual idea and render a 512×512 image on this Mac")
             }
 
             LabeledContent {

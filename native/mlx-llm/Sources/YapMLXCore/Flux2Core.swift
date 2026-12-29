@@ -26,7 +26,8 @@ public enum Flux2KleinDims {
     public static let patchSize = 2
 }
 
-/// Qwen3-4B 4-bit text encoder constants used by FLUX.2-Klein-4B.
+/// Qwen3-4B 4-bit text encoder constants. The network is the same for every image model; what each one
+/// reads from it is in `Qwen3PromptEncoding`.
 public enum Flux2TextEncoderDims {
     public static let vocabSize = 151_936
     public static let hiddenSize = 2560
@@ -50,6 +51,8 @@ public enum Flux2TextEncoderDims {
     public static let padTokenID: Int32 = 151_643       // <|endoftext|>
     public static let chatPrefixIDs: [Int32] = [151_644, 872, 198]
     public static let chatSuffixIDs: [Int32] = [151_645, 198, 151_644, 77091, 198, 151_667, 271, 151_668, 271]
+    /// How many of `chatSuffixIDs` come before the empty `<think>` block.
+    public static let chatTurnSuffixCount = 5
 }
 
 /// FLUX.2 VAE decoder constants (32-channel latent, 8x spatial upsampling).
@@ -65,7 +68,7 @@ public enum Flux2VAEDims {
     public static let quantizationGroupSize = 64
 }
 
-/// Default image generation parameters for FLUX.2-Klein-4B-4bit.
+/// Image sizes and step counts every image model accepts, and the defaults of FLUX.2-Klein-4B-4bit.
 public enum Flux2ImageDefaults {
     public static let defaultWidth = 512
     public static let defaultHeight = 512
@@ -251,10 +254,11 @@ public enum Flux2PromptGuardrail {
     }
 }
 
-// MARK: - Bundle Layout & On-Disk Cache Status
+// MARK: - Bundle Layout
 
-/// On-disk layout for `mlx-community/FLUX.2-Klein-4B-4bit` (~4.6 GB, Apache 2.0).
-public struct Flux2BundlePaths: Equatable, Sendable {
+/// What `mlx-community/FLUX.2-Klein-4B-4bit` (~4.6 GB, Apache 2.0) consists of. `ImageModelPaths` finds
+/// any image model on disk.
+public enum Flux2BundlePaths {
     public static let defaultRepoID = "mlx-community/FLUX.2-Klein-4B-4bit"
     public static let license = "Apache-2.0"
 
@@ -287,113 +291,15 @@ public struct Flux2BundlePaths: Equatable, Sendable {
         requiredComponents.reduce(0) { $0 + $1.expectedBytes }
     }
 
-    public static var defaultCacheDir: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/yap/models/flux2-klein-4b-4bit", isDirectory: true)
-    }
-
-    /// Default HuggingFace Hub cache snapshot directory (if the user already downloaded via `mflux` / `hf`).
-    public static func existingHuggingFaceSnapshot(fileManager: FileManager = .default) -> URL? {
-        let snapshotsRoot = fileManager.homeDirectoryForCurrentUser
-            .appendingPathComponent(".cache/huggingface/hub/models--mlx-community--FLUX.2-Klein-4B-4bit/snapshots", isDirectory: true)
-        guard let entries = try? fileManager.contentsOfDirectory(
-            at: snapshotsRoot,
-            includingPropertiesForKeys: [.contentModificationDateKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return nil
-        }
-        for dir in entries {
-            let candidate = Flux2BundlePaths(root: dir)
-            if candidate.isCachedLocally(fileManager: fileManager) {
-                return dir
-            }
-        }
-        return nil
-    }
-
-    public let root: URL
-
-    public init(root: URL = Flux2BundlePaths.defaultCacheDir) {
-        self.root = root
-    }
-
-    public var tokenizerDir: URL { root.appendingPathComponent("tokenizer", isDirectory: true) }
-    public var textEncoderDir: URL { root.appendingPathComponent("text_encoder", isDirectory: true) }
-    public var transformerDir: URL { root.appendingPathComponent("transformer", isDirectory: true) }
-    public var vaeDir: URL { root.appendingPathComponent("vae", isDirectory: true) }
-
-    /// Resolves to `root` if locally complete, otherwise falls back to an already-complete HF Hub snapshot
-    /// when `allowHuggingFaceFallback` is true.
-    public func resolvedRoot(allowHuggingFaceFallback: Bool = true, fileManager: FileManager = .default) -> URL? {
-        if isCachedLocally(fileManager: fileManager) {
-            return root
-        }
-        if allowHuggingFaceFallback, let hf = Self.existingHuggingFaceSnapshot(fileManager: fileManager) {
-            return hf
-        }
-        return nil
-    }
-
-    /// True only when `root` itself contains all required files (resolving HF Hub symlinks).
-    public func isCachedLocally(fileManager: FileManager = .default) -> Bool {
-        for spec in Self.requiredComponents {
-            let url = root.appendingPathComponent(spec.relativePath).resolvingSymlinksInPath()
-            guard let attrs = try? fileManager.attributesOfItem(atPath: url.path),
-                  let size = attrs[.size] as? NSNumber,
-                  size.int64Value > 0
-            else {
-                return false
-            }
-            // Reject truncated safetensors files (< 1 MB).
-            if spec.relativePath.hasSuffix(".safetensors") && size.int64Value < 1_000_000 {
-                return false
-            }
-        }
-        return true
-    }
-
-    /// True when weights are ready either in `root` or in the standard HF Hub cache.
-    public func isCached(allowHuggingFaceFallback: Bool = true, fileManager: FileManager = .default) -> Bool {
-        resolvedRoot(allowHuggingFaceFallback: allowHuggingFaceFallback, fileManager: fileManager) != nil
-    }
-
-    public func cachedSizeBytes(allowHuggingFaceFallback: Bool = true, fileManager: FileManager = .default) -> Int64 {
-        let base = resolvedRoot(allowHuggingFaceFallback: allowHuggingFaceFallback, fileManager: fileManager) ?? root
-        var total: Int64 = 0
-        for spec in Self.requiredComponents {
-            let url = base.appendingPathComponent(spec.relativePath).resolvingSymlinksInPath()
-            if let attrs = try? fileManager.attributesOfItem(atPath: url.path),
-               let size = attrs[.size] as? NSNumber
-            {
-                total += size.int64Value
-            }
-        }
-        return total
-    }
-
-    public func status(allowHuggingFaceFallback: Bool = true, fileManager: FileManager = .default) -> ImageModelStatus {
-        let resolved = resolvedRoot(allowHuggingFaceFallback: allowHuggingFaceFallback, fileManager: fileManager)
-        return ImageModelStatus(
-            model: Self.defaultRepoID,
-            license: Self.license,
-            cached: resolved != nil,
-            sizeBytes: cachedSizeBytes(allowHuggingFaceFallback: allowHuggingFaceFallback, fileManager: fileManager),
-            expectedBytes: Self.expectedTotalBytes,
-            cacheDir: (resolved ?? root).path)
-    }
-
-    public func deleteCache(fileManager: FileManager = .default) throws {
-        if fileManager.fileExists(atPath: root.path) {
-            try fileManager.removeItem(at: root)
-        }
-    }
+    public static var defaultCacheDir: URL { LocalImageModelID.flux2Klein4B.defaultCacheDir }
 }
 
 // MARK: - HTTP API Request / Response Types & Engine Protocol
 
 /// Status payload returned by `GET /v1/images/status` and `yap-mlx --image-status`.
 public struct ImageModelStatus: Equatable, Sendable {
+    public let modelID: LocalImageModelID
+    /// Hugging Face repo id.
     public let model: String
     public let license: String
     public let cached: Bool
@@ -402,6 +308,7 @@ public struct ImageModelStatus: Equatable, Sendable {
     public let cacheDir: String
 
     public init(
+        modelID: LocalImageModelID = .flux2Klein4B,
         model: String,
         license: String = Flux2BundlePaths.license,
         cached: Bool,
@@ -409,6 +316,7 @@ public struct ImageModelStatus: Equatable, Sendable {
         expectedBytes: Int64,
         cacheDir: String
     ) {
+        self.modelID = modelID
         self.model = model
         self.license = license
         self.cached = cached
@@ -419,6 +327,7 @@ public struct ImageModelStatus: Equatable, Sendable {
 
     public var jsonData: Data {
         ChatAPI.json([
+            "id": modelID.rawValue,
             "model": model,
             "license": license,
             "cached": cached,
@@ -431,6 +340,7 @@ public struct ImageModelStatus: Equatable, Sendable {
 
 /// Request payload for `POST /v1/images/generations` and `yap-mlx --generate-image`.
 public struct ImageGenerationRequest: Equatable, Sendable {
+    public var modelID: LocalImageModelID
     public var prompt: String
     public var width: Int
     public var height: Int
@@ -446,20 +356,22 @@ public struct ImageGenerationRequest: Equatable, Sendable {
     public var statusOnly: Bool
 
     public init(
+        modelID: LocalImageModelID = .flux2Klein4B,
         prompt: String,
         width: Int = Flux2ImageDefaults.defaultWidth,
         height: Int = Flux2ImageDefaults.defaultHeight,
-        steps: Int = Flux2ImageDefaults.defaultSteps,
+        steps: Int? = nil,
         seed: UInt64? = nil,
         modelPath: String? = nil,
         outputPath: String? = nil,
         responseFormat: String = "png",
         statusOnly: Bool = false
     ) {
+        self.modelID = modelID
         self.prompt = prompt
         self.width = Flux2ImageDefaults.sanitizeDimension(width)
         self.height = Flux2ImageDefaults.sanitizeDimension(height)
-        self.steps = Flux2ImageDefaults.sanitizeSteps(steps)
+        self.steps = Flux2ImageDefaults.sanitizeSteps(steps ?? modelID.defaultCoverSteps)
         self.seed = seed
         self.modelPath = modelPath
         self.outputPath = outputPath
@@ -481,7 +393,9 @@ public struct ImageGenerationRequest: Equatable, Sendable {
         }
     }
 
-    public static func decode(_ data: Data) throws -> ImageGenerationRequest {
+    /// Reads a request for `model`, the one this process serves. A `model` that names another image model
+    /// is refused rather than answered with the wrong one; other values were always ignored.
+    public static func decode(_ data: Data, model: LocalImageModelID = .flux2Klein4B) throws -> ImageGenerationRequest {
         guard let raw = try? JSONSerialization.jsonObject(with: data),
               let object = raw as? [String: Any]
         else {
@@ -489,7 +403,14 @@ public struct ImageGenerationRequest: Equatable, Sendable {
         }
 
         if let statusOnly = object["status_only"] as? Bool, statusOnly {
-            return ImageGenerationRequest(prompt: "", statusOnly: true)
+            return ImageGenerationRequest(modelID: model, prompt: "", statusOnly: true)
+        }
+
+        if let name = object["model"] as? String,
+           let asked = LocalImageModelID.allCases.first(where: { $0.rawValue == name || $0.repoID == name }),
+           asked != model
+        {
+            throw DecodeError.invalidField("this helper serves \(model.rawValue), not \(asked.rawValue)")
         }
 
         guard let prompt = (object["prompt"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -521,7 +442,7 @@ public struct ImageGenerationRequest: Equatable, Sendable {
             height = h
         }
 
-        var steps = Flux2ImageDefaults.defaultSteps
+        var steps = model.defaultCoverSteps
         if let rawSteps = object["steps"] {
             guard let s = (rawSteps as? NSNumber)?.intValue, s >= Flux2ImageDefaults.minSteps, s <= Flux2ImageDefaults.maxSteps else {
                 throw DecodeError.invalidField("steps must be between \(Flux2ImageDefaults.minSteps) and \(Flux2ImageDefaults.maxSteps)")
@@ -546,6 +467,7 @@ public struct ImageGenerationRequest: Equatable, Sendable {
         }
 
         return ImageGenerationRequest(
+            modelID: model,
             prompt: prompt,
             width: width,
             height: height,
@@ -593,8 +515,10 @@ public struct ImageGenerationResult: Sendable {
     }
 }
 
-/// Pluggable on-device image generation backend. `yap-mlx` plugs in `Flux2ImageEngine`; tests plug in a fake.
+/// Pluggable on-device image generation backend. `yap-mlx` plugs in `LocalImageEngine`; tests plug in a fake.
 public protocol ImageEngine: Sendable {
+    /// The model this engine runs.
+    var modelID: LocalImageModelID { get }
     func status() async -> ImageModelStatus
     func generate(_ request: ImageGenerationRequest) async throws -> ImageGenerationResult
 }
@@ -628,7 +552,9 @@ public struct ImageServeRequest: Equatable, Sendable {
         self.seed = seed
     }
 
-    public static func decodeLine(_ line: String) throws -> ImageServeRequest {
+    public static func decodeLine(
+        _ line: String, model: LocalImageModelID = .flux2Klein4B
+    ) throws -> ImageServeRequest {
         guard let data = line.data(using: .utf8),
               let raw = try? JSONSerialization.jsonObject(with: data),
               let obj = raw as? [String: Any]
@@ -654,7 +580,7 @@ public struct ImageServeRequest: Equatable, Sendable {
 
         let width = (obj["width"] as? NSNumber)?.intValue ?? Flux2ImageDefaults.defaultWidth
         let height = (obj["height"] as? NSNumber)?.intValue ?? Flux2ImageDefaults.defaultHeight
-        let steps = (obj["steps"] as? NSNumber)?.intValue ?? Flux2ImageDefaults.defaultSteps
+        let steps = (obj["steps"] as? NSNumber)?.intValue ?? model.defaultCoverSteps
         var seed: UInt64?
         if let rawSeed = obj["seed"], !(rawSeed is NSNull) {
             guard let n = rawSeed as? NSNumber, n.int64Value >= 0 else {

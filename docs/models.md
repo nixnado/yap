@@ -66,6 +66,18 @@ Rules: Privacy Lock refuses every such request (HTTP 423) and stops a running an
 
 Memory: the language weights are shared with the text model. The encoders load on first use (E2B: about 335 MB for vision, 611 MB for audio) and are dropped after 15 s without requests, so dictation alone costs what it did before. Gemma 4's audio encoder lives in `native/mlx-llm/Sources/yap-mlx/Multimodal`, because `mlx-swift-lm` 3.33.0 does not connect it to Gemma 4 E2B yet.
 
+### Local image models
+
+Album covers and Speak-an-Image use the model picked in Settings → Models. All of them are pure Swift on MLX in `yap-mlx`, and nothing is downloaded until you ask for it.
+
+| `--image-model` | Download | Steps (cover / spoken) | Recommended memory | License |
+| --- | --- | --- | --- | --- |
+| `flux2-klein-4b` | 4.6 GB | 2 / 4 | 8 GB | Apache 2.0 (default) |
+| `z-image-turbo` | 5.9 GB | 8 / 8 | 16 GB | Apache 2.0 |
+| `flux3-klein` | 5.3 GB | 4 / 4 | 16 GB | BFL License: not open source, commercial use is limited |
+
+Every prompt goes through the same non-human guardrail, whichever model draws. To add a model, follow `LocalImageModelID` in `native/mlx-llm/Sources/YapMLXCore/ImageModelCatalog.swift` and `ImagePipeline.swift`, then mirror it in `LocalImageModelChoice`. The Z-Image and FLUX.3 ports follow [mflux](https://github.com/filipstrand/mflux) (MIT).
+
 ### Why local LLMs stay on MLX (GPU) instead of the Neural Engine (ANE)
 
 We evaluated running `Gemma 4 E2B` on the Apple Neural Engine (CoreML/ANE) vs. keeping it on MLX (GPU). While ANE benchmarks show faster prompt prefill (~1.8× faster reading long prompts), lower peak RAM (~1.2 GB vs. ~3.0 GB), and lower CPU overhead, alo **intentionally keeps local LLMs on MLX (GPU)** and reserves the ANE for speech/audio:

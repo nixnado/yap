@@ -1,25 +1,15 @@
 import Foundation
 import YapMLXCore
 
-/// Downloads `mlx-community/FLUX.2-Klein-4B-4bit` (~4.6 GB, Apache 2.0) into
-/// `~/Library/Application Support/yap/models/flux2-klein-4b-4bit/` with atomic `.part` renames
-/// and resumable byte-level progress. Also reuses an existing complete HF Hub snapshot when present.
-struct Flux2Downloader: Sendable {
-    let paths: Flux2BundlePaths
-    let repoID: String
-    let revision: String
+/// Downloads one image model into its folder with atomic `.part` renames and byte-level progress. Files
+/// that are already complete are kept, and a complete HF Hub snapshot is used as it is.
+struct ImageModelDownloader: Sendable {
+    let paths: ImageModelPaths
 
-    init(
-        cacheDir: URL = Flux2BundlePaths.defaultCacheDir,
-        repoID: String = Flux2BundlePaths.defaultRepoID,
-        revision: String = "main"
-    ) {
-        self.paths = Flux2BundlePaths(root: cacheDir)
-        self.repoID = repoID
-        self.revision = revision
+    init(model: LocalImageModelID, cacheDir: URL? = nil) {
+        self.paths = ImageModelPaths(model: model, root: cacheDir)
     }
 
-    var isCached: Bool { paths.isCached() }
     var status: ImageModelStatus { paths.status() }
 
     func deleteCache() throws {
@@ -31,7 +21,7 @@ struct Flux2Downloader: Sendable {
         if let overridePath, !overridePath.isEmpty {
             let expanded = (overridePath as NSString).expandingTildeInPath
             let url = URL(fileURLWithPath: expanded, isDirectory: true)
-            let candidate = Flux2BundlePaths(root: url)
+            let candidate = ImageModelPaths(model: paths.model, root: url)
             if candidate.isCachedLocally() {
                 return url
             }
@@ -40,12 +30,12 @@ struct Flux2Downloader: Sendable {
         return paths.resolvedRoot(allowHuggingFaceFallback: true)
     }
 
-    /// Ensures all FLUX.2-Klein-4B-4bit files exist on disk (or reuses an existing complete HF snapshot).
+    /// Ensures all files of the model exist on disk (or reuses an existing complete HF snapshot).
     func ensureDownloaded(
         progressHandler: (@Sendable (_ completedBytes: Int64, _ totalBytes: Int64) -> Void)? = nil
     ) async throws -> URL {
         let fm = FileManager.default
-        let totalBytes = Flux2BundlePaths.expectedTotalBytes
+        let totalBytes = paths.model.expectedTotalBytes
 
         if let existing = paths.resolvedRoot(allowHuggingFaceFallback: true, fileManager: fm) {
             progressHandler?(totalBytes, totalBytes)
@@ -54,11 +44,11 @@ struct Flux2Downloader: Sendable {
 
         try fm.createDirectory(at: paths.root, withIntermediateDirectories: true)
 
-        let tracker = Flux2ByteProgress(total: totalBytes) { done, total in
+        let tracker = ImageByteProgress(total: totalBytes) { done, total in
             progressHandler?(done, total)
         }
 
-        for spec in Flux2BundlePaths.requiredComponents {
+        for spec in paths.model.requiredComponents {
             try Task.checkCancellation()
             let destination = paths.root.appendingPathComponent(spec.relativePath)
 
@@ -73,12 +63,12 @@ struct Flux2Downloader: Sendable {
             try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
 
             var components = URLComponents(url: HubDownloader.endpoint, resolvingAgainstBaseURL: false)!
-            components.path = "/\(repoID)/resolve/\(revision)/\(spec.relativePath)"
+            components.path = "/\(paths.model.repoID)/resolve/\(paths.model.revision)/\(spec.relativePath)"
             guard let url = components.url else {
-                throw Flux2Error.downloadFailed("Invalid download URL for \(spec.relativePath)")
+                throw ImageModelError.downloadFailed("Invalid download URL for \(spec.relativePath)")
             }
 
-            try await Flux2AtomicFileDownload.fetch(url, to: destination) { written in
+            try await AtomicFileDownload.fetch(url, to: destination) { written in
                 tracker.update(file: spec.relativePath, bytes: min(written, spec.expectedBytes))
             }
             tracker.finish(file: spec.relativePath, bytes: spec.expectedBytes)
@@ -88,7 +78,7 @@ struct Flux2Downloader: Sendable {
     }
 }
 
-private final class Flux2ByteProgress: @unchecked Sendable {
+private final class ImageByteProgress: @unchecked Sendable {
     private let lock = NSLock()
     private var perFile: [String: Int64] = [:]
     private let total: Int64
@@ -112,7 +102,7 @@ private final class Flux2ByteProgress: @unchecked Sendable {
     }
 }
 
-private final class Flux2AtomicFileDownload: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+private final class AtomicFileDownload: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
     private let destination: URL
     private let onProgress: @Sendable (Int64) -> Void
     private let lock = NSLock()
@@ -129,7 +119,7 @@ private final class Flux2AtomicFileDownload: NSObject, URLSessionDownloadDelegat
         to destination: URL,
         onProgress: @escaping @Sendable (Int64) -> Void
     ) async throws {
-        let delegate = Flux2AtomicFileDownload(destination: destination, onProgress: onProgress)
+        let delegate = AtomicFileDownload(destination: destination, onProgress: onProgress)
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 60
         config.timeoutIntervalForResource = 6 * 60 * 60
@@ -175,7 +165,7 @@ private final class Flux2AtomicFileDownload: NSObject, URLSessionDownloadDelegat
         didFinishDownloadingTo location: URL
     ) {
         if let http = downloadTask.response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            moveError = Flux2Error.downloadFailed("HTTP \(http.statusCode) downloading \(destination.lastPathComponent)")
+            moveError = ImageModelError.downloadFailed("HTTP \(http.statusCode) downloading \(destination.lastPathComponent)")
             return
         }
         do {

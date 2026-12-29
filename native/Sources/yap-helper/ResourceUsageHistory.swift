@@ -27,7 +27,7 @@ enum ResourceActivityTag: String, Codable, CaseIterable, Sendable, Hashable {
         case .ambient: return "Ambient"
         case .meeting: return "Meeting Finalize"
         case .mlxLLM: return "MLX Polish"
-        case .imageGen: return "FLUX Cover"
+        case .imageGen: return "Album Art"
         case .readAloud: return "Read Aloud"
         case .diarization: return "Identifying Speakers"
         case .ocr: return "Reading Text"
@@ -44,7 +44,7 @@ enum ResourceActivityTag: String, Codable, CaseIterable, Sendable, Hashable {
         case .ambient: return "Ambient"
         case .meeting: return "Meeting"
         case .mlxLLM: return "MLX"
-        case .imageGen: return "FLUX"
+        case .imageGen: return "Art"
         case .readAloud: return "Read Aloud"
         case .diarization: return "Speakers"
         case .ocr: return "OCR"
@@ -661,7 +661,7 @@ final class ResourceUsageMonitor: ObservableObject, @unchecked Sendable {
         }
     }
 
-    /// Marks the start of a compute burst (e.g. FLUX Cover, Meeting Finalize, MLX Polish) and returns a token
+    /// Marks the start of a compute burst (e.g. Album Art, Meeting Finalize, MLX Polish) and returns a token
     /// to pass to `endActivity(_:)`. Also schedules a lightweight burst capture.
     @discardableResult
     func beginActivity(_ tag: ResourceActivityTag, capturePeak: Bool = true) -> UUID {

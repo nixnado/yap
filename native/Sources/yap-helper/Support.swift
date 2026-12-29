@@ -253,6 +253,8 @@ struct Config: Codable, Equatable {
     /// On-device language model for polish, Read Aloud rewording, titles, and moments. `.auto` picks
     /// by this Mac's memory (Qwen 3.5 0.8B under 16 GB, Gemma 4 E2B otherwise).
     var localLLMModel = LocalLLMModelChoice.auto
+    /// On-device image model for album covers and Speak-an-Image.
+    var localImageModel: LocalImageModelChoice = .flux2Klein4B
     /// Chosen 3-tier local model storage pack (`core`, `smart`, or `studio`). Nil until the user
     /// confirms a tier in Onboarding or Settings → Models (defaults to the hardware recommendation).
     var selectedModelTier: ModelStorageTier? = nil
@@ -354,7 +356,7 @@ struct Config: Codable, Equatable {
     var meetingBookmarkHotkey: String? = "right_command"
     /// Optional shortcut that drops a bookmark and opens the Quick-Note composer during a meeting.
     var meetingNoteHotkey: String? = "double:right_command"
-    /// Optional global shortcut for Speak-an-Image (`⌥⇧I` by default, `FLUX.2-Klein-4B-4bit`).
+    /// Optional global shortcut for Speak-an-Image (`⌥⇧I` by default).
     var speakImageHotkey: String? = "option+shift+i"
     /// Optional global shortcut for Quick Catch-Up (5 / 10 / 15 min summary floating panel).
     /// Supports any `HotkeySpec` (single chord, single/double/triple modifier tap, or mouse click).
@@ -374,11 +376,11 @@ struct Config: Codable, Equatable {
         if minutes <= 12 { return 10 }
         return 15
     }
-    /// Auto-generate per-day `512×512` square album art in Ambient Timeline when `FLUX.2-Klein-4B-4bit` is installed.
+    /// Auto-generate per-day `512×512` square album art in Ambient Timeline when the local image model is installed.
     var ambientAlbumArtEnabled = true
-    /// Auto-generate per-meeting `512×512` square cover art when `FLUX.2-Klein-4B-4bit` is installed.
+    /// Auto-generate per-meeting `512×512` square cover art when the local image model is installed.
     var meetingAlbumArtEnabled = true
-    /// Auto-generate persona `512×512` square cover art in Voice Vibes when `FLUX.2-Klein-4B-4bit` is installed.
+    /// Auto-generate persona `512×512` square cover art in Voice Vibes when the local image model is installed.
     var vibeAlbumArtEnabled = true
     /// Curated Home `B. Horizon` daily cover aesthetic (5 approved options; defaults to `.thermalGlass`).
     var homeCoverAesthetic: HomeCoverAesthetic = .default
@@ -535,6 +537,7 @@ struct Config: Codable, Equatable {
         meetingReminderSync = decode(Bool.self, forKey: .meetingReminderSync, default: false)
         meetingBrief = decode(Bool.self, forKey: .meetingBrief, default: meetingBrief)
         localLLMModel = decode(LocalLLMModelChoice.self, forKey: .localLLMModel, default: localLLMModel)
+        localImageModel = decode(LocalImageModelChoice.self, forKey: .localImageModel, default: localImageModel)
         selectedModelTier = decode(ModelStorageTier?.self, forKey: .selectedModelTier, default: nil)
         enableITN = decode(Bool.self, forKey: .enableITN, default: enableITN)
         restoreClipboard = decode(Bool.self, forKey: .restoreClipboard, default: restoreClipboard)

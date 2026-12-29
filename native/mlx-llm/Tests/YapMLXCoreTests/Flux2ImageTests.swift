@@ -5,6 +5,7 @@ import Testing
 // MARK: - Fake Image Engine for LoopbackServer HTTP Tests
 
 private actor FakeImageEngine: ImageEngine {
+    nonisolated let modelID = LocalImageModelID.flux2Klein4B
     let modelStatus: ImageModelStatus
     var lastRequest: ImageGenerationRequest?
     var shouldFail = false

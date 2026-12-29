@@ -85,7 +85,7 @@ final class Flux2TimestepGuidanceEmbeddings: Module {
         return linear2(silu(linear1(tEmb)))
     }
 
-    private static func sinusoidalEmbedding(_ timesteps: MLXArray, dim: Int) -> MLXArray {
+    static func sinusoidalEmbedding(_ timesteps: MLXArray, dim: Int) -> MLXArray {
         let half = dim / 2
         let logMax = Float(log(10000.0))
         let arange = MLXArray((0..<half).map { Float($0) })

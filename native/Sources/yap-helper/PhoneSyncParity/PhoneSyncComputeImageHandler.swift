@@ -1,6 +1,6 @@
 import Foundation
 
-// `POST /v1/compute/image`: a FLUX.2-Klein picture for an iPhone's sticker, Ambient card or
+// `POST /v1/compute/image`: a picture by this Mac's local image model for an iPhone's sticker, Ambient card or
 // meeting cover. Yap never draws people, and an iPhone's prompt is no exception.
 
 // MARK: - Wire types
@@ -47,6 +47,7 @@ struct PhoneSyncImageJob: Equatable, Sendable {
     /// Already through `Flux2PromptSanitizer`.
     var prompt: String
     var seed: UInt64
+    var model = LocalImageModelChoice.flux2Klein4B
 }
 
 struct PhoneSyncImageHost: Sendable {
@@ -63,7 +64,8 @@ struct PhoneSyncImageHost: Sendable {
     static let generateLive: ImageGenerator = { job in
         do {
             // No destination of its own, so a render nobody waits for any more is stopped.
-            let result = try await LocalImageGenerator.shared.generate(prompt: job.prompt, seed: job.seed)
+            let result = try await LocalImageGenerator.shared.generate(
+                prompt: job.prompt, model: job.model, seed: job.seed)
             // The renderer leaves the picture and its palette behind. This one is the iPhone's.
             LocalImageGenerator.removeStagingArtifacts(for: result.outputURL)
             return result.pngData
@@ -82,7 +84,6 @@ struct PhoneSyncImageHost: Sendable {
 // MARK: - The endpoint
 
 struct PhoneSyncComputeImageHandler: Sendable {
-    static let model = "flux2-klein-4b"
     static let maxPromptCharacters = 500
     static let maxImageBytes = 8 * 1024 * 1024
     static let maxImageSide = 2_048
@@ -111,7 +112,8 @@ struct PhoneSyncComputeImageHandler: Sendable {
             guard (1...UInt64(UInt32.max)).contains(seed) else {
                 throw PhoneSyncParityError.invalid("seed must be from 1 to \(UInt32.max)")
             }
-            let job = PhoneSyncImageJob(prompt: try Self.prompt(body.prompt, style: style), seed: seed)
+            let job = PhoneSyncImageJob(
+                prompt: try Self.prompt(body.prompt, style: style), seed: seed, model: LocalImageGenerator.selectedModel)
 
             let worker = PhoneSyncParityWorker(jobs: jobs, state: host.state, policy: .ownContent, timeout: timeout)
             let generate = host.generate
@@ -125,7 +127,7 @@ struct PhoneSyncComputeImageHandler: Sendable {
             return .json(200, PhoneSyncImageResponse(
                 requestId: PhoneSyncParityRequest.requestID(body.requestId), pngBase64: image.png.base64EncodedString(),
                 width: image.size.width, height: image.size.height, seed: seed, style: style.rawValue,
-                model: Self.model, macName: macName, elapsedMs: ms))
+                model: job.model.rawValue, macName: macName, elapsedMs: ms))
         }
     }
 

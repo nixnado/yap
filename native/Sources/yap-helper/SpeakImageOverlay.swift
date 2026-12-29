@@ -16,6 +16,8 @@ final class SpeakImageOverlayModel: ObservableObject {
 
     @Published var phase: Phase = .hidden
     @Published var prompt: String = ""
+    /// The model this session draws with.
+    @Published var imageModel = LocalImageModelChoice.flux2Klein4B
     @Published var sanitizedNote: String? = nil
     @Published var previewImage: NSImage? = nil
     @Published var palette: CoverColorPalette? = nil
@@ -321,13 +323,13 @@ struct SpeakImageOverlayView: View {
     private var footerHintText: String {
         switch model.phase {
         case .needsModel:
-            return "Download FLUX.2-Klein-4B (4.6 GB · Apache 2.0) in Settings → Models to generate 512×512 imagery locally."
+            return "Download \(model.imageModel.displayName) (\(model.imageModel.downloadSizeLabel) · \(model.imageModel.licenseBadge)) in Settings → Models to generate 512×512 imagery locally."
         case .downloading(let progress):
-            return "Downloading FLUX.2-Klein-4B-4bit (\(Int((progress * 100).rounded()))%) · 0 idle RAM when finished."
+            return "Downloading \(model.imageModel.displayName) (\(Int((progress * 100).rounded()))%) · 0 idle RAM when finished."
         case .listening:
             return "Speak a visual scene, material, or landscape. Press \(model.shortcutDisplay) or Stop to render."
         case .generating:
-            return "Generating 512×512 2-step image on Apple Silicon MLX (strictly non-human)…"
+            return "Generating 512×512 \(model.imageModel.defaultSpokenSteps)-step image on Apple Silicon MLX (strictly non-human)…"
         case .error(let msg):
             return msg
         default:
@@ -356,7 +358,7 @@ struct SpeakImageOverlayView: View {
                 ProgressView()
                     .controlSize(.mini)
                     .tint(.white)
-                Text("FLUX.2-Klein")
+                Text(model.imageModel.shortName)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.white)
             }
@@ -369,7 +371,7 @@ struct SpeakImageOverlayView: View {
                 Image(systemName: "sparkles")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(model.palette?.accentColor(for: .dark) ?? Color(red: 0.96, green: 0.72, blue: 0.36))
-                Text("FLUX.2-Klein · Local")
+                Text("\(model.imageModel.shortName) · Local")
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(.white)
             }
@@ -417,15 +419,15 @@ struct SpeakImageOverlayView: View {
                 Image(systemName: "square.stack.3d.up.fill")
                     .font(.system(size: 32, weight: .light))
                     .foregroundStyle(Color(red: 0.96, green: 0.72, blue: 0.36))
-                Text("FLUX.2-Klein-4B (512×512)")
+                Text("\(model.imageModel.displayName) (512×512)")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(.white)
-                Text("4.6 GB · Apache 2.0 · On-device MLX · 0 idle RAM")
+                Text("\(model.imageModel.downloadSizeLabel) · \(model.imageModel.licenseBadge) · On-device MLX · 0 idle RAM")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.white.opacity(0.65))
                     .multilineTextAlignment(.center)
                 HStack(spacing: 8) {
-                    Button("Download (4.6 GB)") {
+                    Button("Download (\(model.imageModel.downloadSizeLabel))") {
                         model.onDownloadModel?()
                     }
                     .buttonStyle(OverlayPrimaryButtonStyle())
@@ -445,7 +447,7 @@ struct SpeakImageOverlayView: View {
                     .progressViewStyle(.linear)
                     .tint(Color(red: 0.96, green: 0.72, blue: 0.36))
                     .frame(width: 220)
-                Text("Downloading FLUX.2-Klein-4B-4bit… \(Int((progress * 100).rounded()))%")
+                Text("Downloading \(model.imageModel.displayName)… \(Int((progress * 100).rounded()))%")
                     .font(.system(size: 12, weight: .medium).monospacedDigit())
                     .foregroundStyle(.white.opacity(0.85))
                 Button("Cancel") {
@@ -483,7 +485,7 @@ struct SpeakImageOverlayView: View {
                 ProgressView()
                     .controlSize(.large)
                     .tint(.white)
-                Text("Rendering 512×512 (2-step MLX)…")
+                Text("Rendering 512×512 (\(model.imageModel.defaultSpokenSteps)-step MLX)…")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.white.opacity(0.88))
             }

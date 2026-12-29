@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import UniformTypeIdentifiers
 
-/// Orchestrates `⌥⇧I` Speak-an-Image backed by Pure-Swift MLX `FLUX.2-Klein-4B-4bit` (`512×512`, 2-step,
+/// Orchestrates `⌥⇧I` Speak-an-Image backed by the selected local image model (`512×512`,
 /// strictly non-human, 0 idle RAM).
 ///
 /// Flow:
@@ -10,13 +10,11 @@ import UniformTypeIdentifiers
 ///    If the model isn't downloaded yet, cleanly prompts the user to download in-place or open Settings → Models.
 /// 2. Records spoken visual idea via `Recorder` with live level meter and periodic transcript preview.
 /// 3. Press `⌥⇧I` again (or click Stop & Render) -> transcribes final speech -> applies strict non-human
-///    `Flux2PromptSanitizer` -> renders `512×512` 2-step PNG via `LocalImageGenerator` -> auto-copies PNG
+///    `Flux2PromptSanitizer` -> renders a `512×512` PNG via `LocalImageGenerator` -> auto-copies PNG
 ///    and exposes **Copy PNG**, **Save**, and **Regenerate**.
 final class SpeakImageController {
     static let maxListeningSeconds: TimeInterval = 18.0
     static let liveTranscriptIntervalSeconds: TimeInterval = 0.65
-    /// FLUX.2-Klein-4B is 4-step distilled; 4 steps avoids 2-step collapse on short spoken prompts.
-    static let speakImageSteps = 4
     /// Luminance floor below which a spoken render is treated as a collapsed near-black frame and retried once.
     static let minimumUsableLuminance = 0.025
 
@@ -83,8 +81,9 @@ final class SpeakImageController {
         overlay.model.isRegenerating = false
         overlay.model.sanitizedNote = nil
         overlay.model.palette = nil
+        overlay.model.imageModel = LocalImageGenerator.selectedModel
 
-        guard LocalImageGenerator.isCached else {
+        guard LocalImageGenerator.isCached(overlay.model.imageModel) else {
             overlay.model.prompt = ""
             overlay.model.previewImage = nil
             overlay.model.generationSeconds = nil
@@ -161,12 +160,17 @@ final class SpeakImageController {
     private func renderPrompt(_ spokenPrompt: String, seed: UInt64, token: UInt64, isRegenerate: Bool) async {
         guard token == sessionToken, !Task.isCancelled else { return }
         let fullPrompt = Flux2PromptSanitizer.promptForSpokenIdea(spokenPrompt)
+        // The model picked now, also for the retry below. The pill names the one that drew the picture.
+        let model = LocalImageGenerator.selectedModel
+        let previousModel = overlay.model.imageModel
+        overlay.model.imageModel = model
         do {
             var result = try await generator.generate(
                 prompt: fullPrompt,
                 width: LocalImageGenerator.defaultWidth,
                 height: LocalImageGenerator.defaultHeight,
-                steps: Self.speakImageSteps,
+                model: model,
+                steps: model.defaultSpokenSteps,
                 seed: seed,
                 backgroundCover: false
             )
@@ -187,7 +191,8 @@ final class SpeakImageController {
                     prompt: retryPrompt,
                     width: LocalImageGenerator.defaultWidth,
                     height: LocalImageGenerator.defaultHeight,
-                    steps: Self.speakImageSteps,
+                    model: model,
+                    steps: model.defaultSpokenSteps,
                     seed: seed &+ 7919,
                     backgroundCover: false
                 ) {
@@ -211,7 +216,9 @@ final class SpeakImageController {
         } catch {
             guard token == sessionToken else { return }
             overlay.model.isRegenerating = false
-            if !isRegenerate {
+            if isRegenerate {
+                overlay.model.imageModel = previousModel
+            } else {
                 overlay.model.phase = .error(error.localizedDescription)
             }
         }
@@ -377,11 +384,12 @@ final class SpeakImageController {
     private func startInOverlayDownload() {
         guard downloadTask == nil else { return }
         let token = sessionToken
+        let model = overlay.model.imageModel
         overlay.model.phase = .downloading(progress: 0.01)
         downloadTask = Task { @MainActor [weak self] in
             guard let self, !Task.isCancelled, self.sessionToken == token else { return }
             do {
-                try await self.generator.downloadModel { fraction in
+                try await self.generator.downloadModel(model) { fraction in
                     Task { @MainActor [weak self] in
                         guard let self, self.sessionToken == token else { return }
                         if case .downloading = self.overlay.model.phase {
@@ -408,7 +416,7 @@ final class SpeakImageController {
         sessionToken &+= 1
         downloadTask?.cancel()
         downloadTask = nil
-        Task { await generator.cancelDownload() }
+        Task { [model = overlay.model.imageModel] in await generator.cancelDownload(model) }
         overlay.model.phase = .needsModel
     }
 

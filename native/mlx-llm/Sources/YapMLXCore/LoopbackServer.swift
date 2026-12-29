@@ -509,7 +509,7 @@ public final class LoopbackServer: @unchecked Sendable {
         }
         let request: ImageGenerationRequest
         do {
-            request = try ImageGenerationRequest.decode(http.body)
+            request = try ImageGenerationRequest.decode(http.body, model: imageEngine.modelID)
         } catch {
             writer.sendJSON(status: 400, body: ChatAPI.error(String(describing: error)))
             return

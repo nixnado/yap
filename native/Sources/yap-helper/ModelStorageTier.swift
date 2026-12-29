@@ -164,7 +164,7 @@ enum ModelStorageComponent: String, CaseIterable, Identifiable, Sendable {
         case .cedTiny: return "CED-Tiny (Sound Events)"
         case .extraTTSVoices: return "Extra Read Aloud Voices (Kokoro-ANE / Supertonic-3)"
         case .stableAudioMusic: return "Stable Audio 3 Small-Music (INT4)"
-        case .flux2KleinAlbumArt: return "FLUX.2-Klein-4B-4bit (512×512 Album Art)"
+        case .flux2KleinAlbumArt: return "Local Image Model (512×512 Album Art)"
         }
     }
 
@@ -226,7 +226,10 @@ enum ModelStorageComponent: String, CaseIterable, Identifiable, Sendable {
         case .stableAudioMusic:
             return [roots.yapModelsRoot.appendingPathComponent("sa3-small-music", isDirectory: true)]
         case .flux2KleinAlbumArt:
-            return [roots.yapModelsRoot.appendingPathComponent("flux2-klein-4b-4bit", isDirectory: true)]
+            // Every image model, so album art is counted and trimmed whichever one was picked.
+            return LocalImageModelChoice.allCases.map {
+                roots.yapModelsRoot.appendingPathComponent($0.cacheFolderName, isDirectory: true)
+            }
         }
     }
 }
@@ -890,8 +893,9 @@ final class ModelStorageManager: ObservableObject {
                     }))
                 }
                 if !LocalImageGenerator.isCached, LocalLLMPaths.mlxBinary() != nil {
-                    steps.append(("FLUX.2-Klein-4B Album Art", { progress in
-                        try await LocalImageGenerator.shared.downloadModel { frac in
+                    let imageModel = LocalImageGenerator.selectedModel
+                    steps.append(("\(imageModel.displayName) Album Art", { progress in
+                        try await LocalImageGenerator.shared.downloadModel(imageModel) { frac in
                             progress(frac)
                         }
                     }))

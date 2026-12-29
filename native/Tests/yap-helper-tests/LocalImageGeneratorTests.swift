@@ -44,9 +44,10 @@ final class LocalImageGeneratorTests: XCTestCase {
 
     // MARK: - Model Constants & Strict Non-Human Prompt Sanitizer
 
-    func testModelConstantsUseFlux2Klein4BApache2() {
-        XCTAssertEqual(LocalImageGenerator.repoID, "mlx-community/FLUX.2-Klein-4B-4bit")
-        XCTAssertEqual(LocalImageGenerator.license, "Apache-2.0")
+    func testDefaultModelIsFlux2Klein4BApache2() {
+        XCTAssertEqual(LocalImageGenerator.selectedModel, .flux2Klein4B)
+        XCTAssertEqual(LocalImageModelChoice.flux2Klein4B.repoID, "mlx-community/FLUX.2-Klein-4B-4bit")
+        XCTAssertEqual(LocalImageModelChoice.flux2Klein4B.licenseBadge, "Apache 2.0")
         XCTAssertEqual(LocalImageGenerator.defaultWidth, 512)
         XCTAssertEqual(LocalImageGenerator.defaultHeight, 512)
         XCTAssertEqual(LocalImageGenerator.defaultSteps, 2)
@@ -136,7 +137,7 @@ final class LocalImageGeneratorTests: XCTestCase {
         XCTAssertEqual(spokenAgain.components(separatedBy: "full-bleed edge-to-edge").count - 1, 1)
         XCTAssertTrue(spoken.lowercased().contains("unicorn"))
         XCTAssertTrue(spoken.lowercased().contains("no people"))
-        XCTAssertEqual(SpeakImageController.speakImageSteps, 4)
+        XCTAssertEqual(LocalImageModelChoice.flux2Klein4B.defaultSpokenSteps, 4)
     }
 
     func testDirectoryCompletenessRejectsTruncatedSafetensors() throws {
@@ -146,13 +147,140 @@ final class LocalImageGeneratorTests: XCTestCase {
 
         XCTAssertFalse(LocalImageGenerator.isDirectoryComplete(tmp))
 
-        for rel in LocalImageGenerator.requiredRelativeFiles {
+        for rel in LocalImageModelChoice.flux2Klein4B.requiredRelativeFiles {
             let fileURL = tmp.appendingPathComponent(rel)
             try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             // Write tiny stub -> safetensors under 1 MB must be rejected.
             try Data("stub".utf8).write(to: fileURL)
         }
         XCTAssertFalse(LocalImageGenerator.isDirectoryComplete(tmp))
+    }
+
+    // MARK: - Model choice
+
+    /// The values `yap-mlx --image-model` takes (`LocalImageModelID` in `native/mlx-llm`).
+    func testImageModelChoicesDescribeEveryModel() {
+        XCTAssertEqual(LocalImageModelChoice.allCases.map(\.rawValue), ["flux2-klein-4b", "z-image-turbo", "flux3-klein"])
+        let gib: UInt64 = 1_073_741_824
+        for choice in LocalImageModelChoice.allCases {
+            XCTAssertFalse(choice.showsSizeWarning)
+            XCTAssertFalse(choice.displayName.isEmpty)
+            XCTAssertTrue(choice.fits(physicalMemory: UInt64(choice.minRecommendedRAMGB) * gib))
+            XCTAssertFalse(choice.fits(physicalMemory: UInt64(choice.minRecommendedRAMGB) * gib / 2))
+            XCTAssertTrue(choice.sizeWarningText.contains(choice.downloadSizeLabel))
+            XCTAssertTrue(choice.sizeWarningText.contains("\(choice.minRecommendedRAMGB) GB"))
+        }
+        XCTAssertEqual(LocalImageModelChoice.allCases.map(\.shortName), ["FLUX.2-Klein", "Z-Image-Turbo", "FLUX.3-Klein"])
+        XCTAssertEqual(LocalImageModelChoice.allCases.map(\.licenseBadge), ["Apache 2.0", "Apache 2.0", "BFL License"])
+        XCTAssertEqual(LocalImageModelChoice.allCases.map { $0.licenseNote == nil }, [true, true, false])
+        XCTAssertEqual(LocalImageModelChoice.allCases.map(\.approxDownloadGB), [4.6, 5.9, 5.3])
+        XCTAssertEqual(LocalImageModelChoice.allCases.map(\.defaultSpokenSteps), [4, 8, 4])
+        XCTAssertEqual(LocalImageModelChoice.allCases.map(\.defaultCoverSteps), [2, 8, 4])
+    }
+
+    func testImageModelsHaveTheirOwnFolderAndFiles() throws {
+        XCTAssertTrue(
+            LocalImageModelChoice.flux2Klein4B.cacheDirectory.path
+                .hasSuffix("/Library/Application Support/yap/models/flux2-klein-4b-4bit"))
+        XCTAssertEqual(LocalImageModelChoice.zImageTurbo.cacheDirectory.lastPathComponent, "z-image-turbo-mflux-q4")
+        XCTAssertEqual(LocalImageModelChoice.flux3Klein.cacheDirectory.lastPathComponent, "flux3-image-klein-mflux-q4")
+
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("yap-flux3-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for rel in LocalImageModelChoice.flux3Klein.requiredRelativeFiles {
+            let url = folder.appendingPathComponent(rel)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(count: rel.hasSuffix(".safetensors") ? 1_000_001 : 10).write(to: url)
+        }
+        XCTAssertTrue(LocalImageGenerator.isDirectoryComplete(folder, model: .flux3Klein))
+        XCTAssertFalse(LocalImageGenerator.isDirectoryComplete(folder, model: .zImageTurbo))
+        XCTAssertFalse(LocalImageGenerator.isDirectoryComplete(folder, model: .flux2Klein4B))
+        XCTAssertEqual(LocalImageGenerator.resolvedModelDirectory(.flux3Klein, cacheDir: folder), folder)
+    }
+
+    func testConfigKeepsTheImageModelAndSurvivesUnknownOnes() throws {
+        XCTAssertEqual(Config().localImageModel, .flux2Klein4B)
+        XCTAssertEqual(try JSONDecoder().decode(Config.self, from: Data("{}".utf8)).localImageModel, .flux2Klein4B)
+
+        var config = Config()
+        config.localImageModel = .zImageTurbo
+        let data = try JSONEncoder().encode(config)
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        XCTAssertEqual(object?["localImageModel"] as? String, "z-image-turbo")
+        XCTAssertEqual(try JSONDecoder().decode(Config.self, from: data).localImageModel, .zImageTurbo)
+
+        let future = Data(#"{"localImageModel":"some-future-model","history":false}"#.utf8)
+        let decoded = try JSONDecoder().decode(Config.self, from: future)
+        XCTAssertEqual(decoded.localImageModel, .flux2Klein4B)
+        XCTAssertFalse(decoded.history)
+    }
+
+    func testSelectedModelSetsTheDefaultSteps() {
+        defer { LocalImageGenerator.setSelectedModel(.flux2Klein4B) }
+        LocalImageGenerator.setSelectedModel(.zImageTurbo)
+        XCTAssertEqual(LocalImageGenerator.selectedModel, .zImageTurbo)
+        XCTAssertEqual(LocalImageGenerator.defaultSteps, 8)
+        XCTAssertEqual(LocalImageGenerationError.modelNotDownloaded.errorDescription?.contains("Z-Image-Turbo"), true)
+        LocalImageGenerator.setSelectedModel(.flux3Klein)
+        XCTAssertEqual(LocalImageGenerator.defaultSteps, 4)
+    }
+
+    /// Two models never share the memory: the old worker is gone before the new one starts.
+    func testSwitchingModelsStopsTheOldWorkerFirst() async throws {
+        final class Events: @unchecked Sendable {
+            private let lock = NSLock()
+            private var list: [String] = []
+            func add(_ event: String) { lock.withLock { list.append(event) } }
+            var all: [String] { lock.withLock { list } }
+        }
+        final class Session: WarmImageWorkerSessionProtocol, @unchecked Sendable {
+            let modelPath: String
+            private let name: String
+            private let events: Events
+            private let lock = NSLock()
+            private var running = true
+            init(_ model: LocalImageModelChoice, _ modelDir: URL, _ events: Events) {
+                modelPath = modelDir.standardizedFileURL.path
+                name = model.rawValue
+                self.events = events
+                events.add("start \(name)")
+            }
+            var isRunning: Bool { lock.withLock { running } }
+            func render(
+                _ request: WarmImageWorkerProtocol.RenderRequest
+            ) async throws -> WarmImageWorkerProtocol.RenderResponse {
+                events.add("draw \(name)")
+                return .init(ok: true, seconds: 1, peakGB: 1, seed: request.seed, sanitizedPrompt: nil, error: nil)
+            }
+            func shutdownGracefully() { lock.withLock { running = false } }
+            func terminateImmediately() { lock.withLock { running = false } }
+            func waitUntilStopped() async {
+                try? await Task.sleep(nanoseconds: 20_000_000)
+                events.add("gone \(name)")
+            }
+        }
+
+        let events = Events()
+        let manager = WarmImageWorkerManager(idleTimeoutSeconds: 5) { _, model, modelDir in
+            Session(model, modelDir, events)
+        }
+        let request = WarmImageWorkerProtocol.RenderRequest(
+            prompt: "slate", output: "/tmp/a.png", width: 512, height: 512, steps: 4, seed: 1)
+        let binary = URL(fileURLWithPath: "/tmp/yap-mlx")
+        for model in [LocalImageModelChoice.flux2Klein4B, .zImageTurbo, .zImageTurbo] {
+            _ = try await manager.render(
+                binary: binary, model: model, modelDir: model.cacheDirectory, request: request)
+        }
+        XCTAssertEqual(events.all, [
+            "start flux2-klein-4b", "draw flux2-klein-4b", "gone flux2-klein-4b",
+            "start z-image-turbo", "draw z-image-turbo", "draw z-image-turbo",
+        ])
+        // Deleting a model stops only the worker that runs it.
+        XCTAssertFalse(manager.terminateImmediatelyNow(ifServing: LocalImageModelChoice.flux2Klein4B.cacheDirectory))
+        XCTAssertTrue(manager.hasActiveSession)
+        XCTAssertTrue(manager.terminateImmediatelyNow(ifServing: LocalImageModelChoice.zImageTurbo.cacheDirectory))
+        XCTAssertFalse(manager.hasActiveSession)
     }
 
     func testConfigDefaultsAndRoundTripForAlbumArtAndSpeakImageHotkey() throws {
@@ -592,7 +720,7 @@ final class LocalImageGeneratorTests: XCTestCase {
         }
 
         let recorder = SessionRecorder()
-        let manager = WarmImageWorkerManager(idleTimeoutSeconds: 0.12) { _, modelDir in
+        let manager = WarmImageWorkerManager(idleTimeoutSeconds: 0.12) { _, _, modelDir in
             let s = FakeWarmSession(modelPath: modelDir.standardizedFileURL.path)
             recorder.append(s)
             return s
@@ -602,8 +730,8 @@ final class LocalImageGeneratorTests: XCTestCase {
         let fakeModel = URL(fileURLWithPath: "/tmp/flux2-model", isDirectory: true)
 
         // Two back-to-back renders reuse the same warm worker.
-        _ = try await manager.render(binary: fakeBin, modelDir: fakeModel, request: req)
-        _ = try await manager.render(binary: fakeBin, modelDir: fakeModel, request: req)
+        _ = try await manager.render(binary: fakeBin, model: .flux2Klein4B, modelDir: fakeModel, request: req)
+        _ = try await manager.render(binary: fakeBin, model: .flux2Klein4B, modelDir: fakeModel, request: req)
         XCTAssertEqual(recorder.snapshot.count, 1)
         XCTAssertEqual(recorder.snapshot[0].renderCount, 2)
         XCTAssertTrue(manager.hasActiveSession)
@@ -614,10 +742,10 @@ final class LocalImageGeneratorTests: XCTestCase {
         XCTAssertEqual(recorder.snapshot[0].gracefulShutdowns, 1)
 
         // Crash mid-render restarts once transparently and succeeds.
-        _ = try await manager.render(binary: fakeBin, modelDir: fakeModel, request: req)
+        _ = try await manager.render(binary: fakeBin, model: .flux2Klein4B, modelDir: fakeModel, request: req)
         XCTAssertEqual(recorder.snapshot.count, 2)
         recorder.snapshot[1].crashOnNextRender = true
-        let recovered = try await manager.render(binary: fakeBin, modelDir: fakeModel, request: req)
+        let recovered = try await manager.render(binary: fakeBin, model: .flux2Klein4B, modelDir: fakeModel, request: req)
         XCTAssertTrue(recovered.ok)
         XCTAssertEqual(recorder.snapshot.count, 3)
         XCTAssertEqual(recorder.snapshot[2].renderCount, 1)

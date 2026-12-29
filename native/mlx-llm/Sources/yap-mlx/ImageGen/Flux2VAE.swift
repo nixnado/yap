@@ -52,6 +52,7 @@ final class Flux2ResnetBlock2D: Module {
         var h = norm1(x.asType(.float32)).asType(.bfloat16)
         h = silu(h)
         h = conv1(h)
+        eval(h)
         h = norm2(h.asType(.float32)).asType(.bfloat16)
         h = silu(h)
         h = conv2(h)
@@ -152,6 +153,8 @@ final class Flux2UpDecoderBlock2D: Module {
         var h = x
         for resnet in resnets {
             h = resnet(h)
+            // Materialize every layer: at full size the float32 norm copies of a whole block add up to gigabytes.
+            eval(h)
         }
         for upsampler in upsamplers {
             h = upsampler(h)
@@ -198,7 +201,6 @@ final class Flux2Decoder: Module {
         h = midBlock(h)
         for block in upBlocks {
             h = block(h)
-            // Materialize between up-blocks so peak intermediate activation memory stays minimal.
             eval(h)
         }
         h = convNormOut(h.asType(.float32)).asType(.bfloat16)
@@ -207,7 +209,7 @@ final class Flux2Decoder: Module {
     }
 }
 
-/// FLUX.2 VAE decoder-only wrapper (skips `encoder.*` and `quant_conv.*` weights for lower RAM).
+/// FLUX.2 VAE decoder-only wrapper, also used by FLUX.3 (skips `encoder.*` and `quant_conv.*` weights for lower RAM).
 final class Flux2VAEDecoderOnly: Module {
     @ModuleInfo(key: "bn") var bn: Flux2BatchNormStats
     @ModuleInfo(key: "post_quant_conv") var postQuantConv: Conv2d
@@ -259,7 +261,7 @@ final class Flux2VAEDecoderOnly: Module {
     static func load(from directory: URL) throws -> Flux2VAEDecoderOnly {
         let weights = try flux2LoadSafetensorsDirectory(at: directory) { key in
             // Skip encoder and quant_conv (txt2img only needs bn + post_quant_conv + decoder).
-            !key.hasPrefix("encoder.") && !key.hasPrefix("quant_conv.")
+            key.hasPrefix("encoder.") || key.hasPrefix("quant_conv.") ? nil : key
         }
         let vae = Flux2VAEDecoderOnly()
         try flux2ApplyFlatWeights(into: vae, mapping: weights, component: "vae")
@@ -282,7 +284,7 @@ enum Flux2PNGEncoder {
 
         let rgbBytes: [UInt8] = uint8RGB.asArray(UInt8.self)
         guard rgbBytes.count == w * h * 3 else {
-            throw Flux2Error.pngEncodeFailed("expected \(w * h * 3) RGB bytes, got \(rgbBytes.count)")
+            throw ImageModelError.pngEncodeFailed("expected \(w * h * 3) RGB bytes, got \(rgbBytes.count)")
         }
 
         // Convert tightly packed RGB to RGBA for CGImage (kCGImageAlphaNoneSkipLast).
@@ -294,7 +296,7 @@ enum Flux2PNGEncoder {
         }
 
         guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else {
-            throw Flux2Error.pngEncodeFailed("could not create sRGB color space")
+            throw ImageModelError.pngEncodeFailed("could not create sRGB color space")
         }
         let bitmapInfo = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue)
         let data = Data(rgba)
@@ -313,7 +315,7 @@ enum Flux2PNGEncoder {
                 intent: .defaultIntent
               )
         else {
-            throw Flux2Error.pngEncodeFailed("failed to create CGImage (\(w)x\(h))")
+            throw ImageModelError.pngEncodeFailed("failed to create CGImage (\(w)x\(h))")
         }
 
         let mutableData = NSMutableData()
@@ -323,11 +325,11 @@ enum Flux2PNGEncoder {
             1,
             nil
         ) else {
-            throw Flux2Error.pngEncodeFailed("failed to create PNG destination")
+            throw ImageModelError.pngEncodeFailed("failed to create PNG destination")
         }
         CGImageDestinationAddImage(destination, cgImage, nil)
         guard CGImageDestinationFinalize(destination) else {
-            throw Flux2Error.pngEncodeFailed("CGImageDestinationFinalize failed")
+            throw ImageModelError.pngEncodeFailed("CGImageDestinationFinalize failed")
         }
         return mutableData as Data
     }
