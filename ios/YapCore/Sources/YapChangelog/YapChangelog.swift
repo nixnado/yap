@@ -210,6 +210,16 @@ public enum YapChangelog {
     public static let entries: [YapChangelogEntry] = [
         YapChangelogEntry(
             version: "0.1.88",
+            build: 46,
+            date: "2026-12-28",
+            headline: "Leaner Pebble Watch Bluetooth polling and optically centered alo app icons.",
+            highlights: [
+                YapChangelogHighlight("Smarter Pebble Watch BLE Link", "Cuts background Bluetooth chatter with adaptive signal polling, 30 s status intervals, exponential reconnect backoff, cleaner telemetry logs, and a timeline pin sync race fix — pairing with pebbalo os 0.2.3.", category: .app),
+                YapChangelogHighlight("Optically Centered alo Icons", "Refined horizontal and vertical optical alignment of the alo icon across iPhone, dark and tinted Home Screen modes, and Apple Watch.", category: .design)
+            ]
+        ),
+        YapChangelogEntry(
+            version: "0.1.88",
             build: 45,
             date: "2026-12-28",
             headline: "Android device support in alo ID & Chats, plus forward-compatible device rosters.",

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.112 · Dec 28, 2026
+
+- **macOS Desktop Resource Usage Optimization (Idle RAM, Peak Memory & Active Compute):**
+  - **Eliminates idle multi-GB GPU residency:** Stops cold-starting the local MLX language model at launch (key-down starts it and no longer cancels its own pre-warm), scales `yap-mlx` idle timeouts by model size (60 s for 8B, 90 s for Gemma E2B, 180 s for small models), releases unattended background MLX leases within ~6 s, lowers `yap-mlx` GPU buffer cache limits and trims sooner, and routes unattended automatic titles to Apple Intelligence when the local LLM isn't already running.
+  - **Prevents multi-GB peak memory overlap:** Introduces `HeavyWorkGate` so background titles, open-loop sweeps, and cover generation defer while `ambient-finalize` / `meeting-finalize` runs, and delays cold open-loop sweeps until 15 minutes of unread speech or conversation end.
+  - **Cuts Ambient slice & live-reading CPU:** Runs AC-powered Balanced slices at `.utility` QoS instead of efficiency-core-pinned `.background` (keeping the finalize worker and CAM++ loaded across a conversation and releasing after ~30 s quiet), skips noise cleanup across long silences, loads the live Ambient reader on demand at ~1 Hz and unloads after 4 minutes of quiet, and reports quiet Ambient listening accurately in Resource Usage history.
+- **Pebble Watch BLE Link & Telemetry Optimization (macOS + iOS, companion to `pebbalo os 0.2.3`):** Adapts RSSI polling to 5 s only while the Watch page is open or the watch mic is armed (60 s when Ambient is active and near; pauses when off or when iOS backgrounds), cuts status polling from 4 s to 30 s, adds exponential reconnect backoff (`1, 3, 8, 15, 30 s`, capped at 3 s before iOS suspension), de-noises optimization telemetry logs (labeling Privacy-Lock-withheld body state as `withheld`), and fixes a timeline pin race during sync.
+- **Optically Centered `alo` App Icons (macOS, iOS, watchOS, Android):** Optically balanced the `alo` wordmark horizontally and vertically by visual weight across all platform app icons.
+- **alo for iOS `0.1.88` (Build 46):**
+  - Adaptive Pebble Watch BLE polling, exponential reconnect backoff, and cleaner optimization telemetry (paired with `pebbalo os 0.2.3`).
+  - Optically centered `alo` app icon across iPhone, dark/tinted Home Screen modes, and Apple Watch.
+
 ## 0.1.111 · Dec 28, 2026
 
 - **Android Device Support & Forward-Compatible Chats Rosters (macOS + iOS):** Added `Android phone` (`YapperDeviceKind.android = 4`) across macOS and iOS and updated `YapMeshRoster` to skip authentic certificates from unknown future device kinds instead of refusing the entire device list — unblocking Android devices joining an alo ID and Chats alongside iPhone and Mac.
