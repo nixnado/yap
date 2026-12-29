@@ -4,10 +4,10 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- From brand/svg: optically centered on `alo` horizontally and `a`/`o` vertically. The system tints it. -->
+    <!-- From brand/svg: optically centered horizontally and vertically balanced. The system tints it. -->
     <group
         android:translateX="1.18"
-        android:translateY="-2.22">
+        android:translateY="0.91">
     <path
         android:pathData="M 71.60,60.79 C 78.44,59.20 79.85,54.88 80.48,53.18"
         android:strokeColor="#99000000"

@@ -38,11 +38,11 @@ struct Letters {
     }
 
     /// Optical center: blends the blue `alo` wordmark with the coral tail horizontally (55% tail weight)
-    /// and the `a`/`o` x-height with the full wordmark vertically (45% ascender weight) for balanced visual weight.
+    /// and weights the full wordmark with a subtle 12.5% x-height pull vertically for balanced framing from afar.
     var opticalCenter: CGPoint {
         CGPoint(
             x: wordBounds.midX * 0.45 + bounds.midX * 0.55,
-            y: xHeightBounds.midY * 0.55 + wordBounds.midY * 0.45)
+            y: xHeightBounds.midY * 0.125 + wordBounds.midY * 0.875)
     }
 }
 
