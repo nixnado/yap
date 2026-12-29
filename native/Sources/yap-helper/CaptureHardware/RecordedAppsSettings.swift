@@ -14,6 +14,15 @@ struct RecordedAppsSettings: View {
 
     var body: some View {
         Section {
+            if #available(macOS 14.2, *) {
+                Toggle(isOn: Binding(
+                    get: { store.config.system.captureHardware.offersToRecordCalls },
+                    set: { on in store.updateConfig { $0.system.captureHardware.offersToRecordCalls = on } }
+                )) {
+                    Text("Offer to record calls")
+                    Text("Asks once when a call begins in Zoom, Teams, FaceTime, your browser and other call apps. Nothing is recorded until you click Record, and that recording stops when the call ends.")
+                }
+            }
             Toggle(isOn: Binding(
                 get: { store.config.system.captureHardware.recordsCallsAlone },
                 set: { on in store.updateConfig { $0.system.captureHardware.recordsCallsAlone = on } }

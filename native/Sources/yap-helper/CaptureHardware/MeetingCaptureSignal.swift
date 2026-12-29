@@ -14,6 +14,7 @@ final class MeetingCaptureSignal: @unchecked Sendable {
     private let lock = NSLock()
     private var current: Live?
     private var clock: (@Sendable () -> Double)?
+    private var quiet: (@Sendable () -> Double?)?
     private var listener: (@Sendable () -> Void)?
 
     /// The meeting being recorded, paused or not.
@@ -25,13 +26,19 @@ final class MeetingCaptureSignal: @unchecked Sendable {
         lock.withLock { current == nil ? nil : clock }?()
     }
 
+    /// How long nothing was heard of what the Mac plays. Nil when that is not being recorded.
+    var quietSeconds: Double? { lock.withLock { current == nil ? nil : quiet }?() }
+
     /// Told after every change, on the thread that made it.
     func listen(_ listener: (@Sendable () -> Void)?) { lock.withLock { self.listener = listener } }
 
-    func began(id: String, directory: URL, clock: @escaping @Sendable () -> Double) {
+    func began(
+        id: String, directory: URL, quiet: @escaping @Sendable () -> Double? = { nil }, clock: @escaping @Sendable () -> Double
+    ) {
         change {
             current = Live(id: id, directory: directory)
             self.clock = clock
+            self.quiet = quiet
         }
     }
 
@@ -41,6 +48,7 @@ final class MeetingCaptureSignal: @unchecked Sendable {
         change {
             current = nil
             clock = nil
+            quiet = nil
         }
     }
 
