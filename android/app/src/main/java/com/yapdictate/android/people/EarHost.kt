@@ -13,7 +13,7 @@ internal abstract class EarHost(protected val app: YapApplication) : EarTalk.Hos
     /** The chat you've picked to answer in, if you have. */
     var picked: ChatLink? = null
 
-    private fun through(who: YapPerson): ChatLink? = answerThrough(who.chats, app.people.messages(who.id).value, picked, app.chats::canReply)
+    private fun through(who: YapPerson): ChatLink? = answerThrough(app.waysTo(who), app.people.messages(who.id).value, picked, app.chats::canReply)
 
     /** You were writing something to them already. */
     abstract fun hasDraft(who: YapPerson): Boolean

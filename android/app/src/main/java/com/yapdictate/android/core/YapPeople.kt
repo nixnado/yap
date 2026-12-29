@@ -44,6 +44,8 @@ data class YapPerson(
     val buzz: Buzz? = null,
 ) {
     val waiting: Int get() = unseen.values.sum()
+    /** Where you can write to them. Their alo ID is one of those while chats nearby are [near]. */
+    fun ways(near: Boolean): List<ChatLink> = if (near) chats + ids else chats
     /** Everything that's been said to be theirs. */
     internal val links: List<ChatLink> get() = chats + voices + ids
     val initial: String get() = name.trim().let { if (it.isEmpty()) "?" else it.substring(0, it.offsetByCodePoints(0, 1)).uppercase() }
@@ -56,6 +58,11 @@ data class YapMessage(
     val atMillis: Long,
     /** You wrote it. */
     val mine: Boolean = false,
+    /**
+     * What more there is to one that went from alo to alo. Those are kept where the chats are, and never here.
+     * It counts when two are compared: a tick or a reaction is all that changes, and the screen has to hear of it.
+     */
+    @kotlinx.serialization.Transient val near: com.yapdictate.android.mesh.MeshMessage? = null,
 )
 
 /** How long messages are held on to. */
@@ -166,10 +173,10 @@ class YapPeople internal constructor(
 
     private fun YapPerson.without(chat: ChatLink): YapPerson {
         if (chat.isVoice) return if (voices.none { it.id == chat.id }) this else copy(voices = voices.filterNot { it.id == chat.id })
-        if (chat.isId) return if (ids.none { it.id == chat.id }) this else copy(ids = ids.filterNot { it.id == chat.id })
+        if (chat.isId) return if (ids.none { it.id == chat.id }) this else copy(ids = ids.filterNot { it.id == chat.id }, unseen = unseen - YAPPER_ID)
         val left = chats.filterNot { it.app == chat.app && it.key == chat.key }
         // Nothing waits in an app you've no chat with them in.
-        return if (left.size == chats.size) this else copy(chats = left, unseen = unseen.filterKeys { app -> left.any { it.app == app } })
+        return if (left.size == chats.size) this else copy(chats = left, unseen = unseen.filterKeys { app -> app == YAPPER_ID || left.any { it.app == app } })
     }
 
     /** You're writing to them now. */
@@ -224,6 +231,13 @@ class YapPeople internal constructor(
     fun seen(id: String, app: String? = null): Unit = synchronized(lock) {
         val left = if (app == null) emptyMap() else (find(id) ?: return).unseen - app
         if (find(id)?.unseen.orEmpty() != left) update(id) { it.copy(unseen = left) }
+    }
+
+    /** What's unread from alo to alo, and when they last wrote there. */
+    fun near(id: String, unread: Int, wroteAtMillis: Long): Unit = synchronized(lock) {
+        val p = find(id) ?: return
+        val next = p.copy(unseen = if (unread > 0) p.unseen + (YAPPER_ID to unread) else p.unseen - YAPPER_ID, wroteAtMillis = maxOf(p.wroteAtMillis, wroteAtMillis))
+        if (next != p) update(id) { next }
     }
 
     /** You wrote [text] to them in [app], even if it's what you wrote a moment ago. */

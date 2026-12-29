@@ -235,6 +235,9 @@
             </intent-filter>
         </service>
 
+        <!-- An answer typed into the notification of a chat from alo to alo -->
+        <receiver android:name=".service.NearAnswer" android:exported="false" />
+
         <!-- Glance Widget 1: Quick Dictate Pill (2x1 / 4x1) -->
         <receiver
             android:name=".widget.YapQuickDictateWidgetReceiver"

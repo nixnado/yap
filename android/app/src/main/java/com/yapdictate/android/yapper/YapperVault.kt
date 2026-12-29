@@ -30,6 +30,8 @@ class YapperVault internal constructor(
     private data class State(
         val seed: Bytes? = null, val card: YapperCard? = null, val moves: List<YapperMove> = emptyList(),
         val book: YapperBook = YapperBook(), val avatar: YapperAvatar? = null,
+        /** The keys of this phone itself, for chats, and what says that it's this person's. Neither ever leaves it. */
+        val device: Bytes? = null, val certificate: Bytes? = null,
     ) {
         override fun toString() = "State(redacted)"
     }
@@ -127,7 +129,9 @@ class YapperVault internal constructor(
         val book = (if (from == null) s.book else s.book.merged(from.book, share.card.identityKey)).without(share.card.id, swiftDate(now()))
         State(
             seed = root.seed, card = if (isSame) YapperCard.later(old!!, share.card) else share.card, moves = joined(moves, share.moves, share.card), book = book,
-            avatar = if (isSame) YapperAvatar.later(s.avatar, from?.avatar) else YapperAvatar.later(from?.avatar, null) ?: s.avatar
+            avatar = if (isSame) YapperAvatar.later(s.avatar, from?.avatar) else YapperAvatar.later(from?.avatar, null) ?: s.avatar,
+            // Somebody else has a phone of their own: nobody can tell from its keys that it was this one.
+            device = s.device.takeIf { isSame }, certificate = s.certificate.takeIf { isSame },
         ) to Unit
     }
 
@@ -143,6 +147,20 @@ class YapperVault internal constructor(
     fun verified(isSame: Boolean, id: String): Unit = change { it.copy(book = it.book.verified(isSame, id, swiftDate(now()))) to Unit }
 
     fun remove(id: String): Unit = change { it.copy(book = it.book.without(id, swiftDate(now()))) to Unit }
+
+    // ---------- chats ----------
+
+    /**
+     * The keys of this phone at work. Made the first time they're asked for, and that's when this phone becomes
+     * one of this person's devices: not before chats are switched on. Whoever asks lets go of them under lock.
+     */
+    internal fun meshKeys(): YapperMeshKeys = change { s ->
+        val root = root(s); val seconds = now() / 1_000
+        val device = s.device?.let { YapperDeviceKeys.read(it.raw) } ?: YapperDeviceKeys()
+        val kept = s.certificate?.let { try { YapperDeviceCert.read(it.raw) } catch (e: YapperFailure) { null } }?.takeIf { it.deviceId == device.deviceId && it.isGood(root.identityKey, seconds) && !it.needsRenewal(seconds) }
+        val certificate = kept ?: device.certificate(YapperDeviceKind.ANDROID, root, seconds)
+        s.copy(device = Bytes(device.data), certificate = certificate.data) to YapperMeshKeys(s.card!!, certificate, device, root)
+    }
 
     // ---------- the way back, and your Mac ----------
 

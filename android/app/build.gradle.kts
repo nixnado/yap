@@ -176,4 +176,6 @@ dependencies {
     implementation("com.google.zxing:core:3.6.0")
 
     testImplementation("junit:junit:4.13.2")
+    // The chats' own SQL, without a phone. Never in the app
+    testImplementation("org.xerial:sqlite-jdbc:3.55.0.0")
 }

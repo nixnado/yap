@@ -1,7 +1,6 @@
 package com.yapdictate.android.yapper
 
 import com.google.crypto.tink.subtle.Ed25519Sign
-import com.google.crypto.tink.subtle.Ed25519Verify
 import com.google.crypto.tink.subtle.X25519
 import com.yapdictate.android.core.SealedSync
 import kotlinx.serialization.KSerializer
@@ -13,7 +12,6 @@ import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
-import java.security.GeneralSecurityException
 import java.security.MessageDigest
 import java.util.Base64
 
@@ -48,12 +46,7 @@ internal object YapperId {
     /** Whether [signature] is that of [key] over [message], for [purpose] and no other. */
     fun isSigned(message: ByteArray, signature: ByteArray, key: Bytes, purpose: String): Boolean {
         if (key.size != KEY_BYTES || signature.size != SIGNATURE_BYTES) return false
-        return try {
-            Ed25519Verify(key.raw).verify(signature, label(purpose) + message)
-            true
-        } catch (e: GeneralSecurityException) {
-            false
-        }
+        return Curves.signs.isSigned(key.raw, signature, label(purpose) + message)
     }
 }
 
@@ -116,9 +109,13 @@ internal class YapperRoot(val seed: Bytes = Bytes(SealedSync.randomBytes(YapperI
 
     private val signing by lazy { YapperId.derive(seed.raw, "identity-sign") }
     val identityKey: Bytes by lazy { Bytes(Ed25519Sign.KeyPair.newKeyPairFromSeed(signing).publicKey) }
-    val discoveryKey: Bytes by lazy { Bytes(X25519.publicFromPrivate(YapperId.derive(seed.raw, "discovery-agree"))) }
+    private val meeting by lazy { YapperId.derive(seed.raw, "discovery-agree") }
+    val discoveryKey: Bytes by lazy { Bytes(X25519.publicFromPrivate(meeting)) }
 
-    fun sign(message: ByteArray, purpose: String): ByteArray = Ed25519Sign(signing).sign(YapperId.label(purpose) + message)
+    /** With the discovery key of somebody else: what only the two can work out. */
+    fun agreeToMeet(theirs: ByteArray): ByteArray? = agreed(meeting, theirs)
+
+    fun sign(message: ByteArray, purpose: String): ByteArray = Curves.signs.sign(signing, YapperId.label(purpose) + message)
 
     override fun toString() = "YapperRoot(redacted)"
 }

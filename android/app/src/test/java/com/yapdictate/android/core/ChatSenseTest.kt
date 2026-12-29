@@ -128,6 +128,11 @@ class ChatSenseTest {
         assertEquals("neither can: open the one they used", blue, answerThrough(both, said, null) { false })
         assertEquals("nothing said yet", green, answerThrough(both, emptyList(), null) { true })
         assertEquals(null, answerThrough(emptyList(), said, null) { true })
+        // What's sent in alo may wait for days: it's never the way by itself, only where they wrote last or you've said so.
+        val alo = ChatLink(YAPPER_ID, "id", "Ana")
+        assertEquals("their app, though only alo could take it now", blue, answerThrough(both + alo, said, null) { it == alo })
+        assertEquals(alo, answerThrough(both + alo, said, alo) { true })
+        assertEquals(alo, answerThrough(both + alo, said + YapMessage(YAPPER_ID, "here", 9), null) { true })
     }
 
     @Test fun theAppYouPickedWinsWhileItsStillTheirs() {

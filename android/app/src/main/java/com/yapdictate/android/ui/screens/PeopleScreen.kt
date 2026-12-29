@@ -1,5 +1,7 @@
 package com.yapdictate.android.ui.screens
 
+import com.yapdictate.android.people.inAList
+import com.yapdictate.android.people.rememberTalk
 import com.yapdictate.android.ui.components.belowBar
 import com.yapdictate.android.ui.components.PageBar
 import com.yapdictate.android.ui.components.folds
@@ -309,9 +311,9 @@ private fun PersonCard(activity: MainActivity, person: YapPerson, modifier: Modi
     val app = activity.yap
     val settings by app.repository.settings.collectAsState()
     val theirs = personColors(person, settings.look)
-    val messages by remember(person.id) { app.people.messages(person.id) }.collectAsState()
+    val messages = rememberTalk(app, person.id)
     val notes by app.notes.notes.collectAsState()
-    val last = messages.lastOrNull().takeIf { settings.peopleChats && !settings.privacyLockEnabled }
+    val last = messages.lastOrNull().takeIf { settings.hasChats && !settings.privacyLockEnabled }
     val loud by rememberOutLoud(app, person.id)
     val said by rememberSaidBetween(app, person.id)
     val spoken = loud.firstOrNull()?.said?.lastOrNull()?.turn?.takeIf { !settings.privacyLockEnabled && it.timestampMillis > (last?.atMillis ?: 0) }
@@ -333,7 +335,7 @@ private fun PersonCard(activity: MainActivity, person: YapPerson, modifier: Modi
                     ).joinToString(" · ").ifEmpty { "${person.theme?.label ?: "Your"} keyboard" }
                 }
                 Text(
-                    spoken?.let { "Out loud: ${it.text}" } ?: last?.let { if (it.mine) "You: ${it.text}" else it.text } ?: about,
+                    spoken?.let { "Out loud: ${it.text}" } ?: last?.inAList(app, person.ids.firstOrNull()?.key) ?: about,
                     style = MaterialTheme.typography.bodyMedium, color = theirs.onPrimaryContainer.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
                 if (open > 0) Surface(Modifier.padding(top = 7.dp), carved(12.dp), theirs.primary, theirs.onPrimary) {

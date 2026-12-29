@@ -338,6 +338,17 @@ class MainActivity : ComponentActivity() {
     suspend fun ensureLocalNetwork(): Boolean =
         android.os.Build.VERSION.SDK_INT < 37 || ensurePermissions(listOf(LOCAL_NETWORK_PERMISSION))
 
+    /** Chats from alo to alo: Android wants to be asked before anything is said on the Wi-Fi, and before you're told of anything. */
+    fun turnOnNearChats() {
+        lifecycleScope.launch {
+            if (!ensureLocalNetwork()) return@launch yap.emit("Android has to let alo find devices on your Wi-Fi first")
+            yap.askedForNetwork()
+            yap.repository.updateSettings { it.copy(nearChats = true) }
+            yap.haptics.play(YapHaptic.SPARKLE)
+            requestNotifications()
+        }
+    }
+
     fun openAppSettings() {
         startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", packageName, null)))
     }
@@ -360,6 +371,7 @@ class MainActivity : ComponentActivity() {
         refreshSetup()
         resumeTick++
         yap.inFront.value = true
+        yap.askedForNetwork()
         takeBrought()
         // Bluetooth or a permission may have changed while you were away.
         yap.ghost.refresh()
@@ -633,7 +645,7 @@ private fun YapRoot(
             )
             PageDock(
                 tab, onTab, dock, visible = docked, haptics = activity.yap.haptics,
-                waiting = if (locked || !settings.peopleChats) 0 else people.sumOf { it.waiting },
+                waiting = if (locked || !settings.hasChats) 0 else people.sumOf { it.waiting },
                 onNewNote = null,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = edges.calculateBottomPadding() + 6.dp)
             )

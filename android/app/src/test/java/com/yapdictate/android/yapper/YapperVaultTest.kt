@@ -40,6 +40,25 @@ class YapperVaultTest {
         assertEquals(Why.ALREADY, why { vault().create("Somebody", "", 0) })
     }
 
+    /** Being one of your devices begins when chats are switched on, and is over once this phone is somebody else. */
+    @Test fun thisPhoneIsADeviceOnlyOnceItsAsked() {
+        val v = vault()
+        assertEquals(Why.NO_ID, why { v.meshKeys() })
+        v.create("Ana", "", 0)
+        val keys = v.meshKeys()
+        assertTrue(keys.certificate.isGood(v.me.value!!.card!!.identityKey, now / 1_000))
+        assertEquals(YapperDeviceKind.ANDROID, keys.certificate.kind)
+        assertEquals("the same phone tomorrow", keys.certificate, vault().meshKeys().certificate)
+        now += 320L * 86_400_000
+        vault().meshKeys().certificate.let { assertEquals(keys.deviceId, it.deviceId); assertTrue(it.issuedAt > keys.certificate.issuedAt) }
+        locked = true
+        assertEquals(Why.LOCKED, why { v.meshKeys() })
+        locked = false
+        val other = YapperVault(File(folder.root, "other.sealed"), Vault { SecretKeySpec(ByteArray(32) { it.toByte() }, "AES") }, { false }) { now }.also { it.open(); it.create("Ana on the Mac", "", 0) }
+        val again = vault().also { it.adopt(other.bundle()) }
+        assertTrue("nobody can tell that it was this phone", again.meshKeys().deviceId != keys.deviceId)
+    }
+
     @Test fun anotherNameIsStillTheSamePerson() {
         val v = vault()
         v.create("Ana", "", 0)

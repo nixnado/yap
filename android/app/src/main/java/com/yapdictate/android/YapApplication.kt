@@ -1,5 +1,16 @@
 package com.yapdictate.android
 
+import android.content.Intent
+import android.os.PowerManager
+import android.content.IntentFilter
+import android.content.BroadcastReceiver
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
+import com.yapdictate.android.service.NearNotice
+import com.yapdictate.android.yapper.YapperId
+import com.yapdictate.android.mesh.PhoneDb
+import com.yapdictate.android.mesh.MeshNearby
+import com.yapdictate.android.people.NearChats
 import com.yapdictate.android.core.YapStyle
 import com.yapdictate.android.ui.theme.Swing
 import android.app.Application
@@ -134,6 +145,13 @@ class YapApplication : Application() {
         YapperDesk(vault, YapperMac(vault, syncClient::idPairing, syncClient::handOff), scope, say = ::emit)
     }
     val chats by lazy { YapChats(this, repository, people, faces, scope, ChatSense(), ChatBook(File(filesDir, "yap_store/people"), Vault(), scope)) }
+    /** Chats from alo to alo. */
+    val near by lazy {
+        NearChats(
+            File(filesDir, "yap_store/mesh"), Vault(), yapper.vault, people, repository.settings, { repository.isPrivacyLocked() }, MeshNearby(this), ::PhoneDb, scope,
+            timesLocked = { repository.timesLocked }, pass = repository::openCapture, say = ::emit,
+        )
+    }
     internal val writing by lazy { WritingAids(File(filesDir, "yap_store/writing"), Vault(), { repository.isPrivacyLocked() }, scope) }
     /** What's new from whoever's conversation is up. */
     val fresh = Fresh()
@@ -278,6 +296,7 @@ class YapApplication : Application() {
                     brought = null
                     launch(Dispatchers.IO) { CameraActivity.sweep(this@YapApplication, all = true) }
                     YapAmbientService.hideWords(this@YapApplication)
+                    NearNotice.clear(this@YapApplication)
                 }
                 writing.lockChanged()
                 yapper.lockChanged(locked)
@@ -303,6 +322,7 @@ class YapApplication : Application() {
         scope.launch {
             withContext(Dispatchers.IO) { chats }
             chats.onWrote = ::feel
+            startNearChats()
             launch { people.people.collect { faces.keepOnly(it) } }
             repository.settings.map { it.peopleChats && !it.privacyLockEnabled }.distinctUntilChanged().collect { if (it) chats.catchUp() else { chats.forget(); com.yapdictate.android.people.forgetWhatWasRead() } }
         }
@@ -338,6 +358,31 @@ class YapApplication : Application() {
             uptime = SystemClock::elapsedRealtime,
         )
     }
+
+    /** While the phone is in use, and for a little after: whoever is near finds it then, and what waited goes. */
+    private suspend fun startNearChats() {
+        withContext(Dispatchers.IO) { yapper; near }
+        chats.near = near
+        near.onChange = chats::nearChanged
+        near.onArrival = { new, pass -> people.whose(YAPPER_ID, YapperId.id(new.card.identityKey)).let { who -> NearNotice.show(this, new, who, pass); if (!new.isMuted && pass.isOpen) who?.let(::feel) } }
+        near.start()
+        askedForNetwork()
+        val inUse = callbackFlow {
+            val power = getSystemService(PowerManager::class.java)
+            val heard = object : BroadcastReceiver() { override fun onReceive(context: Context, intent: Intent) { trySend(power.isInteractive) } }
+            registerReceiver(heard, IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_SCREEN_OFF) })
+            trySend(power.isInteractive)
+            awaitClose { unregisterReceiver(heard) }
+        }.distinctUntilChanged()
+        scope.launch { inUse.collectLatest { on -> if (!on) delay(LINGER_MS); isInUse.value = on } }
+        scope.launch {
+            combine(isInUse, ghost.status.map { it.isOn || it.isTurningOn }.distinctUntilChanged(), mayUseNetwork) { used, isGhost, may -> used && !isGhost && may }.collect { near.mayBeNoticed = it }
+        }
+    }
+    private val isInUse = MutableStateFlow(true)
+    /** Android asks before an app may talk to what's on the same Wi-Fi. */
+    val mayUseNetwork = MutableStateFlow(false)
+    fun askedForNetwork() { mayUseNetwork.value = syncClient.hasLocalNetworkAccess }
 
     private var felt = 0L
     /** Somebody wrote: the way they buzz, once their app is done with its own. */
@@ -486,6 +531,8 @@ class YapApplication : Application() {
         /** Several messages in a row are one. */
         const val FEEL_AGAIN_MS = 6_000L
         const val AFTER_THEIR_APP_MS = 1_100L
+        /** So long after the screen goes dark somebody nearby can still be reached. */
+        const val LINGER_MS = 120_000L
     }
 }
 

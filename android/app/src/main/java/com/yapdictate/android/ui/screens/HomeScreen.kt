@@ -1,5 +1,7 @@
 package com.yapdictate.android.ui.screens
 
+import com.yapdictate.android.people.inAList
+import com.yapdictate.android.people.rememberTalk
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.ui.platform.LocalConfiguration
@@ -320,7 +322,7 @@ private fun People(activity: MainActivity) {
     val people by app.people.people.collectAsState()
     if (people.isEmpty()) return Offer(Icons.Rounded.Forum, "Bring your people here", "One conversation each, across your apps.") { app.haptics.lightClick(); activity.showPeople() }
     val inOrder = remember(people) { people.sortedByDescending { it.waiting > 0 } }
-    val waiting = if (settings.peopleChats) inOrder.filter { it.waiting > 0 }.sortedByDescending { it.wroteAtMillis }.take(3) else emptyList()
+    val waiting = if (settings.hasChats) inOrder.filter { it.waiting > 0 }.sortedByDescending { it.wroteAtMillis }.take(3) else emptyList()
     Surface(Modifier.fillMaxWidth(), carved(28.dp), colors.surfaceContainerLow, colors.onSurface) {
         Column(Modifier.padding(vertical = 14.dp)) {
             LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -331,7 +333,7 @@ private fun People(activity: MainActivity) {
                     ) {
                         Box {
                             PersonFace(p, settings.look, "", 50.dp)
-                            if (settings.peopleChats) CountBadge(p.waiting, Modifier.align(Alignment.TopEnd))
+                            if (settings.hasChats) CountBadge(p.waiting, Modifier.align(Alignment.TopEnd))
                         }
                         Text(p.name.substringBefore(' '), Modifier.padding(top = 5.dp), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -352,14 +354,14 @@ private fun People(activity: MainActivity) {
 @Composable
 private fun WaitingRow(activity: MainActivity, person: YapPerson) {
     val app = activity.yap
-    val messages by remember(person.id) { app.people.messages(person.id) }.collectAsState()
+    val messages = rememberTalk(app, person.id)
     val last = messages.lastOrNull { !it.mine } ?: return
     Row(
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "Open the conversation") { app.haptics.keyTick(); activity.showPerson(person.id) }.padding(horizontal = 20.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(person.name.substringBefore(' '), style = MaterialTheme.typography.titleSmall, maxLines = 1)
-        Text(last.text, Modifier.weight(1f).padding(horizontal = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(last.inAList(app, person.ids.firstOrNull()?.key), Modifier.weight(1f).padding(horizontal = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(clock(last.atMillis), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

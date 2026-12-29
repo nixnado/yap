@@ -1,5 +1,26 @@
 package com.yapdictate.android.ui.screens
 
+import com.yapdictate.android.core.key
+import com.yapdictate.android.people.UnderIt
+import com.yapdictate.android.people.slant
+import com.yapdictate.android.people.Preview
+import com.yapdictate.android.people.Answered
+import com.yapdictate.android.people.NearChats
+import com.yapdictate.android.people.Regarding
+import com.yapdictate.android.people.NearMenu
+import com.yapdictate.android.people.isAnEvent
+import com.yapdictate.android.people.EventLine
+import com.yapdictate.android.people.rememberDoing
+import com.yapdictate.android.people.Unpictured
+import com.yapdictate.android.people.rememberTalk
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import com.yapdictate.android.ui.components.YapSegmentedSwitchRow
+import com.yapdictate.android.service.NearNotice
+import com.yapdictate.android.YapApplication
+import com.yapdictate.android.mesh.MeshMessage
+import com.yapdictate.android.mesh.MeshBody
+import com.yapdictate.android.core.isId
 import com.yapdictate.android.core.YapStyle
 import com.yapdictate.android.ui.theme.paper
 import com.yapdictate.android.ui.theme.carved
@@ -178,13 +199,17 @@ private fun Conversation(activity: MainActivity, person: YapPerson, resumeTick: 
     val app = activity.yap
     val colors = MaterialTheme.colorScheme
     val settings by app.repository.settings.collectAsState()
-    val messages by remember(person.id) { app.people.messages(person.id) }.collectAsState()
+    val messages = rememberTalk(app, person.id)
+    val ways = person.ways(settings.nearChats)
     if (settings.privacyLockEnabled) return Quiet("Privacy Lock is on", "Messages are hidden until you turn it off in Settings.", lock = true)
     var asking by rememberSaveable { mutableStateOf(false) }
     if (asking) ChatsDialog(activity) { asking = false }
-    if (!settings.peopleChats) return Quiet("Your chats with ${person.name}, in one place", "Everything they write to you, whichever app it's in, and your answers.", action = "Bring chats together") { asking = true }
+    if (!settings.nearChats && person.ids.isNotEmpty() && person.chats.isEmpty())
+        return Quiet("Write to ${person.name} from alo to alo", "No account and no server. It goes straight to ${person.name} when you're both on the same Wi-Fi, sealed, and waits until then.", action = "Turn it on") { activity.turnOnNearChats() }
+    val isInAlo = ways.any { it.isId }
+    if (!settings.peopleChats && !isInAlo) return Quiet("Your chats with ${person.name}, in one place", "Everything they write to you, whichever app it's in, and your answers.", action = "Bring chats together") { asking = true }
     val allowed = remember(resumeTick, settings.peopleChats) { app.chats.isAllowed }
-    if (!allowed && messages.isEmpty()) return Quiet("Android has to allow it too", "Turn on alo People on the next page.", action = "Open Android's settings") { askAndroid(activity) }
+    if (!allowed && messages.isEmpty() && !isInAlo) return Quiet("Android has to allow it too", "Turn on alo People on the next page.", action = "Open Android's settings") { askAndroid(activity) }
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val apps = remember(messages) { messages.distinctBy { it.app }.size > 1 }
@@ -194,9 +219,12 @@ private fun Conversation(activity: MainActivity, person: YapPerson, resumeTick: 
     var fresh by remember(person.id) { mutableStateOf<List<YapMessage>>(emptyList()) }
     val ear = activity.ear.phase
     LaunchedEffect(messages, resumeTick, ear) {
-        app.fresh.opened(person, messages)
+        // What went from alo to alo isn't read out: that would leave it on the phone as sound.
+        val others = messages.filter { it.near == null }
+        app.fresh.opened(person, others)
         app.people.seen(person.id)
-        fresh = app.fresh.of(person.id, messages)
+        if (app.inFront.value) person.ids.firstOrNull()?.let { app.near.read(it.key); NearNotice.clear(app, app.near.idOf(it.key)) }
+        fresh = app.fresh.of(person.id, others)
         // Ready by the time it's at your ear.
         if (fresh.isNotEmpty() && canLift) app.earVoice.prepare(fresh.map { it.text })
     }
@@ -211,13 +239,24 @@ private fun Conversation(activity: MainActivity, person: YapPerson, resumeTick: 
     }
     LaunchedEffect(messages.size, ear is Ear.Going, fresh.isNotEmpty()) { if (messages.isNotEmpty() && list.firstVisibleItemIndex < 3) list.animateScrollToItem(0) }
 
+    val nearby by app.near.chats.collectAsState()
+    val alo = person.ids.firstOrNull()?.key
+    Unpictured(activity.window, messages.any { it.near != null } && nearby[alo?.let(app.near::idOf)]?.allowsScreenshots != true)
+    var held by remember(person.id) { mutableStateOf<YapMessage?>(null) }
+    var about by remember(person.id) { mutableStateOf<About?>(null) }
+    val doing = rememberDoing(app, person)
+
     Column(Modifier.fillMaxSize()) {
         val said by rememberSaidBetween(app, person.id)
-        if (person.chats.isEmpty()) return@Column LinkChats(activity, person, Modifier.weight(1f))
+        if (ways.isEmpty()) return@Column LinkChats(activity, person, Modifier.weight(1f))
         PersonAsks(activity, person, messages, said) { m -> if (m.app == Aloud.SAID) activity.showSaid(m.atMillis, person.id) else scope.launch { list.animateScrollToItem((messages.size - 1 - messages.indexOf(m)).coerceAtLeast(0)); lit = m } }
-        if (messages.isEmpty()) Box(Modifier.weight(1f)) { Quiet("Nothing yet", "What ${person.name} writes from now on shows up here. Older messages stay in their apps.") }
+        if (messages.isEmpty()) Box(Modifier.weight(1f)) {
+            if (isInAlo) Quiet("Nothing yet", "What you write in alo goes straight to ${person.name} when you're both on the same Wi-Fi, and waits until then.")
+            else Quiet("Nothing yet", "What ${person.name} writes from now on shows up here. Older messages stay in their apps.")
+        }
         else LazyColumn(Modifier.weight(1f).fillMaxWidth(), list, reverseLayout = true, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
             item(key = "saying") { Saying(activity.ear) }
+            if (doing != null) item(key = "doing") { EventLine(doing) }
             if (canLift && fresh.isNotEmpty() && ear == Ear.Quiet) item(key = "lift") { LiftToHear(fresh.size, Modifier.padding(top = 10.dp)) }
             itemsIndexed(messages.asReversed(), key = { i, m -> "${m.atMillis}-${m.app}-${m.mine}-${messages.size - i}" }) { i, m ->
                 val before = messages.getOrNull(messages.size - 2 - i)
@@ -229,18 +268,27 @@ private fun Conversation(activity: MainActivity, person: YapPerson, resumeTick: 
                     if (another || moved) {
                         Text(listOfNotNull(day(m.atMillis).takeIf { another }, appName(activity, m.app).takeIf { moved }).joinToString(" · "), Modifier.fillMaxWidth().padding(vertical = 10.dp), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
                     }
-                    Box(Modifier.litUp(lit === m)) { Bubble(m, first = another || moved || before!!.mine != m.mine, last = next == null || next.mine != m.mine || next.app != m.app || day(next.atMillis) != day(m.atMillis), person, settings.look) }
+                    if (m.isAnEvent) EventLine(m.text)
+                    else Box(Modifier.litUp(lit != null && lit?.key == m.key && lit?.near?.id == m.near?.id)) {
+                        NearMenu(app, m.near.takeIf { it != null && held?.near?.id == it.id }, alo, onDismiss = { held = null }, onAnswer = { about = About(it, isEdit = false) }, onEdit = { about = About(it, isEdit = true) })
+                        Bubble(app, m, isNewest = i == 0 || messages.drop(messages.size - i).none { it.mine && it.near != null }, onHold = { app.haptics.play(YapHaptic.THOCK); held = m }, onReact = { e -> if (alo != null) m.near?.let { app.near.react(alo, it.id, e) } },  first = another || moved || before!!.mine != m.mine, last = next == null || next.mine != m.mine || next.app != m.app || day(next.atMillis) != day(m.atMillis), person, settings.look)
+                    }
                 }
             }
         }
-        Composer(activity, person, messages)
+        about?.let { a -> Regarding(if (a.isEdit) "Changing your message" else if (a.message.isMine) "Answering yourself" else "Answering ${person.name}", NearChats.words(a.message.body, a.message.isMine)) { about = null } }
+        Composer(activity, person, ways, messages, about) { about = null }
     }
 }
 
+/** The message from alo to alo that what you write now is about. */
+private class About(val message: MeshMessage, val isEdit: Boolean)
+
 private fun day(at: Long): String = SimpleDateFormat("EEEE d MMMM", Locale.getDefault()).format(Date(at))
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Bubble(m: YapMessage, first: Boolean, last: Boolean, person: YapPerson, look: YapLook) {
+private fun Bubble(app: YapApplication, m: YapMessage, isNewest: Boolean, onHold: () -> Unit, onReact: (String?) -> Unit, first: Boolean, last: Boolean, person: YapPerson, look: YapLook) {
     val colors = MaterialTheme.colorScheme
     val time = remember(m.atMillis) { java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(Date(m.atMillis)) }
     val corner = 22.dp
@@ -250,11 +298,15 @@ private fun Bubble(m: YapMessage, first: Boolean, last: Boolean, person: YapPers
         horizontalArrangement = if (m.mine) Arrangement.End else Arrangement.Start, verticalAlignment = Alignment.Bottom
     ) {
         if (!m.mine) Box(Modifier.width(40.dp)) { if (last) PersonFace(person, look, m.app, 32.dp) }
-        Surface(shape = shape, color = if (m.mine) colors.primaryContainer else colors.surfaceContainerHigh, contentColor = if (m.mine) colors.onPrimaryContainer else colors.onSurface, modifier = Modifier.widthIn(max = 290.dp)) {
+        Column(horizontalAlignment = if (m.mine) Alignment.End else Alignment.Start) { Surface(shape = shape, color = if (m.mine) colors.primaryContainer else colors.surfaceContainerHigh, contentColor = if (m.mine) colors.onPrimaryContainer else colors.onSurface, modifier = Modifier.widthIn(max = 290.dp).then(if (m.near == null) Modifier else Modifier.clip(shape).combinedClickable(onLongClickLabel = "What you can do with it", onLongClick = onHold) {})) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
-                Text(m.text, style = MaterialTheme.typography.bodyLarge)
+                Answered(m, person.name)
+                Preview(m)
+                Text(m.text, style = MaterialTheme.typography.bodyLarge, fontStyle = m.slant)
                 Text(time, Modifier.align(Alignment.End), style = MaterialTheme.typography.labelSmall, color = (if (m.mine) colors.onPrimaryContainer else colors.onSurface).copy(alpha = 0.6f))
             }
+        }
+            UnderIt(app, m, person, isNewest, onReact = onReact)
         }
     }
 }
@@ -262,18 +314,28 @@ private fun Bubble(m: YapMessage, first: Boolean, last: Boolean, person: YapPers
 /** Writes to them through whichever app you pick, starting with the one they last wrote in, or one that can be answered from here. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun Composer(activity: MainActivity, person: YapPerson, messages: List<YapMessage>) {
+private fun Composer(activity: MainActivity, person: YapPerson, ways: List<ChatLink>, messages: List<YapMessage>, about: About?, onDone: () -> Unit) {
     val app = activity.yap
     val colors = MaterialTheme.colorScheme
     val news by app.chats.news.collectAsState()
     var picked by rememberSaveable(person.id) { mutableStateOf<String?>(null) }
-    val chat = remember(news, messages.lastOrNull()?.app, picked, person.chats) {
-        answerThrough(person.chats, messages, person.chats.firstOrNull { it.app + it.key == picked }, app.chats::canReply)
+    val chat = remember(news, messages.lastOrNull()?.app, picked, ways, about) {
+        // An answer to one that came from alo goes back there.
+        (if (about != null) ways.firstOrNull { it.isId } else null) ?: answerThrough(ways, messages, ways.firstOrNull { it.app + it.key == picked }, app.chats::canReply)
     } ?: return
     val direct = remember(news, chat) { app.chats.canReply(chat) }
     var text by rememberSaveable(person.id) { mutableStateOf("") }
     var choosing by remember { mutableStateOf(false) }
-    SideEffect { activity.earHost.picked = person.chats.firstOrNull { it.app + it.key == picked }; activity.isWriting = text.isNotBlank() }
+    SideEffect { activity.earHost.picked = ways.firstOrNull { it.app + it.key == picked }; activity.isWriting = text.isNotBlank() }
+    LaunchedEffect(about) { if (about?.isEdit == true) text = (about.message.body as? MeshBody.Text)?.text.orEmpty() }
+    // They see that you're writing, while you are.
+    LaunchedEffect(text, chat) {
+        if (!chat.isId) return@LaunchedEffect
+        app.near.typing(chat.key, text.isNotBlank())
+        if (text.isNotBlank()) { delay(5_000); app.near.typing(chat.key, false) }
+    }
+    val status by app.near.status.collectAsState()
+    val isHere = chat.isId && remember(status.near, chat) { app.near.isNear(chat.key) }
     DisposableEffect(Unit) { onDispose { activity.isWriting = false } }
     // What you said with the phone at your ear, or the camera read, waits in the bar with whatever you'd written.
     val left = app.unsent[person.id]
@@ -285,6 +347,11 @@ private fun Composer(activity: MainActivity, person: YapPerson, messages: List<Y
 
     fun send() {
         val message = text.trim()
+        if (about != null && chat.isId && message.isNotEmpty()) {
+            val went = if (about.isEdit) app.near.edit(chat.key, about.message.id, message) else app.near.send(chat.key, message, about.message.id)
+            if (went) { text = ""; onDone(); app.haptics.dictationLanded() }
+            return
+        }
         if (direct && message.isNotEmpty()) {
             if (app.chats.reply(person, chat, message)) {
                 text = ""
@@ -302,9 +369,9 @@ private fun Composer(activity: MainActivity, person: YapPerson, messages: List<Y
 
     Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Box {
-            IconButton(onClick = { if (person.chats.size > 1) choosing = true else app.chats.open(chat, activity) }) { AppIcon(chat.app, 30.dp) }
+            IconButton(onClick = { if (ways.size > 1) choosing = true else app.chats.open(chat, activity) }) { AppIcon(chat.app, 30.dp) }
             DropdownMenu(choosing, { choosing = false }) {
-                person.chats.forEach { c ->
+                ways.forEach { c ->
                     DropdownMenuItem(
                         text = { Text(appName(activity, c.app)) }, leadingIcon = { AppIcon(c.app, 22.dp) },
                         onClick = { picked = c.app + c.key; choosing = false }
@@ -314,8 +381,8 @@ private fun Composer(activity: MainActivity, person: YapPerson, messages: List<Y
         }
         TextField(
             text, { text = it }, Modifier.weight(1f), shape = carved(26.dp), maxLines = 5,
-            trailingIcon = if (text.isEmpty()) { { IconButton(onClick = { activity.openCamera(person.id) }) { Icon(Icons.Rounded.PhotoCamera, "Camera", tint = colors.onSurfaceVariant) } } } else null,
-            placeholder = { Text("Reply in ${appName(activity, chat.app)}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            trailingIcon = if (text.isEmpty() && !chat.isId) { { IconButton(onClick = { activity.openCamera(person.id) }) { Icon(Icons.Rounded.PhotoCamera, "Camera", tint = colors.onSurfaceVariant) } } } else null,
+            placeholder = { Text(if (!chat.isId) "Reply in ${appName(activity, chat.app)}" else if (isHere) "Straight to ${person.name}" else "For when ${person.name} is nearby", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             // Tells Yap Keyboard whose colours to come up in.
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, platformImeOptions = PlatformImeOptions(PERSON_OPTION + person.id)),
             colors = TextFieldDefaults.colors(
@@ -432,7 +499,9 @@ private fun PersonKeyboard(activity: MainActivity, person: YapPerson, mine: YapL
         reply = ""
     }
     if (removing) Sure("Remove ${person.name}?", "Their theme, quick replies and messages are deleted from alo. Your notes about them stay, and so does what Ambient heard them say. Nothing changes in your chat apps.", "Remove", { removing = false }) { removing = false; onRemove() }
-    if (forgetting) Sure("Delete these messages?", "Every message with ${person.name} is deleted from alo. They stay in your chat apps.", "Delete", { forgetting = false }) { forgetting = false; app.people.forgetMessages(person.id) }
+    if (forgetting) Sure("Delete these messages?", "Every message with ${person.name} is deleted from alo. They stay in your chat apps." + if (person.ids.isEmpty() || !settings.nearChats) "" else " What went from alo to alo is deleted on your other devices too, and stays with ${person.name}.", "Delete", { forgetting = false }) {
+        forgetting = false; app.people.forgetMessages(person.id); person.ids.forEach { app.near.forget(it.key) }
+    }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -488,7 +557,7 @@ private fun PersonKeyboard(activity: MainActivity, person: YapPerson, mine: YapL
             }
         }
         Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (settings.peopleChats) OutlinedButton(onClick = { forgetting = true }, shapes = ButtonDefaults.shapes()) { Text("Delete messages") }
+            if (settings.hasChats) OutlinedButton(onClick = { forgetting = true }, shapes = ButtonDefaults.shapes()) { Text("Delete messages") }
             OutlinedButton(onClick = { removing = true }, shapes = ButtonDefaults.shapes(), colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.error)) { Text("Remove") }
         }
     }
@@ -513,7 +582,15 @@ private fun TheirId(activity: MainActivity, person: YapPerson) {
                     Text(contact.trust.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-        } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        }
+        val settings by app.repository.settings.collectAsState()
+        val chats by app.near.chats.collectAsState()
+        val chat = contact?.let { chats[it.card.id] }
+        if (chat != null && settings.nearChats) {
+            YapSegmentedSwitchRow(0, 2, "Allow screenshots", if (chat.allowsScreenshots) "Of what you wrote from alo to alo" else if (chat.iAllowScreenshots) "Once ${person.name} allows them as well" else "Both of you have to. It's told in the chat", chat.iAllowScreenshots) { on -> app.haptics.lightClick(); app.near.allowScreenshots(chat.peer, on) }
+            YapSegmentedSwitchRow(1, 2, "Mute", "No notification when ${person.name} writes from alo", chat.isMuted) { on -> app.haptics.lightClick(); app.near.mute(chat.peer, on) }
+        }
+        if (contact == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilledTonalButton(onClick = { activity.scanId(person.id) }, shapes = ButtonDefaults.shapes()) { Text("Scan theirs") }
             // It goes in the bar, for you to send.
             val share = now.share

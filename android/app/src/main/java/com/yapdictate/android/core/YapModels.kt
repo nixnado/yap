@@ -280,6 +280,8 @@ data class YapSettings(
     val clipboardPinsExpire: Boolean = false,
     /** Read chat notifications, for the people you've added. Android asks you as well. */
     val peopleChats: Boolean = false,
+    /** Chats between alo IDs, straight from device to device on the same Wi-Fi. */
+    val nearChats: Boolean = false,
     val peopleKeep: MessageKeep = MessageKeep.MONTH,
     /** When Privacy Lock last came off: what was said before that and isn't kept yet never will be. */
     val peopleSinceMillis: Long = 0,
@@ -321,6 +323,9 @@ data class YapSettings(
     val vocabulary: List<YapVocabularyEntry> = defaultVocabulary(),
     val snippets: List<YapSnippet> = defaultSnippets()
 ) {
+    /** Somebody can write to you here at all. */
+    val hasChats: Boolean get() = peopleChats || nearChats
+
     val look: YapLook get() = YapLook(if (style == YapStyle.ORIGINALS) ribbon else themeMode, brightness, trueBlack, style)
     val activeVocabulary: List<YapVocabularyEntry> get() = vocabulary.filter { !it.isDeleted }
     val activeSnippets: List<YapSnippet> get() = snippets.filter { !it.isDeleted }
