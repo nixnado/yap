@@ -173,7 +173,7 @@ class YapApplication : Application() {
     }
     /** What was heard, talk by talk. The same. */
     val talks by lazy {
-        repository.heard.map { AmbientTalk.talks(it) }.stateIn(CoroutineScope(SupervisorJob() + Dispatchers.Default), SharingStarted.WhileSubscribed(5_000), emptyList())
+        repository.heard.map { AmbientTalk.talks(it) }.stateIn(CoroutineScope(SupervisorJob() + Dispatchers.Default), repository.whileUnlocked, emptyList())
     }
 
     private var askingForVoices = false

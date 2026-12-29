@@ -1,5 +1,13 @@
 package com.yapdictate.android.core
 
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -512,6 +520,29 @@ class YapRepositoryTest {
         notes.lockChanged()
         assertEquals("old note", notes.find("a")?.text)
         assertTrue(png.exists())
+    }
+
+    @Test fun whatWasHeardStaysAtHandUntilItsLocked() = runBlocking {
+        val locked = MutableStateFlow(false)
+        val home = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val heard = MutableStateFlow("the kettle is on").map { it }.stateIn(home, YapRepository.untilLocked(locked, 0), "")
+        withTimeout(5_000) { heard.first { it.isNotEmpty() } }
+        delay(200)
+        assertEquals("the kettle is on", heard.value)
+        locked.value = true
+        withTimeout(5_000) { while (heard.value.isNotEmpty()) delay(5) }
+        home.cancel()
+    }
+
+    @Test fun nothingHeardIsntTheSameAsNotYet() = runBlocking {
+        val repo = repository()
+        assertTrue(repo.heard.value === Overheard.NOT_YET)
+        val worked = withTimeout(5_000) { repo.heard.first { it !== Overheard.NOT_YET } }
+        assertTrue(worked.all.isEmpty())
+        repo.addTurn("the kettle is on", timestampMillis = now)
+        assertEquals("the kettle is on", withTimeout(5_000) { repo.heard.first { it.shown.isNotEmpty() } }.shown.single().text)
+        repo.updateSettings { it.copy(privacyLockEnabled = true) }
+        assertTrue(withTimeout(5_000) { repo.heard.first { it.all.isEmpty() } }.all.isEmpty())
     }
 
     // ---------- whose voice ----------

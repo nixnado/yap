@@ -1,5 +1,6 @@
 package com.yapdictate.android.ui.screens
 
+import com.yapdictate.android.core.Overheard
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.platform.LocalDensity
@@ -175,6 +176,7 @@ fun AmbientScreen(activity: MainActivity) {
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     val heard by repo.heard.collectAsState()
+    val notYet = heard === Overheard.NOT_YET
     val turns = heard.shown
     val marks by repo.bookmarks.collectAsState()
     val people by app.people.people.collectAsState()
@@ -227,8 +229,8 @@ fun AmbientScreen(activity: MainActivity) {
         app.haptics.play(YapHaptic.THOCK)
         asked = Asked(talk, how)
     }
-    LaunchedEffect(activity.openCatchUp, talks.isNotEmpty()) {
-        if (!activity.openCatchUp) return@LaunchedEffect
+    LaunchedEffect(activity.openCatchUp, talks.isNotEmpty(), notYet) {
+        if (!activity.openCatchUp || notYet) return@LaunchedEffect
         activity.openCatchUp = false
         talks.lastOrNull()?.let { asked = Asked(it, reach) }
     }
@@ -284,7 +286,7 @@ fun AmbientScreen(activity: MainActivity) {
             val soft = LocalFinish.current.isFlowing && !listening
             // As far down as the title and what's under it go, whatever size you read at.
             var headed by remember { mutableStateOf(room.calculateTopPadding() + 62.dp) }
-            if (rows.isEmpty() && !listening) {
+            if (rows.isEmpty() && !listening && !notYet) {
                 if (!soft) NothingYet(Modifier.align(Alignment.Center).padding(bottom = 60.dp))
                 else FirstTalk(
                     PaddingValues(start = room.calculateStartPadding(way) + 14.dp, end = room.calculateEndPadding(way) + 14.dp, top = headed + 16.dp, bottom = room.calculateBottomPadding() + if (low) 16.dp else AmbientBarHeight + 24.dp),

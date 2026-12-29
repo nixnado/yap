@@ -1,5 +1,7 @@
 package com.yapdictate.android
 
+import kotlinx.coroutines.flow.first
+import com.yapdictate.android.core.Overheard
 import com.yapdictate.android.ui.theme.LocalFinish
 import com.yapdictate.android.ui.theme.thinOut
 import com.yapdictate.android.ui.theme.paper
@@ -430,8 +432,11 @@ class MainActivity : ComponentActivity() {
     fun showLine(line: String) { openLine = line; tab = YapTab.Ambient }
     /** What was said at [atMillis], with [person] there. */
     fun showSaid(atMillis: Long, person: String) {
-        val lines = yap.repository.heard.value.shown.filter { it.timestampMillis == atMillis }
-        (lines.firstOrNull { it.person == person } ?: lines.firstOrNull())?.let { showLine(it.id) }
+        lifecycleScope.launch {
+            // Nobody may have looked at Ambient yet, and then it still has to be worked out.
+            val lines = yap.repository.heard.first { it !== Overheard.NOT_YET }.shown.filter { it.timestampMillis == atMillis }
+            (lines.firstOrNull { it.person == person } ?: lines.firstOrNull())?.let { showLine(it.id) }
+        }
     }
     fun showPerson(id: String) { openPerson = id; tab = YapTab.People }
     fun showPeople() { openPerson = null; openCard = false; tab = YapTab.People }

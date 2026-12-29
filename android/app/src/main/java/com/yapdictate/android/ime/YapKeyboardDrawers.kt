@@ -1,5 +1,6 @@
 package com.yapdictate.android.ime
 
+import com.yapdictate.android.core.Overheard
 import com.yapdictate.android.ui.theme.carved
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -129,7 +130,9 @@ internal fun CatchUpDrawer(ime: YapInputMethodService) {
     val colors = MaterialTheme.colorScheme
     val repo = ime.yap.repository
     val settings by repo.settings.collectAsState()
-    val turns = repo.heard.collectAsState().value.shown
+    val heard = repo.heard.collectAsState().value
+    if (heard === Overheard.NOT_YET) return
+    val turns = heard.shown
     val summary = remember(turns, settings.defaultCatchUpWindow, settings.privacyLockEnabled) {
         YapQuickRecapEngine.summarize(
             turns = turns,

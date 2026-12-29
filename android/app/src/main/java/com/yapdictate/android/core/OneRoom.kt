@@ -8,6 +8,11 @@ import kotlin.math.abs
  */
 class Overheard(val all: List<YapTranscriptTurn>, val copies: Map<String, String> = emptyMap()) {
     val shown: List<YapTranscriptTurn> = if (copies.isEmpty()) all else all.filter { it.id !in copies }
+
+    companion object {
+        /** Not worked out yet, which isn't the same as nothing heard. */
+        val NOT_YET = Overheard(emptyList())
+    }
 }
 
 /**
