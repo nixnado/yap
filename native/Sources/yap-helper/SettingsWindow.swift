@@ -9410,7 +9410,7 @@ private struct AmbientVaultSettingsRow: View {
             ) {
                 Text("Encrypt Ambient moments with Touch ID")
                 Text(available
-                    ? "Locks Ambient transcripts, notes, and audio using this Mac’s Secure Enclave chip. Each moment requires Touch ID to decrypt for that single view. alo does not dictate while this is on."
+                    ? "Locks Ambient transcripts, notes, and audio using this Mac’s Secure Enclave chip. Each moment requires Touch ID to decrypt for that single view."
                     : "Requires a Mac with a Secure Enclave (Apple Silicon or T2).")
             }
             // Can always be switched off: left on without a Secure Enclave, no Ambient moment is saved.

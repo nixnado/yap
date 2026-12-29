@@ -13,6 +13,10 @@ struct MacSystemPrivacy: Equatable, Sendable {
 
     var isClosed: Bool { privacyLocked || vaultLocked || macLocked }
 
+    /// Whether nothing may be dictated. The vault is no lock here, as for a meeting (`MeetingStartGate`):
+    /// it seals Ambient, and a take is not Ambient.
+    var isDictationLocked: Bool { privacyLocked || macLocked }
+
     static let open = MacSystemPrivacy(privacyLocked: false, vaultLocked: false, macLocked: false)
     /// Before anybody could be asked.
     static let closed = MacSystemPrivacy(privacyLocked: true, vaultLocked: true, macLocked: true)
@@ -35,8 +39,7 @@ struct MacSystemPrivacy: Equatable, Sendable {
     /// Why nothing is dictated now, in words for the user. Nil when it is.
     var dictationRefusal: String? {
         if macLocked { return "This Mac is locked" }
-        if privacyLocked { return "Privacy Mute is on, or alo can’t read its settings" }
-        return vaultLocked ? "Ambient moments are locked with Touch ID" : nil
+        return privacyLocked ? "Privacy Mute is on, or alo can’t read its settings" : nil
     }
 }
 

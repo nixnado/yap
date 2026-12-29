@@ -88,16 +88,29 @@ final class GradualPermissionsTests: XCTestCase {
             saved: JournalCLI.savedLocks(configURL: url, env: [:]))
     }
 
+    /// Every lock there is for a dictation. The vault is none (`testAmbientVaultDoesNotBlockDictation`).
     private func everyLock() throws -> [(name: String, privacy: MacSystemPrivacy)] {
         [
             ("Privacy Mute", try privacy(muted: true)),
-            ("the vault", try privacy(vault: true)),
             ("the screen lock", try privacy(mac: true)),
             ("a saved Privacy Lock", try privacy(saved: #"{"privacyLocked": true}"#)),
-            ("a saved vault", try privacy(saved: #"{"ambientEncryptWithSecureEnclave": true}"#)),
+            ("a saved Privacy Mute", try privacy(saved: #"{"privacyMuted": true}"#)),
             ("settings that cannot be read", try privacy(saved: "{ not json")),
             ("settings with two readings", try privacy(saved: #"{"privacyLocked": false, "privacyLocked": true}"#)),
+            ("settings with the vault in them twice", try privacy(
+                saved: #"{"ambientEncryptWithSecureEnclave": true, "ambientEncryptWithSecureEnclave": false}"#)),
+            ("settings over 4 MB", try privacy(saved: "{}" + String(repeating: " ", count: 4 * 1024 * 1024))),
+            ("a folder where the settings should be", .now(
+                isPrivacyMuted: false, isVaultOn: false, isMacLocked: false,
+                saved: JournalCLI.savedLocks(configURL: folder, env: [:]))),
         ]
+    }
+
+    /// As `AppDelegate.dictationPrivacyPass` makes it.
+    private func dictationPass(
+        _ privacy: @escaping @Sendable () -> MacSystemPrivacy, epoch: @escaping @Sendable () -> UInt64 = { 0 }
+    ) -> MacPrivacyPass? {
+        MacPrivacyPass(privacy: privacy, epoch: epoch, isOpen: { !$0.isDictationLocked })
     }
 
     // MARK: - Locks
@@ -106,8 +119,10 @@ final class GradualPermissionsTests: XCTestCase {
         XCTAssertFalse(try privacy().isClosed)
         XCTAssertFalse(try privacy(saved: #"{"ambientEncryptWithSecureEnclave": false}"#).isClosed)
         XCTAssertNil(try privacy().dictationRefusal)
+        XCTAssertFalse(try privacy(saved: "{}" + String(repeating: " ", count: 4 * 1024 * 1024 - 2)).isClosed, "4 MB is not over it")
         for lock in try everyLock() {
             XCTAssertTrue(lock.privacy.isClosed, lock.name)
+            XCTAssertTrue(lock.privacy.isDictationLocked, lock.name)
             XCTAssertNotNil(lock.privacy.dictationRefusal, lock.name)
         }
     }
@@ -117,6 +132,66 @@ final class GradualPermissionsTests: XCTestCase {
         let locks = JournalCLI.savedLocks(configURL: folder, env: [:])
         XCTAssertTrue(locks.privacy)
         XCTAssertTrue(locks.vault)
+    }
+
+    /// Switched on here, or only saved: the vault seals Ambient, and a dictation goes where it always goes.
+    func testAmbientVaultDoesNotBlockDictation() throws {
+        let vaults = [
+            ("on", try privacy(vault: true)),
+            ("saved", try privacy(saved: #"{"ambientEncryptWithSecureEnclave": true}"#)),
+        ]
+        for (name, vault) in vaults {
+            XCTAssertTrue(vault.vaultLocked, name)
+            XCTAssertFalse(vault.isDictationLocked, name)
+            XCTAssertNil(vault.dictationRefusal, name)
+            // Closed as ever for Ambient, and for what macOS and Catch-Up ask.
+            XCTAssertTrue(vault.isClosed, name)
+            XCTAssertNil(MacPrivacyPass(privacy: { vault }, epoch: { 0 }), name)
+
+            let epoch = MacPrivacyEpoch()
+            nonisolated(unsafe) var now = vault
+            let pass = try XCTUnwrap(dictationPass({ now }, epoch: { epoch.count }), name)
+            XCTAssertTrue(pass.isValid, name)
+
+            for isArmed in [true, false] {
+                let desk = FakeDesk()
+                let prepared = Inserter.prepare(config: Config(), desk: desk.desk)
+                if isArmed {
+                    XCTAssertTrue(Inserter.preArm(
+                        "words", prepared: prepared, config: Config(), desk: desk.desk, mayDeliver: { pass.isValid }), name)
+                }
+                let pasted = Inserter.deliver(
+                    "words", config: Config(), prepared: prepared, desk: desk.desk, mayDeliver: { pass.isValid })
+                XCTAssertEqual(pasted.delivery, .pasted, name)
+                XCTAssertEqual(desk.presses, 1, name)
+                Inserter.privacyClosed()
+            }
+
+            let left = FakeDesk(allows: false)
+            let copied = Inserter.deliver("words", config: Config(), desk: left.desk, mayDeliver: { pass.isValid })
+            XCTAssertEqual(copied.delivery, .copied, name)
+            XCTAssertEqual(left.board.text, "words", name)
+            let card = ReadyToPasteCard(pasteboard: left.board)
+            card.show("words", mayShow: { pass.isValid })
+            XCTAssertTrue(card.isShowing, name)
+            card.hide()
+
+            let history = folder.appendingPathComponent("history-\(name).jsonl")
+            XCTAssertNotNil(History.record(
+                keepsHistory: true, text: "words", raw: nil, audioSeconds: 1, transcribeMs: 1,
+                delivery: "copied", to: history, mayRecord: { pass.isValid }), name)
+
+            // A real lock on top of the vault still ends the take, and so does one that is over again.
+            now.privacyLocked = true
+            XCTAssertFalse(pass.isValid, name)
+            now.privacyLocked = false
+            now.macLocked = true
+            XCTAssertFalse(pass.isValid, name)
+            now.macLocked = false
+            XCTAssertTrue(pass.isValid, name)
+            epoch.advance()
+            XCTAssertFalse(pass.isValid, name)
+        }
     }
 
     /// The vault seals Ambient. It has never kept anybody from recording a meeting, and still does not.
@@ -129,12 +204,12 @@ final class GradualPermissionsTests: XCTestCase {
 
     func testNothingIsDeliveredWhileAnythingIsLocked() throws {
         for lock in try everyLock() {
-            XCTAssertNil(MacPrivacyPass(privacy: { lock.privacy }, epoch: { 0 }), lock.name)
+            XCTAssertNil(dictationPass({ lock.privacy }), lock.name)
             for allowed in [true, false] {
                 for focus in [Inserter.Focus.text, .unknown, .none] {
                     // The take began before the lock.
                     nonisolated(unsafe) var now = MacSystemPrivacy.open
-                    let pass = try XCTUnwrap(MacPrivacyPass(privacy: { now }, epoch: { 0 }))
+                    let pass = try XCTUnwrap(dictationPass({ now }))
                     let desk = FakeDesk(allows: allowed)
                     desk.focus = focus
                     let prepared = Inserter.prepare(config: Config(), desk: desk.desk)
@@ -254,7 +329,7 @@ final class GradualPermissionsTests: XCTestCase {
     func testTheAppAsksOnePassEverywhere() throws {
         let app = try source("App.swift")
         for call in [
-            "self.discardTakeForPrivacy()", "guard let pass = systemPrivacyPass else {", "mayRecord: mayDeliver)",
+            "self.discardTakeForPrivacy()", "guard let pass = dictationPrivacyPass else {", "isOpen: { !$0.isDictationLocked })", "mayRecord: mayDeliver)",
             "pasteCard.show(text, mayShow: mayDeliver)", "liveTyper.mayDeliver = { [weak self] in self?.mayDeliverTake() ?? false }",
             "guard delivery != .withheld, mayDeliver() else { return withholdTake() }", "hud.showCopyPrompt(text: text, pass: pass)",
         ] {

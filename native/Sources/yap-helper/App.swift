@@ -96,6 +96,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private let learningLocks = DictationLockCounter()
 
     /// Something has just locked: an edit being watched is forgotten, also if it unlocks at once.
+    ///
+    /// Switching the vault on counts, once: a take under way at that moment is thrown away with all else.
+    /// A vault that is on already stops no take (`dictationPrivacyPass`).
     private func dropPendingEdit() {
         learningLocks.noteLocked()
         editObserver.cancel()
@@ -3124,9 +3127,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         return { pass().map { pass in { pass.isValid } } }
     }
 
-    /// Nil while anything is locked.
-    private var systemPrivacyPass: MacPrivacyPass? { systemPrivacyPassSource() }
+    /// Leave for one take. The vault does not withhold it: it seals Ambient, and nothing else.
+    private var dictationPrivacyPass: MacPrivacyPass? {
+        MacPrivacyPass(
+            privacy: systemPrivacy, epoch: { [systemPrivacyEpoch] in systemPrivacyEpoch.count },
+            isOpen: { !$0.isDictationLocked })
+    }
 
+    /// Nil while anything is locked, the vault among it.
     private var systemPrivacyPassSource: @Sendable () -> MacPrivacyPass? {
         let privacy = systemPrivacy
         let epoch: @Sendable () -> UInt64 = { [systemPrivacyEpoch] in systemPrivacyEpoch.count }
@@ -3639,7 +3647,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             return
         }
         // Said now, and not after the words are gone: nothing said while locked is delivered.
-        guard let pass = systemPrivacyPass else {
+        guard let pass = dictationPrivacyPass else {
             hud.flash(symbol: "lock.fill", "Dictation is locked", detail: systemPrivacy().dictationRefusal, for: 2.8)
             return
         }
