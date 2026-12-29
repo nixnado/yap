@@ -106,7 +106,8 @@ public struct CLIOptions: Equatable, Sendable {
           --cache-dir <dir>         LLM weight cache (default ~/Library/Application Support/yap/models/mlx)
           --music-cache-dir <dir>   SA3 music cache (default ~/Library/Application Support/yap/models/sa3-small-music)
           --image-model <id>        flux2-klein-4b (default, ~4.6 GB, Apache 2.0), z-image-turbo (~5.9 GB,
-                                    Apache 2.0) or flux3-klein (~5.3 GB, BFL License)
+                                    Apache 2.0), flux3-klein (~5.3 GB, BFL License) or sensenova-u16
+                                    (~11.8 GB, Apache 2.0)
           --image-cache-dir <dir>   Image model cache (default: the model's folder in
                                     ~/Library/Application Support/yap/models)
           --idle-timeout <secs>     Exit after this long without requests (default 180, 0 = never)
@@ -128,7 +129,7 @@ public struct CLIOptions: Equatable, Sendable {
           --height <px>             Image height for --generate-image (128..1024, default 512)
           --seconds <secs>          Duration for --generate-music (1..384, default 30)
           --steps <n>               Sampling steps (default 8 for music; for images 2 with flux2-klein-4b,
-                                    8 with z-image-turbo, 4 with flux3-klein)
+                                    8 with z-image-turbo, 4 with flux3-klein and sensenova-u16)
           --seed <uint64>           Deterministic seed for --generate-music / --generate-image
           --cfg <scale>             Classifier-free guidance scale (default 1.0)
           --output <path>           Output WAV or PNG path

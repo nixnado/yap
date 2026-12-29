@@ -6,20 +6,20 @@ typealias Flux2ImageEngine = LocalImageEngine<Flux2Pipeline>
 typealias Flux2WarmPipeline = WarmPipeline<Flux2Pipeline>
 
 /// `FLUX.2-Klein-4B-4bit` (Apache 2.0): 2 steps for covers, 4 for spoken pictures.
-enum Flux2Pipeline: ImagePipeline {
+enum Flux2Pipeline: Qwen3ImagePipeline {
     static let modelID = LocalImageModelID.flux2Klein4B
     static let encoding = Qwen3PromptEncoding.flux2
 
-    static func loadTransformer(from directory: URL) throws -> Flux2Transformer {
-        try Flux2Transformer.load(from: directory)
+    static func loadTransformer(from paths: ImageModelPaths) throws -> Flux2Transformer {
+        try Flux2Transformer.load(from: paths.transformerDir)
     }
 
-    static func loadDecoder(from directory: URL) throws -> Flux2VAEDecoderOnly {
-        try Flux2VAEDecoderOnly.load(from: directory)
+    static func loadDecoder(from paths: ImageModelPaths) throws -> Flux2VAEDecoderOnly {
+        try Flux2VAEDecoderOnly.load(from: paths.vaeDir)
     }
 
     static func denoise(
-        _ transformer: Flux2Transformer, promptEmbeds: MLXArray, job: ImageRenderJob, checkpoint: () throws -> Void
+        _ transformer: Flux2Transformer, conditioning promptEmbeds: MLXArray, job: ImageRenderJob, checkpoint: () throws -> Void
     ) throws -> MLXArray {
         let (latentHeight, latentWidth) = latentSize(job)
         // Initial packed noise `[1, H_p * W_p, 128]` matching mflux's exact seed layout.

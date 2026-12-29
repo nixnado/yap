@@ -28,7 +28,12 @@ struct Flux2Qwen3Tokenizer {
             .replacingOccurrences(of: "<|im_start|>", with: "")
             .replacingOccurrences(of: "<|im_end|>", with: "")
             .replacingOccurrences(of: "<|endoftext|>", with: "")
-        return tokenizer.encode(text: cleanPrompt, addSpecialTokens: false).map { Int32($0) }
+        return encodeTemplate(cleanPrompt)
+    }
+
+    /// Text of alo's own, in which special tokens count as such.
+    func encodeTemplate(_ text: String) -> [Int32] {
+        tokenizer.encode(text: text, addSpecialTokens: false).map { Int32($0) }
     }
 }
 

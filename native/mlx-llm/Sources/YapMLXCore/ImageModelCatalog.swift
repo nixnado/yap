@@ -11,6 +11,7 @@ public enum LocalImageModelID: String, CaseIterable, Codable, Identifiable, Send
     case flux2Klein4B = "flux2-klein-4b"
     case zImageTurbo = "z-image-turbo"
     case flux3Klein = "flux3-klein"
+    case senseNovaU16 = "sensenova-u16"
 
     public var id: String { rawValue }
 
@@ -19,6 +20,7 @@ public enum LocalImageModelID: String, CaseIterable, Codable, Identifiable, Send
         case .flux2Klein4B: return "FLUX.2-Klein-4B"
         case .zImageTurbo: return "Z-Image-Turbo"
         case .flux3Klein: return "FLUX.3-Image-Klein"
+        case .senseNovaU16: return "SenseNova U1.6 8B"
         }
     }
 
@@ -27,23 +29,25 @@ public enum LocalImageModelID: String, CaseIterable, Codable, Identifiable, Send
         case .flux2Klein4B: return Flux2BundlePaths.defaultRepoID
         case .zImageTurbo: return "mflux-community/z-image-turbo-mflux-q4"
         case .flux3Klein: return "mflux-community/flux-3-image-klein-mflux-q4"
+        case .senseNovaU16: return "mlx-community/SenseNova-U1.6-8B-MoT-4step-4bit"
         }
     }
 
-    /// The Hugging Face revision to download. The mflux conversions are pinned to the commit whose
+    /// The Hugging Face revision to download. Other conversions than FLUX.2 are pinned to the commit whose
     /// tensor names, shapes and file sizes this code was written against.
     public var revision: String {
         switch self {
         case .flux2Klein4B: return "main"
         case .zImageTurbo: return "f427e257d8e6ffa03edd4d9ac554a05809da456c"
         case .flux3Klein: return "79c0034de040c460e9685bf0127f40af042a2abe"
+        case .senseNovaU16: return "64825c92b126173b3ca5f71541242f4b67b5ad6f"
         }
     }
 
     /// Short license label for people.
     public var license: String {
         switch self {
-        case .flux2Klein4B, .zImageTurbo: return "Apache 2.0"
+        case .flux2Klein4B, .zImageTurbo, .senseNovaU16: return "Apache 2.0"
         case .flux3Klein: return "BFL License"
         }
     }
@@ -52,7 +56,7 @@ public enum LocalImageModelID: String, CaseIterable, Codable, Identifiable, Send
     public var licenseIdentifier: String {
         switch self {
         case .flux2Klein4B: return Flux2BundlePaths.license
-        case .zImageTurbo: return "Apache-2.0"
+        case .zImageTurbo, .senseNovaU16: return "Apache-2.0"
         case .flux3Klein: return "flux-3-image-klein-license"
         }
     }
@@ -63,6 +67,7 @@ public enum LocalImageModelID: String, CaseIterable, Codable, Identifiable, Send
         case .flux2Klein4B: return "flux2-klein-4b-4bit"
         case .zImageTurbo: return "z-image-turbo-mflux-q4"
         case .flux3Klein: return "flux3-image-klein-mflux-q4"
+        case .senseNovaU16: return "sensenova-u16-8b-4bit"
         }
     }
 
@@ -75,7 +80,7 @@ public enum LocalImageModelID: String, CaseIterable, Codable, Identifiable, Send
     /// Steps for a picture somebody asked for and waits for.
     public var defaultSpokenSteps: Int {
         switch self {
-        case .flux2Klein4B, .flux3Klein: return 4
+        case .flux2Klein4B, .flux3Klein, .senseNovaU16: return 4
         case .zImageTurbo: return 8
         }
     }
@@ -85,7 +90,7 @@ public enum LocalImageModelID: String, CaseIterable, Codable, Identifiable, Send
         switch self {
         case .flux2Klein4B: return 2
         case .zImageTurbo: return 8
-        case .flux3Klein: return 4
+        case .flux3Klein, .senseNovaU16: return 4
         }
     }
 
@@ -93,6 +98,7 @@ public enum LocalImageModelID: String, CaseIterable, Codable, Identifiable, Send
         switch self {
         case .flux2Klein4B: return 8
         case .zImageTurbo, .flux3Klein: return 16
+        case .senseNovaU16: return 24
         }
     }
 
@@ -101,6 +107,7 @@ public enum LocalImageModelID: String, CaseIterable, Codable, Identifiable, Send
         case .flux2Klein4B: return 5.7
         case .zImageTurbo: return 7.4
         case .flux3Klein: return 6.5
+        case .senseNovaU16: return 10.9
         }
     }
 
@@ -108,14 +115,16 @@ public enum LocalImageModelID: String, CaseIterable, Codable, Identifiable, Send
     public var showsSizeWarning: Bool {
         switch self {
         case .flux2Klein4B, .zImageTurbo, .flux3Klein: return false
+        case .senseNovaU16: return true
         }
     }
 
-    /// Folder of the bundle that holds `tokenizer.json`.
+    /// Folder of the bundle that holds `tokenizer.json`; empty for a model that keeps all files in one.
     public var tokenizerFolderName: String {
         switch self {
         case .flux2Klein4B, .zImageTurbo: return "tokenizer"
         case .flux3Klein: return "text_encoder"
+        case .senseNovaU16: return ""
         }
     }
 
@@ -150,6 +159,16 @@ public enum LocalImageModelID: String, CaseIterable, Codable, Identifiable, Send
                 .init(relativePath: "transformer/model.safetensors.index.json", expectedBytes: 61_760),
                 .init(relativePath: "vae/0.safetensors", expectedBytes: 165_107_888),
                 .init(relativePath: "vae/model.safetensors.index.json", expectedBytes: 17_547),
+            ]
+        case .senseNovaU16:
+            return [
+                .init(relativePath: "config.json", expectedBytes: 2_938),
+                .init(relativePath: "tokenizer.json", expectedBytes: 11_468_583),
+                .init(relativePath: "tokenizer_config.json", expectedBytes: 63_546),
+                .init(relativePath: "model.safetensors.index.json", expectedBytes: 217_503),
+                .init(relativePath: "model-00001-of-00003.safetensors", expectedBytes: 5_365_433_345),
+                .init(relativePath: "model-00002-of-00003.safetensors", expectedBytes: 5_367_635_384),
+                .init(relativePath: "model-00003-of-00003.safetensors", expectedBytes: 1_035_682_585),
             ]
         }
     }
@@ -192,7 +211,10 @@ public struct ImageModelPaths: Equatable, Sendable {
         self.root = root ?? model.defaultCacheDir
     }
 
-    public var tokenizerDir: URL { root.appendingPathComponent(model.tokenizerFolderName, isDirectory: true) }
+    public var tokenizerDir: URL {
+        let folder = model.tokenizerFolderName
+        return folder.isEmpty ? root : root.appendingPathComponent(folder, isDirectory: true)
+    }
     public var textEncoderDir: URL { root.appendingPathComponent("text_encoder", isDirectory: true) }
     public var transformerDir: URL { root.appendingPathComponent("transformer", isDirectory: true) }
     public var vaeDir: URL { root.appendingPathComponent("vae", isDirectory: true) }

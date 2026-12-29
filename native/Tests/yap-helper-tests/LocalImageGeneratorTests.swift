@@ -160,22 +160,29 @@ final class LocalImageGeneratorTests: XCTestCase {
 
     /// The values `yap-mlx --image-model` takes (`LocalImageModelID` in `native/mlx-llm`).
     func testImageModelChoicesDescribeEveryModel() {
-        XCTAssertEqual(LocalImageModelChoice.allCases.map(\.rawValue), ["flux2-klein-4b", "z-image-turbo", "flux3-klein"])
+        XCTAssertEqual(LocalImageModelChoice.allCases.map(\.rawValue), ["flux2-klein-4b", "z-image-turbo", "flux3-klein", "sensenova-u16"])
         let gib: UInt64 = 1_073_741_824
         for choice in LocalImageModelChoice.allCases {
-            XCTAssertFalse(choice.showsSizeWarning)
+            XCTAssertEqual(choice.showsSizeWarning, choice == .senseNovaU16)
             XCTAssertFalse(choice.displayName.isEmpty)
             XCTAssertTrue(choice.fits(physicalMemory: UInt64(choice.minRecommendedRAMGB) * gib))
             XCTAssertFalse(choice.fits(physicalMemory: UInt64(choice.minRecommendedRAMGB) * gib / 2))
             XCTAssertTrue(choice.sizeWarningText.contains(choice.downloadSizeLabel))
             XCTAssertTrue(choice.sizeWarningText.contains("\(choice.minRecommendedRAMGB) GB"))
         }
-        XCTAssertEqual(LocalImageModelChoice.allCases.map(\.shortName), ["FLUX.2-Klein", "Z-Image-Turbo", "FLUX.3-Klein"])
-        XCTAssertEqual(LocalImageModelChoice.allCases.map(\.licenseBadge), ["Apache 2.0", "Apache 2.0", "BFL License"])
-        XCTAssertEqual(LocalImageModelChoice.allCases.map { $0.licenseNote == nil }, [true, true, false])
-        XCTAssertEqual(LocalImageModelChoice.allCases.map(\.approxDownloadGB), [4.6, 5.9, 5.3])
-        XCTAssertEqual(LocalImageModelChoice.allCases.map(\.defaultSpokenSteps), [4, 8, 4])
-        XCTAssertEqual(LocalImageModelChoice.allCases.map(\.defaultCoverSteps), [2, 8, 4])
+        XCTAssertEqual(LocalImageModelChoice.allCases.map(\.shortName), ["FLUX.2-Klein", "Z-Image-Turbo", "FLUX.3-Klein", "SenseNova U1.6"])
+        XCTAssertEqual(LocalImageModelChoice.allCases.map(\.licenseBadge), ["Apache 2.0", "Apache 2.0", "BFL License", "Apache 2.0"])
+        XCTAssertEqual(LocalImageModelChoice.allCases.map { $0.licenseNote == nil }, [true, true, false, true])
+        XCTAssertEqual(LocalImageModelChoice.allCases.map(\.approxDownloadGB), [4.6, 5.9, 5.3, 11.8])
+        XCTAssertEqual(LocalImageModelChoice.allCases.map(\.defaultSpokenSteps), [4, 8, 4, 4])
+        XCTAssertEqual(LocalImageModelChoice.allCases.map(\.defaultCoverSteps), [2, 8, 4, 4])
+
+        let senseNova = LocalImageModelChoice.senseNovaU16
+        XCTAssertEqual(senseNova.displayName, "SenseNova U1.6 8B")
+        XCTAssertEqual(senseNova.repoID, "mlx-community/SenseNova-U1.6-8B-MoT-4step-4bit")
+        XCTAssertEqual(senseNova.minRecommendedRAMGB, 24)
+        XCTAssertEqual(senseNova.approxPeakRAMGB, 10.9)
+        XCTAssertTrue(senseNova.sizeWarningText.contains("11.8 GB download"))
     }
 
     func testImageModelsHaveTheirOwnFolderAndFiles() throws {
@@ -184,19 +191,22 @@ final class LocalImageGeneratorTests: XCTestCase {
                 .hasSuffix("/Library/Application Support/yap/models/flux2-klein-4b-4bit"))
         XCTAssertEqual(LocalImageModelChoice.zImageTurbo.cacheDirectory.lastPathComponent, "z-image-turbo-mflux-q4")
         XCTAssertEqual(LocalImageModelChoice.flux3Klein.cacheDirectory.lastPathComponent, "flux3-image-klein-mflux-q4")
+        XCTAssertEqual(LocalImageModelChoice.senseNovaU16.cacheDirectory.lastPathComponent, "sensenova-u16-8b-4bit")
 
-        let folder = FileManager.default.temporaryDirectory
-            .appendingPathComponent("yap-flux3-test-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        for rel in LocalImageModelChoice.flux3Klein.requiredRelativeFiles {
-            let url = folder.appendingPathComponent(rel)
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data(count: rel.hasSuffix(".safetensors") ? 1_000_001 : 10).write(to: url)
+        for model in [LocalImageModelChoice.flux3Klein, .senseNovaU16] {
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("yap-image-model-test-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            for rel in model.requiredRelativeFiles {
+                let url = folder.appendingPathComponent(rel)
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data(count: rel.hasSuffix(".safetensors") ? 1_000_001 : 10).write(to: url)
+            }
+            for other in LocalImageModelChoice.allCases {
+                XCTAssertEqual(LocalImageGenerator.isDirectoryComplete(folder, model: other), other == model)
+            }
+            XCTAssertEqual(LocalImageGenerator.resolvedModelDirectory(model, cacheDir: folder), folder)
         }
-        XCTAssertTrue(LocalImageGenerator.isDirectoryComplete(folder, model: .flux3Klein))
-        XCTAssertFalse(LocalImageGenerator.isDirectoryComplete(folder, model: .zImageTurbo))
-        XCTAssertFalse(LocalImageGenerator.isDirectoryComplete(folder, model: .flux2Klein4B))
-        XCTAssertEqual(LocalImageGenerator.resolvedModelDirectory(.flux3Klein, cacheDir: folder), folder)
     }
 
     func testConfigKeepsTheImageModelAndSurvivesUnknownOnes() throws {

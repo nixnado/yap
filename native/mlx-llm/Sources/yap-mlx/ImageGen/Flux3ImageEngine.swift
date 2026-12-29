@@ -7,20 +7,20 @@ typealias Flux3WarmPipeline = WarmPipeline<Flux3Pipeline>
 
 /// `FLUX.3-Image-Klein` 4-bit (BFL License, 4 steps, distilled flow map), after mflux's `flux3`. Its latents
 /// and its decoder are those of FLUX.2.
-enum Flux3Pipeline: ImagePipeline {
+enum Flux3Pipeline: Qwen3ImagePipeline {
     static let modelID = LocalImageModelID.flux3Klein
     static let encoding = Qwen3PromptEncoding.flux3
 
-    static func loadTransformer(from directory: URL) throws -> Flux3Transformer {
-        try Flux3Transformer.load(from: directory)
+    static func loadTransformer(from paths: ImageModelPaths) throws -> Flux3Transformer {
+        try Flux3Transformer.load(from: paths.transformerDir)
     }
 
-    static func loadDecoder(from directory: URL) throws -> Flux2VAEDecoderOnly {
-        try Flux2VAEDecoderOnly.load(from: directory)
+    static func loadDecoder(from paths: ImageModelPaths) throws -> Flux2VAEDecoderOnly {
+        try Flux2VAEDecoderOnly.load(from: paths.vaeDir)
     }
 
     static func denoise(
-        _ transformer: Flux3Transformer, promptEmbeds: MLXArray, job: ImageRenderJob, checkpoint: () throws -> Void
+        _ transformer: Flux3Transformer, conditioning promptEmbeds: MLXArray, job: ImageRenderJob, checkpoint: () throws -> Void
     ) throws -> MLXArray {
         let rows = job.height / Flux3KleinDims.downsampling
         let columns = job.width / Flux3KleinDims.downsampling

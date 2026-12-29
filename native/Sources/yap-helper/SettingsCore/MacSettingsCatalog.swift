@@ -228,7 +228,7 @@ enum MacSettingsCatalog {
         Entry("models-storage", .storage, "Model storage & tiers", "storage tier disk space free reclaim trim delete core essentials smart expressive full studio pack model manager"),
         Entry("models-speed", .model, "Speed & Accuracy models", "model instant fast light accurate fluid speech pro mini parakeet streaming download latency wer advanced individual"),
         Entry("models-localllm", .localllm, "Local language model", "llm mlx gemma qwen lfm language model rewrite polish ram memory download local ai advanced"),
-        Entry("models-imggen", .imggen, "Local image model, album art & Speak-an-Image", "image model z-image turbo bfl album art cover flux klein 4b mlx 512 visual speak-an-image color tinting download apache advanced"),
+        Entry("models-imggen", .imggen, "Local image model, album art & Speak-an-Image", "image model z-image turbo bfl sensenova album art cover flux klein 4b mlx 512 visual speak-an-image color tinting download apache advanced"),
         Entry("resources-timeline", .resources, "Today’s resource usage timeline", "resources memory ram cpu usage timeline performance activity footprint peak idle compute history midnight today clear iphone thermal battery telemetry device"),
         // General
         Entry("general-updates", .updates, "Software updates", "check for update install updates automatically release notes automatic version changelog change log what’s new whats new"),

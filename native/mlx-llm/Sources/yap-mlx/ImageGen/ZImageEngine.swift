@@ -6,20 +6,20 @@ typealias ZImageEngine = LocalImageEngine<ZImagePipeline>
 typealias ZImageWarmPipeline = WarmPipeline<ZImagePipeline>
 
 /// `Z-Image-Turbo` 4-bit (Apache 2.0, 8 steps, no guidance), after mflux's `z_image`.
-enum ZImagePipeline: ImagePipeline {
+enum ZImagePipeline: Qwen3ImagePipeline {
     static let modelID = LocalImageModelID.zImageTurbo
     static let encoding = Qwen3PromptEncoding.zImage
 
-    static func loadTransformer(from directory: URL) throws -> ZImageTransformer {
-        try ZImageTransformer.load(from: directory)
+    static func loadTransformer(from paths: ImageModelPaths) throws -> ZImageTransformer {
+        try ZImageTransformer.load(from: paths.transformerDir)
     }
 
-    static func loadDecoder(from directory: URL) throws -> ZImageVAEDecoder {
-        try ZImageVAEDecoder.load(from: directory)
+    static func loadDecoder(from paths: ImageModelPaths) throws -> ZImageVAEDecoder {
+        try ZImageVAEDecoder.load(from: paths.vaeDir)
     }
 
     static func denoise(
-        _ transformer: ZImageTransformer, promptEmbeds: MLXArray, job: ImageRenderJob, checkpoint: () throws -> Void
+        _ transformer: ZImageTransformer, conditioning promptEmbeds: MLXArray, job: ImageRenderJob, checkpoint: () throws -> Void
     ) throws -> MLXArray {
         let height = job.height / ZImageDims.vaeScaleFactor
         let width = job.width / ZImageDims.vaeScaleFactor

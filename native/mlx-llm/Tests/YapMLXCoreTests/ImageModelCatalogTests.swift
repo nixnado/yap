@@ -5,7 +5,7 @@ import Testing
 // MARK: - Catalog
 
 @Test func imageModelCatalogDescribesEveryModel() {
-    #expect(LocalImageModelID.allCases.map(\.rawValue) == ["flux2-klein-4b", "z-image-turbo", "flux3-klein"])
+    #expect(LocalImageModelID.allCases.map(\.rawValue) == ["flux2-klein-4b", "z-image-turbo", "flux3-klein", "sensenova-u16"])
 
     let flux2 = LocalImageModelID.flux2Klein4B
     #expect(flux2.repoID == "mlx-community/FLUX.2-Klein-4B-4bit")
@@ -28,8 +28,18 @@ import Testing
     #expect((flux3.minRecommendedRAMGB, flux3.approxPeakRAMGB) == (16, 6.5))
     #expect(flux3.license == "BFL License")
 
+    let senseNova = LocalImageModelID.senseNovaU16
+    #expect(senseNova.displayName == "SenseNova U1.6 8B")
+    #expect(senseNova.repoID == "mlx-community/SenseNova-U1.6-8B-MoT-4step-4bit")
+    #expect(senseNova.revision == "64825c92b126173b3ca5f71541242f4b67b5ad6f")
+    #expect(senseNova.defaultCacheDir.lastPathComponent == "sensenova-u16-8b-4bit")
+    #expect((senseNova.defaultSpokenSteps, senseNova.defaultCoverSteps) == (4, 4))
+    #expect((senseNova.minRecommendedRAMGB, senseNova.approxPeakRAMGB) == (24, 10.9))
+    #expect((senseNova.license, senseNova.licenseIdentifier) == ("Apache 2.0", "Apache-2.0"))
+
     for model in LocalImageModelID.allCases {
-        #expect(!model.showsSizeWarning)
+        // Only the biggest one needs a warning before anybody downloads it.
+        #expect(model.showsSizeWarning == (model == .senseNovaU16))
         #expect(CLIOptions.isValidRepoID(model.repoID))
         #expect(model.defaultCoverSteps <= Flux2ImageDefaults.maxSteps)
         #expect(model.defaultSpokenSteps <= Flux2ImageDefaults.maxSteps)
@@ -41,7 +51,15 @@ import Testing
     #expect(LocalImageModelID.flux2Klein4B.expectedTotalBytes == Flux2BundlePaths.expectedTotalBytes)
     #expect(LocalImageModelID.zImageTurbo.expectedTotalBytes == 5_902_983_962)
     #expect(LocalImageModelID.flux3Klein.expectedTotalBytes == 5_333_799_732)
-    for model in LocalImageModelID.allCases {
+    #expect(LocalImageModelID.senseNovaU16.expectedTotalBytes == 11_780_503_884)
+    let flat = LocalImageModelID.senseNovaU16.requiredComponents.map(\.relativePath)
+    #expect(flat.contains("tokenizer.json") && flat.contains("config.json"))
+    #expect(flat.filter { $0.hasSuffix(".safetensors") }.count == 3)
+    #expect(flat.allSatisfy { !$0.contains("/") })
+    let root = URL(fileURLWithPath: "/tmp/sensenova", isDirectory: true)
+    #expect(ImageModelPaths(model: .senseNovaU16, root: root).tokenizerDir == root)
+
+    for model in LocalImageModelID.allCases where model != .senseNovaU16 {
         let files = model.requiredComponents.map(\.relativePath)
         #expect(Set(files).count == files.count)
         #expect(files.contains("\(model.tokenizerFolderName)/tokenizer.json"))

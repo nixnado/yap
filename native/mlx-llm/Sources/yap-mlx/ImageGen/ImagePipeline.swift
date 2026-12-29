@@ -4,24 +4,29 @@ import YapMLXCore
 
 // MARK: - Adding a model
 
-/// One image model: a Qwen3 prompt encoding, a transformer that denoises, and a decoder. `LocalImageEngine`
-/// and `WarmPipeline` run any of them, so a model says only what is its own.
-///
-/// A model of another shape (no VAE, another text encoder) can instead bring its own `ImageEngine` and
-/// `WarmImagePipeline` and be listed in `ImagePipelines` all the same.
+/// One image model: something that reads the prompt, a transformer that denoises, and a decoder.
+/// `LocalImageEngine` and `WarmPipeline` run any of them, so a model says only what is its own. Models that
+/// read the prompt with the shared Qwen3-4B encoder conform to `Qwen3ImagePipeline`.
 protocol ImagePipeline: Sendable {
+    associatedtype TextEncoder
+    /// What the transformer gets to know about the prompt.
+    associatedtype Conditioning
     associatedtype Transformer
+    /// `Void` for a model that draws pixels itself.
     associatedtype Decoder
 
     static var modelID: LocalImageModelID { get }
-    static var encoding: Qwen3PromptEncoding { get }
 
-    static func loadTransformer(from directory: URL) throws -> Transformer
-    static func loadDecoder(from directory: URL) throws -> Decoder
+    static func loadTextEncoder(from paths: ImageModelPaths) throws -> TextEncoder
+    static func loadTransformer(from paths: ImageModelPaths) throws -> Transformer
+    static func loadDecoder(from paths: ImageModelPaths) throws -> Decoder
+
+    /// Returns evaluated arrays, so that the encoder can be freed.
+    static func encode(_ prompt: String, tokenizer: Flux2Qwen3Tokenizer, encoder: TextEncoder) -> Conditioning
 
     /// Runs every step from seeded noise. `checkpoint` throws when the render was cancelled.
     static func denoise(
-        _ transformer: Transformer, promptEmbeds: MLXArray, job: ImageRenderJob, checkpoint: () throws -> Void
+        _ transformer: Transformer, conditioning: Conditioning, job: ImageRenderJob, checkpoint: () throws -> Void
     ) throws -> MLXArray
 
     /// Turns final latents into `[1, H, W, 3]` in `[-1, 1]`.
@@ -35,6 +40,7 @@ enum ImagePipelines {
         case .flux2Klein4B: return Flux2ImageEngine(cacheDir: cacheDir)
         case .zImageTurbo: return ZImageEngine(cacheDir: cacheDir)
         case .flux3Klein: return Flux3ImageEngine(cacheDir: cacheDir)
+        case .senseNovaU16: return SenseNovaU16Engine(cacheDir: cacheDir)
         }
     }
 
@@ -43,6 +49,7 @@ enum ImagePipelines {
         case .flux2Klein4B: return try await Flux2WarmPipeline.load(modelDir: modelDir)
         case .zImageTurbo: return try await ZImageWarmPipeline.load(modelDir: modelDir)
         case .flux3Klein: return try await Flux3WarmPipeline.load(modelDir: modelDir)
+        case .senseNovaU16: return try await SenseNovaU16WarmPipeline.load(modelDir: modelDir)
         }
     }
 }
@@ -90,7 +97,16 @@ struct ImageRenderJob: Sendable {
     }
 }
 
-extension ImagePipeline {
+/// A model that reads the prompt with the Qwen3-4B encoder.
+protocol Qwen3ImagePipeline: ImagePipeline where TextEncoder == Flux2Qwen3TextEncoder, Conditioning == MLXArray {
+    static var encoding: Qwen3PromptEncoding { get }
+}
+
+extension Qwen3ImagePipeline {
+    static func loadTextEncoder(from paths: ImageModelPaths) throws -> Flux2Qwen3TextEncoder {
+        try Flux2Qwen3TextEncoder.load(from: paths.textEncoderDir, encoding: encoding)
+    }
+
     static func encode(
         _ prompt: String, tokenizer: Flux2Qwen3Tokenizer, encoder: Flux2Qwen3TextEncoder
     ) -> MLXArray {
@@ -168,16 +184,17 @@ actor LocalImageEngine<Pipeline: ImagePipeline>: ImageEngine {
             return value
         }
 
-        let embeds = try stage {
-            let encoder = try Flux2Qwen3TextEncoder.load(from: paths.textEncoderDir, encoding: Pipeline.encoding)
+        let conditioning = try stage {
+            let encoder = try Pipeline.loadTextEncoder(from: paths)
             return Pipeline.encode(job.prompt, tokenizer: tokenizer, encoder: encoder)
         }
         let latents = try stage {
-            let transformer = try Pipeline.loadTransformer(from: paths.transformerDir)
-            return try Pipeline.denoise(transformer, promptEmbeds: embeds, job: job, checkpoint: Task.checkCancellation)
+            let transformer = try Pipeline.loadTransformer(from: paths)
+            return try Pipeline.denoise(
+                transformer, conditioning: conditioning, job: job, checkpoint: Task.checkCancellation)
         }
         let png = try stage {
-            let decoder = try Pipeline.loadDecoder(from: paths.vaeDir)
+            let decoder = try Pipeline.loadDecoder(from: paths)
             return try Flux2PNGEncoder.encodeRGBPNG(decodedNHWC: Pipeline.decode(latents, with: decoder, job: job))
         }
 
@@ -199,15 +216,15 @@ actor LocalImageEngine<Pipeline: ImagePipeline>: ImageEngine {
 final class WarmPipeline<Pipeline: ImagePipeline>: WarmImagePipeline, @unchecked Sendable {
     let loadSeconds: Double
     private let tokenizer: Flux2Qwen3Tokenizer
-    private let textEncoder: Flux2Qwen3TextEncoder
+    private let textEncoder: Pipeline.TextEncoder
     private let transformer: Pipeline.Transformer
     private let decoder: Pipeline.Decoder
 
     private init(paths: ImageModelPaths, tokenizer: Flux2Qwen3Tokenizer, startedAt start: CFAbsoluteTime) throws {
         self.tokenizer = tokenizer
-        textEncoder = try Flux2Qwen3TextEncoder.load(from: paths.textEncoderDir, encoding: Pipeline.encoding)
-        transformer = try Pipeline.loadTransformer(from: paths.transformerDir)
-        decoder = try Pipeline.loadDecoder(from: paths.vaeDir)
+        textEncoder = try Pipeline.loadTextEncoder(from: paths)
+        transformer = try Pipeline.loadTransformer(from: paths)
+        decoder = try Pipeline.loadDecoder(from: paths)
         Memory.clearCache()
         loadSeconds = CFAbsoluteTimeGetCurrent() - start
     }
@@ -230,8 +247,8 @@ final class WarmPipeline<Pipeline: ImagePipeline>: WarmImagePipeline, @unchecked
                 prompt: request.prompt, width: request.width, height: request.height, steps: request.steps,
                 seed: request.seed)
 
-            let embeds = Pipeline.encode(job.prompt, tokenizer: tokenizer, encoder: textEncoder)
-            let latents = try Pipeline.denoise(transformer, promptEmbeds: embeds, job: job, checkpoint: {})
+            let conditioning = Pipeline.encode(job.prompt, tokenizer: tokenizer, encoder: textEncoder)
+            let latents = try Pipeline.denoise(transformer, conditioning: conditioning, job: job, checkpoint: {})
             let png = try Flux2PNGEncoder.encodeRGBPNG(decodedNHWC: Pipeline.decode(latents, with: decoder, job: job))
 
             let peakBytes = max(Memory.peakMemory, Memory.activeMemory)

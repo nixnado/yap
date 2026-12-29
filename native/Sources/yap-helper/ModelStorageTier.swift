@@ -892,8 +892,9 @@ final class ModelStorageManager: ObservableObject {
                         }
                     }))
                 }
-                if !LocalImageGenerator.isCached, LocalLLMPaths.mlxBinary() != nil {
-                    let imageModel = LocalImageGenerator.selectedModel
+                let imageModel = LocalImageGenerator.selectedModel
+                // One with a size warning is bigger than this tier says, so it waits for its own Download button.
+                if !LocalImageGenerator.isCached(imageModel), !imageModel.showsSizeWarning, LocalLLMPaths.mlxBinary() != nil {
                     steps.append(("\(imageModel.displayName) Album Art", { progress in
                         try await LocalImageGenerator.shared.downloadModel(imageModel) { frac in
                             progress(frac)

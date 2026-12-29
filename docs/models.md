@@ -75,6 +75,9 @@ Album covers and Speak-an-Image use the model picked in Settings → Models. All
 | `flux2-klein-4b` | 4.6 GB | 2 / 4 | 8 GB | Apache 2.0 (default) |
 | `z-image-turbo` | 5.9 GB | 8 / 8 | 16 GB | Apache 2.0 |
 | `flux3-klein` | 5.3 GB | 4 / 4 | 16 GB | BFL License: not open source, commercial use is limited |
+| `sensenova-u16` | 11.8 GB | 4 / 4 | 24 GB | Apache 2.0 |
+
+Settings shows a size warning for SenseNova U1.6 8B, and only its own Download button fetches it. It has no VAE and no separate text encoder: one half of the network reads the prompt and the other draws pixels, in tiles of 32×32. Sizes that aren't multiples of 32 are drawn slightly larger and cropped to the middle. On an M1 Max a 512×512 picture takes about 4.4 s and peaks at 10.9 GB with the model kept loaded, or 6.2 GB when `--generate-image` loads one half at a time.
 
 Every prompt goes through the same non-human guardrail, whichever model draws. To add a model, follow `LocalImageModelID` in `native/mlx-llm/Sources/YapMLXCore/ImageModelCatalog.swift` and `ImagePipeline.swift`, then mirror it in `LocalImageModelChoice`. The Z-Image and FLUX.3 ports follow [mflux](https://github.com/filipstrand/mflux) (MIT).
 
