@@ -1219,7 +1219,12 @@ final class MeetingRecorder: @unchecked Sendable {
         /// Writes aligned leading silence for a secondary channel matching a primary channel's
         /// pre-roll frame count (without emitting a `.gap` dropout event).
         func appendPreRollSilence(frames: Int, sessionDir: URL) throws {
-            guard frames > 0 else { return }
+            try writeSilence(frames: frames, sessionDir: sessionDir)
+        }
+
+        /// Rotates across 60 s chunk boundaries. The file is asked for anew each time around: a chunk
+        /// that was closed takes no more frames, and says nothing about it.
+        private func writeSilence(frames: Int, sessionDir: URL) throws {
             var remaining = frames
             while remaining > 0 {
                 try openChunkIfNeeded()
@@ -1243,20 +1248,7 @@ final class MeetingRecorder: @unchecked Sendable {
             sessionDir: URL
         ) throws {
             guard frames > 0 else { return }
-            try openChunkIfNeeded()
-            guard let file = currentFile else { return }
-            var remaining = frames
-            while remaining > 0 {
-                let room = max(1, Int(MeetingRecorder.chunkTargetFrames - file.framesWritten))
-                let step = min(remaining, room)
-                try file.appendSilence(frames: step)
-                totalSamplesWritten += Int64(step)
-                remaining -= step
-                if file.framesWritten >= MeetingRecorder.chunkTargetFrames {
-                    try rotateChunk(sessionDir: sessionDir)
-                    if remaining > 0 { try openChunkIfNeeded() }
-                }
-            }
+            try writeSilence(frames: frames, sessionDir: sessionDir)
             let gapSeconds = Double(frames) / MeetingRecorder.targetSampleRate
             try MeetingStore.appendManifestEvent(
                 .gap(
