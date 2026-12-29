@@ -94,6 +94,10 @@ final class YapWatchService: ObservableObject {
         host.takesJots = { [weak self] in self != nil }
         host.audio = { [weak self] in self?.take($0) }
         host.linked = { [weak self] in self?.linked($0) }
+        // In the background iOS gives a few seconds for each word of the watch, unless Ambient Listening keeps Yap going.
+        host.staysAwake = { [weak app] in
+            UIApplication.shared.applicationState != .background || app?.speechService.isAmbientCapturing == true
+        }
         host.strength = { [weak self] in self?.heard(at: $0) }
         host.keyChanged = { [weak self] in self?.syncKey(always: true) }
         host.snapshotChanged = { [weak self] in self?.syncKey(always: false) }
@@ -120,6 +124,8 @@ final class YapWatchService: ObservableObject {
             app.speechService.$isEngineHot.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
             app.speechService.$isAmbientCapturing.removeDuplicates().map { _ in () }.eraseToAnyPublisher()
         ).receive(on: DispatchQueue.main).sink { [weak self] in self?.stateChanged() }.store(in: &observations)
+        NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification).receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.manager.sleepMayCome() }.store(in: &observations)
         // A published value is not there yet when it is told of.
         manager.$isListening.removeDuplicates().dropFirst().receive(on: DispatchQueue.main).sink { [weak self] _ in self?.hold() }
             .store(in: &observations)

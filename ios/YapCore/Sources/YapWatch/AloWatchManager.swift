@@ -36,6 +36,9 @@ public struct AloWatchHost {
     public var audio: (AloAudioEvent) -> Void = { _ in }
     /// The watch is there, or no longer.
     public var linked: (Bool) -> Void = { _ in }
+    /// This process goes on running for as long as the longest wait between two tries. When it may be put to sleep
+    /// instead, the system has to be asked for the watch before that, or nobody asks again.
+    public var staysAwake: () -> Bool = { true }
     /// In dBm, now and then while Ambient Listening is on.
     public var strength: (Double) -> Void = { _ in }
     /// The key of the watch is another one, or gone: the user's other devices are to hear of it.
@@ -379,7 +382,16 @@ public final class AloWatchManager: ObservableObject {
         /// The watch lets nobody but the phone have it for half a minute after that has left.
         var guestWait: TimeInterval = 35
         var retry: TimeInterval = 3
+        /// Between two readings of the signal while something hangs on it.
         var strength: TimeInterval = 5
+        /// And while Ambient Listening is on, the watch does not listen, and it has been near for a while.
+        var idleStrength: TimeInterval = 60
+        /// Between two questions for the status while its page is open. The radio of the watch answers each of them.
+        var status: TimeInterval = 30
+        /// Before the next try, after the first, second, ... time in a row that the link broke before there was a session.
+        var backoff: [TimeInterval] = [1, 3, 8, 15, 30]
+        /// The longest of these waits when this process may be put to sleep meanwhile.
+        var asleepBackoff: TimeInterval = 3
         var restart: TimeInterval = 180
         /// The longest that a wearer can talk into the watch in one go.
         var jot: TimeInterval = 600
@@ -423,8 +435,17 @@ public final class AloWatchManager: ObservableObject {
     private var bundle: AloFirmwareBundle?
     private var expected: (version: AloOSVersion, giveUp: Task<Void, Never>)?
     private var isInspectingTelemetry = false
-    private var lastLoggedRSSI: (value: Int, at: Date)?
-    private var lastLoggedBattery: (value: Int, charging: Bool, at: Date)?
+    /// Between two readings of the signal, while `pulse` runs.
+    private var pace: TimeInterval?
+    private var statusAskedAt: Date?
+    /// Readings in a row that leave no doubt that the watch is near.
+    private var nearReadings = 0
+    /// Links in a row that broke before there was a session.
+    private var misses = 0
+    /// How long the next try is put off right now.
+    private var putOff: TimeInterval = 0
+    private var lastLoggedRSSI: (value: Int, quality: String, at: Date)?
+    private var lastLoggedStatus: (fields: [String: String], at: Date)?
     private var syncedSnapshotDebounce: Task<Void, Never>?
     private var pendingPrefRecords: [PebbleWatchPrefs.WireRecord] = []
     private var lastCandidatePins: [PebbleTimelinePin] = []
@@ -513,8 +534,7 @@ public final class AloWatchManager: ObservableObject {
             pendingPrefRecords = []
             needsTimelineSync = false
             let closingAfterWipe = wipeTimelinePinsOnLockIfPossible()
-            pulse?.cancel()
-            pulse = nil
+            stopPulse()
             if !closingAfterWipe { closeProtocol() }
         } else {
             if record == nil { load() }
@@ -691,9 +711,19 @@ public final class AloWatchManager: ObservableObject {
         isInspectingTelemetry = wanted
         if wanted, isConnected {
             radio.readStrength()
-            send(.requestStatus)
+            askStatus()
+        } else if wanted, putOff > 0 {
+            // Somebody looks: not in half a minute, but now.
+            misses = 0
+            retry?.cancel()
+            look()
         }
         startPulse()
+    }
+
+    private func askStatus() {
+        statusAskedAt = now()
+        send(.requestStatus)
     }
 
     /// Returns a shareable plain-text dump of the watch's diagnostic & resource optimization log. Empty while locked.
@@ -807,6 +837,7 @@ public final class AloWatchManager: ObservableObject {
     }
 
     private func look() {
+        putOff = 0
         guard power == .on, target == nil, pairing == nil, hasWatch else { return }
         // Without a key there is nothing a guest could say to the watch, unless it is the one that paired it.
         guard role == .phone || record?.key != nil || card.isPairedHere else { return }
@@ -835,7 +866,7 @@ public final class AloWatchManager: ObservableObject {
         case .power(let next): powerChanged(next)
         case .sighted(let sighting): sighted(sighting)
         case .connected(let id, let ports): connected(id, ports)
-        case .disconnected(let id): if id == target { disconnected() }
+        case .disconnected(let id): if id == target { disconnected(isLost: true) }
         case .subscribed(let port, let isOn): subscribed(port, isOn)
         case .value(let port, let data): received(port, data)
         case .written(let port, let error): if port == .control { written(error) }
@@ -844,20 +875,42 @@ public final class AloWatchManager: ObservableObject {
             if isConnected, !isLocked {
                 telemetry.rssi = value
                 telemetry.rssiUpdatedAt = now()
-                let stamp = now()
-                let shouldLog = lastLoggedRSSI.map { abs($0.value - value) >= 6 || stamp.timeIntervalSince($0.at) >= 15 } ?? true
-                if shouldLog {
-                    lastLoggedRSSI = (value, stamp)
-                    recordWatchLog("rssi.sample", [
-                        "dbm": "\(value)",
-                        "quality": telemetry.signalQualityLabel.lowercased(),
-                        "mtu": "\(telemetry.writeLimitBytes)",
-                    ])
-                }
-                scheduleSyncedSnapshot()
+                nearReadings = value >= Self.near ? nearReadings + 1 : 0
+                if noteStrength(value) { scheduleSyncedSnapshot() }
                 if host.state().contains(.ambient) { host.strength(Double(value)) }
+                startPulse()
             }
         }
+    }
+
+    /// Keeps a reading of the signal in the log, and says so, if it tells anything that the last one did not: the log
+    /// has room for a few hundred entries, and is to reach back for days.
+    private func noteStrength(_ value: Int) -> Bool {
+        let stamp = now(), quality = telemetry.signalQualityLabel.lowercased()
+        if let last = lastLoggedRSSI, last.quality == quality, abs(last.value - value) < 10, stamp.timeIntervalSince(last.at) < 300 { return false }
+        lastLoggedRSSI = (value, quality, stamp)
+        recordWatchLog("rssi.sample", ["dbm": "\(value)", "quality": quality, "mtu": "\(telemetry.writeLimitBytes)"])
+        return true
+    }
+
+    /// The same for what the watch says of itself. The signal alone is no news.
+    private func noteStatus(_ status: AloWatchStatus) -> Bool {
+        let stamp = now()
+        // The watch keeps the body to itself unless Ambient Listening is on, and in Ghost Mode: that is no sensor that fails.
+        let isWithheld = status.body == .unknown
+            && (status.isGhost || toldState?.contains(.ambient) != true || toldState?.contains(.paused) == true)
+        var fields = [
+            "battery": "\(status.battery)",
+            "charging": status.isCharging ? "true" : "false",
+            "body": isWithheld ? "withheld" : status.body.map { "\($0)" } ?? "unknown",
+            "listening": status.isListening ? "true" : "false",
+            "recording": status.isRecording ? "true" : "false",
+        ]
+        if let last = lastLoggedStatus, last.fields == fields, stamp.timeIntervalSince(last.at) < 600 { return false }
+        lastLoggedStatus = (fields, stamp)
+        fields["rssi"] = telemetry.rssi.map(String.init) ?? "none"
+        recordWatchLog("status.sample", fields)
+        return true
     }
 
     private func powerChanged(_ next: AloRadioPower) {
@@ -868,6 +921,7 @@ public final class AloWatchManager: ObservableObject {
         }
         switch next {
         case .on:
+            misses = 0
             if case .looking = pairing { radio.look(known: nil, unpaired: true) } else { look() }
         case .off: setLink(.bluetoothOff)
         case .denied, .unsupported: setLink(.bluetoothDenied)
@@ -915,6 +969,7 @@ public final class AloWatchManager: ObservableObject {
         guard found.contains(.info), found.contains(.control) else {
             // PebbleOS as it came. There is a watch, and `alo os` can be put on it.
             setLink(.noAloOS)
+            misses = 0
             if role == .guest, pairing == nil, !card.isPairedHere { return leave(for: timing.guestWait) }
             if pairing != nil { finishPairing(id) }
             settleUpdate()
@@ -924,8 +979,10 @@ public final class AloWatchManager: ObservableObject {
         radio.read(.info)
     }
 
-    private func disconnected() {
+    /// - Parameter isLost: the link broke by itself, and was not let go of here.
+    private func disconnected(isLost: Bool = false) {
         let wasOpen = isConnected
+        let wait = isLost && !wasOpen ? nextWait() : 0
         let uptimeSec = telemetry.connectedSince.map { Int(max(0, now().timeIntervalSince($0))) }
         recordWatchLog("ble.disconnected", [
             "wasOpen": wasOpen ? "true" : "false",
@@ -936,6 +993,7 @@ public final class AloWatchManager: ObservableObject {
             "audioDrops": "\(telemetry.audioFramesDropped)",
             "audioBytes": "\(telemetry.audioBytesReceived)",
             "errors": "\(telemetry.controlErrors)",
+            "retrySec": String(format: "%g", wait),
         ])
         // The watch sends nothing of it again: what came is all there is.
         endRecording(isKept: true)
@@ -954,8 +1012,8 @@ public final class AloWatchManager: ObservableObject {
         }
         opening?.cancel()
         opening = nil
-        pulse?.cancel()
-        pulse = nil
+        stopPulse()
+        nearReadings = 0
         protocolSession?.disconnected()
         protocolSession = nil
         let waiting = waiters
@@ -971,11 +1029,28 @@ public final class AloWatchManager: ObservableObject {
         }
         guard power == .on else { return }
         setLink(hasWatch ? .away : .none)
-        // At once on the iPhone. A guest gives it the time to come back first.
-        later(role == .guest ? timing.guestWait : 0) { [weak self] in self?.look() }
+        // At once on the iPhone, unless the link breaks again and again: at the edge of its reach each try costs the
+        // watch as much as minutes of being linked. A guest gives the iPhone the time to come back first.
+        putOff = role == .phone ? wait : 0
+        later(role == .guest ? max(timing.guestWait, wait) : wait) { [weak self] in self?.look() }
+    }
+
+    /// This process may be put to sleep from now on, and a long wait would not end before somebody wakes it up. The
+    /// system goes on trying by itself once it was asked.
+    public func sleepMayCome() {
+        guard putOff > timing.asleepBackoff, !host.staysAwake() else { return }
+        retry?.cancel()
+        look()
+    }
+
+    private func nextWait() -> TimeInterval {
+        let wait = timing.backoff.isEmpty ? 0 : timing.backoff[min(misses, timing.backoff.count - 1)]
+        misses += 1
+        return host.staysAwake() ? wait : min(wait, timing.asleepBackoff)
     }
 
     private func leave(for seconds: TimeInterval) {
+        misses = 0
         radio.disconnect()
         disconnected()
         later(seconds) { [weak self] in self?.look() }
@@ -1159,7 +1234,7 @@ public final class AloWatchManager: ObservableObject {
     }
 
     private func opened(_ status: AloWatchStatus) {
-        refusals = 0
+        (refusals, misses) = (0, 0)
         if status.speaksNewer, let session, session.version < AloSession.newest, let key = record?.key {
             // Sealed, so this is true, and what the watch says to anybody was not. Nothing is said in this one.
             self.session = nil
@@ -1202,28 +1277,13 @@ public final class AloWatchManager: ObservableObject {
     }
 
     private func take(_ status: AloWatchStatus) {
-        let stamp = now()
         if !isLocked {
             battery = status.battery
             telemetry.isCharging = status.isCharging
             telemetry.body = status.body
-            telemetry.lastStatusAt = stamp
+            telemetry.lastStatusAt = now()
             telemetry.writeLimitBytes = radio.writeLimit
-            let shouldLogStatus = lastLoggedBattery.map {
-                $0.value != status.battery || $0.charging != status.isCharging || stamp.timeIntervalSince($0.at) >= 60
-            } ?? true
-            if shouldLogStatus {
-                lastLoggedBattery = (status.battery, status.isCharging, stamp)
-                recordWatchLog("status.sample", [
-                    "battery": "\(status.battery)",
-                    "charging": status.isCharging ? "true" : "false",
-                    "body": status.body.map { "\($0)" } ?? "unknown",
-                    "listening": status.isListening ? "true" : "false",
-                    "recording": status.isRecording ? "true" : "false",
-                    "rssi": telemetry.rssi.map(String.init) ?? "none",
-                ])
-            }
-            scheduleSyncedSnapshot()
+            if noteStatus(status) { scheduleSyncedSnapshot() }
         }
         isCharging = status.isCharging
         isWatchGhost = status.isGhost
@@ -1326,6 +1386,7 @@ public final class AloWatchManager: ObservableObject {
 
     /// Something of `AloWatchHost.state`, or Ghost Mode, has changed.
     public func stateChanged() {
+        sleepMayCome()
         guard mayGoOn() else { return }
         matchGhost()
         settle()
@@ -1353,22 +1414,43 @@ public final class AloWatchManager: ObservableObject {
         if card.showDayRing ?? true, let next { send(.enso(next)) }
     }
 
-    /// The strength of the link is polled while Ambient Listening depends on it OR while Watch telemetry is open.
+    /// From here on the watch is in this room. `YapWristPresence` says the same.
+    static let near = -78
+    /// So many readings in a row. As many as its smoothed value takes to follow.
+    static let steady = 8
+
+    /// How often the signal is read, or nil for never. Often while the page of the watch is open, while the watch may
+    /// be the one to listen, and while there is any doubt that its wearer is near: that is what Ambient Listening
+    /// stops for. A watch that is plainly here is looked after now and then.
+    private var wantedPace: TimeInterval? {
+        guard isConnected, !isLocked else { return nil }
+        if isInspectingTelemetry { return timing.strength }
+        guard host.state().contains(.ambient) else { return nil }
+        let isArmed = card.mayListen == true && info?.canListen == true
+        return isArmed || nearReadings < Self.steady ? timing.strength : timing.idleStrength
+    }
+
+    /// Goes on as it is when nothing changed, or whoever calls this often would keep the slow one from ever coming.
     private func startPulse() {
-        pulse?.cancel()
-        pulse = nil
-        guard isConnected, !isLocked, host.state().contains(.ambient) || isInspectingTelemetry else { return }
-        let interval = isInspectingTelemetry ? min(timing.strength, 4) : timing.strength
+        let next = wantedPace
+        if pulse != nil, next == pace { return }
+        stopPulse()
+        guard let next else { return }
+        pace = next
         pulse = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(interval))
+                try? await Task.sleep(for: .seconds(next))
                 guard !Task.isCancelled, let self else { return }
-                if !self.host.isLocked() {
-                    self.radio.readStrength()
-                    if self.isInspectingTelemetry { self.send(.requestStatus) }
-                }
+                guard !self.host.isLocked() else { continue }
+                if self.isInspectingTelemetry, self.statusAskedAt.map({ self.now().timeIntervalSince($0) >= self.timing.status }) ?? true { self.askStatus() }
+                self.radio.readStrength()
             }
         }
+    }
+
+    private func stopPulse() {
+        pulse?.cancel()
+        (pulse, pace) = (nil, nil)
     }
 
     // MARK: - Its microphone
@@ -1386,6 +1468,7 @@ public final class AloWatchManager: ObservableObject {
         guard mayGoOn(), hasWatch else { return }
         (card.mayListen, mayListen) = (next, next)
         settle()
+        startPulse()
     }
 
     /// At once, and not only when the watch hears of the lock: one that is with a Mac never does.
@@ -1496,6 +1579,7 @@ public final class AloWatchManager: ObservableObject {
     /// Looks for a watch to pair. The first time, this is when the system asks for Bluetooth.
     public func beginPairing() {
         guard mayGoOn(), !update.isRunning else { return }
+        misses = 0
         retry?.cancel()
         if target != nil, isControlOn, link == .notRecognized {
             // It is right here.
@@ -2165,6 +2249,8 @@ public final class AloWatchManager: ObservableObject {
         }
         timelineStatus.isSyncing = true
         timelineStatus.lastProblem = nil
+        // Whoever has other pins while this goes on sets it again.
+        needsTimelineSync = false
         run { manager in
             let session = try await manager.openProtocol()
             var nextDigests = manager.card.syncedPinDigests ?? [:]
@@ -2203,7 +2289,6 @@ public final class AloWatchManager: ObservableObject {
 
             guard !manager.isLocked else { return }
             manager.card.syncedPinDigests = nextDigests
-            manager.needsTimelineSync = false
             manager.timelineStatus = PebbleTimelineSyncStatus(
                 isSyncing: false,
                 syncedCount: nextDigests.count,
@@ -2218,11 +2303,15 @@ public final class AloWatchManager: ObservableObject {
             ])
         } done: { manager, error in
             manager.timelineStatus.isSyncing = false
-            if let error, !manager.isLocked {
+            guard !manager.isLocked else { return }
+            if let error {
+                manager.needsTimelineSync = true
                 let failure = AloInstallFailure(error)
                 if failure != .cancelled {
                     manager.timelineStatus.lastProblem = Self.shortSyncProblem(for: failure)
                 }
+            } else if manager.needsTimelineSync {
+                manager.syncTimelineNow()
             }
         }
     }

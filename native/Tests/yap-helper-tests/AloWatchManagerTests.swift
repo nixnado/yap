@@ -37,6 +37,10 @@ final class AloWatchManagerTests: XCTestCase {
     private var files: [String: Data] = [:]
     private let maker = Curve25519.Signing.PrivateKey()
     private var needsEars = false, takesJots = true, sounds: [AloAudioEvent] = []
+    private var staysAwake = true, tune: (inout AloWatchManager.Timing) -> Void = { _ in }
+    /// How far the clock of the manager is ahead.
+    private final class Ahead: @unchecked Sendable { var seconds: TimeInterval = 0 }
+    private let ahead = Ahead()
 
     override func setUp() async throws {
         watch = FakeWatch()
@@ -58,7 +62,9 @@ final class AloWatchManagerTests: XCTestCase {
         var timing = AloWatchManager.Timing()
         (timing.listen, timing.subscribe, timing.guestWait, timing.retry, timing.strength, timing.restart) = (0.05, 1, 0.1, 0.05, 0.05, 3)
         (timing.packets.acknowledge, timing.packets.reset) = (0.2, 0.2)
+        tune(&timing)
         var host = AloWatchHost()
+        host.staysAwake = { [unowned self] in self.staysAwake }
         host.isLocked = { [unowned self] in self.isLocked }
         host.isGhost = { [unowned self] in self.isGhost || self.isGhostOn }
         host.isGhostOn = { [unowned self] in self.isGhostOn }
@@ -91,7 +97,8 @@ final class AloWatchManagerTests: XCTestCase {
                 return file
             }
         }
-        return AloWatchManager(radio: watch, role: role, keys: AloWatchKeyStore(secrets: secrets), feed: feed, folder: folder, policy: policy, host: host, timing: timing)
+        return AloWatchManager(radio: watch, role: role, keys: AloWatchKeyStore(secrets: secrets), feed: feed, folder: folder, policy: policy, host: host, timing: timing,
+            now: { [ahead] in Date().addingTimeInterval(ahead.seconds) })
     }
 
     private func until(_ what: String, _ seconds: Double = 5, line: UInt = #line, _ isSo: () -> Bool) async {
@@ -1219,6 +1226,158 @@ final class AloWatchManagerTests: XCTestCase {
         manager.syncClockNow()
         await until("clock synced") { self.watch.time != nil }
     }
+
+    // MARK: - What the link costs
+
+    private func waits(_ manager: AloWatchManager) -> [String] { manager.recentLogs.filter { $0.event == "ble.disconnected" }.compactMap { $0.fields["retrySec"] } }
+
+    func testALinkThatBreaksAgainAndAgainIsTriedLessAndLess() async throws {
+        XCTAssertEqual(AloWatchManager.Timing().backoff, [1, 3, 8, 15, 30])
+        tune = { $0.backoff = [0.01, 0.02, 0.03, 0.04, 0.05] }
+        let manager = try await paired()
+        watch.breaks = 7
+        watch.disconnectNow()
+        await until("back in the end") { manager.link == .connected }
+        XCTAssertEqual(waits(manager), ["0", "0.01", "0.02", "0.03", "0.04", "0.05", "0.05", "0.05"])
+
+        // There was a session: the next time begins from the start, and a session that is lost is made again at once.
+        watch.breaks = 1
+        watch.disconnectNow()
+        await until("back") { manager.link == .connected && self.waits(manager).count == 10 }
+        XCTAssertEqual(waits(manager).suffix(2), ["0", "0.01"])
+    }
+
+    func testAnAppThatMayBePutToSleepAsksForTheWatchBeforeThat() async throws {
+        XCTAssertLessThan(AloWatchManager.Timing().asleepBackoff, 10, "iOS gives about ten seconds")
+        tune = { ($0.backoff, $0.asleepBackoff) = ([0.01, 0.03, 60], 0.02) }
+        staysAwake = false
+        let manager = try await paired()
+        watch.breaks = 4
+        watch.disconnectNow()
+        await until("back") { manager.link == .connected }
+        XCTAssertEqual(waits(manager), ["0", "0.01", "0.02", "0.02", "0.02"])
+    }
+
+    func testALongWaitDoesNotOutlastTheApp() async throws {
+        tune = { $0.backoff = [60] }
+        let manager = try await paired()
+        watch.breaks = 1
+        watch.disconnectNow()
+        await until("it waits") { self.waits(manager) == ["0", "60"] }
+        manager.sleepMayCome()
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertNotEqual(manager.link, .connected, "it stays awake")
+        staysAwake = false
+        manager.sleepMayCome()
+        await until("asked for before it sleeps") { manager.link == .connected }
+    }
+
+    func testWhoeverOpensThePageDoesNotWaitForTheNextTry() async throws {
+        tune = { $0.backoff = [60] }
+        let manager = try await paired()
+        watch.breaks = 1
+        watch.disconnectNow()
+        await until("it waits") { self.waits(manager) == ["0", "60"] }
+        manager.setInspectingTelemetry(true)
+        await until("at once") { manager.link == .connected }
+    }
+
+    func testTheSignalIsReadOftenOnlyWhileSomethingHangsOnIt() async throws {
+        XCTAssertGreaterThanOrEqual(AloWatchManager.Timing().idleStrength, 60)
+        tune = { ($0.strength, $0.idleStrength, $0.status) = (0.01, 60, 60) }
+        state = []
+        let manager = try await paired()
+        /// Whether it is read again and again.
+        func isRead() async -> Bool {
+            let before = watch.strengthReads
+            try? await Task.sleep(for: .milliseconds(250))
+            return watch.strengthReads > before + 1
+        }
+        var isBusy = await isRead()
+        XCTAssertFalse(isBusy, "Ambient Listening is off, and nobody looks")
+        XCTAssertEqual(watch.strengthReads, 1, "once, when it is there")
+
+        state = [.ambient]
+        manager.stateChanged()
+        await until("near for a while") { self.watch.strengthReads >= AloWatchManager.steady }
+        isBusy = await isRead()
+        XCTAssertFalse(isBusy, "it is plainly here")
+
+        watch.strength = -85
+        manager.refreshWatchStatus()
+        isBusy = await isRead()
+        XCTAssertTrue(isBusy, "the wearer may be leaving, and Ambient Listening stops for that")
+        watch.strength = -60
+        let limit = Date().addingTimeInterval(5)
+        repeat { isBusy = await isRead() } while isBusy && Date() < limit
+        XCTAssertFalse(isBusy, "back")
+
+        manager.setMayListen(true)
+        isBusy = await isRead()
+        XCTAssertTrue(isBusy, "the watch may be the one to listen")
+        manager.setMayListen(false)
+        isBusy = await isRead()
+        XCTAssertFalse(isBusy)
+
+        let asked = watch.commands.filter { $0 == 0x20 }.count
+        manager.setInspectingTelemetry(true)
+        isBusy = await isRead()
+        XCTAssertTrue(isBusy, "somebody looks")
+        XCTAssertEqual(watch.commands.filter { $0 == 0x20 }.count, asked + 1, "the status is not asked for with each reading")
+
+        isLocked = true
+        manager.refreshLock()
+        isBusy = await isRead()
+        XCTAssertFalse(isBusy, "Privacy Lock")
+        XCTAssertNil(manager.telemetry.rssi)
+    }
+
+    func testTheLogKeepsOnlyWhatIsNews() async throws {
+        state = []
+        let manager = try await paired()
+        func count(_ event: String) -> Int { manager.recentLogs.filter { $0.event == event }.count }
+        func hear(_ value: Int) { watch.onEvent?(.strength(value)) }
+        XCTAssertEqual(count("rssi.sample"), 1)
+        hear(-65)
+        XCTAssertEqual(count("rssi.sample"), 2, "excellent, then good")
+        for value in [-66, -70, -63, -72] { hear(value) }
+        XCTAssertEqual(count("rssi.sample"), 2)
+        hear(-86)
+        XCTAssertEqual(count("rssi.sample"), 3, "weak")
+        hear(-95)
+        XCTAssertEqual(count("rssi.sample"), 3)
+        hear(-96)
+        XCTAssertEqual(count("rssi.sample"), 4, "ten less")
+        ahead.seconds += 301
+        hear(-96)
+        XCTAssertEqual(count("rssi.sample"), 5, "five minutes")
+        XCTAssertEqual(manager.telemetry.rssi, -96, "the page shows each of them")
+
+        func say(_ change: (inout FakeAlo) -> Void = { _ in }) {
+            change(&watch.alo!)
+            watch.say { $0.status() }
+        }
+        say()
+        let before = count("status.sample")
+        for _ in 0..<5 { say() }
+        XCTAssertEqual(count("status.sample"), before)
+        say { $0.battery = 79 }
+        say { $0.isCharging = true }
+        say { $0.listening = 1 }
+        say { $0.isRecording = true }
+        XCTAssertEqual(count("status.sample"), before + 4)
+        say { $0.body = 0 }
+        XCTAssertEqual(count("status.sample"), before + 5)
+        XCTAssertEqual(manager.recentLogs.last { $0.event == "status.sample" }?.fields["body"], "withheld", "Ambient Listening is off")
+        ahead.seconds += 601
+        say()
+        XCTAssertEqual(count("status.sample"), before + 6, "ten minutes")
+
+        state = [.ambient]
+        manager.stateChanged()
+        say()
+        XCTAssertEqual(manager.recentLogs.last { $0.event == "status.sample" }?.fields["body"], "unknown", "now it would have said")
+    }
 }
 
 // MARK: - A watch
@@ -1239,6 +1398,10 @@ final class FakeWatch: AloWatchRadio {
     var claimsNewest: UInt8?
     var refusesGuests = 0
     var hasPebbleApp = false
+    /// So many links break before anything is said.
+    var breaks = 0
+    var strength = -60
+    private(set) var strengthReads = 0
 
     // What happened to it.
     private(set) var isOn = false, isLinked = false
@@ -1280,6 +1443,10 @@ final class FakeWatch: AloWatchRadio {
 
     func comeBack() {
         guard isWanted, isNear, !isLinked else { return }
+        guard breaks == 0 else {
+            breaks -= 1
+            return disconnectNow()
+        }
         isLinked = true
         var ports: Set<AloWatchPort> = [.pebbleStatus, .protocolFromWatch, .protocolToWatch]
         if alo != nil { ports.formUnion([.info, .control, .audio, .enso]) }
@@ -1352,7 +1519,10 @@ final class FakeWatch: AloWatchRadio {
         }
     }
 
-    func readStrength() { onEvent?(.strength(-60)) }
+    func readStrength() {
+        strengthReads += 1
+        onEvent?(.strength(strength))
+    }
 
     func write(_ data: Data, to port: AloWatchPort) {
         touched.insert(port)

@@ -7,6 +7,7 @@ import YapWatch
 /// and manages wrist capture and watchfaces. Nothing about the wearer is stored or shown while locked.
 struct YapWatchView: View {
     @EnvironmentObject private var model: YapAppModel
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var watch: AloWatchManager
     @State private var selectedTab: YapPebbleTab = .watch
     @State private var isAddingApp = false
@@ -86,6 +87,10 @@ struct YapWatchView: View {
             } else {
                 model.watch.refreshTimelinePinsNow()
             }
+        }
+        // The page does not disappear when the iPhone is locked, and nobody looks at it then.
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { watch.setInspectingTelemetry(false) } else if phase == .active { watch.setInspectingTelemetry(!isLocked) }
         }
         .onChange(of: watch.hasWatch) { _, hasWatch in
             if !hasWatch { selectedTab = .watch }
