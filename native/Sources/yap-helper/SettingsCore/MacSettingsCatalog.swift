@@ -169,6 +169,7 @@ enum MacSettingsCatalog {
         Entry("meetings-exclude", .meetings, "Keep my dictations out of transcripts", "exclude dictation meeting"),
         Entry("meetings-mic", .meetings, "Move to a better microphone automatically", "auto mic switch microphone"),
         Entry("meetings-stem", .meetings, "AirPods Stem Pinch", "airpods stem squeeze pinch mute mark moment double headphones"),
+        Entry("recording-offer", .recordedApps, "Offer to record calls", "prompt ask remind detect automatic start call meeting zoom teams facetime browser meet slack notification"),
         Entry("recording-calls", .recordedApps, "Record only the call during a call", "process audio tap profile zoom teams facetime browser meet system audio call only other sounds music"),
         Entry("recording-apps", .recordedApps, "Apps left out of recordings", "exclude app excluded apps mute while recording silence spotify system audio slides privacy"),
         Entry("meetings-settings", .meetingSpeakers, "Meetings & diarization", "meeting diarization nemotron wespeaker speaker models download"),

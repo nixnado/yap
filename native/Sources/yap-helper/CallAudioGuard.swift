@@ -411,6 +411,20 @@ final class CallAudioListeners: @unchecked Sendable {
         return wanted
     }
 
+    /// What tells that a call may have begun or ended. The default microphone is one of them: an app
+    /// that was already playing something and takes it is still "running", as it was.
+    static func callProperties() -> Set<Property> {
+        guard #available(macOS 14.2, *) else { return [] }
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        var wanted = processProperties()
+        wanted.insert(Property(object: system, selector: kAudioHardwarePropertyDefaultInputDevice))
+        if let input: AudioDeviceID = CallAudioGuard.read(system, kAudioHardwarePropertyDefaultInputDevice, into: 0),
+           input != kAudioObjectUnknown {
+            wanted.insert(Property(object: input, selector: kAudioDevicePropertyDeviceIsRunningSomewhere))
+        }
+        return wanted
+    }
+
     @available(macOS 14.2, *)
     private static func properties() -> Set<Property> {
         let system = AudioObjectID(kAudioObjectSystemObject)

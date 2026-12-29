@@ -1329,6 +1329,8 @@ final class MeetingRecorder: @unchecked Sendable {
     private var _isPaused = false
     private var _micLevel: Float = 0
     private var _systemLevel: Float = 0
+    /// When the system channel last had a sound in it, or began.
+    private var systemHeardAt: TimeInterval = 0
     private var _systemAudioPermissionWarning = false
     private var _sessionID: String?
     private var _sessionDir: URL?
@@ -1909,10 +1911,20 @@ final class MeetingRecorder: @unchecked Sendable {
         return (info.id, sessionDirectory, info.title, info.baseSeconds, info.existingNotes, info.existingSegments)
     }
 
+    /// Below this is the noise of a line with nobody on it (-60 dB).
+    private static let audible: Float = 0.001
+
+    private var systemQuietSeconds: Double? {
+        lock.withLock { sysWriter == nil ? nil : ProcessInfo.processInfo.systemUptime - systemHeardAt }
+    }
+
     /// The recording has begun: apps set to be muted go quiet, and what runs beside a meeting may.
     private func announce(id: String, directory: URL, tap: AnyObject?) {
         if #available(macOS 14.2, *) { (tap as? CoreAudioProcessTapCapture)?.setSilencing(true) }
-        MeetingCaptureSignal.shared.began(id: id, directory: directory) { [weak self] in self?.elapsedSeconds ?? 0 }
+        lock.withLock { systemHeardAt = ProcessInfo.processInfo.systemUptime }
+        MeetingCaptureSignal.shared.began(
+            id: id, directory: directory, quiet: { [weak self] in self?.systemQuietSeconds },
+            clock: { [weak self] in self?.elapsedSeconds ?? 0 })
     }
 
     /// Records a Yap hold-to-talk dictation or TTS playback span so it can be excluded from both
@@ -2228,6 +2240,7 @@ final class MeetingRecorder: @unchecked Sendable {
                     }
                 }
 
+                if rawMaxAbs > Self.audible { lock.withLock { systemHeardAt = ProcessInfo.processInfo.systemUptime } }
                 if #available(macOS 14.2, *) {
                     if rawMaxAbs > 0 {
                         if !hasHeardNonZeroTapAudio {

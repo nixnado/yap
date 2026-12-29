@@ -89,6 +89,8 @@ struct MacCaptureHardwareConfig: Codable, Equatable, Sendable {
     var hidKeyboards = false
     /// While an app is on a call, record that call and nothing else the Mac plays.
     var recordsCallsAlone = true
+    /// Asks whether to record when a call begins. It never records by itself.
+    var offersToRecordCalls = true
     /// Bundle identifiers of apps that are silent, and not recorded, while a meeting is. What is in
     /// `ambientExcludedApps` is never tapped, for this either.
     var mutedWhileRecording: [String] = []
@@ -102,6 +104,7 @@ struct MacCaptureHardwareConfig: Codable, Equatable, Sendable {
         hidDevices = c.tolerant(.hidDevices, default: hidDevices)
         hidKeyboards = c.tolerant(.hidKeyboards, default: hidKeyboards)
         recordsCallsAlone = c.tolerant(.recordsCallsAlone, default: recordsCallsAlone)
+        offersToRecordCalls = c.tolerant(.offersToRecordCalls, default: offersToRecordCalls)
         mutedWhileRecording = c.tolerant(.mutedWhileRecording, default: mutedWhileRecording)
     }
 

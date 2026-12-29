@@ -3196,8 +3196,8 @@ private struct MatteButtonBody: View {
         let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
         configuration.label
             .font(.system(size: 12.5, weight: prominent ? .semibold : .medium))
-            // Ink on orange: white on this orange is too faint to read at this size.
-            .foregroundStyle(prominent ? Palette.ink(.light) : Color.primary.opacity(0.92))
+            // White on cobalt: ink on this blue is too faint to read at this size.
+            .foregroundStyle(prominent ? Color.white : Color.primary.opacity(0.92))
             .lineLimit(1)
             .fixedSize(horizontal: !flexible, vertical: false)
             .padding(.horizontal, 13)

@@ -55,6 +55,24 @@ enum JournalCLI {
         return saved.vault != .off || saved.lock == .on || saved.mute == .on
     }
 
+    /// For what is about to record a meeting: `isPrivacyLocked` without the vault, which seals Ambient and has never kept
+    /// anybody from recording a meeting, and with a Privacy Mute, should one be saved. No file is a Mac on which no setting
+    /// was ever changed; one that is there and cannot be read is a lock.
+    static func isMeetingLocked(
+        configURL: URL = Paths.config,
+        env: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        if isLocked(by: env) { return true }
+        do {
+            guard let saved = SavedLock.parse(try Data(contentsOf: configURL)) else { return true }
+            return saved.lock == .on || saved.mute == .on
+        } catch CocoaError.fileReadNoSuchFile {
+            return false
+        } catch {
+            return true
+        }
+    }
+
     private static func isLocked(by env: [String: String]) -> Bool {
         let raw = env["YAP_PRIVACY_LOCK"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return raw.map(["1", "true", "yes", "on"].contains) ?? false
@@ -73,7 +91,11 @@ enum JournalCLI {
 
         /// Nil when it cannot be read, or can be read in more than one way.
         static func read(_ url: URL) -> SavedLock? {
-            guard let data = try? Data(contentsOf: url), StrictJSON.hasOneReading(data) else { return nil }
+            (try? Data(contentsOf: url)).flatMap(parse)
+        }
+
+        static func parse(_ data: Data) -> SavedLock? {
+            guard StrictJSON.hasOneReading(data) else { return nil }
             return try? JSONDecoder().decode(SavedLock.self, from: data)
         }
 

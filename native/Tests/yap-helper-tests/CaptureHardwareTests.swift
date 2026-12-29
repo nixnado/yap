@@ -400,7 +400,7 @@ final class CaptureHardwareTests: XCTestCase {
     func testThePackAndTheRecorderAreWiredToIt() throws {
         let pack = try source("CaptureHardware/CaptureHardwarePack.swift")
         for part in [
-            "func privacyClosed() { slides.stop(.locked) }", "NSWorkspace.screensDidSleepNotification",
+            "func privacyClosed() {\n        slides.stop(.locked)", "NSWorkspace.screensDidSleepNotification",
             "com.apple.screenIsLocked", "NSWorkspace.sessionDidResignActiveNotification",
         ] { XCTAssertTrue(pack.contains(part), part) }
         let recorder = try source("Meeting/MeetingRecorder.swift")

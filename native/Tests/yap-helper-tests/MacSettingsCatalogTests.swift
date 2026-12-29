@@ -92,7 +92,7 @@ final class MacSettingsCatalogTests: XCTestCase {
             (.replacements, .vocabulary, ["vocab-replace"]),
             (.snippets, .vocabulary, ["vocab-snippets"]),
             (.meetings, .meetings, ["meetings-capture", "meetings-language", "meetings-exclude", "meetings-mic", "meetings-stem"]),
-            (.recordedApps, .meetings, ["recording-calls", "recording-apps"]),
+            (.recordedApps, .meetings, ["recording-offer", "recording-calls", "recording-apps"]),
             (.meetingSpeakers, .meetings, ["meetings-settings", "meetings-sensitivity"]),
             (.meetingNotes, .meetings, ["meetings-brief", "meetings-reminders", "meetings-search"]),
             (.vibesMood, .meetings, ["meetings-mood", "vibes-mood"]),
@@ -130,7 +130,7 @@ final class MacSettingsCatalogTests: XCTestCase {
             (.privacyLock, .general, ["privacy-lock"]),
             (.app, .general, ["general-app"]),
         ]
-        XCTAssertEqual(MacSettingsCatalog.entries.count, 94)
+        XCTAssertEqual(MacSettingsCatalog.entries.count, 95)
         XCTAssertEqual(expected.flatMap(\.2), MacSettingsCatalog.entries.map(\.id))
         XCTAssertEqual(expected.map(\.0), MacSettingsSection.allCases)
         for (section, page, ids) in expected {
