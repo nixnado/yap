@@ -1271,6 +1271,8 @@ final class PhoneSyncComputeParityTests: XCTestCase {
     private func capturingLog(_ body: () async throws -> Void) async throws -> String {
         let url = tmp.appendingPathComponent("stderr.log")
         FileManager.default.createFile(atPath: url.path, contents: nil)
+        // What was logged before is not part of it.
+        Log.drain()
         fflush(stderr)
         let saved = dup(STDERR_FILENO)
         let descriptor = Darwin.open(url.path, O_WRONLY | O_APPEND)
