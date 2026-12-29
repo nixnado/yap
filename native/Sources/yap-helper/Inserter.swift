@@ -87,7 +87,7 @@ enum Inserter {
         case .clipboard: return .none
         case .always: return .text
         case .auto:
-            guard AXIsProcessTrusted() else { return .none }
+            guard PasteAccess.allows(snapshot?.bundleID) else { return .none }
             return focus(for: snapshot?.element, bundleID: snapshot?.bundleID)
         }
     }
@@ -108,8 +108,8 @@ enum Inserter {
         // If a prior dictation's clipboard restore is still in flight, inherit its original
         // snapshot instead of prematurely restoring the old clipboard while an app may still paste.
         let inheritedSnapshot = PromisedPasteCoordinator.claimPendingSnapshot(for: pasteboard)
-        let trusted = AXIsProcessTrusted()
         let snapshot = captureFocusSnapshot()
+        let trusted = PasteAccess.allows(snapshot?.bundleID)
 
         let resolvedFocus: Focus
         switch config.paste {
@@ -243,7 +243,8 @@ enum Inserter {
         let pasteboard = NSPasteboard.general
         let effectiveTarget = targetSnapshot ?? prepared?.targetSnapshot
         let sameApp = prepared != nil && sameFrontmostApp(as: prepared?.targetSnapshot)
-        let trusted = sameApp ? prepared!.trusted : AXIsProcessTrusted()
+        let trusted = sameApp ? prepared!.trusted
+            : PasteAccess.allows(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
 
         let focus: Focus
         if sameApp, let prepared {
@@ -258,7 +259,8 @@ enum Inserter {
 
         guard trusted, focus != .none else {
             disarm(prepared)
-            if config.paste == .clipboard || config.autoCopyWhenNoField {
+            // Where alo may not paste, the clipboard is the only way the words get anywhere.
+            if !trusted || config.paste == .clipboard || config.autoCopyWhenNoField {
                 write(text, to: pasteboard, transient: false)
                 return (.copied, false)
             }
@@ -432,7 +434,7 @@ enum Inserter {
     /// Dictation may safely send bare keystrokes. NEVER trusts `config.paste == .always` without
     /// positive proof, and NEVER allows `AXSecureTextField` or `.unknown` focus.
     static func liveTypingFocusSignals(for snapshot: FocusSnapshot?, config: Config) -> LiveTypingFocusSignals {
-        let trusted = AXIsProcessTrusted()
+        let trusted = PasteAccess.allows(snapshot?.bundleID)
         guard trusted, let snapshot else {
             return LiveTypingFocusSignals(
                 axTrusted: trusted,

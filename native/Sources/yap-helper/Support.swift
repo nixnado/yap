@@ -908,6 +908,8 @@ struct DaemonState: Codable, Equatable {
     var hotkeyActive = false
     var paused = false
     var accessibility = false
+    /// Allowed in every app. From macOS 27.3 the user can pick some only.
+    var pasteEverywhere = false
     var microphone = "unknown"
     var error: String?
     var meetingRecording = false

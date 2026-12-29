@@ -116,6 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             MainActor.assumeIsolated { self.store?.ambientEvents.runtime?.privacyClosed() }
             self.fileTranscriber.cancel()
             self.hud.privacyClosed()
+            self.pasteCard.hide()
             self.store?.yapper.model.photoPrivacyChanged()
             MainActor.assumeIsolated {
                 self.ghost?.refresh()
@@ -274,8 +275,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     private var configError: String?
     private var returnDuringTake = false
     private var pendingTargetPID: pid_t?
+    private let pasteCard = ReadyToPasteCard()
     private var phase = Phase.idle {
         didSet {
+            if case .recording = phase { hotkey?.setTakeActive(true) } else { hotkey?.setTakeActive(false) }
             if !phase.isIdle && oldValue.isIdle {
                 dictationActivityToken = ResourceUsageMonitor.shared.beginActivity(.dictation)
                 // A paired iPhone borrowing the recognizer or the LLM gives them back at once.
@@ -673,7 +676,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         recorder.keepsPrepared = !config.paused
         loadModel()
         requestMicrophone(prompt: true)
-        startHotkey(prompt: true)
+        // Nobody is asked at launch: alo works without the permission, and offers it in its window.
+        startHotkey(prompt: false)
         // Clean up tracked Electron PIDs when apps quit so PID reuse never skips AX setup,
         // while enabling AXManualAccessibility lazily only when the user actually dictates.
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -777,11 +781,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             NSAppleEventManager.shared().currentAppleEvent?
             .paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == DescType(keyAELaunchedAsLogInItem)
         let launchedInBackground = CommandLine.arguments.contains("--background")
-        let needsSetup = !state.accessibility || state.microphone != "granted"
+        // Access that was there and is gone changes the shortcut, which nobody should have to guess.
+        let lostPasteAccess = !state.accessibility && UserDefaults.standard.bool(forKey: Self.hadPasteAccessKey)
+        UserDefaults.standard.set(state.accessibility, forKey: Self.hadPasteAccessKey)
+        let needsSetup = lostPasteAccess || state.microphone != "granted"
         if (!launchedAsLoginItem && !launchedInBackground) || needsSetup {
             DispatchQueue.main.async { [weak self] in
                 self?.openSettings(tab: .home)
             }
+        }
+        if lostPasteAccess, config.hud, !config.paused {
+            hud.flash(
+                symbol: "hand.raised.fill", "\(config.mode == .hold ? "Hold" : "Press") \(hotkey.primary.displayName) to dictate",
+                detail: "alo can no longer paste for you", for: 6)
         }
         // After the window's own opening, which goes to Home.
         if let handoff = handoffAtLaunch {
@@ -2018,10 +2030,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             if let display = speakImageSpec?.displayName {
                 speakImageController.updateShortcutDisplay(display)
             }
-            if wasRunning && !config.paused && !hotkeySuspended {
-                state.accessibility = AXIsProcessTrusted()
-                state.hotkeyActive = state.accessibility && hotkey.start()
-            }
+            hotkey.isPlainOnly = !state.accessibility
+            if wasRunning && !config.paused && !hotkeySuspended { activateHotkey() }
+            setHotkeyState(hotkey.activeSpecs)
             Log.info(
                 "hotkeys changed to \(state.hotkeys.joined(separator: ", ")) (meeting: \(meetingSpec?.description ?? "none"), readClipboard: \(readClipboardSpec?.description ?? "none"), recap: \(recapSpec?.description ?? "none"))"
             )
@@ -2086,8 +2097,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             hotkey.stop()
             state.hotkeyActive = false
         } else if !config.paused {
-            state.accessibility = AXIsProcessTrusted()
-            state.hotkeyActive = state.accessibility && hotkey.start()
+            activateHotkey()
         }
         refresh()
     }
@@ -2355,31 +2365,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     private func startHotkey(prompt: Bool = true) {
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: prompt] as CFDictionary
-        state.accessibility = AXIsProcessTrustedWithOptions(options)
-        // Switched off, Yap installs no event tap at all; switching on starts it.
-        if state.accessibility, config.paused || hotkeySuspended || hotkey.start() {
-            state.hotkeyActive = !config.paused && !hotkeySuspended
+        if prompt {
+            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(options)
+        }
+        // Asked for in the middle of a take, the timer below picks it up when that is over.
+        if phase.isIdle, activateHotkey() {
             permissionTimer?.invalidate()
             permissionTimer = nil
+            refresh()
             return
         }
 
         guard permissionTimer == nil else { return }
-        Log.info("waiting for the Accessibility permission")
+        Log.info("no paste access yet; \(state.hotkey) starts a take, and the words are copied")
         let timer = Timer(timeInterval: 2, repeats: true) { [weak self] timer in
-            guard let self, AXIsProcessTrusted(), self.config.paused || self.hotkeySuspended || self.hotkey.start() else {
-                return
-            }
+            // The shortcut that started a take has to be there to end it.
+            guard let self, AXIsProcessTrusted(), self.phase.isIdle, self.activateHotkey() else { return }
             timer.invalidate()
             self.permissionTimer = nil
-            Log.info("Accessibility granted; " + (self.config.paused ? "alo is off" : "hotkey \(self.state.hotkey) is active"))
-            self.state.accessibility = true
-            self.state.hotkeyActive = !self.config.paused && !self.hotkeySuspended
+            UserDefaults.standard.set(true, forKey: Self.hadPasteAccessKey)
+            Log.info("paste access granted; " + (self.config.paused ? "alo is off" : "hotkey \(self.state.hotkey) is active"))
             self.refresh()
         }
         RunLoop.main.add(timer, forMode: .common)
         permissionTimer = timer
+    }
+
+    private static let hadPasteAccessKey = "yap.hadPasteAccess"
+
+    /// Starts the hotkeys that work with the access alo has now. Switched off, alo listens for none.
+    /// True once it has the permission and uses it, so there is nothing left to wait for.
+    @discardableResult
+    private func activateHotkey() -> Bool {
+        state.accessibility = AXIsProcessTrusted()
+        state.pasteEverywhere = PasteAccess.isEverywhere
+        let listens = !config.paused && !hotkeySuspended
+        if listens {
+            state.hotkeyActive = hotkey.start(trusted: state.accessibility, everywhere: state.pasteEverywhere)
+        } else {
+            state.hotkeyActive = false
+            hotkey.isPlainOnly = !state.accessibility
+        }
+        setHotkeyState(hotkey.activeSpecs)
+        return state.accessibility && (!listens || hotkey.hasTap)
     }
 
     private func installSignalHandlers() {
@@ -2447,8 +2476,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         } else {
             recorder.keepsPrepared = true
             if state.microphone == "granted" { recorder.prepare() }
-            state.accessibility = AXIsProcessTrusted()
-            state.hotkeyActive = state.accessibility && hotkey.start()
+            activateHotkey()
         }
         Log.info("switched \(paused ? "off" : "on")")
         refresh()
@@ -2996,13 +3024,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     /// Leave to show Apple's model what was said: none while Privacy Mute, the Ambient Vault or the
     /// screen lock is on, and the first of them, or a Forget, takes it back.
     private var catchUpModelPass: YapCatchUpAppleEngine.Pass {
-        let privacy: @Sendable () -> MacSystemPrivacy = { [ambientVaultSwitch, ambientController] in
-            MacSystemPrivacy(
-                privacyLocked: ambientController.isPrivacyMutedOrAboutToBe, vaultLocked: ambientVaultSwitch.isOn,
-                macLocked: MacSystemPrivacy.isMacLocked)
-        }
+        let pass = systemPrivacyPassSource
+        return { pass().map { pass in { pass.isValid } } }
+    }
+
+    /// Nil while anything is locked.
+    private var systemPrivacyPass: MacPrivacyPass? { systemPrivacyPassSource() }
+
+    private var systemPrivacyPassSource: @Sendable () -> MacPrivacyPass? {
+        let privacy = systemPrivacy
         let epoch: @Sendable () -> UInt64 = { [systemPrivacyEpoch] in systemPrivacyEpoch.count }
-        return { MacPrivacyPass(privacy: privacy, epoch: epoch).map { pass in { pass.isValid } } }
+        return { MacPrivacyPass(privacy: privacy, epoch: epoch) }
     }
 
     /// Main thread. A card by an engine that was switched off is not shown again.
@@ -3504,6 +3536,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let sendStart = DictationSendClock.now()
         // The previous paste's watch ends here: one last read, then learn from whatever was fixed.
         editObserver.flush(reason: .nextTake)
+        pasteCard.hide()
         guard state.microphone == "granted" else {
             Log.info("hotkey pressed but microphone access is \(state.microphone)")
             hud.flash(symbol: "mic.slash.fill", "Microphone access needed")
@@ -4929,6 +4962,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         // Check Home B. Horizon daily cover evolution after dictation lands (strictly when idle).
         scheduleHomeDayCoverCheck()
         switch delivery {
+        case .copied where preDelivered?.detachedToast == nil
+            && !PasteAccess.allows(targetFocus?.bundleID ?? NSWorkspace.shared.frontmostApplication?.bundleIdentifier):
+            pendingDeliveryProbeTake = nil
+            hideHUD(noting: translation)
+            if config.hud { pasteCard.show(preview: ReadyToPasteCard.preview(of: text, pass: systemPrivacyPass)) }
         case .copied:
             pendingDeliveryProbeTake = nil
             if config.hud {
@@ -5213,6 +5251,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             publish(\.phaseLabel, label)
             publish(\.statusColor, Color(nsColor: nsColor))
             publish(\.hotkeyDisplay, hotkey.primary.displayName)
+            publish(\.plainHotkeyDisplay, hotkey.plainPrimary.displayName)
             publish(\.hotkeyIsModifierOnly, hotkey.primary.isModifierOnly)
             publish(\.isRecordingDictation, recording)
             publish(\.isTranscribing, transcribing)
@@ -5256,8 +5295,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         if config.paused { return ("Off", .systemGray) }
         if state.error != nil && !state.modelReady { return ("Model failed to load", .systemRed) }
         if !state.modelReady { return (state.phase.prefix(1).uppercased() + state.phase.dropFirst(), .systemOrange) }
-        if !state.accessibility { return ("Needs Accessibility access", .systemOrange) }
         if state.microphone == "denied" { return ("Needs microphone access", .systemOrange) }
+        if !state.hotkeyActive, !hotkeySuspended { return ("Shortcut not available", .systemOrange) }
+        if !state.accessibility { return ("Ready · You paste with ⌘V", .systemGreen) }
         return ("Ready", .systemGreen)
     }
 
@@ -5408,7 +5448,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                 menu.addItem(endAll)
             }
         } else {
-            let hotkeySuffix = store?.meetingHotkeyDisplay.map { " (\($0))" } ?? ""
+            let hotkeySuffix = store?.activeDisplay(config.meetingHotkey).map { " (\($0))" } ?? ""
             let startMeeting = menuItem(
                 "Record Meeting\(hotkeySuffix)",
                 symbol: config.meetingCaptureMode == .dualChannel ? "person.2.wave.2" : "mic.circle",
@@ -5438,13 +5478,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             menu.addItem(capture)
         }
         if !config.paused {
-            let scanKeys = store?.scanToCursorHotkeyDisplay.map { " (\($0))" } ?? ""
+            let scanKeys = store?.activeDisplay(config.scanToCursorHotkey, needsAccess: true).map { " (\($0))" } ?? ""
             let scan = menuItem(
                 scanToCursor.isVisible ? "Close Scan to Cursor" : "Scan to Cursor…\(scanKeys)",
                 symbol: "text.viewfinder", action: #selector(toggleScanToCursor))
             scan.toolTip = "Read text with your Mac’s or iPhone’s camera and insert it where you are typing"
             menu.addItem(scan)
-            let rewriteKeys = store?.rewriteSelectionHotkeyDisplay.map { " (\($0))" } ?? ""
+            let rewriteKeys = store?.activeDisplay(config.rewriteSelectionHotkey, needsAccess: true).map { " (\($0))" } ?? ""
             let rewrite = menuItem(
                 "Rewrite Selection\(rewriteKeys)", symbol: "wand.and.stars", action: #selector(rewriteSelection))
             rewrite.isEnabled = phase.isIdle
@@ -5530,7 +5570,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         }
         menu.addItem(.separator())
 
-        let readHotkeySuffix = store?.readClipboardHotkeyDisplay.map { " (\($0))" } ?? ""
+        let readHotkeySuffix = store?.activeDisplay(config.readClipboardHotkey).map { " (\($0))" } ?? ""
         if speaker.isSpeaking {
             let isPaused = speaker.isPaused
             menu.addItem(
@@ -5617,7 +5657,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         menu.addItem(.separator())
 
         if !state.accessibility {
-            menu.addItem(menuItem("Allow Accessibility Access…", symbol: "hand.raised", action: #selector(openAccessibilitySettings)))
+            menu.addItem(menuItem("Let alo Paste for You…", symbol: "hand.raised", action: #selector(openAccessibilitySettings)))
         }
         if state.microphone == "denied" {
             menu.addItem(menuItem("Allow Microphone Access…", symbol: "mic.slash", action: #selector(openMicrophoneSettings)))
@@ -5922,7 +5962,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     }
 
     @objc private func openAccessibilitySettings() {
-        openSettingsPane("Privacy_Accessibility")
+        startHotkey(prompt: true)
+        openSettingsPane(PasteAccess.settingsPane)
     }
 
     @objc private func openMicrophoneSettings() {
@@ -6665,7 +6706,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
                     else if self.config.paused || !snap.isActivelyListening { status = "Ambient is paused or off" }
                     else if !self.ambientController.activeMutedPeers.isEmpty { status = "Nearby privacy mute" }
                     else if !self.state.modelReady { status = "Loading speech model" }
-                    else if !self.state.accessibility { status = "Accessibility permission required" }
+                    else if !self.state.accessibility { status = "\(PasteAccess.pageName()) permission required" }
                     else if !self.phase.isIdle || self.speaker.isSpeaking { status = "Dictation or playback active" }
                     else if !self.config.hooksEnabled { status = "Event Hooks are off" }
                     else { status = "Ambient microphone active" }

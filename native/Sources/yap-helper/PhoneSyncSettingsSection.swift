@@ -146,7 +146,7 @@ struct PhoneSyncSettingsSection: View {
             parts.append("Local Network access is off, so your iPhone needs this Mac’s address to connect.")
         }
         if store.config.phoneSyncAutoPasteEnabled && !store.state.accessibility {
-            parts.append("Auto-paste needs Accessibility access for alo.")
+            parts.append("Auto-paste needs alo allowed under \(PasteAccess.pageName()).")
         }
         if store.config.ambientEncryptWithSecureEnclave {
             parts.append("Recent conversation turns stay on this Mac while the Ambient Vault is on.")

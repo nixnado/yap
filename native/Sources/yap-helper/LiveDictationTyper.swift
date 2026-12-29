@@ -2389,7 +2389,7 @@ final class LiveDictationTyper: @unchecked Sendable {
     ) {
         cancel()
 
-        guard AXIsProcessTrusted(), config.paste != .clipboard, let snapshot = targetSnapshot else {
+        guard config.paste != .clipboard, let snapshot = targetSnapshot, PasteAccess.allows(snapshot.bundleID) else {
             return
         }
 
