@@ -8459,13 +8459,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
 
     // MARK: - System packs
 
+    private var systemPrivacy: @Sendable () -> MacSystemPrivacy {
+        { [ambientVaultSwitch, ambientController] in
+            MacSystemPrivacy(
+                privacyLocked: ambientController.isPrivacyMutedOrAboutToBe, vaultLocked: ambientVaultSwitch.isOn,
+                macLocked: MacSystemPrivacy.isMacLocked)
+        }
+    }
+
+    private func meetingStartGate() -> MeetingStartGate {
+        guard let store else { return .closed }
+        let isGhostHere = MainActor.assumeIsolated { ghost.map { $0.isOn || $0.isTurningOn || $0.isPausedNearby } }
+        return MeetingStartGate(
+            privacy: systemPrivacy(), isPaused: config.paused,
+            // The switch as it was saved has a say as well: one that cannot be read may be on.
+            isGhost: isGhostHere == false ? MeshDesk.savedGhostMode(Paths.support.appendingPathComponent("ghost.json")) : isGhostHere,
+            isWithContacts: YapSpaceWords.recordingObstacle(store.spaces.table.session.phase) != nil)
+    }
+
     /// What macOS may ask of Yap, each with the checks of the control it stands in for.
     private func makeSystemActions() -> MacSystemActions {
         var actions = MacSystemActions()
         actions.isRecordingMeeting = { [weak self] in self?.meetingController.isRecording ?? false }
+        actions.meetingGate = { [weak self] in self?.meetingStartGate() ?? .closed }
         actions.startMeeting = { [weak self] in
             guard let self, !self.config.paused else { return false }
             if self.meetingController.isRecording { return true }
+            // Asked here again, whoever asked before: a lock can have come on since.
+            if let refusal = self.meetingStartGate().refusal {
+                self.hud.flash(symbol: "lock.fill", "Recording not started", detail: refusal, for: 2.8)
+                return false
+            }
             guard case .success = self.startMeetingRecording(title: nil) else { return false }
             self.playSound(.press)
             return true
@@ -8512,11 +8536,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
             store.selectMeeting(id: id)
             self.openSettings(tab: .home)
         }
-        actions.privacy = { [ambientVaultSwitch, ambientController] in
-            MacSystemPrivacy(
-                privacyLocked: ambientController.isPrivacyMutedOrAboutToBe, vaultLocked: ambientVaultSwitch.isOn,
-                macLocked: MacSystemPrivacy.isMacLocked)
-        }
+        actions.privacy = systemPrivacy
         actions.privacyEpoch = { [systemPrivacyEpoch] in systemPrivacyEpoch.count }
         let pass = actions.privacyPass
         MainActor.assumeIsolated { DayCardDesk.shared.pass = pass }

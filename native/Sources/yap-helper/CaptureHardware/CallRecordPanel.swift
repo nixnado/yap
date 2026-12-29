@@ -97,28 +97,26 @@ struct CallRecordPromptView: View {
 }
 
 /// The offer, and that the recording is about to stop, at the top right. It takes no focus from the
-/// call, and goes away by itself.
+/// call, and goes away by itself. Once it is gone it holds nothing of what it said.
 final class CallRecordPanel {
     static let patience: TimeInterval = 20
 
-    var onDismiss: () -> Void = {}
-    var onRecord: () -> Void = {}
-    var onKeep: () -> Void = {}
-    var onStop: () -> Void = {}
-    private var question = CallQuestion.record
-    private var panel: NSPanel?
+    private(set) var panel: NSPanel?
     private var timer: Timer?
+    /// What happens when nobody answers. Nil for the question that goes by itself, when it is settled
+    /// whether the call is over.
+    private var onPatienceEnd: (() -> Void)?
+    var isWaiting: Bool { timer != nil }
 
-    func show(_ app: String, _ question: CallQuestion) {
-        self.question = question
+    func show(_ app: String, _ question: CallQuestion, onNo: @escaping () -> Void, onYes: @escaping () -> Void) {
+        onPatienceEnd = question == .record ? onNo : nil
         let face = CallAppFace.of(app)
         let panel = panel ?? makePanel()
         self.panel = panel
         let host = CallRecordHostingView(rootView: CallRecordPromptView(
             face: face, question: question,
-            onHover: { [weak self] isOver in if isOver { self?.timer?.invalidate() } else { self?.wait() } },
-            onNo: { [weak self] in question == .record ? self?.onDismiss() : self?.onKeep() },
-            onYes: { [weak self] in question == .record ? self?.onRecord() : self?.onStop() }))
+            onHover: { [weak self] isOver in if isOver { self?.stopWaiting() } else { self?.wait() } },
+            onNo: onNo, onYes: onYes))
         host.sizingOptions = []
         panel.contentView = host
         place(panel)
@@ -130,17 +128,23 @@ final class CallRecordPanel {
         ])
     }
 
+    /// The name and icon of the app and what the buttons do go with it, not only out of sight.
     func hide() {
+        stopWaiting()
+        onPatienceEnd = nil
+        panel?.orderOut(nil)
+        panel?.contentView = nil
+    }
+
+    private func stopWaiting() {
         timer?.invalidate()
         timer = nil
-        panel?.orderOut(nil)
     }
 
     private func wait() {
-        timer?.invalidate()
-        // The other question goes when it is settled whether the call is over.
-        guard question == .record, panel?.isVisible == true else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: Self.patience, repeats: false) { [weak self] _ in self?.onDismiss() }
+        stopWaiting()
+        guard onPatienceEnd != nil, panel?.isVisible == true else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: Self.patience, repeats: false) { [weak self] _ in self?.onPatienceEnd?() }
     }
 
     private func place(_ panel: NSPanel) {

@@ -3,14 +3,16 @@ import Foundation
 
 /// Pack 2, Capture Hardware: slides caught from a window during a meeting, pedals and controllers,
 /// whom a recording hears, and the offer to record a call.
-final class CaptureHardwarePack: MacSystemPack {
+///
+/// Main thread, like every pack, which is what makes the `Sendable` claim hold: what is told on another
+/// thread is handed over to the main one before anything here is touched.
+final class CaptureHardwarePack: MacSystemPack, @unchecked Sendable {
     private let slides = SlideCatcher.shared
     private let triggers = HardwareTriggers.shared
     private let callPanel = CallRecordPanel()
     private var callPrompter: CallRecordPrompter?
     private var callWatcher: CallWatcher?
     private var offersCalls = false
-    private var isPaused = false
     private var observers: [(center: NotificationCenter, token: NSObjectProtocol)] = []
 
     func install(_ actions: MacSystemActions, config: Config) {
@@ -19,7 +21,7 @@ final class CaptureHardwarePack: MacSystemPack {
             meeting: { MeetingCaptureSignal.shared.live },
             seconds: { MeetingCaptureSignal.shared.seconds },
             excludedApps: { AudioCapturePolicy.shared.rules.excluded },
-            isScreenAsleep: { CGDisplayIsAsleep(CGMainDisplayID()) != 0 },
+            isScreenAsleep: { Self.isScreenAsleep },
             read: { try ScanText.recognize($0).joined(separator: "\n") },
             notify: { title, detail in actions.notify("rectangle.on.rectangle", title, detail) })
         if #available(macOS 15.2, *) { slides.source = SystemSlideSource() }
@@ -47,32 +49,34 @@ final class CaptureHardwarePack: MacSystemPack {
         }
     }
 
+    private static var isScreenAsleep: Bool { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
+
     private func watchCalls(_ actions: MacSystemActions) {
         let prompter = CallRecordPrompter(.init(
             isRecording: actions.isRecordingMeeting,
             meeting: { MeetingCaptureSignal.shared.live?.id },
-            // The Vault being on is no lock here: it seals Ambient, and the offer says only an app's name.
-            mayOffer: { [weak self] in
-                guard let self, self.offersCalls, !self.isPaused else { return false }
-                let privacy = actions.privacy()
-                return !privacy.privacyLocked && !privacy.macLocked
-            },
+            mayOffer: { [weak self] in self?.offersCalls == true && !Self.isScreenAsleep && actions.meetingGate().mayStart },
+            mayAsk: { !Self.isScreenAsleep && !actions.meetingGate().isLocked },
+            // Asks `meetingGate` once more, right before it records.
             startRecording: { _ = actions.startMeeting() },
             stopRecording: {
                 // Before it stops: that one had nothing in it is the better thing to be told.
                 actions.notify("stop.circle.fill", "Recording stopped", "Your call ended")
                 actions.stopMeeting()
             },
-            askToEnd: { [weak self] in self?.callPanel.show($0, .ending) },
-            isHeard: { MeetingCaptureSignal.shared.quietSeconds.map { $0 < 2 } ?? true },
+            askToEnd: { [weak self] app in
+                self?.callPanel.show(
+                    app, .ending, onNo: { self?.callPrompter?.keepRecording() }, onYes: { self?.callPrompter?.stopNow() })
+            },
+            // A recording that is paused hears nobody, whoever speaks.
+            isHeard: { MeetingCaptureSignal.shared.live?.isPaused == true || MeetingCaptureSignal.shared.quietSeconds.map { $0 < 2 } ?? true },
             follow: { [weak self] in self?.callWatcher?.follow($0) },
-            show: { [weak self] in self?.callPanel.show($0, .record) },
+            show: { [weak self] offer in
+                self?.callPanel.show(
+                    offer.app, .record, onNo: { self?.callPrompter?.dismiss() }, onYes: { self?.callPrompter?.record(offer) })
+            },
             hide: { [weak self] in self?.callPanel.hide() },
             lookAgain: { [weak self] in self?.callWatcher?.look(after: $0) }))
-        callPanel.onRecord = { [weak prompter] in prompter?.record() }
-        callPanel.onDismiss = { [weak prompter] in prompter?.dismiss() }
-        callPanel.onStop = { [weak prompter] in prompter?.end() }
-        callPanel.onKeep = { [weak prompter] in prompter?.keepRecording() }
         callPrompter = prompter
         // What was on its way when it was switched off is not looked at.
         callWatcher = CallWatcher { [weak self] sighting in
@@ -128,7 +132,6 @@ final class CaptureHardwarePack: MacSystemPack {
             excluded: config.ambientExcludedApps, callsAlone: hardware.recordsCallsAlone,
             muted: hardware.mutedWhileRecording))
         triggers.apply(hardware, isPaused: config.paused)
-        isPaused = config.paused
         offerCalls(hardware.offersToRecordCalls)
         callPrompter?.conditionsChanged()
         slides.conditionsChanged()
@@ -136,7 +139,7 @@ final class CaptureHardwarePack: MacSystemPack {
 
     func privacyClosed() {
         slides.stop(.locked)
-        callPrompter?.conditionsChanged()
+        callPrompter?.dismiss()
     }
 
     func shutdown() {

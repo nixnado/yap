@@ -42,6 +42,13 @@ struct CallSighting: Equatable {
     var playing: [String] = []
 }
 
+/// One time that recording a call was offered. A click has to bring the one it was made on: an offer
+/// that was taken back is good for nothing any more, also not for the next call in the same app.
+struct CallOffer: Equatable {
+    var app: String
+    let id = UUID()
+}
+
 /// When to offer to record a call, and when to take the offer back. Once for each call.
 struct CallOfferPlanner {
     struct Step: Equatable {
@@ -74,7 +81,8 @@ struct CallOfferPlanner {
     }
 
     private var known: [String: Call] = [:]
-    private(set) var showing: String?
+    private(set) var current: CallOffer?
+    var showing: String? { current?.app }
 
     /// - Parameter mayOffer: false while alo is off or locked. A call that goes on is offered afterwards.
     mutating func consider(_ calls: [String], isRecording: Bool, mayOffer: Bool, at now: TimeInterval) -> Step {
@@ -91,7 +99,7 @@ struct CallOfferPlanner {
 
         var step = Step()
         if let app = showing, isRecording || !mayOffer || hasEnded(app, at: now) {
-            showing = nil
+            current = nil
             step.withdraws = true
         }
         let waiting = calls.filter { known[$0]?.isSettled == false }
@@ -100,7 +108,7 @@ struct CallOfferPlanner {
             // Of several, the one that was joined last.
             if let app = ready.max(by: { (known[$0]?.began ?? 0) < (known[$1]?.began ?? 0) }) {
                 for app in ready { known[app]?.isSettled = true }
-                showing = app
+                current = CallOffer(app: app)
                 step.offer = app
                 step.withdraws = false
             }
@@ -118,6 +126,17 @@ struct CallOfferPlanner {
         guard let call = known[app] else { return true }
         return call.goneSince.map { now - $0 >= Self.settling } ?? false
     }
+
+    /// Whether the call of `offer` was there the last time anybody looked. Not while it is only thought
+    /// to come back.
+    func isOn(_ offer: CallOffer) -> Bool {
+        guard offer == current, let call = known[offer.app] else { return false }
+        return call.goneSince == nil
+    }
+
+    /// The call of an offer that was taken could not be found. If it goes on after all, that is a call
+    /// to ask about again.
+    mutating func lost(_ app: String) { known[app] = nil }
 
     /// A recording has begun, or something was locked, between two looks.
     mutating func interrupted(isRecording: Bool) -> Step {
@@ -138,8 +157,8 @@ struct CallOfferPlanner {
     /// The offer was taken, declined or left alone. False when there was none.
     @discardableResult
     mutating func answered() -> Bool {
-        defer { showing = nil }
-        return showing != nil
+        defer { current = nil }
+        return current != nil
     }
 }
 
@@ -157,12 +176,20 @@ struct RecordedCall: Equatable {
     /// Longer than it takes to change microphones.
     static let asking: TimeInterval = 3
     static let ending: TimeInterval = 10
+    /// The same for an app that has let go of the microphone and is still said to play, without a
+    /// sound. That is a browser for a while after a call, and just as well somebody muted in a call in
+    /// which nobody speaks.
+    static let askingWhilePlaying: TimeInterval = 45
+    static let endingWhilePlaying: TimeInterval = 60
     /// How often to look while the call is gone: that somebody is heard again is told by nobody.
     static let interval: TimeInterval = 1
 
     let app: String
     let meeting: String
-    private var goneSince: TimeInterval?
+    /// Without the microphone, and nobody heard.
+    private var quietSince: TimeInterval?
+    /// And not playing either.
+    private var stoppedSince: TimeInterval?
 
     init(app: String, meeting: String) {
         self.app = app
@@ -172,14 +199,22 @@ struct RecordedCall: Equatable {
     /// The microphone alone is enough. Without it, an app that let go of it while muted is told from one
     /// whose call is over by the others being heard.
     mutating func look(_ sighting: CallSighting, isHeard: Bool, at now: TimeInterval) -> Step {
-        guard !sighting.withMicrophone.contains(app), !(isHeard && sighting.playing.contains(app)) else {
-            goneSince = nil
+        let isPlaying = sighting.playing.contains(app)
+        guard !sighting.withMicrophone.contains(app), !(isHeard && isPlaying) else {
+            startOver()
             return .goesOn
         }
-        let since = goneSince ?? now
-        goneSince = since
-        if now - since >= Self.ending { return .ended }
-        return now - since >= Self.asking ? .ending : .gone
+        quietSince = quietSince ?? now
+        stoppedSince = isPlaying ? nil : stoppedSince ?? now
+        let quiet = quietSince.map { now - $0 } ?? 0, stopped = stoppedSince.map { now - $0 } ?? 0
+        if stopped >= Self.ending || quiet >= Self.endingWhilePlaying { return .ended }
+        return stopped >= Self.asking || quiet >= Self.askingWhilePlaying ? .ending : .gone
+    }
+
+    /// However long the call has been gone counts for nothing.
+    mutating func startOver() {
+        quietSince = nil
+        stoppedSince = nil
     }
 }
 
@@ -190,8 +225,10 @@ final class CallRecordPrompter {
         var isRecording: () -> Bool
         /// The meeting being recorded.
         var meeting: () -> String?
-        /// Neither switched off nor locked.
+        /// Not switched off, and a recording may begin now.
         var mayOffer: () -> Bool
+        /// Whether the name of an app may be on the screen: nothing is locked, and somebody is there.
+        var mayAsk: () -> Bool
         var startRecording: () -> Void
         /// The call that was being recorded has ended.
         var stopRecording: () -> Void
@@ -201,9 +238,11 @@ final class CallRecordPrompter {
         var isHeard: () -> Bool
         /// Whether to look for the end of a call as well.
         var follow: (Bool) -> Void
-        var show: (_ app: String) -> Void
+        var show: (CallOffer) -> Void
         var hide: () -> Void
         var lookAgain: (_ seconds: TimeInterval) -> Void
+        /// Whether the app is on a call at this moment. Asked of CoreAudio, and no when it does not say.
+        var isOnCall: (_ app: String) -> Bool = CallWatcher.isOnCall
         var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     }
 
@@ -229,10 +268,15 @@ final class CallRecordPrompter {
         guard let step = recorded?.look(sighting, isHeard: environment.isHeard(), at: environment.now()) else { return }
         switch step {
         case .goesOn: stopAsking()
-        case .gone: environment.lookAgain(RecordedCall.interval)
+        case .gone:
+            // It was said to be over, and now plays again without a sound.
+            stopAsking()
+            environment.lookAgain(RecordedCall.interval)
         case .ending:
-            // Locked, it stops without a word.
-            if !asksToEnd, environment.mayOffer(), let app = recorded?.app {
+            // Locked, it stops without a word. Nobody tells of a lock that another process saved.
+            if !environment.mayAsk() {
+                stopAsking()
+            } else if !asksToEnd, let app = recorded?.app {
                 asksToEnd = true
                 environment.askToEnd(app)
             }
@@ -241,8 +285,12 @@ final class CallRecordPrompter {
         }
     }
 
-    /// Stop was clicked, or the call is over.
-    func end() {
+    /// Stop was clicked. Only good for as long as it is asked.
+    func stopNow() {
+        if asksToEnd { end() }
+    }
+
+    private func end() {
         forgetAnotherRecording()
         guard let app = recorded?.app else { return }
         letGo()
@@ -251,7 +299,9 @@ final class CallRecordPrompter {
     }
 
     /// From here on it is stopped by hand.
-    func keepRecording() { letGo() }
+    func keepRecording() {
+        if asksToEnd { letGo() }
+    }
 
     private func letGo() {
         stopAsking()
@@ -264,6 +314,13 @@ final class CallRecordPrompter {
         environment.hide()
     }
 
+    /// Nobody is there to be asked. The recording goes on, and whether its call is over is found out
+    /// from the beginning: it does not stop on what was counted before.
+    private func cancelEnding() {
+        stopAsking()
+        recorded?.startOver()
+    }
+
     /// Stopped by hand. One that was started since is whoever's who started it.
     private func forgetAnotherRecording() {
         if let recorded, recorded.meeting != environment.meeting() { letGo() }
@@ -272,23 +329,29 @@ final class CallRecordPrompter {
     /// A recording began or ended, or something was locked or switched off.
     func conditionsChanged() {
         forgetAnotherRecording()
-        if !environment.mayOffer() { stopAsking() }
+        if !environment.mayAsk() { cancelEnding() }
         let isRecording = environment.isRecording()
         guard isRecording || !environment.mayOffer() else { return }
         follow(planner.interrupted(isRecording: isRecording))
     }
 
-    /// Record was clicked. Asked again here: a lock can come between the offer and the click.
-    func record() {
-        guard let app = planner.showing, planner.answered() else { return }
+    /// Record was clicked, on `offer`. All is asked again here: a lock, or the end of the call, can come
+    /// between the offer and the click, and not have been told yet.
+    func record(_ offer: CallOffer) {
+        guard offer == planner.current else { return }
+        let wasOn = planner.isOn(offer)
+        planner.answered()
         environment.hide()
         guard environment.mayOffer(), !environment.isRecording() else { return }
+        guard wasOn, environment.isOnCall(offer.app) else { return planner.lost(offer.app) }
         environment.startRecording()
-        recorded = environment.meeting().map { RecordedCall(app: app, meeting: $0) }
+        recorded = environment.meeting().map { RecordedCall(app: offer.app, meeting: $0) }
     }
 
+    /// Declined, left alone, or something was locked: whatever is asked is not any more.
     func dismiss() {
         if planner.answered() { environment.hide() }
+        cancelEnding()
     }
 
     /// Switched off: nothing is remembered.
@@ -300,7 +363,7 @@ final class CallRecordPrompter {
 
     private func follow(_ step: CallOfferPlanner.Step) {
         if step.withdraws { environment.hide() }
-        if let app = step.offer { environment.show(app) }
+        if step.offer != nil, let offer = planner.current { environment.show(offer) }
         if let seconds = step.lookAgain { environment.lookAgain(seconds) }
     }
 }
@@ -373,6 +436,13 @@ final class CallWatcher: @unchecked Sendable {
         guard isAsked || follows || !sighting.calls.isEmpty || !last.isEmpty else { return }
         last = sighting.calls
         DispatchQueue.main.async { [saw] in saw(sighting) }
+    }
+
+    /// Asked at once, on the thread that asks: for a click, which can wait the moment it takes. False when
+    /// CoreAudio does not say.
+    static func isOnCall(_ app: String) -> Bool {
+        guard let processes = CallAudioGuard.audioProcesses() else { return false }
+        return CallSpotter.calls(in: processes, excluded: AudioCapturePolicy.shared.rules.excluded).contains(app)
     }
 
     /// One without a bundle identifier may still be inside of an app.

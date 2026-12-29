@@ -22,6 +22,49 @@ struct MacSystemPrivacy: Equatable, Sendable {
     }
 }
 
+/// Whether a meeting may begin to be recorded now, for what offers it and for what then does it.
+/// Asked anew by each, like `MacSystemPrivacy`. What cannot be told is a no.
+struct MeetingStartGate: Equatable, Sendable {
+    /// Privacy Mute is on or was just asked for, the Mac is locked, or the saved settings have a lock
+    /// in them or cannot be read. The vault is no lock here: it seals Ambient.
+    var isLocked: Bool
+    /// alo is paused.
+    var isPaused: Bool
+    /// Ghost Mode is on, here or nearby. Nil when that cannot be told.
+    var isGhost: Bool?
+    /// In a meeting with contacts, or on the way into one.
+    var isWithContacts: Bool
+
+    var mayStart: Bool { refusal == nil }
+
+    /// Why not, in words for the user. Nil when it may.
+    var refusal: String? {
+        if isLocked { return "Privacy Mute is on, or alo can’t read its settings" }
+        if isPaused { return "alo is paused" }
+        if isGhost != false { return "Ghost Mode is on, here or nearby" }
+        return isWithContacts ? "End the meeting with contacts first" : nil
+    }
+
+    static let closed = MeetingStartGate(isLocked: true, isPaused: true, isGhost: nil, isWithContacts: true)
+
+    init(isLocked: Bool, isPaused: Bool, isGhost: Bool?, isWithContacts: Bool) {
+        self.isLocked = isLocked
+        self.isPaused = isPaused
+        self.isGhost = isGhost
+        self.isWithContacts = isWithContacts
+    }
+
+    /// - Parameter isSavedLocked: read from the disk each time. Another process may have written it.
+    init(
+        privacy: MacSystemPrivacy, isPaused: Bool, isGhost: Bool?, isWithContacts: Bool,
+        isSavedLocked: Bool = JournalCLI.isMeetingLocked()
+    ) {
+        self.init(
+            isLocked: privacy.privacyLocked || privacy.macLocked || isSavedLocked,
+            isPaused: isPaused, isGhost: isGhost, isWithContacts: isWithContacts)
+    }
+}
+
 /// What macOS may ask of Yap, whichever way it asks: a Service, a hardware button, a widget or a
 /// Shortcut. `AppDelegate` fills it in once, and each action keeps the checks of the hotkey, menu
 /// item or button it stands in for.
@@ -31,7 +74,8 @@ struct MacSystemPrivacy: Equatable, Sendable {
 struct MacSystemActions {
     // Meetings
     var isRecordingMeeting: () -> Bool = { false }
-    /// False when it could not be started.
+    var meetingGate: () -> MeetingStartGate = { .closed }
+    /// False when it could not be started. Asks `meetingGate` itself, last of all.
     var startMeeting: () -> Bool = { false }
     var stopMeeting: () -> Void = {}
     /// Bookmarks this second of the meeting being recorded. False when there is none.
