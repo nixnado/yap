@@ -131,7 +131,7 @@ internal fun CatchUpDrawer(ime: YapInputMethodService) {
     val repo = ime.yap.repository
     val settings by repo.settings.collectAsState()
     val heard = repo.heard.collectAsState().value
-    if (heard === Overheard.NOT_YET) return
+    if (heard === Overheard.NOT_YET && !settings.privacyLockEnabled) return
     val turns = heard.shown
     val summary = remember(turns, settings.defaultCatchUpWindow, settings.privacyLockEnabled) {
         YapQuickRecapEngine.summarize(

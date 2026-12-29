@@ -1,7 +1,5 @@
 package com.yapdictate.android.widget
 
-import kotlinx.coroutines.flow.first
-import com.yapdictate.android.core.Overheard
 import android.content.Context
 import android.content.Intent
 import androidx.compose.runtime.Composable
@@ -122,7 +120,7 @@ class YapCatchUpWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val repo = context.yap.repository
-        repo.heard.first { it !== Overheard.NOT_YET }
+        repo.heardUnlessLocked()
         provideContent {
             val settings by repo.settings.collectAsState()
             val turns = repo.heard.collectAsState().value.shown

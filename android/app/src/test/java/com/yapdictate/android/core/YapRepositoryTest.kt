@@ -3,7 +3,11 @@ package com.yapdictate.android.core
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingCommand
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
@@ -21,7 +25,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
@@ -532,6 +538,66 @@ class YapRepositoryTest {
         locked.value = true
         withTimeout(5_000) { while (heard.value.isNotEmpty()) delay(5) }
         home.cancel()
+    }
+
+    private suspend fun eventually(isSo: () -> Boolean) = withTimeout(5_000) { while (!isSo()) delay(5) }
+
+    @Test fun nothingIsStartedForWhoeverLooksUnderTheLock() = runBlocking {
+        val home = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val locked = MutableStateFlow(true); val looking = MutableStateFlow(0)
+        val told = CopyOnWriteArrayList<SharingCommand>()
+        home.launch { YapRepository.untilLocked(locked, 0).command(looking).collect { told += it } }
+        for (count in listOf(1, 0, 2, 0, 1)) { looking.value = count; delay(50) }
+        assertEquals(listOf(SharingCommand.STOP_AND_RESET_REPLAY_CACHE), told.distinct())
+        // Somebody is still looking when it's unlocked, and when it's locked again.
+        locked.value = false
+        eventually { told.last() == SharingCommand.START }
+        locked.value = true
+        eventually { told.last() == SharingCommand.STOP_AND_RESET_REPLAY_CACHE }
+        assertEquals(1, told.count { it == SharingCommand.START })
+        home.cancel()
+    }
+
+    @Test fun theLockTakesWhatWasHeardFromWhoeverIsLooking() = runBlocking {
+        val home = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val locked = MutableStateFlow(true); val said = MutableStateFlow("the kettle is on"); val started = AtomicInteger()
+        val heard = said.onStart { started.incrementAndGet() }.stateIn(home, YapRepository.untilLocked(locked), "")
+        val seen = CopyOnWriteArrayList<String>()
+        home.launch { heard.collect { seen += it } }
+        delay(200)
+        assertEquals(0 to listOf(""), started.get() to seen.toList())
+        locked.value = false
+        eventually { seen.last() == "the kettle is on" }
+        locked.value = true
+        eventually { seen.last() == "" && heard.value == "" }
+        said.value = "said under the lock"
+        delay(200)
+        assertEquals(1 to listOf("", "the kettle is on", ""), started.get() to seen.toList())
+        home.cancel()
+    }
+
+    @Test fun nobodyWaitsUnderTheLockForWhatWasHeard() = runBlocking {
+        val repo = repository()
+        repo.addTurn("the kettle is on", timestampMillis = now)
+        assertEquals("the kettle is on", withTimeout(5_000) { repo.heardUnlessLocked() }!!.shown.single().text)
+        repo.updateSettings { it.copy(privacyLockEnabled = true) }
+        assertNull(withTimeout(5_000) { repo.heardUnlessLocked() })
+        eventually { repo.heard.value === Overheard.NOT_YET }
+        // Only the mark is there, as when the settings couldn't be written: locked all the same.
+        repo.updateSettings { it.copy(privacyLockEnabled = false) }
+        assertNotNull(withTimeout(5_000) { repo.heardUnlessLocked() })
+        File(folder.root, "locked").createNewFile()
+        assertNull(withTimeout(5_000) { repo.heardUnlessLocked() })
+    }
+
+    @Test fun whoeverWaitsIsLetGoWhenTheLockComesOn() = runBlocking {
+        // Nothing here is ever worked out: only the lock can end this.
+        val waiting = MutableStateFlow(Overheard.NOT_YET); val locked = MutableStateFlow(false)
+        val answer = async(Dispatchers.Default) { YapRepository.unlessLocked(waiting, locked) { locked.value } }
+        delay(200)
+        assertFalse(answer.isCompleted)
+        locked.value = true
+        assertNull(withTimeout(5_000) { answer.await() })
     }
 
     @Test fun nothingHeardIsntTheSameAsNotYet() = runBlocking {

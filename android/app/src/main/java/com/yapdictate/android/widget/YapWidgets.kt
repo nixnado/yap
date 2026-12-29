@@ -1,7 +1,5 @@
 package com.yapdictate.android.widget
 
-import kotlinx.coroutines.flow.first
-import com.yapdictate.android.core.Overheard
 import com.yapdictate.android.core.YapStyle
 import android.content.Context
 import android.os.Build
@@ -211,7 +209,7 @@ class YapDashboardWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val repo = context.yap.repository
-        repo.heard.first { it !== Overheard.NOT_YET }
+        repo.heardUnlessLocked()
         provideContent {
             val history by repo.history.collectAsState()
             val settings by repo.settings.collectAsState()

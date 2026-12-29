@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingCommand
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.CoroutineScope
@@ -89,10 +90,16 @@ class YapRepository internal constructor(private val dir: File, private val vaul
     /** The people you've linked to their voices. */
     val who = MutableStateFlow(WhoSaid())
     /** How long what was heard is kept at hand, see [untilLocked]. */
-    internal val whileUnlocked = untilLocked(settings.map { it.privacyLockEnabled })
+    internal val whileUnlocked = untilLocked(settings.map { isPrivacyLocked() })
     /** The same, by the names you know people by, and which of it is there twice. Only worked out while somebody looks. Until it is, it's [Overheard.NOT_YET]. */
     val heard: StateFlow<Overheard> = combine(_turns.map { OneRoom.of(it) }, who) { heard, who -> who.named(heard) }
         .stateIn(CoroutineScope(SupervisorJob() + Dispatchers.Default), whileUnlocked, Overheard.NOT_YET)
+
+    /**
+     * [heard], once it's worked out. Null under Privacy Lock, also when that comes on while this waits:
+     * nothing is worked out then, so it would wait until the lock is off again.
+     */
+    suspend fun heardUnlessLocked(): Overheard? = unlessLocked(heard, settings, ::isPrivacyLocked)
 
     private val _bookmarks = MutableStateFlow<List<YapMomentBookmark>>(emptyList())
     val bookmarks: StateFlow<List<YapMomentBookmark>> = _bookmarks.asStateFlow()
@@ -746,13 +753,18 @@ class YapRepository internal constructor(private val dir: File, private val vaul
     companion object {
         /**
          * Worked out while somebody looks. What came of it stays at hand after that, so a page opens on
-         * what was there and not on nothing. Under Privacy Lock it's dropped at once.
+         * what was there and not on nothing. Under Privacy Lock it's dropped at once, whoever is looking, and
+         * nothing is worked out until that's off.
          */
         internal fun untilLocked(locked: Flow<Boolean>, lingerMillis: Long = 5_000) = SharingStarted { looking ->
             combine(SharingStarted.WhileSubscribed(lingerMillis).command(looking), locked) { command, isLocked ->
-                if (isLocked && command != SharingCommand.START) SharingCommand.STOP_AND_RESET_REPLAY_CACHE else command
+                if (isLocked) SharingCommand.STOP_AND_RESET_REPLAY_CACHE else command
             }.distinctUntilChanged()
         }
+
+        /** The first of [heard] that's worked out, or null once it's locked. [changes]: whenever [isLocked] may be another. */
+        internal suspend fun unlessLocked(heard: Flow<Overheard>, changes: Flow<*>, isLocked: () -> Boolean): Overheard? =
+            combine(heard, changes) { it, _ -> it.takeUnless { isLocked() } }.first { it !== Overheard.NOT_YET }.takeUnless { isLocked() }
 
         /** How often expired clips are looked for while Yap is running. */
         const val CLIPBOARD_SWEEP_MS = 10 * 60_000L
