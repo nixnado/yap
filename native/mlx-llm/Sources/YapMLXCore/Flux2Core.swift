@@ -171,7 +171,13 @@ public enum Flux2Scheduler {
 /// uninhabited architectural/material imagery and appends non-human framing constraints.
 public enum Flux2PromptGuardrail {
     public static let nonHumanSuffix =
+        "full-bleed edge-to-edge composition, uninhabited, zero text, no people, no humans, no faces, no hands, no silhouettes, no figures, no watermark"
+
+    public static let darkNonHumanSuffix =
         "full-bleed edge-to-edge dark composition, uninhabited, zero text, no people, no humans, no faces, no hands, no silhouettes, no figures, no watermark"
+
+    private static let priorSuffixClausePattern =
+        #"(?i)\b(?:full-bleed\s+edge-to-edge\s+(?:dark\s+)?composition|uninhabited|zero\s+text|no\s+watermark)\b"#
 
     /// Word-boundary replacements mapping human-centric terms to uninhabited architectural/object equivalents.
     private static let replacements: [(pattern: String, replacement: String)] = [
@@ -190,15 +196,24 @@ public enum Flux2PromptGuardrail {
     private static let alreadyNegatedPattern = #"(?i)\b(?:no|without|zero|never)\s+(?:people|humans?|faces?|hands?|silhouettes?|figures?|portraits?|persons?)\b"#
 
     /// Returns a guaranteed non-human prompt safe for FLUX.2-Klein generation.
+    /// Strictly idempotent: repeated sanitization never duplicates guardrail suffixes, and preserves
+    /// explicit dark-cover framing only when requested by the caller.
     public static func sanitize(_ rawPrompt: String) -> String {
         let trimmed = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             return "Macro photograph of fractured matte black volcanic basalt inlaid with luminous brushed molten gold seams in dramatic low-key directional light, \(nonHumanSuffix)"
         }
 
-        // First strip any existing "no people / no humans / ..." clauses so replacements don't mangle them;
-        // we re-attach the canonical `nonHumanSuffix` cleanly at the end.
+        let wantsDarkComposition = trimmed.range(
+            of: #"(?i)\bfull-bleed\s+edge-to-edge\s+dark\s+composition\b"#,
+            options: .regularExpression
+        ) != nil
+        let suffix = wantsDarkComposition ? darkNonHumanSuffix : nonHumanSuffix
+
+        // First strip any existing guardrail / negation clauses so repeated sanitize() calls stay idempotent
+        // and replacements don't mangle existing constraints; we re-attach the canonical suffix cleanly once.
         var working = replacingRegex(trimmed, pattern: alreadyNegatedPattern, with: "")
+        working = replacingRegex(working, pattern: priorSuffixClausePattern, with: "")
 
         for (pattern, replacement) in replacements {
             working = replacingRegex(working, pattern: "(?i)\(pattern)", with: replacement)
@@ -213,7 +228,7 @@ public enum Flux2PromptGuardrail {
             working = "Macro photograph of fractured matte obsidian stone and warm brushed brass ridges in dramatic low-key directional light"
         }
 
-        return "\(working), \(nonHumanSuffix)"
+        return "\(working), \(suffix)"
     }
 
     /// Returns true if the raw prompt contains any human-referring term (excluding explicit negations like "no people").

@@ -14,6 +14,13 @@ enum Flux2PromptSanitizer {
     static let nonHumanSuffix =
         "full-bleed edge-to-edge dark composition, uninhabited, zero text, no people, no humans, no faces, no hands, no silhouettes, no figures, no watermark"
 
+    static let spokenNonHumanSuffix =
+        "full-bleed edge-to-edge composition, rich natural lighting, uninhabited, zero text, no people, no humans, no faces, no hands, no silhouettes, no figures, no watermark"
+
+    /// Trailing guardrail clauses stripped before re-appending so repeated `sanitize(...)` calls are strictly idempotent.
+    private static let priorSuffixClausePattern =
+        #"(?i)\b(?:full-bleed\s+edge-to-edge\s+(?:dark\s+)?composition|rich\s+natural\s+lighting|uninhabited|zero\s+text|no\s+watermark)\b"#
+
     private static let replacements: [(pattern: String, replacement: String)] = [
         (#"\b(selfie|headshot|portrait|portraits|mugshot)\b"#, "architectural close-up"),
         (#"\b(human|humans|humanoid|people|persons|person|folks|crowd|crowds|audience|spectators|pedestrians)\b"#, "uninhabited dark space"),
@@ -53,18 +60,21 @@ enum Flux2PromptSanitizer {
     }
 
     /// Sanitizes any raw prompt into a guaranteed non-human, full-bleed FLUX.2-Klein prompt.
-    static func sanitize(_ rawPrompt: String) -> String {
+    /// Strictly idempotent: repeated calls never duplicate framing or guardrail suffixes.
+    static func sanitize(_ rawPrompt: String, darkComposition: Bool = true) -> String {
+        let suffix = darkComposition ? nonHumanSuffix : spokenNonHumanSuffix
         let trimmed = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            return "Extreme macro photograph of overlapping sapphire glass lens elements, one warm amber dawn ray crossing dark midnight shadow, deep saturated colour on a dark ground, \(nonHumanSuffix)"
+            return "Extreme macro photograph of overlapping sapphire glass lens elements, one warm amber dawn ray crossing dark midnight shadow, deep saturated colour on a dark ground, \(suffix)"
         }
 
-        var working = stripBannedFraming(trimmed)
+        let strippedPrior = replacingRegex(trimmed, pattern: priorSuffixClausePattern, with: "")
+        var working = stripBannedFraming(strippedPrior)
         if working.isEmpty {
             working = "Extreme macro photograph of overlapping sapphire and cyan optical glass lenses catching one warm amber ray on a dark ground"
         }
 
-        return "\(working), \(nonHumanSuffix)"
+        return "\(working), \(suffix)"
     }
 
     static func containsHumanReference(_ rawPrompt: String) -> Bool {
@@ -174,13 +184,13 @@ enum Flux2PromptSanitizer {
         return CoverArtDirector.fallbackBrief(for: input).buildFluxPrompt()
     }
 
-    /// `⌥⇧I` Speak-an-Image spoken visual idea prompt (sanitizes human references while preserving scene intent).
+    /// `⌥⇧I` Speak-an-Image spoken visual idea prompt (sanitizes human references while preserving natural lighting & scene intent).
     static func promptForSpokenIdea(_ spokenText: String) -> String {
         let cleaned = spokenText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else {
-            return sanitize("Misty Pacific basalt sea cliffs at twilight blue hour with tiny warm amber lighthouse beam on the horizon, A24 cinematography, edge-to-edge square framing")
+            return sanitize("Misty Pacific basalt sea cliffs at twilight blue hour with tiny warm amber lighthouse beam on the horizon, A24 cinematography, edge-to-edge square framing", darkComposition: false)
         }
-        return sanitize("\(cleaned), cinematic editorial photography, edge-to-edge square framing")
+        return sanitize("\(cleaned), vivid editorial photography, clear subject lighting", darkComposition: false)
     }
 
     /// Stable FNV-1a 64-bit seed derived from deterministic string parts.
@@ -1331,7 +1341,7 @@ actor LocalImageGenerator {
             return try await existing.value
         }
 
-        let sanitized = Flux2PromptSanitizer.sanitize(prompt)
+        let sanitized = Flux2PromptSanitizer.sanitize(prompt, darkComposition: backgroundCover)
         let resolvedSeed = seed ?? UInt64.random(in: 1...UInt64(UInt32.max))
 
         let task = Task<GeneratedImageResult, Error> {

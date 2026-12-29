@@ -15,6 +15,10 @@ import UniformTypeIdentifiers
 final class SpeakImageController {
     static let maxListeningSeconds: TimeInterval = 18.0
     static let liveTranscriptIntervalSeconds: TimeInterval = 0.65
+    /// FLUX.2-Klein-4B is 4-step distilled; 4 steps avoids 2-step collapse on short spoken prompts.
+    static let speakImageSteps = 4
+    /// Luminance floor below which a spoken render is treated as a collapsed near-black frame and retried once.
+    static let minimumUsableLuminance = 0.025
 
     private let overlay = SpeakImageOverlay()
     private let recorder = Recorder()
@@ -158,15 +162,43 @@ final class SpeakImageController {
         guard token == sessionToken, !Task.isCancelled else { return }
         let fullPrompt = Flux2PromptSanitizer.promptForSpokenIdea(spokenPrompt)
         do {
-            let result = try await generator.generate(
+            var result = try await generator.generate(
                 prompt: fullPrompt,
                 width: LocalImageGenerator.defaultWidth,
                 height: LocalImageGenerator.defaultHeight,
-                steps: LocalImageGenerator.defaultSteps,
+                steps: Self.speakImageSteps,
                 seed: seed,
                 backgroundCover: false
             )
             guard token == sessionToken else { return }
+
+            // Guard against collapsed near-black frames by retrying once with a fresh seed and explicit daylight lift.
+            if let qa = CoverImageQA.evaluate(pngData: result.pngData),
+               qa.meanLightness < Self.minimumUsableLuminance
+            {
+                Log.info(String(
+                    format: "speak-image: near-black render (meanL=%.4f), retrying with lifted lighting",
+                    qa.meanLightness
+                ))
+                let retryPrompt = Flux2PromptSanitizer.promptForSpokenIdea(
+                    "\(spokenPrompt), bright daylight, clear subject illumination, vivid colors"
+                )
+                if let retried = try? await generator.generate(
+                    prompt: retryPrompt,
+                    width: LocalImageGenerator.defaultWidth,
+                    height: LocalImageGenerator.defaultHeight,
+                    steps: Self.speakImageSteps,
+                    seed: seed &+ 7919,
+                    backgroundCover: false
+                ) {
+                    guard token == sessionToken else { return }
+                    let retriedL = CoverImageQA.evaluate(pngData: retried.pngData)?.meanLightness ?? 0
+                    if retriedL > qa.meanLightness {
+                        result = retried
+                    }
+                }
+            }
+
             lastResult = result
             overlay.model.previewImage = result.nsImage
             overlay.model.palette = CoverColorPalette.loadOrExtract(forImageAt: result.outputURL)

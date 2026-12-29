@@ -123,6 +123,22 @@ final class LocalImageGeneratorTests: XCTestCase {
         )
     }
 
+    func testPromptSanitizerIsIdempotentAndSpokenPromptsAvoidForcedDarkComposition() {
+        let coverOnce = Flux2PromptSanitizer.sanitize("Sapphire prism on slate")
+        let coverTwice = Flux2PromptSanitizer.sanitize(coverOnce)
+        XCTAssertEqual(coverOnce, coverTwice)
+        XCTAssertEqual(coverTwice.components(separatedBy: "full-bleed edge-to-edge").count - 1, 1)
+
+        let spoken = Flux2PromptSanitizer.promptForSpokenIdea("Hello, hello, unicorn.")
+        let spokenAgain = Flux2PromptSanitizer.sanitize(spoken, darkComposition: false)
+        XCTAssertEqual(spoken, spokenAgain)
+        XCTAssertFalse(spoken.lowercased().contains("dark composition"))
+        XCTAssertEqual(spokenAgain.components(separatedBy: "full-bleed edge-to-edge").count - 1, 1)
+        XCTAssertTrue(spoken.lowercased().contains("unicorn"))
+        XCTAssertTrue(spoken.lowercased().contains("no people"))
+        XCTAssertEqual(SpeakImageController.speakImageSteps, 4)
+    }
+
     func testDirectoryCompletenessRejectsTruncatedSafetensors() throws {
         let tmp = FileManager.default.temporaryDirectory
             .appendingPathComponent("yap-flux2-test-\(UUID().uuidString)", isDirectory: true)

@@ -106,11 +106,11 @@ private struct NoopChatEngine: ChatEngine {
     let lower = sanitized.lowercased()
 
     // Ensure affirmative human nouns were replaced (not merely suffixed).
-    let beforeSuffix = lower.components(separatedBy: "strictly uninhabited").first ?? lower
+    let beforeSuffix = lower.components(separatedBy: "full-bleed edge-to-edge").first ?? lower
     for forbidden in ["portrait", "smiling", "woman", "man", "holding", "human", "hands", "faces", "crowd"] {
         #expect(!beforeSuffix.contains(forbidden), "Expected '\(forbidden)' to be sanitized out of: \(beforeSuffix)")
     }
-    #expect(lower.contains("strictly uninhabited"))
+    #expect(lower.contains("uninhabited"))
     #expect(lower.contains("no people"))
     #expect(lower.contains("no humans"))
     #expect(lower.contains("no faces"))
@@ -122,13 +122,28 @@ private struct NoopChatEngine: ChatEngine {
     let sanitized = Flux2PromptGuardrail.sanitize(raw)
     #expect(sanitized.contains("Fluted travertine concrete wall"))
     #expect(sanitized.contains("brushed bronze shelf"))
-    #expect(sanitized.contains("strictly uninhabited still life"))
+    #expect(sanitized.contains("full-bleed edge-to-edge composition, uninhabited"))
+    #expect(!sanitized.lowercased().contains("dark composition"))
     #expect(sanitized.contains("no people"))
+}
+
+@Test func flux2PromptGuardrailIsIdempotentAndPreservesExplicitDarkComposition() {
+    let spokenOnce = Flux2PromptGuardrail.sanitize("Hello, hello, unicorn., vivid editorial photography")
+    let spokenTwice = Flux2PromptGuardrail.sanitize(spokenOnce)
+    #expect(spokenOnce == spokenTwice)
+    #expect(!spokenTwice.lowercased().contains("dark composition"))
+    #expect(spokenTwice.components(separatedBy: "full-bleed edge-to-edge").count - 1 == 1)
+
+    let darkInput = "Sapphire lens, full-bleed edge-to-edge dark composition, uninhabited, zero text, no people, no watermark"
+    let darkOnce = Flux2PromptGuardrail.sanitize(darkInput)
+    let darkTwice = Flux2PromptGuardrail.sanitize(darkOnce)
+    #expect(darkOnce == darkTwice)
+    #expect(darkTwice.components(separatedBy: "full-bleed edge-to-edge dark composition").count - 1 == 1)
 }
 
 @Test func flux2PromptGuardrailHandlesEmptyPrompt() {
     let sanitized = Flux2PromptGuardrail.sanitize("   \n  ")
-    #expect(sanitized.contains("travertine"))
+    #expect(sanitized.contains("volcanic basalt"))
     #expect(sanitized.contains("no humans"))
 }
 
