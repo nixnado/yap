@@ -138,7 +138,7 @@ struct PhoneSyncSettingsSection: View {
     }
 
     private var footerText: String {
-        guard enabled else { return "Off. This Mac isn’t listening for an iPhone." }
+        guard enabled else { return "Off. This Mac isn’t listening for an iPhone. \(CollabCopy.localNetwork)" }
         if let error = snapshot.error { return "Couldn’t start iPhone Sync: \(error)" }
         guard snapshot.isRunning, let port = snapshot.port else { return "Starting…" }
         var parts = ["Listening on port \(port)."]

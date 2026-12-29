@@ -62,14 +62,23 @@ enum JournalCLI {
         configURL: URL = Paths.config,
         env: [String: String] = ProcessInfo.processInfo.environment
     ) -> Bool {
-        if isLocked(by: env) { return true }
+        savedLocks(configURL: configURL, env: env).privacy
+    }
+
+    /// The saved Privacy Lock (or Mute) and the saved vault, from one reading of the file. Both are on when it is there and
+    /// cannot be read.
+    static func savedLocks(
+        configURL: URL = Paths.config,
+        env: [String: String] = ProcessInfo.processInfo.environment
+    ) -> (privacy: Bool, vault: Bool) {
+        if isLocked(by: env) { return (true, true) }
         do {
-            guard let saved = SavedLock.parse(try Data(contentsOf: configURL)) else { return true }
-            return saved.lock == .on || saved.mute == .on
+            guard let saved = SavedLock.parse(try Data(contentsOf: configURL)) else { return (true, true) }
+            return (saved.lock == .on || saved.mute == .on, saved.vault == .on)
         } catch CocoaError.fileReadNoSuchFile {
-            return false
+            return (false, false)
         } catch {
-            return true
+            return (true, true)
         }
     }
 

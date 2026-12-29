@@ -661,6 +661,11 @@ final class WindowPreviewTests: XCTestCase {
                 $0.state.accessibility = false
                 $0.hotkeyDisplay = "⌥D"
             }),
+            ("settings-pasting-no-access", CGSize(width: 680, height: 900), {
+                $0.selectedTab = .settings
+                $0.selectedSettingsCategory = .dictation
+                $0.state.accessibility = false
+            }),
             ("home-off", Self.compact, {
                 $0.config.paused = true
                 $0.phaseLabel = "Off"

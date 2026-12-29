@@ -454,6 +454,12 @@ final class HotkeyMonitor {
 
     var isRunning: Bool { tap != nil || plain != nil }
 
+    /// A shortcut is being held, and whatever listens for it has to stay to see it let go.
+    var isHolding: Bool { held != nil }
+
+    /// macOS took the tap away for a moment, or for good: it also does that when the permission goes.
+    var onTapDisabled: (() -> Void)?
+
     private var plain: PlainShortcuts?
     /// Replaceable in tests.
     var makePlainShortcuts: () -> PlainShortcuts = { PlainShortcuts() }
@@ -464,7 +470,8 @@ final class HotkeyMonitor {
     var plainPrimary: HotkeySpec { plainSpecs[0] }
 
     /// Starts with everything the permission allows. False when nothing starts a take. Allowed in
-    /// some apps only, alo keeps the plain shortcuts as well, for all the others.
+    /// some apps only, alo keeps the plain shortcuts as well, for all the others. Called again when
+    /// the permission changes: without it the tap goes at once, and a key held then counts as let go.
     func start(trusted: Bool, everywhere: Bool = true) -> Bool {
         if trusted, start() {
             if everywhere { stopPlain() } else { _ = startPlain() }
@@ -472,6 +479,9 @@ final class HotkeyMonitor {
             return true
         }
         isPlainOnly = true
+        let letGo = tap == nil ? nil : held
+        stopTap()
+        if let letGo { onUp?(letGo) }
         return startPlain()
     }
 
@@ -544,18 +554,7 @@ final class HotkeyMonitor {
             let monitor = Unmanaged<HotkeyMonitor>.fromOpaque(refcon).takeUnretainedValue()
             return monitor.handle(type: type, event: event) ? nil : Unmanaged.passUnretained(event)
         }
-        // Prefer `.cghidEventTap` so standalone `fn` / Globe is intercepted before HIToolbox opens
-        // the Emoji & Symbols picker; fall back to `.cgSessionEventTap` if unavailable.
-        let created =
-            CGEvent.tapCreate(
-                tap: .cghidEventTap, place: .headInsertEventTap, options: .defaultTap,
-                eventsOfInterest: mask, callback: callback,
-                userInfo: Unmanaged.passUnretained(self).toOpaque())
-            ?? CGEvent.tapCreate(
-                tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
-                eventsOfInterest: mask, callback: callback,
-                userInfo: Unmanaged.passUnretained(self).toOpaque())
-        guard let tap = created else { return false }
+        guard let tap = makeTap(mask, callback, Unmanaged.passUnretained(self).toOpaque()) else { return false }
         let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
@@ -564,9 +563,25 @@ final class HotkeyMonitor {
         return true
     }
 
+    /// Replaceable in tests, which have no permission to make one.
+    var makeTap: (CGEventMask, @escaping CGEventTapCallBack, UnsafeMutableRawPointer) -> CFMachPort? = { mask, callback, context in
+        // Prefer `.cghidEventTap` so standalone `fn` / Globe is intercepted before HIToolbox opens
+        // the Emoji & Symbols picker; fall back to `.cgSessionEventTap` if unavailable.
+        CGEvent.tapCreate(
+            tap: .cghidEventTap, place: .headInsertEventTap, options: .defaultTap,
+            eventsOfInterest: mask, callback: callback, userInfo: context)
+            ?? CGEvent.tapCreate(
+                tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
+                eventsOfInterest: mask, callback: callback, userInfo: context)
+    }
+
     /// Removes the event tap, so keys reach other apps without passing through Yap at all.
     func stop() {
         stopPlain()
+        stopTap()
+    }
+
+    private func stopTap() {
         guard let tap else { return }
         CGEvent.tapEnable(tap: tap, enable: false)
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
@@ -663,6 +678,7 @@ final class HotkeyMonitor {
     private func handleHotkey(type: CGEventType, event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            onTapDisabled?()
             swallowedFnDown = false
             swallowSpaceUp = false
             swallowReturnUp = nil

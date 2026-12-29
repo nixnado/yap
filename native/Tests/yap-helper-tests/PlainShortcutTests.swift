@@ -149,21 +149,18 @@ final class PlainShortcutTests: XCTestCase {
 
     // MARK: - Copying
 
-    func testWithoutAccessTheWordsAreCopiedWhateverTheSettings() throws {
-        try XCTSkipIf(PasteAccess.isEverywhere, "this process may paste")
-        let previous = NSPasteboard.general.string(forType: .string)
-        defer {
-            NSPasteboard.general.clearContents()
-            if let previous { NSPasteboard.general.setString(previous, forType: .string) }
-        }
+    func testWithoutAccessTheWordsAreCopiedWhateverTheSettings() {
+        let desk = FakeDesk(allows: false)
         var config = Config()
         config.autoCopyWhenNoField = false
         for paste in Config.Paste.allCases {
             config.paste = paste
-            let result = Inserter.deliver("for \(paste.rawValue)", config: config)
+            let result = Inserter.deliver("for \(paste.rawValue)", config: config, desk: desk.desk, mayDeliver: { true })
             XCTAssertEqual(result.delivery, .copied)
-            XCTAssertEqual(NSPasteboard.general.string(forType: .string), "for \(paste.rawValue)")
+            XCTAssertTrue(result.awaitsPaste)
+            XCTAssertEqual(desk.board.text, "for \(paste.rawValue)")
         }
+        XCTAssertEqual(desk.presses, 0)
     }
 
     func testThePermissionIsNamedAsThisMacNamesIt() {
@@ -180,35 +177,13 @@ final class PlainShortcutTests: XCTestCase {
         try XCTSkipIf(AXIsProcessTrusted(), "this process has it")
         XCTAssertFalse(PasteAccess.allows("com.apple.TextEdit"))
         XCTAssertFalse(PasteAccess.allows(nil))
-        XCTAssertFalse(PasteAccess.isEverywhere)
     }
 
     // MARK: - The card
 
-    private func pasteboard(_ text: String) -> NSPasteboard {
-        let board = NSPasteboard.withUniqueName()
-        board.clearContents()
-        board.setString(text, forType: .string)
-        addTeardownBlock { board.releaseGlobally() }
-        return board
-    }
-
-    func testTheCardHidesTheWordsWhileAnythingIsLocked() {
-        let open = MacPrivacyPass(privacy: { .open }, epoch: { 0 })
-        let locked = MacPrivacyPass(privacy: { .closed }, epoch: { 0 })
-        XCTAssertEqual(ReadyToPasteCard.preview(of: "hello", pass: open, isSavedLocked: false), "hello")
-        XCTAssertNil(ReadyToPasteCard.preview(of: "hello", pass: locked, isSavedLocked: false))
-        XCTAssertNil(ReadyToPasteCard.preview(of: "hello", pass: open, isSavedLocked: true))
-
-        let epoch = MacPrivacyEpoch()
-        let takenBack = MacPrivacyPass(privacy: { .open }, epoch: { epoch.count })
-        epoch.advance()
-        XCTAssertNil(ReadyToPasteCard.preview(of: "hello", pass: takenBack, isSavedLocked: false))
-    }
-
     func testTheCardGoesAfterAWhile() {
-        let card = ReadyToPasteCard(pasteboard: pasteboard("hello"))
-        card.show(preview: "hello")
+        let card = ReadyToPasteCard(pasteboard: MemoryClipboard("hello"))
+        card.show("hello", mayShow: { true })
         card.tick(ReadyToPasteCard.patience - 1)
         XCTAssertTrue(card.isShowing)
         card.tick(1)
@@ -216,18 +191,18 @@ final class PlainShortcutTests: XCTestCase {
     }
 
     func testTheCardGoesWhenSomethingElseIsCopied() {
-        let board = pasteboard("hello")
+        let board = MemoryClipboard("hello")
         let card = ReadyToPasteCard(pasteboard: board)
-        card.show(preview: "hello")
-        board.clearContents()
-        board.setString("other", forType: .string)
+        card.show("hello", mayShow: { true })
+        XCTAssertTrue(card.isShowing)
+        board.copy("other")
         card.tick(0)
         XCTAssertFalse(card.isShowing)
     }
 
     func testTheCardSitsInTheBottomRightCorner() {
         let screen = NSRect(x: 100, y: 50, width: 1000, height: 700)
-        let origin = ReadyToPasteCard.origin(in: screen)
+        let origin = CornerCard.origin(of: ReadyToPasteView.size, in: screen)
         XCTAssertEqual(origin.x + ReadyToPasteView.size.width, screen.maxX - 14)
         XCTAssertEqual(origin.y, screen.minY + 14)
     }
@@ -236,8 +211,8 @@ final class PlainShortcutTests: XCTestCase {
     func testTheCardRenders() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("yap-paste-card-previews")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let previews: [(String, String?)] = [
-            ("short", "See you at ten."), ("locked", nil),
+        let previews: [(String, String)] = [
+            ("short", "See you at ten."),
             ("long", "Let's move the review to Thursday afternoon, and could you bring the numbers from last month?"),
         ]
         for scheme in [ColorScheme.light, .dark] {
